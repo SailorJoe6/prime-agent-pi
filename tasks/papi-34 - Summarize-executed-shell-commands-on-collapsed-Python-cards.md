@@ -1,10 +1,10 @@
 ---
 id: PAPI-34
 title: Summarize executed shell commands on collapsed Python cards
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-29T19:10:00Z'
+updated_date: '2026-11-29T19:16:00Z'
 labels: []
 milestone: m-0
 dependencies: []
