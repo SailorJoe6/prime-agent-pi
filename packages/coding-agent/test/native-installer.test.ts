@@ -214,7 +214,9 @@ function piArchive(
 	const script = readFileSync(installer, "utf8");
 	const release = taggedRelease(
 		version,
-		damage === "old installer" ? script.replace(/^# prime-agent-native-local-archive-v1\n/m, "") : script,
+		damage === "old installer"
+			? script.replace("# prime-agent-native-local-archive-v2", "# prime-agent-native-local-archive-v1")
+			: script,
 	);
 	const { publicVersion, previewSequence, channel, packageVersion, sourceSha, catalogSha } = release.manifest;
 	const identity = { publicVersion, previewSequence, channel, packageVersion, sourceSha, catalogSha, platform };
@@ -746,6 +748,7 @@ download_prime_agent_package "$1" "$prime_agent_base_url/releases/v$1/$prime_age
 				CANDIDATE_PROBE: probe,
 				PRIME_AGENT_PI_TAG: "pi-v1.0.2",
 				PRIME_AGENT_EXPECTED_CURRENT: scenario === "stale current" ? previous : current,
+				PRIME_AGENT_EXPECTED_PLATFORM: platform,
 				PRIME_AGENT_EXPECTED_SHA256:
 					scenario === "wrong digest" ? "0".repeat(64) : scenario === "multi-line digest" ? `${digest}\n` : digest,
 			});
@@ -833,38 +836,62 @@ download_prime_agent_package "$1" "$prime_agent_base_url/releases/v$1/$prime_age
 		]);
 	});
 
-	it.each(["package version", "embedded identity", "release identity", "old installer", "invalid manifest"] as const)(
-		"PAPI-52 refuses a local archive on %s failure without changing the managed release",
-		async (damage) => {
-			await installPublicArchiveBaseline();
-			const previousPath = join(dirname(command()), "previous");
-			const publicPath = join(home, ".local/bin/prime-agent");
-			const links = [command(), previousPath, publicPath];
-			const original = links.map((path) => readlinkSync(path));
-			const retained = releaseDirectories().sort();
-			const local = piArchive("1.0.2.1-preview.2", damage === "invalid manifest" ? undefined : damage);
-			if (damage === "invalid manifest") local.artifact.sha256 = "not-a-sha256";
-			const fetches = mockPublicReleaseFeed(local.release);
-			const downloads = mockInstallerDownloads();
+	it.each([
+		"package version",
+		"embedded identity",
+		"release identity",
+		"old installer",
+		"invalid manifest",
+		"platform mismatch",
+	] as const)("PAPI-52 refuses a local archive on %s failure without changing the managed release", async (damage) => {
+		await installPublicArchiveBaseline();
+		const previousPath = join(dirname(command()), "previous");
+		const publicPath = join(home, ".local/bin/prime-agent");
+		const links = [command(), previousPath, publicPath];
+		const original = links.map((path) => readlinkSync(path));
+		const retained = releaseDirectories().sort();
+		const local = piArchive(
+			"1.0.2.1-preview.2",
+			damage === "invalid manifest" || damage === "platform mismatch" ? undefined : damage,
+		);
+		if (damage === "invalid manifest") local.artifact.sha256 = "not-a-sha256";
+		const fetches = mockPublicReleaseFeed(local.release);
+		const downloads = mockInstallerDownloads();
+		if (damage === "platform mismatch") {
+			const architecture = platform === "darwin-arm64" ? "x86_64" : "arm64";
+			writeFileSync(
+				join(downloads.shim, "uname"),
+				`#!/bin/sh
+case "$1" in
+ -s) echo Darwin ;;
+ -m) echo ${architecture} ;;
+ *) exec /usr/bin/uname "$@" ;;
+esac
+`,
+				{ mode: 0o755 },
+			);
+			writeFileSync(join(downloads.shim, "sw_vers"), "#!/bin/sh\necho 13.0\n", { mode: 0o755 });
+		}
 
-			const result = await publicUpdate(["--archive", local.archive, "--source", piReleases], downloads.shim);
-			expect(result.code, result.output).not.toBe(0);
-			if (damage === "invalid manifest") {
-				expect(result.output).toMatch(/could not verify Pi release/i);
-				expect(fetches).not.toContain(`${local.release.base}/install-pi.sh`);
-			} else {
-				expect(result.output).toMatch(
-					damage === "old installer" ? /does not support local archives/i : /metadata/i,
-				);
-			}
-			expect(fetches).toContain(`${local.release.base}/pi-release-manifest.json`);
-			expect(fetches.filter((url) => url.endsWith(".tar.gz") || url.endsWith("/SHA256SUMS"))).toEqual([]);
-			expect(downloads.requests()).toEqual([]);
-			expect(links.map((path) => readlinkSync(path))).toEqual(original);
-			expect(releaseDirectories().sort()).toEqual(retained);
-			expect(execFileSync(publicPath, ["--version"], { encoding: "utf8" })).toBe("1.0.1\n");
-		},
-	);
+		const result = await publicUpdate(["--archive", local.archive, "--source", piReleases], downloads.shim);
+		expect(result.code, result.output).not.toBe(0);
+		if (damage === "invalid manifest") {
+			expect(result.output).toMatch(/could not verify Pi release/i);
+			expect(fetches).not.toContain(`${local.release.base}/install-pi.sh`);
+		} else if (damage === "platform mismatch") {
+			expect(fetches).toContain(`${local.release.base}/install-pi.sh`);
+		} else {
+			expect(result.output).toMatch(
+				damage === "old installer" ? /does not support platform-checked local archives/i : /metadata/i,
+			);
+		}
+		expect(fetches).toContain(`${local.release.base}/pi-release-manifest.json`);
+		expect(fetches.filter((url) => url.endsWith(".tar.gz") || url.endsWith("/SHA256SUMS"))).toEqual([]);
+		expect(downloads.requests()).toEqual([]);
+		expect(links.map((path) => readlinkSync(path))).toEqual(original);
+		expect(releaseDirectories().sort()).toEqual(retained);
+		expect(execFileSync(publicPath, ["--version"], { encoding: "utf8" })).toBe("1.0.1\n");
+	});
 
 	it.each([
 		{ name: "missing archive operand", options: ["--archive"] },

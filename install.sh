@@ -1,6 +1,6 @@
 #!/bin/sh
 # prime-agent-native-recovery-v1
-# prime-agent-native-local-archive-v1
+# prime-agent-native-local-archive-v2
 
 set -eu
 
@@ -98,6 +98,10 @@ main() {
 		esac
 		if ! native_platform=$(prime_agent_native_platform); then
 			printf 'error: no compatible Prime Agent Pi archive is available for this platform; see the Pi source setup instructions.\n' >&2
+			exit 1
+		fi
+		if [ -n "$prime_agent_local_archive" ] && [ "${PRIME_AGENT_EXPECTED_PLATFORM:-}" != "$native_platform" ]; then
+			printf 'error: local Pi archive platform mismatch (verified: %s; detected: %s).\n' "${PRIME_AGENT_EXPECTED_PLATFORM:-unset}" "$native_platform" >&2
 			exit 1
 		fi
 		prime_agent_install_native "$native_platform" "$1"

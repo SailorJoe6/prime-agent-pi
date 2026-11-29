@@ -224,9 +224,9 @@ export async function getNativeUpdatePlan(options: {
 				if (createHash("sha256").update(bytes).digest("hex") !== installer.sha256) {
 					throw new Error("Pi installer checksum mismatch. The installed version was kept.");
 				}
-				if (archive && !bytes.toString("utf8").split("\n").includes("# prime-agent-native-local-archive-v1")) {
+				if (archive && !bytes.toString("utf8").split("\n").includes("# prime-agent-native-local-archive-v2")) {
 					throw new Error(
-						"The verified tagged Pi installer does not support local archives. The installed version was kept.",
+						"The verified tagged Pi installer does not support platform-checked local archives. The installed version was kept.",
 					);
 				}
 				const staging = mkdtempSync(join(tmpdir(), "prime-agent-pi-update-"));
@@ -252,6 +252,7 @@ export async function getNativeUpdatePlan(options: {
 							...environment,
 							`PRIME_AGENT_PI_TAG=${tag}`,
 							`PRIME_AGENT_EXPECTED_SHA256=${artifact.sha256}`,
+							...(archive ? [`PRIME_AGENT_EXPECTED_PLATFORM=${artifact.platform}`] : []),
 							"sh",
 							script,
 							...localArgs,

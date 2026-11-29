@@ -291,9 +291,11 @@ capability marker. It copies the archive into private staging, checks the
 manifest digest, and compares the embedded Pi and package metadata with the
 tagged manifest before invoking the installer. The installer receives
 `--local-archive <absolute-path> <version>`, `PRIME_AGENT_PI_TAG`,
-`PRIME_AGENT_EXPECTED_SHA256`, and `PRIME_AGENT_EXPECTED_CURRENT`. Under its
-lock, it checks the current release and verifies its staged copy before
-extracting or probing it. The previous release remains available for rollback.
+`PRIME_AGENT_EXPECTED_SHA256`, `PRIME_AGENT_EXPECTED_CURRENT`, and
+`PRIME_AGENT_EXPECTED_PLATFORM`. It rejects a mismatch between the verified
+archive platform and the platform it detects, before staging or probing the
+archive. Under its lock, it checks the current release and verifies its staged
+copy before extracting it. The previous release remains available for rollback.
 No archive or checksum inventory is downloaded; an incompatible tagged installer
 fails without falling back to the online install path.
 
