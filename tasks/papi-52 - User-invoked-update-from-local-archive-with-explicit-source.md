@@ -4,7 +4,7 @@ title: User-invoked update from local archive with explicit source
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:12:00Z'
+updated_date: '2026-11-29T19:22:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -16,6 +16,12 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#commands-installation-and-terminal-controls
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/blob/ee730d792c0706215e3fcdb6754bd2dcd2a26e60/docs/pi-release-engineering.md#native-install-update-and-repair-papi-61
+modified_files:
+  - docs/pi-release-engineering.md
+  - install.sh
+  - packages/coding-agent/test/native-installer.test.ts
 type: feature
 ordinal: 52000
 ---
@@ -43,3 +49,11 @@ v0.10.0 check, archive and source paths; same Pi parser excludes --archive and -
 
 First execution slice: exercise local payload input at the verified Pi installer boundary using an exact current target and manifest-derived checksum, without changing the public CLI. Follow up with public ingress, canonical tagged manifest selection and safe installer selection; a target tag predating the local input must not silently redownload.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Installer-only checkpoint published at code ee730d792c0706215e3fcdb6754bd2dcd2a26e60. Internal --local-archive stages local bytes under the existing installer lock, verifies the pinned Pi manifest digest before extraction/candidate probes, preserves the previous release, and records the Pi repository origin. Disposable Darwin arm64 fixture covered success and offline rollback, wrong digest (no candidate probe), wrong executable version, and stale current (no candidate probe); both links stay unchanged on failure. No archive or inventory download on this path.
+Validation: npm run check passed, including pre-commit. From packages/coding-agent: ../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/native-installer.test.ts test/native-update.test.ts test/public-command.test.ts --sequence.shuffle --sequence.seed=52 (188 passed, 1 pre-existing real-archive case skipped; no compiled archive supplied); native-installer alone -t PAPI-52 with seed 5202 (4 passed). An isolated mutation disabling digest/version/current guards failed the three corresponding rejection cases at their success-status assertion; temporary artifacts removed. The first run exposed test probe markers shared between cases; fixed with per-case paths.
+No acceptance boxes checked yet: public --archive/--source, exact-tag manifest and installer selection, unsupported-source and subsequent channel lookup integration remain. Older tagged installers reject the internal flag; do not silently fall back to downloading the archive. No live install, release, or activation.
+<!-- SECTION:NOTES:END -->
