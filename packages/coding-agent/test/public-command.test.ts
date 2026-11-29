@@ -1,4 +1,4 @@
-import { type SpawnSyncReturns, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -9,10 +9,11 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { ENV_AGENT_DIR, ENV_SESSION_DIR, SELF_UPDATE_INTERACTIVE_CHILD_ENV } from "../src/config.js";
 
 const mocks = vi.hoisted(() => ({
@@ -48,12 +49,6 @@ vi.mock("../src/core/mcp/mcp-command.js", () => ({
 	},
 }));
 
-vi.mock("../src/core/settings-manager.js", () => ({
-	SettingsManager: {
-		create: () => ({ flush: async () => {}, drainErrors: () => [], getGlobalMcpServers: () => undefined }),
-	},
-}));
-
 vi.mock("../src/cli/incident.js", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../src/cli/incident.js")>()),
 	runIncident: async (options: Record<string, string | undefined>, window?: { sinceMs: number; untilMs: number }) => {
@@ -78,9 +73,11 @@ import { INTERNAL_RUNTIME_COMMAND_MARKER } from "../src/cli/args.js";
 import { formatTopLevelHelp } from "../src/cli/command-registry.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "../src/cli/daemon-update-restart.js";
 import { handlePublicCommand } from "../src/cli/public-command.js";
+import { InMemorySettingsStorage, SettingsManager } from "../src/core/settings-manager.js";
 
 describe("public command routing", () => {
 	beforeEach(() => {
+		vi.spyOn(SettingsManager, "create").mockImplementation(() => SettingsManager.inMemory());
 		mocks.daemonCommands.length = 0;
 		mocks.packageCommands.length = 0;
 		mocks.psCalls.length = 0;
@@ -858,32 +855,150 @@ Socket.prototype.connect = unexpectedConnection;`,
 });
 
 describe("PAPI-50 telemetry CLI", () => {
-	function withFixture(
-		test: (fixture: {
-			settings: string;
-			projectSettings: string;
-			initial: { theme: string; telemetry: { localMirror: boolean } };
-			run: (args: string[], env?: Record<string, string>) => SpawnSyncReturns<string>;
-			success: (args: string[], pattern: RegExp, env?: Record<string, string>) => void;
-		}) => void,
-	) {
-		const root = mkdtempSync(join(tmpdir(), "prime-telemetry-cli-"));
-		try {
-			const agentDir = join(root, "agent");
-			const projectDir = join(root, ".prime", "agent");
-			const sessionDir = join(root, "sessions");
-			const settings = join(agentDir, "settings.json");
-			const projectSettings = join(projectDir, "settings.json");
-			mkdirSync(agentDir);
-			mkdirSync(projectDir, { recursive: true });
-			const initial = { theme: "fixture", telemetry: { localMirror: true } };
-			const initialText = JSON.stringify(initial);
-			writeFileSync(settings, initialText);
-			const guard = join(root, "no-network.cjs");
-			const attemptedNetwork = join(root, "network-attempted");
-			writeFileSync(
-				guard,
-				`
+	const initial = { theme: "fixture", telemetry: { localMirror: true } };
+	let root: string;
+	let agentDir: string;
+	let sessionDir: string;
+	let settings: string;
+	let projectSettings: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "prime-telemetry-cli-"));
+		agentDir = join(root, "agent");
+		sessionDir = join(root, "sessions");
+		settings = join(agentDir, "settings.json");
+		projectSettings = join(root, ".prime", "agent", "settings.json");
+		mkdirSync(agentDir);
+		mkdirSync(join(root, ".prime", "agent"), { recursive: true });
+		writeFileSync(settings, JSON.stringify(initial));
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	describe("dispatcher", () => {
+		let originalExitCode: typeof process.exitCode;
+		let fetchGuard: MockInstance<typeof fetch>;
+		let connectGuard: MockInstance<Socket["connect"]>;
+
+		beforeEach(() => {
+			originalExitCode = process.exitCode;
+			vi.spyOn(process, "cwd").mockReturnValue(root);
+			vi.stubEnv(ENV_AGENT_DIR, agentDir);
+			vi.stubEnv(ENV_SESSION_DIR, sessionDir);
+			vi.stubEnv("PI_OFFLINE", undefined);
+			vi.stubEnv("DO_NOT_TRACK", undefined);
+			vi.stubEnv("PRIME_AGENT_TELEMETRY", undefined);
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			function unexpectedConnection(): never {
+				throw new Error("Telemetry settings command attempted a connection");
+			}
+			fetchGuard = vi.spyOn(globalThis, "fetch").mockImplementation(unexpectedConnection);
+			connectGuard = vi.spyOn(Socket.prototype, "connect").mockImplementation(unexpectedConnection);
+		});
+
+		afterEach(() => {
+			try {
+				expect(fetchGuard).not.toHaveBeenCalled();
+				expect(connectGuard).not.toHaveBeenCalled();
+				expect(existsSync(sessionDir)).toBe(false);
+				expect(readdirSync(agentDir)).toEqual(["settings.json"]);
+			} finally {
+				vi.restoreAllMocks();
+				vi.unstubAllEnvs();
+				process.exitCode = originalExitCode;
+			}
+		});
+
+		async function run(...args: string[]) {
+			vi.mocked(console.log).mockClear();
+			vi.mocked(console.error).mockClear();
+			process.exitCode = undefined;
+			expect((await handlePublicCommand(["telemetry", ...args])).handled).toBe(true);
+			return {
+				exitCode: process.exitCode ?? 0,
+				stdout: vi.mocked(console.log).mock.calls.flat().join("\n"),
+				stderr: vi.mocked(console.error).mock.calls.flat().join("\n"),
+			};
+		}
+
+		async function status(pattern: RegExp, ...args: string[]) {
+			const result = await run(...args);
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(result.stdout).toMatch(pattern);
+		}
+
+		it("reports effective precedence without writing settings", async () => {
+			await status(/enabled.*settings/i);
+			const projectText = JSON.stringify({ telemetry: { enabled: false } });
+			writeFileSync(projectSettings, projectText);
+			vi.stubEnv("PRIME_AGENT_TELEMETRY", "invalid");
+			await status(/disabled.*settings/i, "status");
+			vi.stubEnv("PRIME_AGENT_TELEMETRY", "yes");
+			await status(/enabled.*PRIME_AGENT_TELEMETRY/, "status");
+			expect(readFileSync(settings, "utf8")).toBe(JSON.stringify(initial));
+			expect(readFileSync(projectSettings, "utf8")).toBe(projectText);
+		});
+
+		it("persists only the global switch and keeps opt-outs effective", async () => {
+			const projectText = JSON.stringify({ telemetry: { enabled: false } });
+			writeFileSync(projectSettings, projectText);
+			await status(/disabled.*settings/i, "off");
+			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
+				...initial,
+				telemetry: { ...initial.telemetry, enabled: false },
+			});
+			expect(readFileSync(projectSettings, "utf8")).toBe(projectText);
+			rmSync(projectSettings);
+			await status(/disabled.*settings/i, "status"); // Fresh dispatch reloads global settings.
+			writeFileSync(projectSettings, projectText);
+			await status(/disabled.*settings/i, "on");
+			expect(readFileSync(projectSettings, "utf8")).toBe(projectText);
+			vi.stubEnv("DO_NOT_TRACK", "1");
+			vi.stubEnv("PRIME_AGENT_TELEMETRY", "1");
+			await status(/disabled.*DO_NOT_TRACK/, "on");
+			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
+				...initial,
+				telemetry: { ...initial.telemetry, enabled: true },
+			});
+		});
+
+		it("shows help and rejects invalid arguments and settings without saving", async () => {
+			await status(/telemetry \[status\|on\|off\]/, "--help");
+			const invalid = await run("off", "extra");
+			expect(invalid.exitCode).toBe(1);
+			expect(invalid.stderr).toMatch(/Usage:.*telemetry/i);
+			expect(readFileSync(settings, "utf8")).toBe(JSON.stringify(initial));
+			writeFileSync(settings, "{");
+			const failed = await run("off");
+			expect(failed.exitCode).toBe(1);
+			expect(failed.stderr).toMatch(/settings/i);
+			expect(failed.stdout).not.toMatch(/saved/i);
+			expect(readFileSync(settings, "utf8")).toBe("{");
+		});
+
+		it("reports a write failure without claiming to save", async () => {
+			const storage = new InMemorySettingsStorage();
+			const manager = SettingsManager.fromStorage(storage);
+			vi.spyOn(storage, "withLock").mockImplementation(() => {
+				throw new Error("fixture write failure");
+			});
+			vi.spyOn(SettingsManager, "create").mockReturnValue(manager);
+			const failed = await run("off");
+			expect(failed.exitCode).toBe(1);
+			expect(failed.stderr).toMatch(/fixture write failure/);
+			expect(failed.stdout).not.toMatch(/saved/i);
+		});
+	});
+
+	it("routes --offline telemetry through the public CLI without connecting", () => {
+		const guard = join(root, "no-network.cjs");
+		const attemptedNetwork = join(root, "network-attempted");
+		writeFileSync(
+			guard,
+			`
 const { writeFileSync } = require("node:fs");
 function unexpectedConnection() {
   writeFileSync(${JSON.stringify(attemptedNetwork)}, "attempted");
@@ -891,99 +1006,44 @@ function unexpectedConnection() {
 }
 globalThis.fetch = unexpectedConnection;
 require("node:net").Socket.prototype.connect = unexpectedConnection;`,
-			);
-			function run(args: string[], env: Record<string, string> = {}) {
-				const result = spawnSync(
-					process.execPath,
-					[
-						"--import",
-						resolve(__dirname, "../../../node_modules/tsx/dist/loader.mjs"),
-						"--import",
-						pathToFileURL(guard).href,
-						resolve(__dirname, "../src/cli.ts"),
-						...args,
-					],
-					{
-						cwd: root,
-						env: {
-							PATH: process.env.PATH,
-							SystemRoot: process.env.SystemRoot,
-							HOME: root,
-							USERPROFILE: root,
-							TMPDIR: root,
-							TMP: root,
-							TEMP: root,
-							TSX_TSCONFIG_PATH: resolve(__dirname, "../../../tsconfig.json"),
-							[ENV_AGENT_DIR]: agentDir,
-							[ENV_SESSION_DIR]: sessionDir,
-							...env,
-						},
-						encoding: "utf8",
-						timeout: 10_000,
-					},
-				);
-				expect(result.error, result.stderr).toBeUndefined();
-				expect(existsSync(attemptedNetwork)).toBe(false);
-				expect(existsSync(sessionDir)).toBe(false);
-				return result;
-			}
-			function success(args: string[], pattern: RegExp, env?: Record<string, string>) {
-				const result = run(args, env);
-				expect(result.status, result.stderr).toBe(0);
-				expect(result.stdout).toMatch(pattern);
-			}
-			test({ settings, projectSettings, initial, run, success });
-			expect(readdirSync(agentDir)).toEqual(["settings.json"]);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	}
-
-	it("reports effective precedence without writing settings", () => {
-		withFixture(({ settings, projectSettings, initial, success }) => {
-			success(["telemetry"], /enabled.*settings/i);
-			expect(readFileSync(settings, "utf8")).toBe(JSON.stringify(initial));
-			const projectText = JSON.stringify({ telemetry: { enabled: false } });
-			writeFileSync(projectSettings, projectText);
-			success(["telemetry", "status"], /disabled.*settings/i, { PRIME_AGENT_TELEMETRY: "invalid" });
-			success(["telemetry", "status"], /enabled.*PRIME_AGENT_TELEMETRY/, { PRIME_AGENT_TELEMETRY: "yes" });
-			success(["--offline", "telemetry"], /disabled.*PI_OFFLINE/, { DO_NOT_TRACK: "1", PRIME_AGENT_TELEMETRY: "1" });
-		});
-	});
-
-	it("persists only the global switch and keeps environment opt-outs effective", () => {
-		withFixture(({ settings, projectSettings, initial, success }) => {
-			const projectText = JSON.stringify({ telemetry: { enabled: false } });
-			writeFileSync(projectSettings, projectText);
-			success(["telemetry", "off"], /disabled.*settings/i);
-			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
-				...initial,
-				telemetry: { ...initial.telemetry, enabled: false },
-			});
-			expect(readFileSync(projectSettings, "utf8")).toBe(projectText);
-			rmSync(projectSettings);
-			success(["telemetry", "status"], /disabled.*settings/i);
-			success(["telemetry", "on"], /disabled.*DO_NOT_TRACK/, { DO_NOT_TRACK: "1", PRIME_AGENT_TELEMETRY: "1" });
-			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
-				...initial,
-				telemetry: { ...initial.telemetry, enabled: true },
-			});
-		});
-	});
-
-	it("shows help and rejects invalid arguments and settings without saving", () => {
-		withFixture(({ settings, initial, run, success }) => {
-			success(["telemetry", "--help"], /telemetry \[status\|on\|off\]/);
-			const invalid = run(["telemetry", "off", "extra"]);
-			expect(invalid.status).toBe(1);
-			expect(invalid.stderr).toMatch(/Usage:.*telemetry/i);
-			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual(initial);
-			writeFileSync(settings, "{");
-			const failed = run(["telemetry", "off"]);
-			expect(failed.status).toBe(1);
-			expect(failed.stderr).toMatch(/settings/i);
-			expect(failed.stdout).not.toMatch(/saved/i);
-			expect(readFileSync(settings, "utf8")).toBe("{");
-		});
+		);
+		const result = spawnSync(
+			process.execPath,
+			[
+				"--import",
+				resolve(__dirname, "../../../node_modules/tsx/dist/loader.mjs"),
+				"--import",
+				pathToFileURL(guard).href,
+				resolve(__dirname, "../src/cli.ts"),
+				"--offline",
+				"telemetry",
+			],
+			{
+				cwd: root,
+				env: {
+					PATH: process.env.PATH,
+					SystemRoot: process.env.SystemRoot,
+					HOME: root,
+					USERPROFILE: root,
+					TMPDIR: root,
+					TMP: root,
+					TEMP: root,
+					TSX_TSCONFIG_PATH: resolve(__dirname, "../../../tsconfig.json"),
+					[ENV_AGENT_DIR]: agentDir,
+					[ENV_SESSION_DIR]: sessionDir,
+					DO_NOT_TRACK: "1",
+					PRIME_AGENT_TELEMETRY: "1",
+				},
+				encoding: "utf8",
+				timeout: 10_000,
+			},
+		);
+		expect(result.error, result.stderr).toBeUndefined();
+		expect(existsSync(attemptedNetwork)).toBe(false);
+		expect(existsSync(sessionDir)).toBe(false);
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toMatch(/disabled.*PI_OFFLINE/);
+		expect(readFileSync(settings, "utf8")).toBe(JSON.stringify(initial));
+		expect(readdirSync(agentDir)).toEqual(["settings.json"]);
 	});
 });
