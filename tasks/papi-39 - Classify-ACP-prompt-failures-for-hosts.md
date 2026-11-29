@@ -4,7 +4,7 @@ title: Classify ACP prompt failures for hosts
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:07:00Z'
+updated_date: '2026-11-29T19:09:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -17,6 +17,12 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - docs/upstream-feature-inventory.md
+modified_files:
+  - docs/upstream-feature-inventory.md
+  - packages/coding-agent/src/modes/acp/acp-mode.ts
+  - packages/coding-agent/test/suite/acp-features.test.ts
+  - packages/coding-agent/.changes/papi-39-acp-prompt-failures.md
 type: feature
 ordinal: 39000
 ---
@@ -29,10 +35,10 @@ v0.10.2 retryable transport errors. ACP error responses. No automatic retry or p
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A synthetic exhausted connection failure returns structured transport kind and advisory retryability.
-- [ ] #2 A harness fault is distinguishable and not labeled retryable transport.
-- [ ] #3 Existing error details remain available.
-- [ ] #4 Offline failed-prompt responses for a connection reset and a request timeout both report kind=model_transport and retryable=true; category is network versus timeout, respectively, and the original details remain available. Neither response triggers a retry.
+- [x] #1 A synthetic exhausted connection failure returns structured transport kind and advisory retryability.
+- [x] #2 A harness fault is distinguishable and not labeled retryable transport.
+- [x] #3 Existing error details remain available.
+- [x] #4 Offline failed-prompt responses for a connection reset and a request timeout both report kind=model_transport and retryable=true; category is network versus timeout, respectively, and the original details remain available. Neither response triggers a retry.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -48,4 +54,12 @@ v0.10.2 retryable transport errors. ACP error responses. No automatic retry or p
 
 <!-- SECTION:NOTES:BEGIN -->
 PAPI-1 (formerly TASK-1) tracks the related repair; this slice changes only the ACP prompt error boundary. Offline regression control: with existing session retry disabled in the faux harness to model an exhausted failure, all five PAPI-39 wire assertions fail on the baseline because structured classification fields are absent.
+
+Offline ACP SDK round trips establish -32603/Internal error and unchanged details. Model reset and timeout use model_transport with network/timeout and retryable=true; an HTTP timeout response and a reset-looking harness snapshot fault are non-retryable. Retry-disabled faux fixtures model exhausted failures and leave the sentinel response unconsumed. Terminal-only failure and existing cancellation and prior-turn isolation passed. From packages/coding-agent: `npx tsx ../../node_modules/vitest/dist/cli.js --run test/suite/acp-features.test.ts test/suite/acp-mode.test.ts test/acp-events.test.ts test/acp-mcp.test.ts` (73 passed); PAPI-39 filtered shuffle runs with seeds 39 and 390 (5 passed each). Root `npm run check` passed including test-policy.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+ACP session/prompt exposes kind, category and advisory retryable alongside the existing error details. No ACP retry or provider switch, daemon wire change, or stop-reason change. Documentation and changelog fragment updated. Candidate for owner review.
+<!-- SECTION:FINAL_SUMMARY:END -->
