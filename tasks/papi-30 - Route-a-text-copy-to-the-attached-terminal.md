@@ -1,10 +1,10 @@
 ---
 id: PAPI-30
 title: Route a text copy to the attached terminal
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-11-29T04:26:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -32,3 +32,12 @@ v0.10.0 Clipboard handling. Clipboard utility + copy feedback. Keep size limits,
 - [ ] #2 Remote OSC 52 with no acknowledgement reports forwarding, not verified clipboard contents.
 - [ ] #3 A local native/Termux text copy still works.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Adapt the released v0.10.0 clipboard behavior (`763094e1b6a7c17450ee8399b06cda1853847ca5`, `crates/pa-tui/src/{clipboard,osc52}.rs`; provenance `33315ed7c83cbcc7a5f092a171b6d21631821983`) in `packages/coding-agent/src/utils/clipboard.ts`. Keep the local native/tool chain, including Termux text and current platform fallbacks. Prefer terminal forwarding over remote machine tools for SSH/mosh text that fits the current 100,000-base64-character cap. Keep the oversized native fallback where available, but report if it wrote only to the remote machine; do not send oversized terminal payloads.
+2. In tmux, use the requesting terminal's pane context to resolve its window. Mirror the released client selection: only clients viewing that window are eligible; if mirrored, prefer the most recently active eligible client. Check clipboard policy and the destination's `Ms` capability, then pipe the text to the explicitly targeted tmux clipboard request (e.g. `load-buffer -w -t`). Never pick a client viewing another window or use an untargeted fallback that could reach it. If tmux cannot safely forward, report the limitation; preserve ordinary OSC 52 fallback when safe and allowed. Do not change tmux settings or add a clipboard readback protocol.
+3. Keep `copyToClipboard(text): Promise<void>` compatible for extensions. Use a small internal outcome shared by `/copy`, fullscreen selection, and the login URL action (all in the attached UI, not the daemon): native local success, unacknowledged forwarding (suggest pasting to verify), or a truthful failure/remote-only result. Preserve login's stale-dialog guard. No image changes, new settings, dependencies, or clipboard state. Cover misleading success here without filing a duplicate TASK-1.
+4. Use a self-contained two-client fixture: copy distinctive text from one pane, make the other window's client more active, and prove only the intended client receives the request. Exercise blocked/no-target behavior, SSH/mosh OSC 52 feedback without acknowledgement, size-limit/remote-only feedback, and local native plus Termux text at the helper boundary. Check the affected interactive and login feedback paths without touching the operator's clipboard or using real credentials. Run focused Vitest files, `npm run check`, and `npm run check:test-policy`. Add a coding-agent changelog fragment and update the clipboard inventory entry with verified coverage and limits.
+<!-- SECTION:PLAN:END -->
