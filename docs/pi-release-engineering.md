@@ -256,7 +256,16 @@ or deliberately choose a preview tag. From a new empty directory:
 )
 ```
 
-Startup checks only release metadata. `prime-agent update` and `/update`
+Startup checks only release metadata. To check on demand, run `prime-agent update --check`.
+It prints the running version, selected channel, latest valid release version,
+and whether an update is available. The check uses the saved channel (stable
+by default); `--preview` (or `--nightly`) and `--stable` override it for that
+invocation only. It works from source as well as from a managed install. It does
+not download installers or archives, save settings, or restart anything. If no
+valid release metadata is available, the command exits nonzero instead of
+reporting that no update is available.
+
+`prime-agent update` and `/update`
 use the same tagged feed for managed native installs. Stable is the default;
 `--preview` opts in (`--nightly` is a compatibility alias). After the existing
 confirmation path, the updater checks the tagged installer's actual SHA-256

@@ -191,14 +191,15 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["update"],
-		usage: "update [--force] [--rollback] [--preview|--stable]",
+		usage: "update [--check | [--force] [--rollback]] [--preview|--stable]",
 		summary: "Update Prime Agent",
 		options: [
+			"--check     Check Pi release metadata without installing or saving channel changes",
 			"--force     Reinstall even if the current version is the latest on the channel",
 			"--rollback  Restore the previous compiled release",
-			"--preview   Opt in to preview releases (may be unstable)",
+			"--preview   Select preview releases (may be unstable; temporary with --check)",
 			"--nightly   Alias for --preview",
-			"--stable    Return updates to the stable channel",
+			"--stable    Select stable releases (temporary with --check)",
 		],
 	},
 	{
