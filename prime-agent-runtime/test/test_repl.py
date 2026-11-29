@@ -1094,6 +1094,24 @@ class ReplTest(unittest.TestCase):
         self.assertEqual(request["data"]["pid"], pid)
         reply_ok(self.repl, request)
 
+    def test_papi_34_observes_only_commands_launched_by_the_cell(self):
+        mime = "application/vnd.prime-agent.bash-command+json"
+        self.repl.execute("define", "from rlm import bash\nasync def run(cmd): await bash(cmd)")
+        events = self.repl.execute(
+            "launch",
+            "await run('printf first\\n\\n:')\nif False: await bash('printf never')\nawait run('printf second')",
+        )
+        launches = [
+            (event["id"], event["data"][mime])
+            for event in events if mime in event.get("data", {})
+        ]
+        self.assertEqual(launches, [
+            ("launch", {"command": "printf first\n\n:", "lines": 2}),
+            ("launch", {"command": "printf second", "lines": 1}),
+        ])
+        next_events = self.repl.execute("next", "42")
+        self.assertFalse(any(mime in event.get("data", {}) for event in next_events))
+
     def test_bash_activity_and_notice_wait_for_group_reap(self):
         mime = "application/vnd.prime-agent.bash-activity+json"
         for awaited in (False, True):
