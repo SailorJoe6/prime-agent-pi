@@ -1,10 +1,10 @@
 ---
 id: PAPI-51
 title: Check selected release channel without installation
-status: Ready for Merge
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:17:00Z'
+updated_date: '2026-11-29T19:24:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -53,6 +53,8 @@ v0.10.0 check, archive and source paths, 763094e1:crates/pa-cli/src/installer_up
 
 <!-- SECTION:NOTES:BEGIN -->
 Public-command suite passed 95/95, including 17 PAPI-51 cases. Disabling the check handler made all 16 behavior cases fail (help remained intact); the handler was restored exactly. npm run check passed, including test policy, type checking, installer, push guard and browser smoke. Fixture coverage used only the listing and selected manifest, preserved settings bytes or their absence, and never invoked package update or daemon routing; no live release or install was exercised.
+
+Owner review (Request Changes): the --stable override fixture on 0c9fd98b4960f773fb204cb8d73d8c2a2be66e9e stores updateChannel:"preview", which is not the canonical persisted opt-in and can collapse to the stable default. Set the saved preference to "nightly"; require stable-only manifest fetch, no installation, and unchanged saved nightly bytes. Demonstrate a failing negative control that ignores explicit --stable, restore production code, and run the modified test file and applicable checks. Test-only unless this reveals a product defect. Merge remains on hold.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
