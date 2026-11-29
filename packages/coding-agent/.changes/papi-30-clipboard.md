@@ -1,1 +1,2 @@
 - Fixed text copies inside tmux to request the clipboard of the client viewing the copy pane.
+- Restored native text copy for a single local Apple Terminal client in tmux when targeted forwarding is unavailable.

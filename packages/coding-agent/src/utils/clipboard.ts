@@ -1,4 +1,4 @@
-import { platform } from "os";
+import { platform, userInfo } from "os";
 import { execFileSyncHidden, execSyncHidden, spawnHidden } from "./child-process.js";
 import { isWaylandSession } from "./clipboard-image.js";
 import { clipboard } from "./clipboard-native.js";
@@ -32,43 +32,114 @@ function emitOsc52(text: string): boolean {
 	return true;
 }
 
-function copyViaTmux(text: string, pane: string): boolean {
+const CLIPBOARD_COMMAND_TIMEOUT = 5000;
+const APPLE_TERMINAL = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+
+type TmuxClient = { name: string; pid: string; activity: number };
+
+function query(file: string, args: string[]): string {
+	return execFileSyncHidden(file, args, {
+		timeout: CLIPBOARD_COMMAND_TIMEOUT,
+		stdio: ["ignore", "pipe", "ignore"],
+	}).toString("utf8");
+}
+
+function clientsViewingPane(pane: string): TmuxClient[] {
+	const window = query("tmux", ["display-message", "-p", "-t", pane, "#{window_id}"]).trim();
+	const clients: TmuxClient[] = [];
+	for (const line of query("tmux", [
+		"list-clients",
+		"-F",
+		"#{client_activity} #{window_id} #{client_pid} #{client_name}",
+	]).split("\n")) {
+		const [, activity, clientWindow, pid, name] = /^(\d+) (@\d+) (\d*) (.+)$/.exec(line) ?? [];
+		if (name && clientWindow === window) clients.push({ name, pid, activity: Number(activity) });
+	}
+	return clients.sort((a, b) => b.activity - a.activity);
+}
+
+function canUseMacPasteboard(client: TmuxClient): boolean {
+	const uid = String(userInfo().uid);
+	const tty = /^\/dev\/(ttys\d+)$/.exec(client.name)?.[1];
+	if (!tty || !/^[1-9]\d*$/.test(client.pid)) return false;
+
+	// A live Terminal login must own this PTY. A different PTY in the chain
+	// (e.g. another multiplexer or an SSH login) is not the same destination.
+	let pid = client.pid;
+	for (let depth = 0; depth < 16 && pid !== "1"; depth++) {
+		const proc = query("/bin/ps", ["-p", pid, "-o", "ppid=", "-o", "uid=", "-o", "tty=", "-o", "comm="]).trim();
+		const [, parent, user, device, executable] = /^(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(proc) ?? [];
+		if (!parent) return false;
+		if (executable === "/usr/bin/login" && device === tty) {
+			const terminal = query("/bin/ps", ["-p", parent, "-o", "uid=", "-o", "comm="]).trim();
+			const [, terminalUid, terminalPath] = /^(\d+)\s+(.+)$/.exec(terminal) ?? [];
+			if (terminalUid !== uid || terminalPath !== APPLE_TERMINAL) return false;
+
+			// Look up Terminal in our own GUI login's LaunchServices registry.
+			// The bundle alone isn't enough: it must be this PTY's Terminal PID.
+			if (query("/bin/launchctl", ["managername"]).trim() !== "Aqua") return false;
+			const registered = query("/usr/bin/lsappinfo", [
+				"info",
+				"-only",
+				"pid",
+				"-only",
+				"bundleID",
+				"com.apple.Terminal",
+			]);
+			return (
+				/^"CFBundleIdentifier"="com\.apple\.Terminal"$/m.test(registered) &&
+				/^"pid"=(\d+)$/m.exec(registered)?.[1] === parent
+			);
+		}
+		if (device !== tty || user !== uid) return false;
+		pid = parent;
+	}
+	return false;
+}
+
+function copyViaTmux(text: string, pane: string, fitsOsc52: boolean): boolean {
 	if (!/^%\d+$/.test(pane)) return false;
-	const query = (args: string[]) =>
-		execFileSyncHidden("tmux", args, { timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).toString("utf8");
 	try {
-		const policy = query(["show-options", "-sv", "set-clipboard"]).trim();
+		const policy = query("tmux", ["show-options", "-sv", "set-clipboard"]).trim();
 		if (policy !== "on" && policy !== "external") return false;
 
-		const window = query(["display-message", "-p", "-t", pane, "#{window_id}"]).trim();
-		let target: { name: string; activity: number } | undefined;
-		for (const line of query(["list-clients", "-F", "#{client_activity} #{window_id} #{client_name}"]).split("\n")) {
-			const [, lastActive, clientWindow, name] = /^(\d+) (@\d+) (.+)$/.exec(line) ?? [];
-			if (!name || clientWindow !== window) continue;
-			const activity = Number(lastActive);
-			if (!target || activity > target.activity) target = { name, activity };
+		const clients = clientsViewingPane(pane);
+		const target = clients[0];
+		if (!target) return false;
+		if (fitsOsc52 && /^\s*\d+: Ms: \(string\) \S/m.test(query("tmux", ["show-messages", "-T", "-t", target.name]))) {
+			execFileSyncHidden("tmux", ["load-buffer", "-w", "-t", target.name, "-"], {
+				input: text,
+				timeout: CLIPBOARD_COMMAND_TIMEOUT,
+				stdio: ["pipe", "ignore", "ignore"],
+			});
+			return true;
 		}
-		if (!target || !/^\s*\d+: Ms: \(string\) \S/m.test(query(["show-messages", "-T", "-t", target.name])))
-			return false;
 
-		execFileSyncHidden("tmux", ["load-buffer", "-w", "-t", target.name, "-"], {
+		// Without a targeted OSC route, only use the host pasteboard for a
+		// single verified viewer. Do not fall back after an uncertain send.
+		if (clients.length !== 1 || platform() !== "darwin" || isRemoteSession() || !canUseMacPasteboard(target)) {
+			return false;
+		}
+		const current = clientsViewingPane(pane);
+		if (current.length !== 1 || current[0].name !== target.name || current[0].pid !== target.pid) return false;
+		execFileSyncHidden("/usr/bin/pbcopy", [], {
 			input: text,
-			timeout: 5000,
+			timeout: CLIPBOARD_COMMAND_TIMEOUT,
 			stdio: ["pipe", "ignore", "ignore"],
 		});
 		return true;
 	} catch {
-		// A tmux command may fail if the client detaches or its server exits.
+		// The client may detach, or the OS may not expose the login session.
 		return false;
 	}
 }
 
 export async function copyToClipboard(text: string): Promise<void> {
-	if (process.env.TMUX && 4 * Math.ceil(Buffer.byteLength(text) / 3) <= MAX_OSC52_ENCODED_LENGTH) {
-		if (copyViaTmux(text, process.env.TMUX_PANE ?? "")) return;
-		// An untargeted terminal write can reach a different client.
+	if (process.env.TMUX) {
+		const fitsOsc52 = 4 * Math.ceil(Buffer.byteLength(text) / 3) <= MAX_OSC52_ENCODED_LENGTH;
+		if (copyViaTmux(text, process.env.TMUX_PANE ?? "", fitsOsc52)) return;
 		throw new Error(
-			"tmux cannot forward this copy to the attached terminal. Check set-clipboard and the client's Ms capability.",
+			"tmux cannot forward this copy to the attached terminal, and no safe local clipboard route is available. Check set-clipboard, the client's Ms capability, and the copy size.",
 		);
 	}
 
