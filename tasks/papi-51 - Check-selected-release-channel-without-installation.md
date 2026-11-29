@@ -1,10 +1,10 @@
 ---
 id: PAPI-51
 title: Check selected release channel without installation
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-11-29T19:01:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -32,3 +32,11 @@ v0.10.0 check, archive and source paths, 763094e1:crates/pa-cli/src/installer_up
 - [ ] #2 Stable ignores preview unless selected.
 - [ ] #3 No install, restart or channel-setting writes.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add `prime-agent update --check [--preview|--stable]` to the public update parser/help (keep the existing `--nightly` alias for preview). Handle check before the install/rollback path. Reject conflicting channel flags and combinations with changing installation modes (`--force`, `--rollback`, archive/source) before lookup. Leave ordinary update and rollback behavior unchanged. See upstream v0.10.0 `763094e1` (`installer_update.rs` and `public_command.rs`) for the read-only intent, not the Rust distribution mechanism.
+2. Treat explicit channel flags as invocation-only overrides, otherwise read the saved Pi preference and default to stable. Reuse `getLatestPiRelease` and the Pi update-candidate policy in `utils/version-check.ts` so checks query only Pi-owned metadata with existing preview and version ordering. Report running version, selected channel, latest version and whether an update is available. Report missing/invalid/unreachable metadata as a failed check, never as current. Do not download payloads, require an installer-owned checkout, save settings, stage/rollback, contact the daemon to restart, or add npm/upstream fallback.
+3. Use the existing public-command tests and Pi release-feed fixture to exercise current vs newer, stable excluding a higher preview, selected preview (saved and explicit), temporary stable override, lookup failure and mixed-action rejection. Prove settings/installation remain unchanged and only release metadata is fetched; no real daemon, installer, or network release calls. Run modified package test files directly, `npm run check`, and `npm run check:test-policy`. Add a coding-agent changelog fragment and a check-specific parity inventory line. Keep help/test/inventory edits separate from PAPI-50 telemetry and the adjacent PAPI-52 archive/source branch.
+<!-- SECTION:PLAN:END -->
