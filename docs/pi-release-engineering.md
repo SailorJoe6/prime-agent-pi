@@ -274,6 +274,17 @@ Existing local managed legacy targets remain supported for intentional rollback;
 source or unmanaged installs use their original explicit setup route. Pi checks
 and managed forward updates do not fall back to a legacy mirror or npm registry.
 
+For PAPI-52, the Pi installer also accepts a local native payload at its
+internal `--local-archive <absolute-path> <version>` entry point. This is not
+the public `prime-agent update` interface. The caller must verify the Pi tag
+manifest and installer, then set `PRIME_AGENT_PI_TAG`, the manifest's platform
+digest as `PRIME_AGENT_EXPECTED_SHA256`, and the exact installed launcher
+target as `PRIME_AGENT_EXPECTED_CURRENT`. The installer checks the current
+release, copies the local bytes into its private staging directory, and
+verifies them there before extracting or probing the candidate. This path
+uses the pinned manifest digest directly and does not fetch a payload or
+checksum inventory. Older tagged installers do not accept this form.
+
 For local integration validation, run `npm run check` from the repository root
 and the focused suites from `packages/coding-agent`:
 

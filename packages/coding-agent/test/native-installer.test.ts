@@ -572,6 +572,62 @@ download_prime_agent_package "$1" "$prime_agent_base_url/releases/v$1/$prime_age
 		expect(readlinkSync(command())).toBe(replaced);
 	});
 
+	it.each(["valid", "wrong digest", "wrong version", "stale current"])(
+		"PAPI-52 handles a local Pi archive with %s without downloading payload bytes",
+		async (scenario) => {
+			for (const version of ["1.0.0", "1.0.1"]) {
+				publish(version);
+				const installed = await install(version);
+				expect(installed.code, installed.output).toBe(0);
+			}
+			const current = readlinkSync(command());
+			const previousPath = join(dirname(command()), "previous");
+			const previous = readlinkSync(previousPath);
+			const source = mkdtempSync(join(root, "local-pi-"));
+			const archive = join(root, "local candidate.tar.gz");
+			execFileSync("tar", ["-xzf", join(root, publish("1.0.2")), "-C", source]);
+			rmSync(join(source, "install.sh"));
+			writeFileSync(join(source, "pi-release.json"), JSON.stringify({ version: "1.0.2", platform }));
+			const probe = join(source, "candidate-was-probed");
+			const version = scenario === "wrong version" ? "1.0.3" : "1.0.2";
+			writeFileSync(join(source, "prime-agent"), `#!/bin/sh\ntouch "$CANDIDATE_PROBE"\necho '${version}'\n`, {
+				mode: 0o755,
+			});
+			execFileSync("tar", ["-czf", archive, "-C", source, "."]);
+			const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
+			const shim = mkdtempSync(join(root, "no-download-"));
+			const download = join(shim, "download-attempted");
+			writeFileSync(join(shim, "curl"), '#!/bin/sh\ntouch "$DOWNLOAD_ATTEMPT"\nexit 1\n', { mode: 0o755 });
+			const result = await run("sh", [installer, "--local-archive", archive, "1.0.2"], {
+				PATH: `${shim}:/usr/bin:/bin`,
+				DOWNLOAD_ATTEMPT: download,
+				CANDIDATE_PROBE: probe,
+				PRIME_AGENT_PI_TAG: "pi-v1.0.2",
+				PRIME_AGENT_EXPECTED_CURRENT: scenario === "stale current" ? previous : current,
+				PRIME_AGENT_EXPECTED_SHA256: scenario === "wrong digest" ? "0".repeat(64) : digest,
+			});
+			expect(existsSync(download)).toBe(false);
+			if (scenario !== "valid") {
+				expect(result.code, result.output).not.toBe(0);
+				expect(existsSync(probe)).toBe(scenario === "wrong version");
+				expect(readlinkSync(command())).toBe(current);
+				expect(readlinkSync(previousPath)).toBe(previous);
+				return;
+			}
+			expect(result.code, result.output).toBe(0);
+			expect(existsSync(probe)).toBe(true);
+			const release = dirname(realpathSync(command()));
+			expect(basename(release)).toBe(`1.0.2-${platform}-${digest}`);
+			expect(readFileSync(join(release, ".install-source"), "utf8").trim()).toBe(
+				"https://github.com/SailorJoe6/prime-agent-pi",
+			);
+			expect(readlinkSync(previousPath)).toBe(current);
+			const rollback = await run("sh", [join(release, "install.sh"), "--rollback"]);
+			expect(rollback.code, rollback.output).toBe(0);
+			expect(readlinkSync(command())).toBe(current);
+		},
+	);
+
 	it.each(["missing", "checksum", "duplicate", "path"])(
 		"rejects a %s compiled manifest without changing the installation",
 		async (failure) => {
