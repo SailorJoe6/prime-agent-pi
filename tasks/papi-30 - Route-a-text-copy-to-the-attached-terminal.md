@@ -4,7 +4,7 @@ title: Route a text copy to the attached terminal
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-29T19:06:00Z'
+updated_date: '2026-11-29T19:12:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -55,4 +55,6 @@ v0.10.0 Clipboard handling. Clipboard utility + copy feedback. Keep size limits,
 Slice 1: implement explicit tmux client routing for text within the OSC 52 size cap. No native or untargeted fallback for a refused in-cap tmux route. Preserve the non-tmux and oversized native paths in this slice; SSH/mosh and interactive outcome feedback remain pending.
 
 Slice 1 validation: isolated macOS tmux 3.6a PTYs invoking the real helper via tsx observed exact UTF-8 OSC 52 bytes on only the eligible client despite a more active client on another window; also verified newest mirrored client and no OSC for clipboard off, no viewer, or no Ms. No real clipboard was read or written. Fixture and log: Episode session-artifacts/01a228af-7936-74d8-b8ec-6ba1da5dfd30/papi30-tmux-pty.{py,log}. Focused clipboard, clipboard-binary-binding and login-dialog tests: 33 passed; npm run check passed. Termux text is tested at the helper-command boundary, not on a physical Termux device. SSH/mosh ordering and truthful UI outcome feedback remain unchecked.
+
+Owner review accepted first-slice AC1 at 02520cbe4. Next: restore native text copy in tmux where the clipboard destination is safely local; missing SSH markers alone do not establish locality for shared or reattached tmux. No untargeted terminal writes. Prove the routing decision with stub destinations and document cases where safe routing is unavailable. Carry the remaining SSH/mosh and interactive feedback work from the plan forward.
 <!-- SECTION:NOTES:END -->
