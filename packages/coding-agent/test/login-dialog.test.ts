@@ -1,4 +1,5 @@
 import {
+	getKeybindings,
 	resetCapabilitiesCache,
 	setCapabilities,
 	setKeybindings,
@@ -11,9 +12,10 @@ import { KeybindingsManager } from "../src/core/keybindings.js";
 import { LoginDialogComponent } from "../src/modes/interactive/components/login-dialog.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { PRIME_BUTTERFLY_LOGO } from "../src/themes/prime-logo.js";
+import type * as clipboard from "../src/utils/clipboard.js";
 
 const mocks = vi.hoisted(() => ({
-	copyToClipboard: vi.fn(),
+	copyToClipboardWithOutcome: vi.fn<typeof clipboard.copyToClipboardWithOutcome>(),
 	execFile: vi.fn(),
 }));
 
@@ -21,8 +23,9 @@ vi.mock("child_process", () => ({
 	execFile: mocks.execFile,
 }));
 
-vi.mock("../src/utils/clipboard.js", () => ({
-	copyToClipboard: mocks.copyToClipboard,
+vi.mock("../src/utils/clipboard.js", async (importOriginal) => ({
+	...(await importOriginal<typeof clipboard>()),
+	copyToClipboardWithOutcome: mocks.copyToClipboardWithOutcome,
 }));
 
 function createFakeTui(): TUI {
@@ -36,14 +39,17 @@ describe("LoginDialogComponent", () => {
 		initTheme("dark");
 	});
 
+	let previousKeys: ReturnType<typeof getKeybindings>;
 	beforeEach(() => {
+		previousKeys = getKeybindings();
 		setKeybindings(new KeybindingsManager());
-		mocks.copyToClipboard.mockReset();
-		mocks.copyToClipboard.mockResolvedValue(undefined);
+		mocks.copyToClipboardWithOutcome.mockReset();
+		mocks.copyToClipboardWithOutcome.mockResolvedValue("native");
 		mocks.execFile.mockClear();
 	});
 
 	afterEach(() => {
+		setKeybindings(previousKeys);
 		resetCapabilitiesCache();
 	});
 
@@ -67,18 +73,75 @@ describe("LoginDialogComponent", () => {
 		expect(stripAnsi(lines[0] ?? "")).toBe("─".repeat(88));
 	});
 
-	it("copies the raw sign-in URL with the configured shortcut", async () => {
+	it.each([
+		["native", /copied/i],
+		["forwarded", /paste.*verify/i],
+		["remote-only", /remote.*not forwarded/i],
+	] as const)("PAPI-30 reports %s when the shortcut copies the raw sign-in URL", async (outcome, feedback) => {
+		const copy = Promise.resolve(outcome);
+		mocks.copyToClipboardWithOutcome.mockReturnValueOnce(copy);
 		const dialog = new LoginDialogComponent(createFakeTui(), "anthropic", () => {}, "Anthropic");
 		const url = "https://example.com/oauth?client_id=test&redirect_uri=https%3A%2F%2Flocalhost%2Fcallback";
 
 		dialog.showAuth(url);
 		dialog.handleInput("c");
+		await copy;
 
-		await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledWith(url));
-		expect(stripAnsi(dialog.render(48).join("\n"))).toContain("Copied sign-in link");
+		expect(mocks.copyToClipboardWithOutcome).toHaveBeenCalledWith(url);
+		const readStatus = () => {
+			const rows = dialog.render(48).map((row) => stripAnsi(row).trim());
+			expect(rows.at(-1)).toMatch(/copy.*cancel/i);
+			return rows.slice(-3, -1).join(" ");
+		};
+		expect(readStatus()).toMatch(/sign-in link/i);
+		expect(readStatus()).toMatch(feedback);
+		dialog.showProgress("Waiting for browser sign-in...");
+		expect(readStatus()).toMatch(feedback);
 	});
 
-	it("honors a customized login URL copy shortcut", async () => {
+	it("PAPI-30 displays the failure reason and offers a retry", async () => {
+		const copy = Promise.reject(new Error("Clipboard forwarding is disabled"));
+		mocks.copyToClipboardWithOutcome.mockReturnValueOnce(copy);
+		const dialog = new LoginDialogComponent(createFakeTui(), "anthropic", () => {});
+		dialog.showAuth("https://example.com/oauth");
+		dialog.handleInput("c");
+		await expect(copy).rejects.toThrow();
+
+		const output = stripAnsi(dialog.render(120).join("\n"));
+		expect(output).toMatch(/failed.*sign-in link/i);
+		expect(output).toMatch(/forwarding is disabled/i);
+		expect(output).toMatch(/retry/i);
+	});
+
+	it.each(["replaced", "cancelled"] as const)(
+		"PAPI-30 ignores a pending copy result after the sign-in panel is %s",
+		async (change) => {
+			let finishCopy!: (outcome: clipboard.ClipboardCopyOutcome) => void;
+			const copy = new Promise<clipboard.ClipboardCopyOutcome>((resolve) => {
+				finishCopy = resolve;
+			});
+			mocks.copyToClipboardWithOutcome.mockReturnValueOnce(copy);
+			const tui = createFakeTui();
+			const dialog = new LoginDialogComponent(tui, "anthropic", () => {});
+			const url = "https://example.com/oauth";
+			dialog.showAuth(url);
+			dialog.handleInput("c");
+			if (change === "replaced") {
+				dialog.showAuth(url);
+			} else {
+				dialog.handleInput("\x1b");
+			}
+			vi.mocked(tui.requestRender).mockClear();
+			finishCopy("forwarded");
+			await copy;
+
+			expect(mocks.copyToClipboardWithOutcome).toHaveBeenCalledWith(url);
+			expect(tui.requestRender).not.toHaveBeenCalled();
+			expect(stripAnsi(dialog.render(120).join("\n"))).not.toMatch(/paste.*verify/i);
+		},
+	);
+
+	it("honors a customized login URL copy shortcut", () => {
 		setKeybindings(new KeybindingsManager({ "app.clipboard.copyLoginUrl": "ctrl+y" }));
 		const dialog = new LoginDialogComponent(createFakeTui(), "anthropic", () => {}, "Anthropic");
 		const url = "https://example.com/oauth";
@@ -86,10 +149,10 @@ describe("LoginDialogComponent", () => {
 		dialog.showAuth(url);
 		expect(stripAnsi(dialog.render(88).join("\n"))).toContain("Ctrl+Y copy");
 		dialog.handleInput("c");
-		expect(mocks.copyToClipboard).not.toHaveBeenCalled();
+		expect(mocks.copyToClipboardWithOutcome).not.toHaveBeenCalled();
 
 		dialog.handleInput("\x19");
-		await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledWith(url));
+		expect(mocks.copyToClipboardWithOutcome).toHaveBeenCalledWith(url);
 	});
 
 	it.each([

@@ -1,11 +1,18 @@
+import { EventEmitter } from "node:events";
+import { Writable } from "node:stream";
 import { platform } from "os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSyncHidden, execSyncHidden } from "../src/utils/child-process.js";
-import { copyToClipboard } from "../src/utils/clipboard.js";
+import { execFileSyncHidden, execSyncHidden, spawnHidden } from "../src/utils/child-process.js";
+import { copyToClipboard, copyToClipboardWithOutcome } from "../src/utils/clipboard.js";
+import { clipboard } from "../src/utils/clipboard-native.js";
 
 vi.mock("os", () => ({ platform: vi.fn(), userInfo: () => ({ uid: 501 }) }));
-vi.mock("../src/utils/clipboard-native.js", () => ({ clipboard: undefined }));
-vi.mock("../src/utils/child-process.js", () => ({ execFileSyncHidden: vi.fn(), execSyncHidden: vi.fn() }));
+vi.mock("../src/utils/clipboard-native.js", () => ({ clipboard: { setText: vi.fn() } }));
+vi.mock("../src/utils/child-process.js", () => ({
+	execFileSyncHidden: vi.fn(),
+	execSyncHidden: vi.fn(),
+	spawnHidden: vi.fn(),
+}));
 
 describe("copyToClipboard", () => {
 	const text = "PAPI-30: λ\nsecond line";
@@ -85,7 +92,7 @@ describe("copyToClipboard", () => {
 
 	it("PAPI-30: sends the exact text only to the newest client viewing the copy pane", async () => {
 		const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-		await copyToClipboard(text);
+		await expect(copyToClipboardWithOutcome(text)).resolves.toBe("forwarded");
 		expect([...recipients]).toEqual([["/dev/mirror", text]]);
 		expect(stdout).not.toHaveBeenCalled();
 		expect(execSyncHidden).not.toHaveBeenCalled();
@@ -125,7 +132,7 @@ describe("copyToClipboard", () => {
 			directMacLogin();
 			const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 			const payload = reason === "over the OSC cap" ? "λ".repeat(37_501) : text;
-			await copyToClipboard(payload);
+			await expect(copyToClipboardWithOutcome(payload)).resolves.toBe("native");
 			expect(native).toEqual([payload]);
 			expect([...recipients]).toEqual([]);
 			expect(stdout).not.toHaveBeenCalled();
@@ -138,6 +145,7 @@ describe("copyToClipboard", () => {
 		"mirrored window",
 		"changed client",
 		"SSH",
+		"mosh",
 		"send failure",
 		"policy off",
 	])("PAPI-30: does not write to a host pasteboard with %s", async (reason) => {
@@ -148,6 +156,7 @@ describe("copyToClipboard", () => {
 		if (reason === "mirrored window") clients += "13 @2 31 /dev/ttys006\n";
 		if (reason === "changed client") reattached = true;
 		if (reason === "SSH") vi.stubEnv("SSH_CONNECTION", "fixture");
+		if (reason === "mosh") vi.stubEnv("MOSH_CONNECTION", "fixture");
 		if (reason === "policy off") policy = "off";
 		if (reason === "send failure") {
 			terminal = "193: Ms: (string) \\033]52;%p1%s;%p2%s\\a\n";
@@ -163,7 +172,7 @@ describe("copyToClipboard", () => {
 
 	it("PAPI-30: keeps the Termux text path outside tmux", async () => {
 		vi.stubEnv("TMUX", undefined);
-		await copyToClipboard(text);
+		await expect(copyToClipboard(text)).resolves.toBeUndefined();
 		expect(execSyncHidden).toHaveBeenCalledWith("termux-clipboard-set", expect.objectContaining({ input: text }));
 		expect([...recipients]).toEqual([]);
 	});
@@ -174,5 +183,103 @@ describe("copyToClipboard", () => {
 		expect([...recipients]).toEqual([]);
 		expect(execSyncHidden).not.toHaveBeenCalled();
 		expect(stdout).not.toHaveBeenCalled();
+	});
+});
+
+describe("terminal and native clipboard routes outside tmux", () => {
+	const text = "PAPI-30: λ\nsecond line";
+	const isTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+	function attachedTerminal(enabled: boolean): void {
+		Object.defineProperty(process.stdout, "isTTY", { configurable: true, value: enabled });
+	}
+
+	beforeEach(() => {
+		for (const key of [
+			"TMUX",
+			"SSH_CONNECTION",
+			"SSH_CLIENT",
+			"MOSH_CONNECTION",
+			"TERMUX_VERSION",
+			"DISPLAY",
+			"WAYLAND_DISPLAY",
+			"XDG_SESSION_TYPE",
+		]) {
+			vi.stubEnv(key, undefined);
+		}
+		vi.stubEnv("TERM", "xterm-256color");
+		attachedTerminal(true);
+		vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		vi.mocked(platform).mockReturnValue("darwin");
+	});
+
+	afterEach(() => {
+		if (isTTY) Object.defineProperty(process.stdout, "isTTY", isTTY);
+		else Reflect.deleteProperty(process.stdout, "isTTY");
+		vi.restoreAllMocks();
+		vi.resetAllMocks();
+		vi.unstubAllEnvs();
+	});
+
+	it.each(["SSH_CONNECTION", "MOSH_CONNECTION"])(
+		"PAPI-30: forwards %s without attempting native copy",
+		async (marker) => {
+			vi.stubEnv(marker, "fixture");
+			const atCap = "λ".repeat(37_500);
+			await expect(copyToClipboardWithOutcome(atCap)).resolves.toBe("forwarded");
+			expect(process.stdout.write).toHaveBeenCalledExactlyOnceWith(
+				`\x1b]52;c;${Buffer.from(atCap).toString("base64")}\x07`,
+			);
+			expect(clipboard?.setText).not.toHaveBeenCalled();
+			expect(execSyncHidden).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["oversized", "redirected stdout", "dumb terminal"])(
+		"PAPI-30: reports a %s fallback as remote-only",
+		async (route) => {
+			vi.stubEnv("SSH_CLIENT", "fixture");
+			if (route === "redirected stdout") attachedTerminal(false);
+			if (route === "dumb terminal") vi.stubEnv("TERM", "dumb");
+			const payload = route === "oversized" ? "λ".repeat(37_501) : text;
+			vi.mocked(clipboard!.setText).mockRejectedValue(new Error("Addon unavailable"));
+			await expect(copyToClipboardWithOutcome(payload)).resolves.toBe("remote-only");
+			expect(execSyncHidden).toHaveBeenCalledExactlyOnceWith("pbcopy", expect.objectContaining({ input: payload }));
+			expect(process.stdout.write).not.toHaveBeenCalled();
+		},
+	);
+
+	it("PAPI-30: fails when neither the terminal route nor a remote clipboard helper works", async () => {
+		vi.stubEnv("SSH_CONNECTION", "fixture");
+		vi.mocked(platform).mockReturnValue("linux");
+		await expect(copyToClipboardWithOutcome("λ".repeat(37_501))).rejects.toThrow(/failed to copy/i);
+		expect(process.stdout.write).not.toHaveBeenCalled();
+	});
+
+	it("PAPI-30: preserves the local native addon even when OSC 52 is available", async () => {
+		await expect(copyToClipboardWithOutcome(text)).resolves.toBe("native");
+		expect(clipboard?.setText).toHaveBeenCalledExactlyOnceWith(text);
+		expect(process.stdout.write).not.toHaveBeenCalled();
+	});
+
+	it.each([0, 1])("PAPI-30: does not report a Wayland helper as successful until its exit (code %i)", async (code) => {
+		vi.stubEnv("WAYLAND_DISPLAY", "fixture");
+		vi.stubEnv("SSH_CONNECTION", "fixture");
+		vi.mocked(platform).mockReturnValue("linux");
+		attachedTerminal(false);
+		const bytes: Buffer[] = [];
+		const stdin = new Writable({
+			write(chunk: Buffer, _encoding, done) {
+				bytes.push(chunk);
+				done();
+			},
+		});
+		const child = Object.assign(new EventEmitter(), { stdin });
+		vi.mocked(spawnHidden).mockReturnValue(child as unknown as ReturnType<typeof spawnHidden>);
+		const copy = copyToClipboardWithOutcome(text);
+		child.emit("close", code);
+		if (code === 0) await expect(copy).resolves.toBe("remote-only");
+		else await expect(copy).rejects.toThrow(/failed to copy/i);
+		expect(Buffer.concat(bytes).toString()).toBe(text);
+		expect(process.stdout.write).not.toHaveBeenCalled();
 	});
 });

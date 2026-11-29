@@ -1,9 +1,23 @@
-import { type Component, getKeybindings, setKeybindings } from "@earendil-works/pi-tui";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Component, type Container, getKeybindings, setKeybindings, Text, type TUI } from "@earendil-works/pi-tui";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { VirtualTerminal } from "../../tui/test/virtual-terminal.js";
 import type { FactoryRunAction, FactoryRunGraph, FactoryRunsRead } from "../src/core/kernel/shared.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
+import { SettingsManager } from "../src/core/settings-manager.js";
+import type { AgentConnection } from "../src/modes/agent-connection/index.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
-import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { initTheme, stopThemeWatcher } from "../src/modes/interactive/theme/theme.js";
+import type * as clipboard from "../src/utils/clipboard.js";
+
+const copyToClipboardWithOutcome = vi.hoisted(() => vi.fn<typeof clipboard.copyToClipboardWithOutcome>());
+
+vi.mock("../src/utils/clipboard.js", async (importOriginal) => ({
+	...(await importOriginal<typeof clipboard>()),
+	copyToClipboardWithOutcome,
+}));
 
 type SubmitContext = {
 	defaultEditor: { onSubmit?: (text: string) => Promise<void> };
@@ -101,6 +115,103 @@ describe("InteractiveMode no-argument command usage errors", () => {
 		await context.defaultEditor.onSubmit?.("/speed banana");
 		expect(context.showError).toHaveBeenCalledWith("Usage: /speed [on|off]");
 		expect((context.agentConnection as { prompt: ReturnType<typeof vi.fn> }).prompt).not.toHaveBeenCalled();
+	});
+});
+
+describe("PAPI-30 InteractiveMode clipboard feedback", () => {
+	beforeAll(() => initTheme("dark"));
+	beforeEach(() => copyToClipboardWithOutcome.mockReset());
+
+	function setupCopyCommand(text: string) {
+		const context = makeSubmitContext();
+		Object.setPrototypeOf(context, InteractiveMode.prototype);
+		Object.assign(context, { uiServices: { settingsManager: SettingsManager.inMemory() } });
+		Object.assign(context.agentConnection as object, { getLastAssistantText: async () => text });
+		prototype.setupEditorSubmitHandler.call(context);
+		return context;
+	}
+
+	it.each([
+		["native", /copied.*clipboard/i],
+		["forwarded", /forwarded.*paste.*verify/i],
+		["remote-only", /remote.*not forwarded/i],
+	] as const)("reports %s after submitting /copy", async (outcome, feedback) => {
+		const text = "Last assistant response\nSecond line";
+		const context = setupCopyCommand(text);
+		copyToClipboardWithOutcome.mockResolvedValueOnce(outcome);
+
+		await context.defaultEditor.onSubmit!("/copy");
+
+		expect(copyToClipboardWithOutcome).toHaveBeenLastCalledWith(text);
+		expect(context.showStatus).toHaveBeenCalledWith(expect.stringMatching(/last agent message/i));
+		expect(context.showStatus).toHaveBeenCalledWith(expect.stringMatching(feedback));
+		expect(context.showError).not.toHaveBeenCalled();
+	});
+
+	it("reports the clipboard error after submitting /copy", async () => {
+		const context = setupCopyCommand("Assistant response");
+		copyToClipboardWithOutcome.mockRejectedValueOnce(new Error("Clipboard forwarding is disabled"));
+
+		await context.defaultEditor.onSubmit!("/copy");
+
+		expect(context.showError).toHaveBeenCalledWith(expect.stringMatching(/forwarding is disabled/i));
+		expect(context.showStatus).not.toHaveBeenCalled();
+	});
+
+	it("reports forwarding after a fullscreen mouse drag", async () => {
+		const previousKeys = getKeybindings();
+		const cwd = mkdtempSync(join(tmpdir(), "prime-papi30-"));
+		const createKeys = vi.spyOn(KeybindingsManager, "create").mockReturnValue(new KeybindingsManager());
+		let mode: InteractiveMode | undefined;
+		let tui: TUI | undefined;
+		try {
+			const agentConnection = {
+				onBeforeSessionInvalidate: () => () => {},
+			} satisfies Pick<AgentConnection, "onBeforeSessionInvalidate">;
+			mode = new InteractiveMode({
+				agentConnection: agentConnection as unknown as AgentConnection,
+				uiServices: {
+					settingsManager: SettingsManager.inMemory({ theme: "dark" }),
+					getInitialCwd: () => cwd,
+					getInitialSessionName: () => undefined,
+					getThemes: () => [],
+					get modelRegistry(): never {
+						throw new Error("Clipboard test does not use the model registry");
+					},
+				},
+			});
+			const controls = mode as unknown as { ui: TUI; chatContainer: Container };
+			tui = controls.ui;
+			const terminal = new VirtualTerminal(120, 8);
+			Object.assign(tui, { terminal });
+			controls.chatContainer.addChild(new Text("Selected text", 0, 0));
+			tui.start();
+			tui.enterFullscreen({ scroll: [controls.chatContainer], dock: new Text("> prompt", 0, 0) });
+			const render = () => (controls.ui as unknown as { doRender(): void }).doRender();
+			render();
+			const rows = await terminal.flushAndGetViewport();
+			const row = rows.findIndex((line) => line.includes("Selected text")) + 1;
+			expect(row).toBeGreaterThan(0);
+
+			const copy = Promise.resolve("forwarded" as const);
+			copyToClipboardWithOutcome.mockReturnValueOnce(copy);
+			terminal.sendInput(`\x1b[<0;1;${row}M`);
+			terminal.sendInput(`\x1b[<32;14;${row}M`);
+			terminal.sendInput(`\x1b[<0;14;${row}m`);
+			await copy;
+
+			expect(copyToClipboardWithOutcome).toHaveBeenLastCalledWith("Selected text");
+			render();
+			const screen = (await terminal.flushAndGetViewport()).join("\n");
+			expect(screen).toMatch(/selection.*forwarded.*paste.*verify/i);
+		} finally {
+			tui?.stop();
+			mode?.stop();
+			stopThemeWatcher();
+			setKeybindings(previousKeys);
+			createKeys.mockRestore();
+			rmSync(cwd, { recursive: true, force: true });
+		}
 	});
 });
 
