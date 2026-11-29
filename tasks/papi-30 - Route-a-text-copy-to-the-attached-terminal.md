@@ -4,7 +4,7 @@ title: Route a text copy to the attached terminal
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-29T19:03:00Z'
+updated_date: '2026-11-29T19:06:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -16,6 +16,13 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#commands-installation-and-terminal-controls
+  - >-
+    docs/upstream-feature-inventory.md#commands-installation-and-terminal-controls
+modified_files:
+  - packages/coding-agent/src/utils/clipboard.ts
+  - packages/coding-agent/test/clipboard.test.ts
+  - docs/upstream-feature-inventory.md
+  - packages/coding-agent/.changes/papi-30-clipboard.md
 type: feature
 ordinal: 30000
 ---
@@ -28,7 +35,7 @@ v0.10.0 Clipboard handling. Clipboard utility + copy feedback. Keep size limits,
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 In a fixture with two tmux clients, only the attached pane’s client receives the text.
+- [x] #1 In a fixture with two tmux clients, only the attached pane’s client receives the text.
 - [ ] #2 Remote OSC 52 with no acknowledgement reports forwarding, not verified clipboard contents.
 - [ ] #3 A local native/Termux text copy still works.
 <!-- AC:END -->
@@ -46,4 +53,6 @@ v0.10.0 Clipboard handling. Clipboard utility + copy feedback. Keep size limits,
 
 <!-- SECTION:NOTES:BEGIN -->
 Slice 1: implement explicit tmux client routing for text within the OSC 52 size cap. No native or untargeted fallback for a refused in-cap tmux route. Preserve the non-tmux and oversized native paths in this slice; SSH/mosh and interactive outcome feedback remain pending.
+
+Slice 1 validation: isolated macOS tmux 3.6a PTYs invoking the real helper via tsx observed exact UTF-8 OSC 52 bytes on only the eligible client despite a more active client on another window; also verified newest mirrored client and no OSC for clipboard off, no viewer, or no Ms. No real clipboard was read or written. Fixture and log: Episode session-artifacts/01a228af-7936-74d8-b8ec-6ba1da5dfd30/papi30-tmux-pty.{py,log}. Focused clipboard, clipboard-binary-binding and login-dialog tests: 33 passed; npm run check passed. Termux text is tested at the helper-command boundary, not on a physical Termux device. SSH/mosh ordering and truthful UI outcome feedback remain unchecked.
 <!-- SECTION:NOTES:END -->
