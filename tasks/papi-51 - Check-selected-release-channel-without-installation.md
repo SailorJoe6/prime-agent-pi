@@ -4,7 +4,7 @@ title: Check selected release channel without installation
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:03:00Z'
+updated_date: '2026-11-29T19:08:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -16,6 +16,14 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#commands-installation-and-terminal-controls
+  - docs/pi-release-engineering.md
+modified_files:
+  - packages/coding-agent/src/cli/public-command.ts
+  - packages/coding-agent/src/cli/command-registry.ts
+  - packages/coding-agent/test/public-command.test.ts
+  - packages/coding-agent/.changes/papi-51-update-check.md
+  - docs/pi-release-engineering.md
+  - docs/upstream-feature-inventory.md
 type: feature
 ordinal: 51000
 ---
@@ -28,9 +36,9 @@ v0.10.0 check, archive and source paths, 763094e1:crates/pa-cli/src/installer_up
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Current vs newer Pi manifest yields distinguishable verdict.
-- [ ] #2 Stable ignores preview unless selected.
-- [ ] #3 No install, restart or channel-setting writes.
+- [x] #1 Current vs newer Pi manifest yields distinguishable verdict.
+- [x] #2 Stable ignores preview unless selected.
+- [x] #3 No install, restart or channel-setting writes.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -40,3 +48,15 @@ v0.10.0 check, archive and source paths, 763094e1:crates/pa-cli/src/installer_up
 2. Treat explicit channel flags as invocation-only overrides, otherwise read the saved Pi preference and default to stable. Reuse `getLatestPiRelease` and the Pi update-candidate policy in `utils/version-check.ts` so checks query only Pi-owned metadata with existing preview and version ordering. Report running version, selected channel, latest version and whether an update is available. Report missing/invalid/unreachable metadata as a failed check, never as current. Do not download payloads, require an installer-owned checkout, save settings, stage/rollback, contact the daemon to restart, or add npm/upstream fallback.
 3. Use the existing public-command tests and Pi release-feed fixture to exercise current vs newer, stable excluding a higher preview, selected preview (saved and explicit), temporary stable override, lookup failure and mixed-action rejection. Prove settings/installation remain unchanged and only release metadata is fetched; no real daemon, installer, or network release calls. Run modified package test files directly, `npm run check`, and `npm run check:test-policy`. Add a coding-agent changelog fragment and a check-specific parity inventory line. Keep help/test/inventory edits separate from PAPI-50 telemetry and the adjacent PAPI-52 archive/source branch.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Public-command suite passed 95/95, including 17 PAPI-51 cases. Disabling the check handler made all 16 behavior cases fail (help remained intact); the handler was restored exactly. npm run check passed, including test policy, type checking, installer, push guard and browser smoke. Fixture coverage used only the listing and selected manifest, preserved settings bytes or their absence, and never invoked package update or daemon routing; no live release or install was exercised.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added CLI-only prime-agent update --check using Pi release metadata and existing ordering. Reports the running, selected-channel latest version and availability; saved channel is read-only and explicit overrides are temporary. Check mode rejects conflicting or install-changing flags and returns nonzero when metadata is unavailable.
+<!-- SECTION:FINAL_SUMMARY:END -->
