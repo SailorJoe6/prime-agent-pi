@@ -4,7 +4,7 @@ title: User-invoked update from local archive with explicit source
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T20:15:00Z'
+updated_date: '2026-11-29T20:36:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -79,6 +79,9 @@ Remaining: pair `--archive` / `--source` at public ingress; consume the exact-ta
 
 Public local-archive code candidate: b310ea3a66ae94b9036dfd520a0a2cc6262323e0. All three criteria are evidenced in the disposable installer-owned Darwin arm64 fixture: paired public flags select the exact Pi tag and compatible verified installer; preview install retains both rollback and the stable channel preference; offline rollback and subsequent canonical stable feed update succeeded. Missing/duplicate/mixed arguments and unsupported source perform no update; malformed manifest, inconsistent staged metadata, incompatible installer and invalid digests leave the previous and current links intact. No archive or checksum-inventory download or installer fallback on the local path.
 Validation: `npm run check` passed (including pre-commit and browser bundle smoke, not interactive browser UAT). From `packages/coding-agent`: `../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/native-installer.test.ts test/native-update.test.ts test/public-command.test.ts test/pi-release-discovery.test.ts --sequence.shuffle --sequence.seed=5204` (230 passed, 1 pre-existing real-archive case skipped). Disposable mutations caused each of five intended rejection tests to fail; temporary copy removed. No live installation, release or daemon restart.
+
+Platform-identity revision ec0c726727c03fae3751779db90433d93fadaf09: the local archive updater passes the platform verified by the tagged manifest to the installer. The installer rejects a mismatch before its staging, executable probes or activation. The updater requires the v2 local-archive capability marker, so an earlier installer cannot bypass the check. A disposable public CLI regression proved that current, previous and public links and installed release directories stay unchanged, with no archive or inventory download. Removing the guard in a disposable copy let the fixture update succeed and made the regression fail; the copy was removed. Normal downloads, channel behavior, rollback and shared CLI hunks were unchanged.
+Validation: `npm run check` and pre-commit passed (including browser bundle smoke, not interactive UAT). From `packages/coding-agent`: `../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/native-installer.test.ts test/native-update.test.ts test/public-command.test.ts test/pi-release-discovery.test.ts --sequence.shuffle --sequence.seed=5283` (231 passed, 1 existing real-archive case skipped). The same runner with `--run test/native-installer.test.ts -t PAPI-52 --sequence.shuffle --sequence.seed=5284` passed all 19 selected tests. No live installation or restart.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
