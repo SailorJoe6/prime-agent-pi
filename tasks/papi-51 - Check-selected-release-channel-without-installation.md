@@ -1,10 +1,10 @@
 ---
 id: PAPI-51
 title: Check selected release channel without installation
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:28:00Z'
+updated_date: '2026-11-29T19:31:00Z'
 labels: []
 milestone: m-0
 dependencies: []
