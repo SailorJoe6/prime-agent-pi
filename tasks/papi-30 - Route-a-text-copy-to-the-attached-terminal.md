@@ -4,7 +4,7 @@ title: Route a text copy to the attached terminal
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-29T19:01:00Z'
+updated_date: '2026-11-29T19:03:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -41,3 +41,9 @@ v0.10.0 Clipboard handling. Clipboard utility + copy feedback. Keep size limits,
 3. Keep `copyToClipboard(text): Promise<void>` compatible for extensions. Use a small internal outcome shared by `/copy`, fullscreen selection, and the login URL action (all in the attached UI, not the daemon): native local success, unacknowledged forwarding (suggest pasting to verify), or a truthful failure/remote-only result. Preserve login's stale-dialog guard. No image changes, new settings, dependencies, or clipboard state. Cover misleading success here without filing a duplicate TASK-1.
 4. Use a self-contained two-client fixture: copy distinctive text from one pane, make the other window's client more active, and prove only the intended client receives the request. Exercise blocked/no-target behavior, SSH/mosh OSC 52 feedback without acknowledgement, size-limit/remote-only feedback, and local native plus Termux text at the helper boundary. Check the affected interactive and login feedback paths without touching the operator's clipboard or using real credentials. Run focused Vitest files, `npm run check`, and `npm run check:test-policy`. Add a coding-agent changelog fragment and update the clipboard inventory entry with verified coverage and limits.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1: implement explicit tmux client routing for text within the OSC 52 size cap. No native or untargeted fallback for a refused in-cap tmux route. Preserve the non-tmux and oversized native paths in this slice; SSH/mosh and interactive outcome feedback remain pending.
+<!-- SECTION:NOTES:END -->
