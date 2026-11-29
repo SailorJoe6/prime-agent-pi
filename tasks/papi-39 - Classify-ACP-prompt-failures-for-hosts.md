@@ -1,10 +1,10 @@
 ---
 id: PAPI-39
 title: Classify ACP prompt failures for hosts
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-11-29T19:01:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -33,3 +33,12 @@ v0.10.2 retryable transport errors. ACP error responses. No automatic retry or p
 - [ ] #3 Existing error details remain available.
 - [ ] #4 Offline failed-prompt responses for a connection reset and a request timeout both report kind=model_transport and retryable=true; category is network versus timeout, respectively, and the original details remain available. Neither response triggers a retry.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Adapt released upstream v0.10.2 (`ea9d9602e`, change `07ae06883`) at the ACP `session/prompt` error boundary. In `packages/coding-agent/src/modes/acp/acp-mode.ts` (plus a small ACP-local helper if useful), preserve the provenance of the current turn’s failed assistant result through both the initial read and lifecycle reconciliation. Add `kind`, `category`, and advisory `retryable` alongside the existing ACP internal error code/message and `details`. Use the SDK’s structured error path; do not change the Pi daemon protocol, extension API, or public stop reasons.
+2. For exhausted model connection failures, classify a connection reset as `kind=model_transport`, `category=network`, `retryable=true`, and a request timeout as `kind=model_transport`, `category=timeout`, `retryable=true`. Match the forms Pi actually emits; do not confuse an HTTP status, admission/worker/snapshot/publish fault, or unknown outcome with a known model connection failure. Harness and unrecognized failures stay non-retryable. Keep existing cancellation, settlement, and prior-turn isolation. Do not add a retry or switch providers.
+3. Extend offline ACP client tests in `packages/coding-agent/test/suite/acp-features.test.ts` using the faux provider. Assert serialized fields and original details for reset and timeout, a harness fault (even if its text looks like transport), and one model invocation per exhausted prompt. Cover early versus terminal failure observation where needed, and retain cancellation/turn isolation checks. Show a failing regression control; run every changed test directly from the package root, the focused ACP suites as applicable, and `npm run check` including its test-policy step. Report exact outcomes.
+4. Add `packages/coding-agent/.changes/papi-39-acp-prompt-failures.md`. Update only the ACP transport sentence in `docs/upstream-feature-inventory.md` with validated evidence, coordinating any actual same-hunk overlap. Cross-reference TASK-1 (now PAPI-1) for the mixed upstream repair; do not edit that task or create a duplicate. Do not claim adjacent ACP parity or authorize merge, release, activation, restart, or cleanup.
+<!-- SECTION:PLAN:END -->
