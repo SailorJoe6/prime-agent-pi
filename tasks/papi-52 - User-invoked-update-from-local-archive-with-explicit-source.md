@@ -1,10 +1,10 @@
 ---
 id: PAPI-52
 title: User-invoked update from local archive with explicit source
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-11-29T19:01:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -32,3 +32,12 @@ v0.10.0 check, archive and source paths; same Pi parser excludes --archive and -
 - [ ] #2 Invalid/inconsistent payload or unsupported source fails with old version intact.
 - [ ] #3 Subsequent channel lookup retains intended Pi release origin, not upstream Rust.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Adapt released v0.10.0 direct-update behavior (`763094e1b6a7c17450ee8399b06cda1853847ca5`, `update_flow/update_command.rs`) to Pi native release archives. Add `prime-agent update --archive <local-tar.gz> --source <Pi-release-origin>` and help. Require both operands and reject missing or duplicate values, unsupported source, and ambiguous channel/rollback/check combinations before update-side effects. Keep ordinary channel, rollback, and legacy package-target behavior. Use the canonical Pi GitHub Releases origin, not user-provided fetch destinations, arbitrary origins or upstream Rust.
+2. Add a direct input to the existing native update planner and installer path; require a valid writable installer-owned current release. Use the local archive bytes, not a latest-channel selection or a re-download of the archive. Check Pi identity, target platform and internal version consistency using the existing release contracts. Prefer validating the exact archive against its Pi tag manifest and platform digest before probing any payload executable; keep candidate bytes private and consistent across validation and installation. Reuse the verified installer flow, safe staged extraction, existing version/help probes, expected-current guard, and rollback transaction. Do not run an installer supplied by the archive or fall through to Node. Record the canonical Pi origin with the installed release; leave stable/preview preferences unchanged and keep ordinary Pi channel discovery. No new daemon protocol or automatic background update behavior.
+3. Keep shared changes narrow: PAPI-51 owns the read-only check branch (before the archive/source path) and its help/test hunks; PAPI-52 owns the paired archive/source path before legacy target detection. PAPI-50 has separate telemetry hunks. Add separate help/test entries and an archive-specific inventory note, README usage, and a coding-agent changelog fragment. No cross-ticket dependency or shared-main changes.
+4. Run `npm run check` and relevant focused package Vitest files (`test/public-command.test.ts`, `test/native-update.test.ts`, `test/native-installer.test.ts`, plus any other modified test). Use disposable installer-owned fixtures and faux Pi release metadata: valid local Pi payload selects the intended version and retains a working rollback; invalid/inconsistent payload and unsupported source leave the current/previous pointers intact, without probing unchecked bytes; subsequent lookup still uses Pi stable/preview origin as selected. Exercise normal update/rollback ingress and the parser rejection paths. Record exact commands, results and fixture/platform limits. No release, live update, activation or live daemon restart.
+<!-- SECTION:PLAN:END -->
