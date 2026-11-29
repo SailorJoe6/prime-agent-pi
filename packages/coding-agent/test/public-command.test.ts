@@ -1,5 +1,14 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { type SpawnSyncReturns, spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -845,5 +854,136 @@ Socket.prototype.connect = unexpectedConnection;`,
 		expect(result.status).not.toBe(0);
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain(diagnostic);
+	});
+});
+
+describe("PAPI-50 telemetry CLI", () => {
+	function withFixture(
+		test: (fixture: {
+			settings: string;
+			projectSettings: string;
+			initial: { theme: string; telemetry: { localMirror: boolean } };
+			run: (args: string[], env?: Record<string, string>) => SpawnSyncReturns<string>;
+			success: (args: string[], pattern: RegExp, env?: Record<string, string>) => void;
+		}) => void,
+	) {
+		const root = mkdtempSync(join(tmpdir(), "prime-telemetry-cli-"));
+		try {
+			const agentDir = join(root, "agent");
+			const projectDir = join(root, ".prime", "agent");
+			const sessionDir = join(root, "sessions");
+			const settings = join(agentDir, "settings.json");
+			const projectSettings = join(projectDir, "settings.json");
+			mkdirSync(agentDir);
+			mkdirSync(projectDir, { recursive: true });
+			const initial = { theme: "fixture", telemetry: { localMirror: true } };
+			const initialText = JSON.stringify(initial);
+			writeFileSync(settings, initialText);
+			const guard = join(root, "no-network.cjs");
+			const attemptedNetwork = join(root, "network-attempted");
+			writeFileSync(
+				guard,
+				`
+const { writeFileSync } = require("node:fs");
+function unexpectedConnection() {
+  writeFileSync(${JSON.stringify(attemptedNetwork)}, "attempted");
+  throw new Error("Telemetry settings command attempted a connection");
+}
+globalThis.fetch = unexpectedConnection;
+require("node:net").Socket.prototype.connect = unexpectedConnection;`,
+			);
+			function run(args: string[], env: Record<string, string> = {}) {
+				const result = spawnSync(
+					process.execPath,
+					[
+						"--import",
+						resolve(__dirname, "../../../node_modules/tsx/dist/loader.mjs"),
+						"--import",
+						pathToFileURL(guard).href,
+						resolve(__dirname, "../src/cli.ts"),
+						...args,
+					],
+					{
+						cwd: root,
+						env: {
+							PATH: process.env.PATH,
+							SystemRoot: process.env.SystemRoot,
+							HOME: root,
+							USERPROFILE: root,
+							TMPDIR: root,
+							TMP: root,
+							TEMP: root,
+							TSX_TSCONFIG_PATH: resolve(__dirname, "../../../tsconfig.json"),
+							[ENV_AGENT_DIR]: agentDir,
+							[ENV_SESSION_DIR]: sessionDir,
+							...env,
+						},
+						encoding: "utf8",
+						timeout: 10_000,
+					},
+				);
+				expect(result.error, result.stderr).toBeUndefined();
+				expect(existsSync(attemptedNetwork)).toBe(false);
+				expect(existsSync(sessionDir)).toBe(false);
+				return result;
+			}
+			function success(args: string[], pattern: RegExp, env?: Record<string, string>) {
+				const result = run(args, env);
+				expect(result.status, result.stderr).toBe(0);
+				expect(result.stdout).toMatch(pattern);
+			}
+			test({ settings, projectSettings, initial, run, success });
+			expect(readdirSync(agentDir)).toEqual(["settings.json"]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	}
+
+	it("reports effective precedence without writing settings", () => {
+		withFixture(({ settings, projectSettings, initial, success }) => {
+			success(["telemetry"], /enabled.*settings/i);
+			expect(readFileSync(settings, "utf8")).toBe(JSON.stringify(initial));
+			const projectText = JSON.stringify({ telemetry: { enabled: false } });
+			writeFileSync(projectSettings, projectText);
+			success(["telemetry", "status"], /disabled.*settings/i, { PRIME_AGENT_TELEMETRY: "invalid" });
+			success(["telemetry", "status"], /enabled.*PRIME_AGENT_TELEMETRY/, { PRIME_AGENT_TELEMETRY: "yes" });
+			success(["--offline", "telemetry"], /disabled.*PI_OFFLINE/, { DO_NOT_TRACK: "1", PRIME_AGENT_TELEMETRY: "1" });
+		});
+	});
+
+	it("persists only the global switch and keeps environment opt-outs effective", () => {
+		withFixture(({ settings, projectSettings, initial, success }) => {
+			const projectText = JSON.stringify({ telemetry: { enabled: false } });
+			writeFileSync(projectSettings, projectText);
+			success(["telemetry", "off"], /disabled.*settings/i);
+			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
+				...initial,
+				telemetry: { ...initial.telemetry, enabled: false },
+			});
+			expect(readFileSync(projectSettings, "utf8")).toBe(projectText);
+			rmSync(projectSettings);
+			success(["telemetry", "status"], /disabled.*settings/i);
+			success(["telemetry", "on"], /disabled.*DO_NOT_TRACK/, { DO_NOT_TRACK: "1", PRIME_AGENT_TELEMETRY: "1" });
+			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
+				...initial,
+				telemetry: { ...initial.telemetry, enabled: true },
+			});
+		});
+	});
+
+	it("shows help and rejects invalid arguments and settings without saving", () => {
+		withFixture(({ settings, initial, run, success }) => {
+			success(["telemetry", "--help"], /telemetry \[status\|on\|off\]/);
+			const invalid = run(["telemetry", "off", "extra"]);
+			expect(invalid.status).toBe(1);
+			expect(invalid.stderr).toMatch(/Usage:.*telemetry/i);
+			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual(initial);
+			writeFileSync(settings, "{");
+			const failed = run(["telemetry", "off"]);
+			expect(failed.status).toBe(1);
+			expect(failed.stderr).toMatch(/settings/i);
+			expect(failed.stdout).not.toMatch(/saved/i);
+			expect(readFileSync(settings, "utf8")).toBe("{");
+		});
 	});
 });
