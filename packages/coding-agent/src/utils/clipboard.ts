@@ -32,7 +32,7 @@ export function clipboardCopyStatus(outcome: ClipboardCopyOutcome, subject: stri
 		case "forwarded":
 			return `${subject}: copy request forwarded to terminal; paste to verify`;
 		case "remote-only":
-			return `${subject} copied to the remote host's clipboard, not forwarded to your terminal`;
+			return `${subject}: clipboard helper succeeded on the remote host; no terminal copy request sent`;
 	}
 }
 

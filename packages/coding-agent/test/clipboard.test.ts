@@ -3,7 +3,7 @@ import { Writable } from "node:stream";
 import { platform } from "os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSyncHidden, execSyncHidden, spawnHidden } from "../src/utils/child-process.js";
-import { copyToClipboard, copyToClipboardWithOutcome } from "../src/utils/clipboard.js";
+import { clipboardCopyStatus, copyToClipboard, copyToClipboardWithOutcome } from "../src/utils/clipboard.js";
 import { clipboard } from "../src/utils/clipboard-native.js";
 
 vi.mock("os", () => ({ platform: vi.fn(), userInfo: () => ({ uid: 501 }) }));
@@ -247,6 +247,25 @@ describe("terminal and native clipboard routes outside tmux", () => {
 			expect(process.stdout.write).not.toHaveBeenCalled();
 		},
 	);
+
+	it("PAPI-30: oversized SSH X11 fallback reports helper success, not clipboard location", async () => {
+		vi.stubEnv("SSH_CONNECTION", "fixture");
+		vi.stubEnv("DISPLAY", "localhost:10.0");
+		vi.mocked(platform).mockReturnValue("linux");
+		const payload = "λ".repeat(37_501);
+		vi.mocked(execSyncHidden).mockReturnValue(Buffer.alloc(0));
+
+		const outcome = await copyToClipboardWithOutcome(payload);
+		expect(execSyncHidden).toHaveBeenCalledExactlyOnceWith(
+			"xclip -selection clipboard",
+			expect.objectContaining({ input: payload }),
+		);
+		expect(process.stdout.write).not.toHaveBeenCalled();
+		const status = clipboardCopyStatus(outcome, "Text");
+		expect(status).toMatch(/helper succeeded on the remote host/i);
+		expect(status).toMatch(/no terminal copy request sent/i);
+		expect(status).not.toMatch(/copied to|remote host's clipboard/i);
+	});
 
 	it("PAPI-30: fails when neither the terminal route nor a remote clipboard helper works", async () => {
 		vi.stubEnv("SSH_CONNECTION", "fixture");

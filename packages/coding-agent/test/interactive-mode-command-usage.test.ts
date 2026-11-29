@@ -134,7 +134,7 @@ describe("PAPI-30 InteractiveMode clipboard feedback", () => {
 	it.each([
 		["native", /copied.*clipboard/i],
 		["forwarded", /forwarded.*paste.*verify/i],
-		["remote-only", /remote.*not forwarded/i],
+		["remote-only", /helper succeeded on the remote host; no terminal copy request sent/i],
 	] as const)("reports %s after submitting /copy", async (outcome, feedback) => {
 		const text = "Last assistant response\nSecond line";
 		const context = setupCopyCommand(text);

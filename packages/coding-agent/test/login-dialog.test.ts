@@ -76,7 +76,7 @@ describe("LoginDialogComponent", () => {
 	it.each([
 		["native", /copied/i],
 		["forwarded", /paste.*verify/i],
-		["remote-only", /remote.*not forwarded/i],
+		["remote-only", /helper succeeded on the remote host; no terminal copy request sent/i],
 	] as const)("PAPI-30 reports %s when the shortcut copies the raw sign-in URL", async (outcome, feedback) => {
 		const copy = Promise.resolve(outcome);
 		mocks.copyToClipboardWithOutcome.mockReturnValueOnce(copy);

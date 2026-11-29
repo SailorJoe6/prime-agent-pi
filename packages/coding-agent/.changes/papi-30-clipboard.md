@@ -1,3 +1,3 @@
 - Fixed text copies inside tmux to request the clipboard of the client viewing the copy pane.
 - Restored native text copy for a single local Apple Terminal client in tmux when targeted forwarding is unavailable.
-- Changed SSH and mosh text copies to prefer terminal forwarding and label unconfirmed requests and remote-host fallbacks.
+- Changed SSH and mosh text copies to prefer terminal forwarding and distinguish unconfirmed terminal requests from clipboard helper success without claiming where the clipboard is.
