@@ -4,7 +4,7 @@ title: User-invoked update from local archive with explicit source
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:33:00Z'
+updated_date: '2026-11-29T20:15:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -20,12 +20,22 @@ documentation:
     https://github.com/SailorJoe6/prime-agent-pi/blob/ee730d792c0706215e3fcdb6754bd2dcd2a26e60/docs/pi-release-engineering.md#native-install-update-and-repair-papi-61
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/9303bb745e37a9f904880628ab5679cc35aa5a3d/docs/pi-release-engineering.md#native-install-update-and-repair-papi-61
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/blob/b310ea3a66ae94b9036dfd520a0a2cc6262323e0/docs/pi-release-engineering.md#native-install-update-and-repair-papi-61
 modified_files:
   - docs/pi-release-engineering.md
   - install.sh
   - packages/coding-agent/test/native-installer.test.ts
   - packages/coding-agent/src/utils/pi-release-discovery.ts
   - packages/coding-agent/test/pi-release-discovery.test.ts
+  - README.md
+  - docs/upstream-feature-inventory.md
+  - packages/coding-agent/src/cli/command-registry.ts
+  - packages/coding-agent/src/cli/native-update.ts
+  - packages/coding-agent/src/cli/public-command.ts
+  - packages/coding-agent/src/package-manager-cli.ts
+  - packages/coding-agent/test/public-command.test.ts
+  - packages/coding-agent/.changes/papi-52-local-archive.md
 type: feature
 ordinal: 52000
 ---
@@ -38,9 +48,9 @@ v0.10.0 check, archive and source paths; same Pi parser excludes --archive and -
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 In disposable installer-owned fixture valid Pi payload + Pi source stages intended version and keeps rollback.
-- [ ] #2 Invalid/inconsistent payload or unsupported source fails with old version intact.
-- [ ] #3 Subsequent channel lookup retains intended Pi release origin, not upstream Rust.
+- [x] #1 In disposable installer-owned fixture valid Pi payload + Pi source stages intended version and keeps rollback.
+- [x] #2 Invalid/inconsistent payload or unsupported source fails with old version intact.
+- [x] #3 Subsequent channel lookup retains intended Pi release origin, not upstream Rust.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -52,6 +62,8 @@ v0.10.0 check, archive and source paths; same Pi parser excludes --archive and -
 4. Run `npm run check` and relevant focused package Vitest files (`test/public-command.test.ts`, `test/native-update.test.ts`, `test/native-installer.test.ts`, plus any other modified test). Use disposable installer-owned fixtures and faux Pi release metadata: valid local Pi payload selects the intended version and retains a working rollback; invalid/inconsistent payload and unsupported source leave the current/previous pointers intact, without probing unchecked bytes; subsequent lookup still uses Pi stable/preview origin as selected. Exercise normal update/rollback ingress and the parser rejection paths. Record exact commands, results and fixture/platform limits. No release, live update, activation or live daemon restart.
 
 First execution slice: exercise local payload input at the verified Pi installer boundary using an exact current target and manifest-derived checksum, without changing the public CLI. Follow up with public ingress, canonical tagged manifest selection and safe installer selection; a target tag predating the local input must not silently redownload.
+
+Public slice implemented and validated on the isolated Episode branch. The older “Remaining” note above records the prior exact-tag-only checkpoint. Next: owner reviews the published candidate and composes the shared CLI/help hunks with PAPI-51 check-first and PAPI-50 telemetry; no integration or live activation in this Episode.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -64,4 +76,13 @@ No acceptance boxes checked yet: public --archive/--source, exact-tag manifest a
 Exact-tag discovery checkpoint 9303bb745e37a9f904880628ab5679cc35aa5a3d: `discoverPiReleaseByTag` checks the canonical Pi releases-by-tag endpoint and that same tag’s manifest. It reuses the normal channel release asset and digest checks without enumerating channels, fetching installers/archives, or selecting a fallback. No CLI or installer behavior changed. PAPI-51 check-first/mixed-flag and PAPI-50 shared hunks remain outside this slice.
 Validation: `npm run check` exited 0 including pre-commit and the esbuild browser bundle smoke (not interactive browser UAT). From `packages/coding-agent`: `../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/pi-release-discovery.test.ts test/pi-release-version.test.ts test/native-update.test.ts` (64 passed). Injected fetch fixtures only; no live release/assets, compiled archive, install or activation. With the exact-tag URL replaced by a list URL in a disposable copy, six exact-path cases failed and invalid-tag no-fetch still passed; temporary copies removed. Static review found no material issue.
 Remaining: pair `--archive` / `--source` at public ingress; consume the exact-tag helper, verify installer bytes/support and fail clearly on older installers without an archive download; validate staged Pi/package identity against the selected release before activation at an existing boundary; enforce whole-value local SHA-256 and prove unchanged current/previous links on metadata mismatch, rollback and subsequent Pi channel lookup. No acceptance boxes checked.
+
+Public local-archive code candidate: b310ea3a66ae94b9036dfd520a0a2cc6262323e0. All three criteria are evidenced in the disposable installer-owned Darwin arm64 fixture: paired public flags select the exact Pi tag and compatible verified installer; preview install retains both rollback and the stable channel preference; offline rollback and subsequent canonical stable feed update succeeded. Missing/duplicate/mixed arguments and unsupported source perform no update; malformed manifest, inconsistent staged metadata, incompatible installer and invalid digests leave the previous and current links intact. No archive or checksum-inventory download or installer fallback on the local path.
+Validation: `npm run check` passed (including pre-commit and browser bundle smoke, not interactive browser UAT). From `packages/coding-agent`: `../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/native-installer.test.ts test/native-update.test.ts test/public-command.test.ts test/pi-release-discovery.test.ts --sequence.shuffle --sequence.seed=5204` (230 passed, 1 pre-existing real-archive case skipped). Disposable mutations caused each of five intended rejection tests to fail; temporary copy removed. No live installation, release or daemon restart.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented verified local archive updates for managed Pi installations using the canonical Pi GitHub Releases source. The disposable public CLI fixture proves exact local installation, offline rollback, later Pi channel selection and rejection without changing release pointers. Published as an isolated code candidate; integration review remains with the owning Conversation.
+<!-- SECTION:FINAL_SUMMARY:END -->
