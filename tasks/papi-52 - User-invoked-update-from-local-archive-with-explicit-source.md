@@ -4,7 +4,7 @@ title: User-invoked update from local archive with explicit source
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:09:00Z'
+updated_date: '2026-11-29T19:12:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -40,4 +40,6 @@ v0.10.0 check, archive and source paths; same Pi parser excludes --archive and -
 2. Add a direct input to the existing native update planner and installer path; require a valid writable installer-owned current release. Use the local archive bytes, not a latest-channel selection or a re-download of the archive. Check Pi identity, target platform and internal version consistency using the existing release contracts. Prefer validating the exact archive against its Pi tag manifest and platform digest before probing any payload executable; keep candidate bytes private and consistent across validation and installation. Reuse the verified installer flow, safe staged extraction, existing version/help probes, expected-current guard, and rollback transaction. Do not run an installer supplied by the archive or fall through to Node. Record the canonical Pi origin with the installed release; leave stable/preview preferences unchanged and keep ordinary Pi channel discovery. No new daemon protocol or automatic background update behavior.
 3. Keep shared changes narrow: PAPI-51 owns the read-only check branch (before the archive/source path) and its help/test hunks; PAPI-52 owns the paired archive/source path before legacy target detection. PAPI-50 has separate telemetry hunks. Add separate help/test entries and an archive-specific inventory note, README usage, and a coding-agent changelog fragment. No cross-ticket dependency or shared-main changes.
 4. Run `npm run check` and relevant focused package Vitest files (`test/public-command.test.ts`, `test/native-update.test.ts`, `test/native-installer.test.ts`, plus any other modified test). Use disposable installer-owned fixtures and faux Pi release metadata: valid local Pi payload selects the intended version and retains a working rollback; invalid/inconsistent payload and unsupported source leave the current/previous pointers intact, without probing unchecked bytes; subsequent lookup still uses Pi stable/preview origin as selected. Exercise normal update/rollback ingress and the parser rejection paths. Record exact commands, results and fixture/platform limits. No release, live update, activation or live daemon restart.
+
+First execution slice: exercise local payload input at the verified Pi installer boundary using an exact current target and manifest-derived checksum, without changing the public CLI. Follow up with public ingress, canonical tagged manifest selection and safe installer selection; a target tag predating the local input must not silently redownload.
 <!-- SECTION:PLAN:END -->
