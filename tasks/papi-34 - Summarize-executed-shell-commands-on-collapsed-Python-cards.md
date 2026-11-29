@@ -4,7 +4,7 @@ title: Summarize executed shell commands on collapsed Python cards
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-29T19:07:00Z'
+updated_date: '2026-11-29T19:10:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -16,6 +16,18 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#commands-installation-and-terminal-controls
+  - docs/python-cell-previews.md
+modified_files:
+  - docs/python-cell-previews.md
+  - packages/coding-agent/.changes/papi-34-shell-cell-preview.md
+  - packages/coding-agent/src/core/kernel/repl-manager.ts
+  - packages/coding-agent/src/core/kernel/shared.ts
+  - packages/coding-agent/src/core/tools/ipython.ts
+  - packages/coding-agent/src/modes/interactive/components/ipython-cell.ts
+  - packages/coding-agent/test/ipython-cell-preview.test.ts
+  - packages/coding-agent/test/repl-kernel-abort.test.ts
+  - prime-agent-runtime/src/rlm/bash.py
+  - prime-agent-runtime/test/test_repl.py
 type: feature
 ordinal: 34000
 ---
@@ -28,9 +40,9 @@ v0.10.0 d38bcb56e3b8 (corrected inventory). Cell observations/result details + b
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A helper issuing two harmless commands shows first actual command plus one more.
-- [ ] #2 An unexecuted branch containing a literal command is not counted.
-- [ ] #3 Expanded view still shows original cell.
+- [x] #1 A helper issuing two harmless commands shows first actual command plus one more.
+- [x] #2 An unexecuted branch containing a literal command is not counted.
+- [x] #3 Expanded view still shows original cell.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,4 +57,12 @@ v0.10.0 d38bcb56e3b8 (corrected inventory). Cell observations/result details + b
 
 <!-- SECTION:NOTES:BEGIN -->
 Verified v0.10.0 d38bcb56e3b8: the existing bash-activity frame tracks residency (pid/id/active) and includes completion, not command text. This slice uses the released additive launch display MIME with the existing request-ID match and bounded aggregate. Pre-fix Python and TUI regressions failed on the missing observation/preview as expected.
+
+Candidate validation: npm run check (including check:test-policy; also run standalone) passed. From packages/coding-agent, npx tsx ../../node_modules/vitest/dist/cli.js --run --sequence.shuffle --sequence.seed=<34 or 340> test/repl-kernel-abort.test.ts test/ipython-cell-preview.test.ts: 22/22 each seed. Removing tool-details forwarding made the offline protocol test fail as expected. From prime-agent-runtime, after uv sync --locked, .venv/bin/python -m unittest discover -s test -p test_repl.py with -k bash and -k papi_34: 13/13 and 1/1 (unset PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL, PRIME_AGENT_BASH_SHELL, PRIME_AGENT_KERNEL_OWNER_PID, PRIME_AGENT_FACTORY_SETTINGS_PATH). Broad test_repl.py with inherited environment: 5 failures/errors; unchanged f02d0183a reproduces four (lazy import, deferred SIGINT, two factory cases), while the candidate also exceeded the 500 ms startup assertion once. Broad test_bash.py with those four variables unset: 59/60, with the no-event-loop import assertion also failing at f02d0183a. No manual TUI or cross-platform run.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Collapsed shell-heavy Python cards now show the first actual bash() launch plus a count of further launches. The per-cell summary excludes skipped source and other cells. Original expanded source/output and old-record fallback remain unchanged. Focused regressions cover all three criteria.
+<!-- SECTION:FINAL_SUMMARY:END -->
