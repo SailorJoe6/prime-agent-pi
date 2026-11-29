@@ -637,24 +637,108 @@ describe("ACP mode preserves prime-agent features", () => {
 		{ details: "read ECONNRESET", kind: "model_transport", category: "network", retryable: true },
 		{ details: "Request timed out.", kind: "model_transport", category: "timeout", retryable: true },
 		{ details: "504 Gateway Timeout", kind: "model", category: "unknown", retryable: false },
-	])("PAPI-39: classifies model failure $details without retrying", async ({ details, kind, category, retryable }) => {
-		const harness = await createHarness({ settings: { retry: { enabled: false } } });
+		{
+			details: "socket hang up",
+			providerErrorType: "ECONNRESET",
+			kind: "model_transport",
+			category: "network",
+			retryable: true,
+		},
+		{
+			details: "connect ETIMEDOUT 192.0.2.1:443",
+			providerErrorType: "ETIMEDOUT",
+			kind: "model_transport",
+			category: "timeout",
+			retryable: true,
+		},
+		{
+			details: "Request timed out.",
+			providerErrorType: "ETIMEDOUT",
+			status: 408,
+			kind: "model",
+			category: "unknown",
+			retryable: false,
+		},
+		{
+			details: "socket timed out",
+			providerErrorType: "TimeoutError",
+			kind: "model",
+			category: "unknown",
+			retryable: false,
+		},
+	])(
+		"PAPI-39: classifies model failure $details without retrying",
+		async ({ details, kind, category, retryable, providerErrorType, status }) => {
+			const harness = await createHarness({ settings: { retry: { enabled: false } } });
+			try {
+				const failed = fauxAssistantMessage("", { stopReason: "error", errorMessage: details });
+				if (providerErrorType) {
+					failed.diagnostics = [
+						{
+							type: "provider_stream_failure",
+							timestamp: 0,
+							details: { kind: "unknown", providerErrorType, status },
+						},
+					];
+				}
+				harness.setResponses([failed, fauxAssistantMessage("unused response")]);
+				const fixture = await connectAcp(harness);
+				await expect(
+					fixture.agent.request("session/prompt", {
+						sessionId: fixture.sessionId,
+						prompt: [{ type: "text", text: "say hi" }],
+					}),
+				).rejects.toMatchObject({
+					code: -32603,
+					message: "Internal error",
+					data: { kind, category, retryable, details: `prime-agent turn failed: ${details}` },
+				});
+				expect(harness.getPendingResponseCount()).toBe(1);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
+
+	it.each([
+		{ fault: "failed stop", details: "ACP session stop failed: read ECONNRESET" },
+		{ fault: "pause release rejection", details: "read ECONNRESET" },
+	])("PAPI-39: structures a pre-turn $fault without emitting a turn", async ({ fault, details }) => {
+		const harness = await createHarness();
 		try {
-			harness.setResponses([
-				fauxAssistantMessage("", { stopReason: "error", errorMessage: details }),
-				fauxAssistantMessage("unused response"),
-			]);
-			const fixture = await connectAcp(harness);
+			const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
+			const fixture = await connectAcp(harness, connection);
+			harness.setResponses([fauxAssistantMessage("unused response")]);
+			const error = new Error("read ECONNRESET");
+			if (fault === "failed stop") {
+				vi.spyOn(connection, "abortAndClearQueue").mockRejectedValueOnce(error);
+				await expect(fixture.agent.request("session/close", { sessionId: fixture.sessionId })).rejects.toThrow();
+			} else {
+				const acquire = connection.acquireSessionInputPause.bind(connection);
+				vi.spyOn(connection, "acquireSessionInputPause").mockImplementationOnce(async (leaseKey) => {
+					const pause = await acquire(leaseKey);
+					return {
+						...pause,
+						release: async () => {
+							throw error;
+						},
+					};
+				});
+				await fixture.agent.request("session/close", { sessionId: fixture.sessionId });
+				const reopened = await fixture.agent.request("session/new", { cwd: harness.tempDir, mcpServers: [] });
+				fixture.sessionId = reopened.sessionId;
+			}
 			await expect(
 				fixture.agent.request("session/prompt", {
 					sessionId: fixture.sessionId,
-					prompt: [{ type: "text", text: "say hi" }],
+					prompt: [{ type: "text", text: "must not start" }],
 				}),
 			).rejects.toMatchObject({
 				code: -32603,
 				message: "Internal error",
-				data: { kind, category, retryable, details: `prime-agent turn failed: ${details}` },
+				data: { kind: "harness", category: "internal", retryable: false, details },
 			});
+			expect(fixture.metaOf("promptTurnId")).toEqual([]);
 			expect(harness.getPendingResponseCount()).toBe(1);
 		} finally {
 			harness.cleanup();

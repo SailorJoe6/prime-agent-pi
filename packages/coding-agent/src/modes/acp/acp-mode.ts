@@ -476,15 +476,24 @@ interface ModelTurnFailure {
 
 function modelTurnFailure(assistant: AssistantMessage): ModelTurnFailure {
 	const message = assistant.errorMessage?.trim() ?? "";
-	const hasHttpError = assistant.diagnostics?.some((diagnostic) => {
+	const diagnostics = assistant.diagnostics?.filter((diagnostic) => diagnostic.type === "provider_stream_failure");
+	const hasHttpError = diagnostics?.some((diagnostic) => {
 		const status = diagnostic.details?.status;
-		return diagnostic.type === "provider_stream_failure" && typeof status === "number" && status >= 400;
+		return typeof status === "number" && status >= 400;
 	});
-	// Only recognize specific provider/SDK transport messages. A generic timeout
-	// mention could be an HTTP error or part of a provider's response body.
 	let category: ModelTurnFailure["category"] = "unknown";
 	if (!hasHttpError) {
-		if (/^(?:connection error\.?$|connection reset by peer\.?$|(?:read |write )?ECONNRESET\b)/i.test(message)) {
+		// The proxy can retain the socket code even when the display text omits it.
+		const code = diagnostics?.find(
+			({ details }) => details?.providerErrorType === "ECONNRESET" || details?.providerErrorType === "ETIMEDOUT",
+		)?.details?.providerErrorType;
+		if (code === "ECONNRESET") {
+			category = "network";
+		} else if (code === "ETIMEDOUT") {
+			category = "timeout";
+		} else if (
+			/^(?:connection error\.?$|connection reset by peer\.?$|(?:read |write )?ECONNRESET\b)/i.test(message)
+		) {
 			category = "network";
 		} else if (/^request timed out\.?$/i.test(message)) {
 			category = "timeout";
@@ -994,19 +1003,24 @@ export async function runAcpModeWithConnection(
 			if (!entry) throw new Error(`Unknown ACP session: ${params.sessionId}`);
 			if (sessionCloseInFlight) throw new Error(`ACP session is closing: ${params.sessionId}`);
 			if (entry.cancelling) throw new Error(`ACP session is cancelling: ${params.sessionId}`);
-			await entry.inputPauseRelease?.promise;
+			try {
+				await entry.inputPauseRelease?.promise;
+			} catch (error) {
+				throw harnessPromptError(error instanceof Error ? error.message : String(error));
+			}
 			// A prompt response precedes its correlated terminal update. Serialize the
 			// next turn behind that lifecycle so it cannot overwrite terminal ownership.
-			await entry.pendingTerminal?.task;
+			const pendingAdmission = entry.pendingTerminal;
+			await pendingAdmission?.task;
 			if (session !== entry) throw new Error(`Unknown ACP session: ${params.sessionId}`);
 			if (sessionCloseInFlight) throw new Error(`ACP session is closing: ${params.sessionId}`);
 			// This prompt was admitted before the cancellation started; it is dropped
 			// by the cancel rather than malformed, so report the protocol stop reason
 			// instead of a request error.
 			if (entry.cancelling) return { stopReason: "cancelled" satisfies AcpStopReason };
-			if (entry.stopFailure) throw new Error(`ACP session stop failed: ${entry.stopFailure}`);
-			if (entry.pendingTerminal?.failure) {
-				throw new Error(`ACP lifecycle reconciliation failed: ${entry.pendingTerminal.failure}`);
+			if (entry.stopFailure !== undefined) throw harnessPromptError(`ACP session stop failed: ${entry.stopFailure}`);
+			if (pendingAdmission?.failure !== undefined) {
+				throw harnessPromptError(`ACP lifecycle reconciliation failed: ${pendingAdmission.failure}`);
 			}
 			if (entry.abort) throw new Error("A prompt turn is already running for this ACP session");
 
