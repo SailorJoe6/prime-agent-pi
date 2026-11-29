@@ -1,0 +1,1 @@
+- Added structured ACP prompt error fields that distinguish model connection resets and timeouts, preserve error details, and advise hosts about retryability without starting a retry.

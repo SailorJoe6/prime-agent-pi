@@ -633,21 +633,89 @@ describe("ACP mode preserves prime-agent features", () => {
 		harness.cleanup();
 	}, 30_000);
 
-	it("fails the prompt turn instead of reporting end_turn when the model errors", async () => {
-		const harness = await createHarness();
-		// A provider failure is the shape verifiers hit in a container: the turn
-		// resolves, streams nothing, and previously answered a clean end_turn.
-		harness.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "Connection error." })]);
-		const fixture = await connectAcp(harness);
+	it.each([
+		{ details: "read ECONNRESET", kind: "model_transport", category: "network", retryable: true },
+		{ details: "Request timed out.", kind: "model_transport", category: "timeout", retryable: true },
+		{ details: "504 Gateway Timeout", kind: "model", category: "unknown", retryable: false },
+	])("PAPI-39: classifies model failure $details without retrying", async ({ details, kind, category, retryable }) => {
+		const harness = await createHarness({ settings: { retry: { enabled: false } } });
+		try {
+			harness.setResponses([
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: details }),
+				fauxAssistantMessage("unused response"),
+			]);
+			const fixture = await connectAcp(harness);
+			await expect(
+				fixture.agent.request("session/prompt", {
+					sessionId: fixture.sessionId,
+					prompt: [{ type: "text", text: "say hi" }],
+				}),
+			).rejects.toMatchObject({
+				code: -32603,
+				message: "Internal error",
+				data: { kind, category, retryable, details: `prime-agent turn failed: ${details}` },
+			});
+			expect(harness.getPendingResponseCount()).toBe(1);
+		} finally {
+			harness.cleanup();
+		}
+	});
 
-		await expect(
-			fixture.agent.request("session/prompt", {
-				sessionId: fixture.sessionId,
-				prompt: [{ type: "text", text: "say hi" }],
-			}),
-		).rejects.toThrow();
-		harness.cleanup();
-	}, 30_000);
+	it("PAPI-39: does not classify a harness snapshot fault as model transport", async () => {
+		const harness = await createHarness({ settings: { retry: { enabled: false } } });
+		try {
+			const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
+			const fixture = await connectAcp(harness, connection);
+			vi.spyOn(connection, "getMessages").mockRejectedValueOnce(new Error("read ECONNRESET"));
+			await expect(
+				fixture.agent.request("session/prompt", {
+					sessionId: fixture.sessionId,
+					prompt: [{ type: "text", text: "say hi" }],
+				}),
+			).rejects.toMatchObject({
+				code: -32603,
+				message: "Internal error",
+				data: { kind: "harness", category: "internal", retryable: false, details: "read ECONNRESET" },
+			});
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("PAPI-39: classifies a model failure first seen at terminal settlement", async () => {
+		const harness = await createHarness({ settings: { retry: { enabled: false } } });
+		try {
+			const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
+			const fixture = await connectAcp(harness, connection);
+			const getMessages = connection.getMessages.bind(connection);
+			// An initial snapshot can precede the final assistant result. Expose the
+			// real faux-provider result only on the terminal reconciliation read.
+			vi.spyOn(connection, "getMessages")
+				.mockImplementationOnce(getMessages)
+				.mockImplementationOnce(async () =>
+					(await getMessages()).filter((message) => message.role !== "assistant"),
+				);
+			harness.setResponses([
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "Connection reset by peer" }),
+			]);
+			await expect(
+				fixture.agent.request("session/prompt", {
+					sessionId: fixture.sessionId,
+					prompt: [{ type: "text", text: "say hi" }],
+				}),
+			).rejects.toMatchObject({
+				code: -32603,
+				data: {
+					kind: "model_transport",
+					category: "network",
+					retryable: true,
+					details: "prime-agent turn failed: Connection reset by peer",
+				},
+			});
+		} finally {
+			harness.cleanup();
+		}
+	});
 
 	it("does not let an earlier failed turn reject a later one", async () => {
 		const harness = await createHarness();

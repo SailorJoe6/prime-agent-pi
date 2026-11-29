@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
 import { VERSION } from "../../config.js";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
@@ -108,7 +108,7 @@ interface AcpPendingTerminal {
 	outcome: "result" | "error";
 	abort: AbortController;
 	status?: AgentAutonomousStatus;
-	turnFailure?: string;
+	turnFailure?: ModelTurnFailure;
 	failure?: string;
 	task?: Promise<void>;
 }
@@ -469,8 +469,46 @@ function isPreTurn(message: unknown, boundary: TurnBoundary): boolean {
 	return key !== undefined && boundary.keys.has(key);
 }
 
+interface ModelTurnFailure {
+	details: string;
+	category: "network" | "timeout" | "unknown";
+}
+
+function modelTurnFailure(assistant: AssistantMessage): ModelTurnFailure {
+	const message = assistant.errorMessage?.trim() ?? "";
+	const hasHttpError = assistant.diagnostics?.some((diagnostic) => {
+		const status = diagnostic.details?.status;
+		return diagnostic.type === "provider_stream_failure" && typeof status === "number" && status >= 400;
+	});
+	// Only recognize specific provider/SDK transport messages. A generic timeout
+	// mention could be an HTTP error or part of a provider's response body.
+	let category: ModelTurnFailure["category"] = "unknown";
+	if (!hasHttpError) {
+		if (/^(?:connection error\.?$|connection reset by peer\.?$|(?:read |write )?ECONNRESET\b)/i.test(message)) {
+			category = "network";
+		} else if (/^request timed out\.?$/i.test(message)) {
+			category = "timeout";
+		}
+	}
+	return { category, details: `prime-agent turn failed: ${assistant.errorMessage || "the model request failed"}` };
+}
+
+function modelPromptError({ category, details }: ModelTurnFailure): acp.RequestError {
+	const retryable = category !== "unknown";
+	return acp.RequestError.internalError({
+		details,
+		kind: retryable ? "model_transport" : "model",
+		category,
+		retryable,
+	});
+}
+
+function harnessPromptError(details: string): acp.RequestError {
+	return acp.RequestError.internalError({ details, kind: "harness", category: "internal", retryable: false });
+}
+
 /**
- * Error text from an assistant message this turn produced, when it failed.
+ * Failure from an assistant message this turn produced.
  *
  * `promptAndWait` resolves for a failed turn just as it does for a successful
  * one, so the outcome has to be read off the transcript. Only messages that were
@@ -481,16 +519,16 @@ function isPreTurn(message: unknown, boundary: TurnBoundary): boolean {
  * A transcript read that fails is not treated as success — that would restore
  * the silent-success behavior this exists to prevent.
  */
-async function turnFailure(connection: AgentConnection, boundary: TurnBoundary): Promise<string | undefined> {
+async function turnFailure(connection: AgentConnection, boundary: TurnBoundary): Promise<ModelTurnFailure | undefined> {
 	const messages = await connection.getMessages();
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
 		if (message?.role !== "assistant") continue;
 		// The newest assistant message predates the turn, so the turn appended none.
 		if (isPreTurn(message, boundary)) return undefined;
-		const assistant = message as { stopReason?: string; errorMessage?: string };
+		const assistant = message as AssistantMessage;
 		if (assistant.stopReason !== "error") return undefined;
-		return assistant.errorMessage || "the model request failed";
+		return modelTurnFailure(assistant);
 	}
 	return undefined;
 }
@@ -1060,11 +1098,11 @@ export async function runAcpModeWithConnection(
 						throw new Error(`ACP lifecycle reconciliation failed: ${pending.failure}`);
 					}
 					if (pending.turnFailure) {
-						throw new Error(`prime-agent turn failed: ${pending.turnFailure}`);
+						throw modelPromptError(pending.turnFailure);
 					}
 					terminalStatus = pending.status ?? status;
 				}
-				if (failure) throw new Error(`prime-agent turn failed: ${failure}`);
+				if (failure) throw modelPromptError(failure);
 				return {
 					stopReason: acpStopReason({
 						cancelled: terminalSettlementCancelled,
@@ -1090,7 +1128,8 @@ export async function runAcpModeWithConnection(
 					);
 				}
 				await entry.producer.drain();
-				throw error;
+				if (error instanceof acp.RequestError) throw error;
+				throw harnessPromptError(error instanceof Error ? error.message : String(error));
 			} finally {
 				entry.producer.finishPrompt(promptTurnId);
 				if (entry.promptTask === promptTask) {
