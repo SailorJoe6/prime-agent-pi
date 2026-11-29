@@ -1,5 +1,6 @@
 #!/bin/sh
 # prime-agent-native-recovery-v1
+# prime-agent-native-local-archive-v1
 
 set -eu
 
@@ -69,9 +70,10 @@ prime_agent_native_sysroot="${PRIME_AGENT_NATIVE_SYSROOT_FOR_TESTS:-}"
 main() {
 	# Internal input from a caller that verified the exact Pi tag manifest.
 	if [ "${1:-}" = --local-archive ]; then
+		native_expected_digest="${PRIME_AGENT_EXPECTED_SHA256:-}"
+		case "$native_expected_digest" in *[!0123456789abcdef]*) native_expected_digest= ;; esac
 		if [ "$#" -ne 3 ] || ! prime_agent_pi_valid_version "$3" || [ "${PRIME_AGENT_PI_TAG:-}" != "pi-v$3" ] ||
-			[ -z "${PRIME_AGENT_EXPECTED_CURRENT:-}" ] ||
-			! printf '%s' "${PRIME_AGENT_EXPECTED_SHA256:-}" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$'; then
+			[ -z "${PRIME_AGENT_EXPECTED_CURRENT:-}" ] || [ "${#native_expected_digest}" -ne 64 ]; then
 			printf 'error: local Pi update needs an exact tag, manifest digest and current release target.\n' >&2
 			exit 1
 		fi

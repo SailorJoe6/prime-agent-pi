@@ -199,6 +199,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"--preview   Opt in to preview releases (may be unstable)",
 			"--nightly   Alias for --preview",
 			"--stable    Return updates to the stable channel",
+			"--archive PATH --source https://github.com/SailorJoe6/prime-agent-pi/releases  Install a local Pi release archive",
 		],
 	},
 	{

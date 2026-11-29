@@ -33,7 +33,7 @@ import {
 	launchDaemonUpdateRestartCoordinator,
 	waitForActiveDaemonUpdateRestartCoordinator,
 } from "./cli/daemon-update-restart.js";
-import { getNativeUpdatePlan, NativeReleaseUnavailableError } from "./cli/native-update.js";
+import { getNativeUpdatePlan, NativeReleaseUnavailableError, PI_RELEASES_URL } from "./cli/native-update.js";
 import {
 	APP_NAME,
 	CONFIG_DIR_NAME,
@@ -88,6 +88,7 @@ interface PackageCommandOptions {
 	command: PackageCommand;
 	source?: string;
 	updateTarget?: UpdateTarget;
+	archive?: string;
 	local: boolean;
 	force: boolean;
 	rollback: boolean;
@@ -210,6 +211,8 @@ function parsePackageCommand(args: string[]): PackageCommandOptions | undefined 
 	let local = false;
 	let force = false;
 	let rollback = false;
+	let archive: string | undefined;
+	let archiveSource: string | undefined;
 	let channel: PackageCommandOptions["channel"];
 	let help = false;
 	let invalidOption: string | undefined;
@@ -229,6 +232,20 @@ function parsePackageCommand(args: string[]): PackageCommandOptions | undefined 
 		const arg = rest[index];
 		if (arg === "-h" || arg === "--help") {
 			help = true;
+			continue;
+		}
+
+		if (command === "update" && (arg === "--archive" || arg === "--source")) {
+			const value = rest[index + 1];
+			if (!value || value.startsWith("-")) {
+				missingOptionValue ??= arg;
+			} else {
+				index++;
+				if ((arg === "--archive" ? archive : archiveSource) !== undefined) {
+					conflictingOptions ??= `${arg} can only be provided once`;
+				} else if (arg === "--archive") archive = value;
+				else archiveSource = value;
+			}
 			continue;
 		}
 
@@ -366,7 +383,25 @@ function parsePackageCommand(args: string[]): PackageCommandOptions | undefined 
 	}
 
 	let updateTarget: UpdateTarget | undefined;
-	if (command === "update") {
+	if (archive || archiveSource) {
+		if (!archive || !archiveSource) conflictingOptions ??= "--archive and --source must be provided together.";
+		else if (archiveSource !== PI_RELEASES_URL) conflictingOptions ??= `--source must be ${PI_RELEASES_URL}.`;
+		if (
+			rollback ||
+			channel ||
+			selfFlag ||
+			extensionsFlag ||
+			extensionFlagSource ||
+			source ||
+			daemonSocketPath ||
+			restartCoordinator ||
+			restartStatusPath ||
+			restartOriginActiveSessionId
+		) {
+			conflictingOptions ??= "--archive and --source cannot be combined with another update target or mode.";
+		}
+		updateTarget = { type: "self" };
+	} else if (command === "update") {
 		if (extensionFlagSource) {
 			if (selfFlag || extensionsFlag) {
 				conflictingOptions = conflictingOptions ?? "--extension cannot be combined with --self or --extensions";
@@ -405,6 +440,7 @@ function parsePackageCommand(args: string[]): PackageCommandOptions | undefined 
 		command,
 		source,
 		updateTarget,
+		archive,
 		local,
 		force,
 		rollback,
@@ -445,8 +481,6 @@ function reportDaemonUpdateRestartStatus(status: DaemonUpdateRestartStatus): voi
 	}
 }
 
-const PI_RELEASES_URL = "https://github.com/SailorJoe6/prime-agent-pi/releases";
-
 type SelfUpdatePlan =
 	| { kind: "unavailable" }
 	| { kind: "unchanged" }
@@ -484,7 +518,12 @@ function setSelfUpdateNoChangeExitCode(): void {
 		process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV] === "1" ? SELF_UPDATE_NOT_ATTEMPTED_EXIT_CODE : undefined;
 }
 
-async function getSelfUpdatePlan(force: boolean, rollback = false, channel?: UpdateChannel): Promise<SelfUpdatePlan> {
+async function getSelfUpdatePlan(
+	force: boolean,
+	rollback = false,
+	channel?: UpdateChannel,
+	archive?: string,
+): Promise<SelfUpdatePlan> {
 	if (!isBunBinary) {
 		console.error(
 			rollback
@@ -495,7 +534,12 @@ async function getSelfUpdatePlan(force: boolean, rollback = false, channel?: Upd
 		return { kind: "unavailable" };
 	}
 	try {
-		const plan = await getNativeUpdatePlan({ force, rollback, channel });
+		const plan = await getNativeUpdatePlan({
+			force,
+			rollback,
+			channel,
+			...(archive ? { archive: resolve(archive) } : {}),
+		});
 		if (plan.refusedDowngradeTo) return behindChannelPlan(plan.refusedDowngradeTo, force, channel);
 		if (plan.command) return { kind: "install", command: plan.command, targetVersion: plan.targetVersion };
 		console.log(chalk.green(`${APP_NAME} is already up to date (v${plan.targetVersion})`));
@@ -1653,7 +1697,12 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 							console.log(chalk.dim(`Updates now follow the ${options.channel} channel.`));
 						}
 					};
-					const selfUpdatePlan = await getSelfUpdatePlan(options.force, options.rollback, updateChannel);
+					const selfUpdatePlan = await getSelfUpdatePlan(
+						options.force,
+						options.rollback,
+						updateChannel,
+						options.archive,
+					);
 					if (selfUpdatePlan.kind === "unavailable") {
 						// A successful extension update still counts for an all target.
 						if (updateTargetIncludesExtensions(target)) setSelfUpdateNoChangeExitCode();

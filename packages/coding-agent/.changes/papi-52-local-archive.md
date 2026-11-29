@@ -1,0 +1,1 @@
+- Added `prime-agent update --archive PATH --source URL` for verified local Pi release archives on managed native installations.

@@ -138,6 +138,10 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runMcp(args.slice(1));
 		case "update": {
 			const rest = args.slice(1);
+			if (rest.some((arg) => arg === "--archive" || arg === "--source")) {
+				await handlePackageCommand(["update", ...rest]);
+				return HANDLED;
+			}
 			const hasLegacySelfTarget = rest.some((arg) => arg === "--self" || isSelfUpdateSource(arg));
 			const hasLegacyPackageTarget = rest.some(
 				(arg) =>

@@ -47,6 +47,14 @@ npm ci
 
 For managed native installations, `prime-agent update` (or `/update` in the TUI) checks the stable channel by default. Use `prime-agent update --preview` or `/update --preview` to opt in to preview releases, which may be unstable. Use `--stable` to return to stable. `--nightly` is an alias for `--preview`. Use `prime-agent update --rollback` to restore a retained previous native release.
 
+To use an already downloaded Pi archive on a managed native installation, keep its published filename and run:
+
+```bash
+prime-agent update --archive ./prime-agent-pi-VERSION-PLATFORM.tar.gz --source https://github.com/SailorJoe6/prime-agent-pi/releases
+```
+
+The command verifies the exact release metadata and installer online, but does not download the archive again or change your update channel. Older tagged installers without local archive support are not used.
+
 For source and other unmanaged installations, update using the original installer or the [Prime Agent Pi checkout](https://github.com/SailorJoe6/prime-agent-pi) that provides your executable. The update command does not switch installation methods. For native downloads and repairs, see [Prime Agent Pi Releases](https://github.com/SailorJoe6/prime-agent-pi/releases).
 
 ## Why Prime Agent

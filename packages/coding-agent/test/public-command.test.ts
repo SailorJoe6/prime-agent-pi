@@ -356,6 +356,18 @@ describe("public command routing", () => {
 		expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Unknown command: install"));
 	});
 
+	it("PAPI-52 routes paired archive operands to native update instead of a package target", async () => {
+		const args = [
+			"update",
+			"--archive",
+			"path with spaces.tar.gz",
+			"--source",
+			"https://github.com/SailorJoe6/prime-agent-pi/releases",
+		];
+		await expect(handlePublicCommand(args)).resolves.toMatchObject({ handled: true });
+		expect(mocks.packageCommands).toEqual([args]);
+	});
+
 	it("shows sessions usage in command help", async () => {
 		await expect(handlePublicCommand(["help", "sessions"])).resolves.toMatchObject({ handled: true });
 		expect(console.log).toHaveBeenCalledWith(expect.stringContaining("prime-agent sessions [--all] [--json]"));

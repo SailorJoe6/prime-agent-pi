@@ -280,16 +280,22 @@ channel discovery. It does not list releases, choose a fallback, or download
 installer or archive bytes. Installer verification and capability checks remain
 the caller’s responsibility.
 
-For PAPI-52, the Pi installer also accepts a local native payload at its
-internal `--local-archive <absolute-path> <version>` entry point. This is not
-the public `prime-agent update` interface. The caller must verify the Pi tag
-manifest and installer, then set `PRIME_AGENT_PI_TAG`, the manifest's platform
-digest as `PRIME_AGENT_EXPECTED_SHA256`, and the exact installed launcher
-target as `PRIME_AGENT_EXPECTED_CURRENT`. The installer checks the current
-release, copies the local bytes into its private staging directory, and
-verifies them there before extracting or probing the candidate. This path
-uses the pinned manifest digest directly and does not fetch a payload or
-checksum inventory. Older tagged installers do not accept this form.
+`prime-agent update --archive PATH --source https://github.com/SailorJoe6/prime-agent-pi/releases`
+uses the published archive filename to select one exact Pi tag and checks the
+asset for the installed platform. It does not check for a newer channel release,
+update capability packages, or change the stable/preview preference. Do not
+combine it with a channel, rollback, check, or package target.
+
+The updater verifies the tagged installer and requires its local-archive
+capability marker. It copies the archive into private staging, checks the
+manifest digest, and compares the embedded Pi and package metadata with the
+tagged manifest before invoking the installer. The installer receives
+`--local-archive <absolute-path> <version>`, `PRIME_AGENT_PI_TAG`,
+`PRIME_AGENT_EXPECTED_SHA256`, and `PRIME_AGENT_EXPECTED_CURRENT`. Under its
+lock, it checks the current release and verifies its staged copy before
+extracting or probing it. The previous release remains available for rollback.
+No archive or checksum inventory is downloaded; an incompatible tagged installer
+fails without falling back to the online install path.
 
 For local integration validation, run `npm run check` from the repository root
 and the focused suites from `packages/coding-agent`:
