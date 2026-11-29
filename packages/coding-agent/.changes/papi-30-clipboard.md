@@ -1,0 +1,1 @@
+- Fixed text copies inside tmux to request the clipboard of the client viewing the copy pane.

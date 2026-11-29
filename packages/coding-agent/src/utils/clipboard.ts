@@ -1,5 +1,5 @@
 import { platform } from "os";
-import { execSyncHidden, spawnHidden } from "./child-process.js";
+import { execFileSyncHidden, execSyncHidden, spawnHidden } from "./child-process.js";
 import { isWaylandSession } from "./clipboard-image.js";
 import { clipboard } from "./clipboard-native.js";
 
@@ -32,7 +32,46 @@ function emitOsc52(text: string): boolean {
 	return true;
 }
 
+function copyViaTmux(text: string, pane: string): boolean {
+	if (!/^%\d+$/.test(pane)) return false;
+	const query = (args: string[]) =>
+		execFileSyncHidden("tmux", args, { timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).toString("utf8");
+	try {
+		const policy = query(["show-options", "-sv", "set-clipboard"]).trim();
+		if (policy !== "on" && policy !== "external") return false;
+
+		const window = query(["display-message", "-p", "-t", pane, "#{window_id}"]).trim();
+		let target: { name: string; activity: number } | undefined;
+		for (const line of query(["list-clients", "-F", "#{client_activity} #{window_id} #{client_name}"]).split("\n")) {
+			const [, lastActive, clientWindow, name] = /^(\d+) (@\d+) (.+)$/.exec(line) ?? [];
+			if (!name || clientWindow !== window) continue;
+			const activity = Number(lastActive);
+			if (!target || activity > target.activity) target = { name, activity };
+		}
+		if (!target || !/^\s*\d+: Ms: \(string\) \S/m.test(query(["show-messages", "-T", "-t", target.name])))
+			return false;
+
+		execFileSyncHidden("tmux", ["load-buffer", "-w", "-t", target.name, "-"], {
+			input: text,
+			timeout: 5000,
+			stdio: ["pipe", "ignore", "ignore"],
+		});
+		return true;
+	} catch {
+		// A tmux command may fail if the client detaches or its server exits.
+		return false;
+	}
+}
+
 export async function copyToClipboard(text: string): Promise<void> {
+	if (process.env.TMUX && 4 * Math.ceil(Buffer.byteLength(text) / 3) <= MAX_OSC52_ENCODED_LENGTH) {
+		if (copyViaTmux(text, process.env.TMUX_PANE ?? "")) return;
+		// An untargeted terminal write can reach a different client.
+		throw new Error(
+			"tmux cannot forward this copy to the attached terminal. Check set-clipboard and the client's Ms capability.",
+		);
+	}
+
 	let copied = false;
 
 	const p = platform();
