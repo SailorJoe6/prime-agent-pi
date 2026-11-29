@@ -1,10 +1,10 @@
 ---
 id: PAPI-52
 title: User-invoked update from local archive with explicit source
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T20:36:00Z'
+updated_date: '2026-11-29T20:38:00Z'
 labels: []
 milestone: m-0
 dependencies: []
