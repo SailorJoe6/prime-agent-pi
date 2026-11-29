@@ -4,7 +4,7 @@ title: Route a text copy to the attached terminal
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-29T19:19:00Z'
+updated_date: '2026-11-29T19:31:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -23,6 +23,10 @@ modified_files:
   - packages/coding-agent/test/clipboard.test.ts
   - docs/upstream-feature-inventory.md
   - packages/coding-agent/.changes/papi-30-clipboard.md
+  - packages/coding-agent/src/modes/interactive/interactive-mode.ts
+  - packages/coding-agent/src/modes/interactive/components/login-dialog.ts
+  - packages/coding-agent/test/interactive-mode-command-usage.test.ts
+  - packages/coding-agent/test/login-dialog.test.ts
 type: feature
 ordinal: 30000
 ---
@@ -36,8 +40,8 @@ v0.10.0 Clipboard handling. Clipboard utility + copy feedback. Keep size limits,
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 In a fixture with two tmux clients, only the attached pane’s client receives the text.
-- [ ] #2 Remote OSC 52 with no acknowledgement reports forwarding, not verified clipboard contents.
-- [ ] #3 A local native/Termux text copy still works.
+- [x] #2 Remote OSC 52 with no acknowledgement reports forwarding, not verified clipboard contents.
+- [x] #3 A local native/Termux text copy still works.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,4 +63,12 @@ Slice 1 validation: isolated macOS tmux 3.6a PTYs invoking the real helper via t
 Owner review accepted first-slice AC1 at 02520cbe4. Next: restore native text copy in tmux where the clipboard destination is safely local; missing SSH markers alone do not establish locality for shared or reattached tmux. No untargeted terminal writes. Prove the routing decision with stub destinations and document cases where safe routing is unavailable. Carry the remaining SSH/mosh and interactive feedback work from the plan forward.
 
 Slice 2: retain targeted tmux forwarding. If Ms is unavailable or the payload exceeds the OSC 52 cap, permit native macOS text copy only for one viewer whose live PTY belongs to the Apple Terminal registered in Pi’s Aqua login, then recheck viewer identity. Refuse ambiguous/shared routes, policy off and uncertain sends without an untargeted write. Outside tmux, existing native/Termux text is unchanged. Stub tests verify the pbcopy route and refusals; no actual pasteboard write or physical Termux validation. All 42 focused tests passed with seeds 30 and 3052; three routing mutations failed as expected. Isolated tmux 3.6a two-client PTY rerun verified exclusive targeted OSC bytes, mirrored selection and no request with policy off, no viewer or missing Ms. npm run check (including test policy) passed. SSH/mosh preference, remote-only outcome handling and truthful /copy, fullscreen and login URL feedback remain pending; AC2 and AC3 remain open.
+
+Slice 3 candidate: inside tmux preserve policy, cap and explicit client targeting plus the verified-local Apple Terminal fallback. Outside tmux, route in-cap SSH/mosh text to the terminal before attempting native tools; if there is no attached terminal route or the payload exceeds the cap, report remote-host fallback only on native helper success. /copy, fullscreen selection and the login URL shortcut distinguish native success, unacknowledged forwarding (paste to verify), remote-host fallback and failure. Login feedback wraps at 48 columns and ignores obsolete dialog completions. Public copyToClipboard(text): Promise<void> and local native/Termux text remain compatible. Validation from packages/coding-agent: npx tsx ../../node_modules/vitest/dist/cli.js --run test/clipboard.test.ts test/clipboard-binary-binding.test.ts test/login-dialog.test.ts test/interactive-mode-command-usage.test.ts --sequence.shuffle --sequence.seed=30 and npx tsx ../../node_modules/vitest/dist/cli.js --run test/clipboard.test.ts test/clipboard-binary-binding.test.ts test/login-dialog.test.ts test/interactive-mode-command-usage.test.ts --sequence.shuffle --sequence.seed=3052, 84/84 on each seed. From repo root: npm run check and npm run check:test-policy passed; isolated tmux 3.6a PTY fixture rerun with python3 papi30-tmux-pty.py verified targeted and mirrored OSC bytes and no output for policy off, no viewer or missing Ms (Episode session artifacts, papi30-tmux-pty-slice3.log). Five helper mutations and eleven UI regression assertions failed as expected under temporary broken variants. AC2/AC3 are covered at stub/fixture boundaries. No real clipboard, live SSH/mosh, credentials, or physical Termux validation; no Termux image change.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented and validated targeted tmux text routing, SSH/mosh forwarding with remote-host fallback, and honest copy feedback, without changing the public extension signature. Local native and Termux text are covered by stubs; the isolated tmux fixture observes terminal request bytes, not OS clipboard contents.
+<!-- SECTION:FINAL_SUMMARY:END -->
