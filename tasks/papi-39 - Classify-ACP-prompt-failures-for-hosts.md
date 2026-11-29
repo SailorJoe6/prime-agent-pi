@@ -4,7 +4,7 @@ title: Classify ACP prompt failures for hosts
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:03:00Z'
+updated_date: '2026-11-29T19:07:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -13,6 +13,7 @@ references:
     https://github.com/PrimeIntellect-ai/prime-agent/commit/07ae06883e6c765bed08952811247565d589f018
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/6cd28f90e2391441850485c94b3ff099f579ef7a/packages/coding-agent/src/modes/acp/acp-stop-reason.ts
+  - PAPI-1
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
@@ -42,3 +43,9 @@ v0.10.2 retryable transport errors. ACP error responses. No automatic retry or p
 3. Extend offline ACP client tests in `packages/coding-agent/test/suite/acp-features.test.ts` using the faux provider. Assert serialized fields and original details for reset and timeout, a harness fault (even if its text looks like transport), and one model invocation per exhausted prompt. Cover early versus terminal failure observation where needed, and retain cancellation/turn isolation checks. Show a failing regression control; run every changed test directly from the package root, the focused ACP suites as applicable, and `npm run check` including its test-policy step. Report exact outcomes.
 4. Add `packages/coding-agent/.changes/papi-39-acp-prompt-failures.md`. Update only the ACP transport sentence in `docs/upstream-feature-inventory.md` with validated evidence, coordinating any actual same-hunk overlap. Cross-reference TASK-1 (now PAPI-1) for the mixed upstream repair; do not edit that task or create a duplicate. Do not claim adjacent ACP parity or authorize merge, release, activation, restart, or cleanup.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+PAPI-1 (formerly TASK-1) tracks the related repair; this slice changes only the ACP prompt error boundary. Offline regression control: with existing session retry disabled in the faux harness to model an exhausted failure, all five PAPI-39 wire assertions fail on the baseline because structured classification fields are absent.
+<!-- SECTION:NOTES:END -->
