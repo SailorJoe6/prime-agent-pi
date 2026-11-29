@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NATIVE_PLATFORMS } from "../src/utils/native-installation.js";
-import { discoverPiRelease } from "../src/utils/pi-release-discovery.js";
+import { discoverPiRelease, discoverPiReleaseByTag } from "../src/utils/pi-release-discovery.js";
 import { encodePiPackageVersion } from "../src/utils/pi-release-version.js";
 
 const api = "https://api.github.com/repos/SailorJoe6/prime-agent-pi/releases?per_page=100&page=";
@@ -168,4 +168,61 @@ describe("Pi GitHub Release discovery", () => {
 		expect(await discoverPiRelease({ fetcher })).toBeUndefined();
 		expect(requests).toEqual([`${api}1`]);
 	});
+});
+
+const tagsApi = "https://api.github.com/repos/SailorJoe6/prime-agent-pi/releases/tags/";
+
+describe("PAPI-52 exact Pi release discovery", () => {
+	it.each([undefined, 2])("resolves only the requested tag (preview sequence %s)", async (preview) => {
+		const candidate = withPayloadDigests(release("0.10.2.3", preview));
+		const { tag } = candidate.manifest;
+		const requests: string[] = [];
+		const fetcher: typeof fetch = async (input) => {
+			const url = String(input);
+			requests.push(url);
+			if (url === tagsApi + tag) return Response.json(candidate.listing);
+			if (url === `${candidate.base}/${manifestFile}`) return Response.json(candidate.manifest);
+			throw new Error(`Unexpected fetch: ${url}`);
+		};
+		expect(await discoverPiReleaseByTag(tag, { fetcher })).toMatchObject({
+			tag,
+			assetBaseUrl: candidate.base,
+			installer: candidate.manifest.installer,
+			binaries: candidate.manifest.binaries,
+		});
+		expect(requests).toEqual([tagsApi + tag, `${candidate.base}/${manifestFile}`]);
+	});
+
+	it.each(["invalid tag", "missing release", "wrong listing tag", "wrong manifest tag", "installer digest mismatch"])(
+		"does not fall back to another release: %s",
+		async (scenario) => {
+			const candidate = withPayloadDigests(release("0.10.2"));
+			const older = release("0.10.1");
+			const tag = scenario === "invalid tag" ? `${candidate.manifest.tag}\n` : candidate.manifest.tag;
+			const requests: string[] = [];
+			const fetcher: typeof fetch = async (input) => {
+				const url = String(input);
+				requests.push(url);
+				if (url === tagsApi + tag) {
+					if (scenario === "missing release") return new Response(null, { status: 404 });
+					if (scenario === "wrong listing tag") return Response.json(older.listing);
+					if (scenario === "installer digest mismatch") {
+						candidate.listing.assets[2].digest = `sha256:${"b".repeat(64)}`;
+					}
+					return Response.json(candidate.listing);
+				}
+				if (url === `${candidate.base}/${manifestFile}`) {
+					return Response.json(scenario === "wrong manifest tag" ? older.manifest : candidate.manifest);
+				}
+				throw new Error(`Unexpected fetch: ${url}`);
+			};
+			expect(await discoverPiReleaseByTag(tag, { fetcher })).toBeUndefined();
+			const manifestRequested = scenario === "wrong manifest tag" || scenario === "installer digest mismatch";
+			expect(requests).toEqual(
+				scenario === "invalid tag"
+					? []
+					: [tagsApi + tag, ...(manifestRequested ? [`${candidate.base}/${manifestFile}`] : [])],
+			);
+		},
+	);
 });

@@ -274,6 +274,12 @@ Existing local managed legacy targets remain supported for intentional rollback;
 source or unmanaged installs use their original explicit setup route. Pi checks
 and managed forward updates do not fall back to a legacy mirror or npm registry.
 
+The exact-tag Pi discovery helper queries the canonical GitHub release by tag
+and validates that tag’s manifest and asset listing using the same checks as
+channel discovery. It does not list releases, choose a fallback, or download
+installer or archive bytes. Installer verification and capability checks remain
+the caller’s responsibility.
+
 For PAPI-52, the Pi installer also accepts a local native payload at its
 internal `--local-archive <absolute-path> <version>` entry point. This is not
 the public `prime-agent update` interface. The caller must verify the Pi tag
