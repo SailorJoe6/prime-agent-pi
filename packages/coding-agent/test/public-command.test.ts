@@ -394,7 +394,7 @@ describe("public command routing", () => {
 		{ saved: "nightly", flags: [], selected: "preview", newer: true },
 		{ saved: "stable", flags: ["--preview"], selected: "preview", newer: true },
 		{ saved: undefined, flags: ["--nightly"], selected: "preview", newer: true },
-		{ saved: "preview", flags: ["--stable"], selected: "stable", newer: false },
+		{ saved: "nightly", flags: ["--stable"], selected: "stable", newer: false },
 	])("PAPI-51 checks $selected (saved $saved; flags $flags) without installing or saving", async (testCase) => {
 		const { saved, flags, selected, newer } = testCase;
 		vi.stubEnv("PI_OFFLINE", undefined);
