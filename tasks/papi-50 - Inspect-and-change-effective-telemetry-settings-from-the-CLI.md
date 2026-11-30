@@ -1,10 +1,10 @@
 ---
 id: PAPI-50
 title: Inspect and change effective telemetry settings from the CLI
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:25:00Z'
+updated_date: '2026-11-30T15:09:00Z'
 labels: []
 milestone: m-0
 dependencies: []
