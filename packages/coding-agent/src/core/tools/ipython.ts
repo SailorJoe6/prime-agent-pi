@@ -15,6 +15,7 @@ import {
 	type FactoryRunsRead,
 	type HostRequestHandlers,
 	type KernelAttachment,
+	type KernelBashCommands,
 	KernelBusyAfterInterruptError,
 	type KernelClient,
 	type KernelDiffDisplay,
@@ -309,6 +310,7 @@ export interface IpythonToolDetails {
 	attachments?: KernelAttachment[];
 	/** Agent messages sent from this cell. */
 	sentAgentMessages?: KernelSentAgentMessage[];
+	bashCommands?: KernelBashCommands;
 	/** True when this result came after killing and restarting a busy kernel. */
 	kernelRestarted?: boolean;
 	error?: {
@@ -774,6 +776,7 @@ export function createIpythonToolDefinition(
 						diffs: r.diffs,
 						attachments: r.attachments,
 						sentAgentMessages: r.sentAgentMessages,
+						...(r.bashCommands ? { bashCommands: r.bashCommands } : {}),
 						kernelRestarted,
 						error: r.error,
 					},
