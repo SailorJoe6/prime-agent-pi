@@ -11,7 +11,7 @@ import {
 	type TUI,
 } from "@earendil-works/pi-tui";
 import { execFileHidden } from "../../../utils/child-process.js";
-import { copyToClipboard } from "../../../utils/clipboard.js";
+import { clipboardCopyStatus, copyToClipboardWithOutcome } from "../../../utils/clipboard.js";
 import { theme } from "../theme/theme.js";
 import { formatKeyText, keyHint } from "./keybinding-hints.js";
 import { MenuPanel, MenuSearchInput } from "./menu-panel.js";
@@ -46,6 +46,7 @@ export class LoginDialogComponent extends Container implements Focusable {
 	private continueRejecter?: (error: Error) => void;
 	private authUrl?: string;
 	private authActions?: Text;
+	private authCopyStatus?: { message: string; failed: boolean };
 	private inputSpacer?: Spacer;
 
 	// Focusable implementation - propagate to input for IME cursor positioning
@@ -298,6 +299,7 @@ export class LoginDialogComponent extends Container implements Focusable {
 		this.contentContainer.clear();
 		this.authUrl = undefined;
 		this.authActions = undefined;
+		this.authCopyStatus = undefined;
 		this.inputSpacer = undefined;
 		// The cleared panel no longer shows the paste field.
 		this.inputVisible = false;
@@ -336,7 +338,8 @@ export class LoginDialogComponent extends Container implements Focusable {
 		this.contentContainer.addChild(new Text(theme.fg("muted", text), 0, 0));
 	}
 
-	private getAuthActionsText(status?: "copied" | "failed"): string {
+	private getAuthActionsText(): string {
+		const status = this.authCopyStatus;
 		const configuredCopyKeys = getKeybindings().getKeys("app.clipboard.copyLoginUrl");
 		const copyKeys = this.inputVisible
 			? configuredCopyKeys.filter((key) => !isTextEntryKeybinding(key))
@@ -344,18 +347,14 @@ export class LoginDialogComponent extends Container implements Focusable {
 		const copyHint =
 			copyKeys.length > 0
 				? theme.fg("dim", formatKeyText(copyKeys.join("/"))) +
-					theme.fg("muted", ` ${status === "failed" ? "retry" : "copy"}`)
+					theme.fg("muted", ` ${status?.failed ? "retry" : "copy"}`)
 				: undefined;
-		const statusText =
-			status === "copied"
-				? theme.fg("success", "Copied sign-in link")
-				: status === "failed"
-					? theme.fg("error", "Failed to copy sign-in link")
-					: undefined;
+		const statusText = status ? theme.fg(status.failed ? "error" : "muted", status.message) : undefined;
 		const submitHint = this.inputVisible ? keyHint("tui.select.confirm", "submit") : undefined;
-		return [submitHint, statusText, copyHint, keyHint("tui.select.cancel", "cancel")]
+		const hints = [submitHint, copyHint, keyHint("tui.select.cancel", "cancel")]
 			.filter((part): part is string => part !== undefined)
 			.join("  ");
+		return statusText ? `${statusText}\n${hints}` : hints;
 	}
 
 	private async copyAuthUrl(): Promise<void> {
@@ -363,17 +362,18 @@ export class LoginDialogComponent extends Container implements Focusable {
 		const actions = this.authActions;
 		if (!url || !actions) return;
 
+		let status: NonNullable<typeof this.authCopyStatus>;
 		try {
-			await copyToClipboard(url);
-			if (this.authUrl === url && this.authActions === actions) {
-				actions.setText(this.getAuthActionsText("copied"));
-				this.tui.requestRender();
-			}
-		} catch {
-			if (this.authUrl === url && this.authActions === actions) {
-				actions.setText(this.getAuthActionsText("failed"));
-				this.tui.requestRender();
-			}
+			const outcome = await copyToClipboardWithOutcome(url);
+			status = { message: clipboardCopyStatus(outcome, "Sign-in link"), failed: false };
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			status = { message: `Failed to copy sign-in link: ${reason}`, failed: true };
+		}
+		if (!this.signal.aborted && this.authUrl === url && this.authActions === actions) {
+			this.authCopyStatus = status;
+			actions.setText(this.getAuthActionsText());
+			this.tui.requestRender();
 		}
 	}
 
