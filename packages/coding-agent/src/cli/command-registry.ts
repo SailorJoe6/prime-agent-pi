@@ -113,6 +113,12 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		options: ["--force  Skip confirmation and kill unresponsive processes", "--json   Print JSON"],
 	},
 	{
+		path: ["telemetry"],
+		usage: "telemetry [status|on|off]",
+		summary: "Show effective telemetry or change the global preference",
+		options: ["--offline  Report telemetry with offline mode applied"],
+	},
+	{
 		path: ["factory"],
 		usage: "factory <list|import|export>",
 		summary: "Share validated factory definitions without running them",

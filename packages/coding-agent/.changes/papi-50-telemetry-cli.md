@@ -1,0 +1,1 @@
+- Added `prime-agent telemetry [status|on|off]` to inspect effective telemetry and save the global preference.

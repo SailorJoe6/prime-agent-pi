@@ -138,6 +138,10 @@ DO_NOT_TRACK=1 prime-agent
 prime-agent --offline
 ```
 
+Use `prime-agent telemetry` (or `prime-agent telemetry status`) to see effective telemetry for the current directory. `prime-agent telemetry on` and `prime-agent telemetry off` save only the global `telemetry.enabled` preference and report the effective state separately. They do not start a session, send events, or change the local mirror.
+
+`--offline` (or `PI_OFFLINE`) takes priority, followed by `DO_NOT_TRACK`, then a valid `PRIME_AGENT_TELEMETRY` value, then Pi settings (enabled by default). In the settings fallback, a project opt-out still wins over a saved global `on`. The command does not reconfigure running sessions.
+
 `PRIME_AGENT_TELEMETRY_ENDPOINT` overrides the ingestion endpoint for development and self-hosted deployments.
 
 To inspect the events locally, set `"telemetry": { "localMirror": true }` in your global settings. Unlike upstream v0.10.0, Pi leaves the mirror off until you opt in. Only the JSON boolean `true` enables it; project settings cannot opt in. New telemetry clients pick up changes to this setting. The mirror does not change remote delivery settings. If telemetry is effectively disabled, the mirror does not write even events that were already queued.

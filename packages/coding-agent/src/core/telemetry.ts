@@ -216,18 +216,22 @@ function parseBooleanOverride(value: string | undefined): boolean | undefined {
 	return undefined;
 }
 
-export function isTelemetryEnabled(settingsManager: SettingsManager): boolean {
+export function resolveTelemetrySetting(settingsManager: SettingsManager): { enabled: boolean; source: string } {
 	if (parseBooleanOverride(process.env.PI_OFFLINE) === true) {
-		return false;
+		return { enabled: false, source: "PI_OFFLINE" };
 	}
 	if (parseBooleanOverride(process.env.DO_NOT_TRACK) === true) {
-		return false;
+		return { enabled: false, source: "DO_NOT_TRACK" };
 	}
 	const override = parseBooleanOverride(process.env.PRIME_AGENT_TELEMETRY);
 	if (override !== undefined) {
-		return override;
+		return { enabled: override, source: "PRIME_AGENT_TELEMETRY" };
 	}
-	return settingsManager.getTelemetryEnabled();
+	return { enabled: settingsManager.getTelemetryEnabled(), source: "Pi settings or default" };
+}
+
+export function isTelemetryEnabled(settingsManager: SettingsManager): boolean {
+	return resolveTelemetrySetting(settingsManager).enabled;
 }
 
 function isInstallationId(value: unknown): value is string {

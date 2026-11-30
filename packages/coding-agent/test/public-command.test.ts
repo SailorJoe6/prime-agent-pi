@@ -9,10 +9,11 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { ENV_AGENT_DIR, ENV_SESSION_DIR, SELF_UPDATE_INTERACTIVE_CHILD_ENV, VERSION } from "../src/config.js";
 
 import { fakeFeed, listingUrl, taggedRelease } from "./fixtures/pi-release-feed.js";
@@ -74,12 +75,11 @@ import { INTERNAL_RUNTIME_COMMAND_MARKER } from "../src/cli/args.js";
 import { formatTopLevelHelp } from "../src/cli/command-registry.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "../src/cli/daemon-update-restart.js";
 import { handlePublicCommand } from "../src/cli/public-command.js";
+import { InMemorySettingsStorage, SettingsManager } from "../src/core/settings-manager.js";
 
 describe("public command routing", () => {
-	let agentDir: string;
 	beforeEach(() => {
-		agentDir = mkdtempSync(join(tmpdir(), "pi-public-command-"));
-		vi.stubEnv(ENV_AGENT_DIR, agentDir);
+		vi.spyOn(SettingsManager, "create").mockImplementation(() => SettingsManager.inMemory());
 		mocks.daemonCommands.length = 0;
 		mocks.packageCommands.length = 0;
 		mocks.psCalls.length = 0;
@@ -98,7 +98,6 @@ describe("public command routing", () => {
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 		vi.unstubAllEnvs();
-		rmSync(agentDir, { recursive: true, force: true });
 	});
 
 	it.each<[string[], Record<string, unknown>]>([
@@ -388,88 +387,6 @@ describe("public command routing", () => {
 		]);
 	});
 
-	it.each([
-		{ saved: undefined, flags: [], selected: "stable", newer: false },
-		{ saved: "stable", flags: [], selected: "stable", newer: true },
-		{ saved: "nightly", flags: [], selected: "preview", newer: true },
-		{ saved: "stable", flags: ["--preview"], selected: "preview", newer: true },
-		{ saved: undefined, flags: ["--nightly"], selected: "preview", newer: true },
-		{ saved: "nightly", flags: ["--stable"], selected: "stable", newer: false },
-	])("PAPI-51 checks $selected (saved $saved; flags $flags) without installing or saving", async (testCase) => {
-		const { saved, flags, selected, newer } = testCase;
-		vi.stubEnv("PI_OFFLINE", undefined);
-		vi.stubEnv("PI_SKIP_VERSION_CHECK", undefined);
-		const settingsPath = join(agentDir, "settings.json");
-		const original = saved === undefined ? undefined : JSON.stringify({ updateChannel: saved });
-		if (original !== undefined) writeFileSync(settingsPath, original);
-		const stable = taggedRelease(selected === "stable" && newer ? "999.0.0" : VERSION);
-		const preview = taggedRelease("999.1.0-preview.1");
-		const feed = fakeFeed(preview, stable);
-		vi.stubGlobal("fetch", feed.fetcher);
-
-		await expect(handlePublicCommand(["update", "--check", ...flags])).resolves.toMatchObject({ handled: true });
-
-		const release = selected === "stable" ? stable : preview;
-		expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`Current: ${VERSION}`));
-		expect(console.log).toHaveBeenCalledWith(
-			expect.stringContaining(`channel: ${selected}; latest: ${release.listing.tag_name.slice(4)}`),
-		);
-		expect(console.log).toHaveBeenCalledWith(
-			expect.stringContaining(newer ? "Update available" : "No update available"),
-		);
-		expect(feed.requests).toEqual([listingUrl, `${release.base}/pi-release-manifest.json`]);
-		expect(mocks.packageCommands).toEqual([]);
-		expect(mocks.daemonCommands).toEqual([]);
-		expect(readdirSync(agentDir)).toEqual(saved === undefined ? [] : ["settings.json"]);
-		if (original !== undefined) expect(readFileSync(settingsPath, "utf8")).toBe(original);
-		expect(process.exitCode).toBeUndefined();
-	});
-
-	it.each(["missing", "invalid", "unreachable"])(
-		"PAPI-51 reports %s release metadata as a failed check",
-		async (failure) => {
-			vi.stubEnv("PI_OFFLINE", undefined);
-			vi.stubEnv("PI_SKIP_VERSION_CHECK", undefined);
-			const release = taggedRelease(VERSION);
-			vi.stubGlobal("fetch", async (input: string) => {
-				if (failure === "unreachable") throw new Error("Fixture network failure");
-				if (input === listingUrl) return Response.json(failure === "missing" ? [] : [release.listing]);
-				return Response.json({ invalid: true });
-			});
-			await expect(handlePublicCommand(["update", "--check"])).resolves.toMatchObject({ handled: true });
-			expect(process.exitCode).toBe(1);
-			expect(console.error).toHaveBeenCalledWith(expect.stringContaining("stable"));
-			expect(console.log).not.toHaveBeenCalled();
-			expect(mocks.packageCommands).toEqual([]);
-		},
-	);
-
-	it.each(
-		[
-			["--force"],
-			["--rollback"],
-			["--archive", "local.tar.gz"],
-			["--source", "local"],
-			["--preview", "--stable"],
-			["--stable", "--nightly"],
-			[DAEMON_UPDATE_RESTART_COORDINATOR_FLAG],
-		].map((flags) => ({ flags })),
-	)("PAPI-51 rejects incompatible check flags $flags before lookup", async ({ flags }) => {
-		const fetcher = vi.fn(fakeFeed().fetcher);
-		vi.stubGlobal("fetch", fetcher);
-		vi.stubEnv("PI_OFFLINE", undefined);
-		vi.stubEnv("PI_SKIP_VERSION_CHECK", undefined);
-		await expect(handlePublicCommand(["update", "--check", ...flags])).resolves.toMatchObject({ handled: true });
-		expect(process.exitCode).toBe(1);
-		expect(fetcher).not.toHaveBeenCalled();
-		expect(mocks.packageCommands).toEqual([]);
-	});
-
-	it("PAPI-51 documents the read-only check in update help", async () => {
-		await expect(handlePublicCommand(["update", "--help"])).resolves.toMatchObject({ handled: true });
-		expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/--check.*without installing/));
-	});
-
 	it("forwards hidden update restart coordinator invocations", async () => {
 		const args = ["update", DAEMON_UPDATE_RESTART_COORDINATOR_FLAG, "--daemon-socket", "custom-daemon.sock"];
 
@@ -664,6 +581,109 @@ describe("public command routing", () => {
 
 	it("shows incident in the top-level command list", () => {
 		expect(formatTopLevelHelp()).toContain("incident");
+	});
+});
+
+describe("read-only update check", () => {
+	let agentDir: string;
+	beforeEach(() => {
+		agentDir = mkdtempSync(join(tmpdir(), "pi-update-check-"));
+		vi.stubEnv(ENV_AGENT_DIR, agentDir);
+		mocks.daemonCommands.length = 0;
+		mocks.packageCommands.length = 0;
+		process.exitCode = undefined;
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+
+	afterEach(() => {
+		process.exitCode = undefined;
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
+		rmSync(agentDir, { recursive: true, force: true });
+	});
+
+	it.each([
+		{ saved: undefined, flags: [], selected: "stable", newer: false },
+		{ saved: "stable", flags: [], selected: "stable", newer: true },
+		{ saved: "nightly", flags: [], selected: "preview", newer: true },
+		{ saved: "stable", flags: ["--preview"], selected: "preview", newer: true },
+		{ saved: undefined, flags: ["--nightly"], selected: "preview", newer: true },
+		{ saved: "nightly", flags: ["--stable"], selected: "stable", newer: false },
+	])("PAPI-51 checks $selected (saved $saved; flags $flags) without installing or saving", async (testCase) => {
+		const { saved, flags, selected, newer } = testCase;
+		vi.stubEnv("PI_OFFLINE", undefined);
+		vi.stubEnv("PI_SKIP_VERSION_CHECK", undefined);
+		const settingsPath = join(agentDir, "settings.json");
+		const original = saved === undefined ? undefined : JSON.stringify({ updateChannel: saved });
+		if (original !== undefined) writeFileSync(settingsPath, original);
+		const stable = taggedRelease(selected === "stable" && newer ? "999.0.0" : VERSION);
+		const preview = taggedRelease("999.1.0-preview.1");
+		const feed = fakeFeed(preview, stable);
+		vi.stubGlobal("fetch", feed.fetcher);
+
+		await expect(handlePublicCommand(["update", "--check", ...flags])).resolves.toMatchObject({ handled: true });
+
+		const release = selected === "stable" ? stable : preview;
+		expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`Current: ${VERSION}`));
+		expect(console.log).toHaveBeenCalledWith(
+			expect.stringContaining(`channel: ${selected}; latest: ${release.listing.tag_name.slice(4)}`),
+		);
+		expect(console.log).toHaveBeenCalledWith(
+			expect.stringContaining(newer ? "Update available" : "No update available"),
+		);
+		expect(feed.requests).toEqual([listingUrl, `${release.base}/pi-release-manifest.json`]);
+		expect(mocks.packageCommands).toEqual([]);
+		expect(mocks.daemonCommands).toEqual([]);
+		expect(readdirSync(agentDir)).toEqual(saved === undefined ? [] : ["settings.json"]);
+		if (original !== undefined) expect(readFileSync(settingsPath, "utf8")).toBe(original);
+		expect(process.exitCode).toBeUndefined();
+	});
+
+	it.each(["missing", "invalid", "unreachable"])(
+		"PAPI-51 reports %s release metadata as a failed check",
+		async (failure) => {
+			vi.stubEnv("PI_OFFLINE", undefined);
+			vi.stubEnv("PI_SKIP_VERSION_CHECK", undefined);
+			const release = taggedRelease(VERSION);
+			vi.stubGlobal("fetch", async (input: string) => {
+				if (failure === "unreachable") throw new Error("Fixture network failure");
+				if (input === listingUrl) return Response.json(failure === "missing" ? [] : [release.listing]);
+				return Response.json({ invalid: true });
+			});
+			await expect(handlePublicCommand(["update", "--check"])).resolves.toMatchObject({ handled: true });
+			expect(process.exitCode).toBe(1);
+			expect(console.error).toHaveBeenCalledWith(expect.stringContaining("stable"));
+			expect(console.log).not.toHaveBeenCalled();
+			expect(mocks.packageCommands).toEqual([]);
+		},
+	);
+
+	it.each(
+		[
+			["--force"],
+			["--rollback"],
+			["--archive", "local.tar.gz"],
+			["--source", "local"],
+			["--preview", "--stable"],
+			["--stable", "--nightly"],
+			[DAEMON_UPDATE_RESTART_COORDINATOR_FLAG],
+		].map((flags) => ({ flags })),
+	)("PAPI-51 rejects incompatible check flags $flags before lookup", async ({ flags }) => {
+		const fetcher = vi.fn(fakeFeed().fetcher);
+		vi.stubGlobal("fetch", fetcher);
+		vi.stubEnv("PI_OFFLINE", undefined);
+		vi.stubEnv("PI_SKIP_VERSION_CHECK", undefined);
+		await expect(handlePublicCommand(["update", "--check", ...flags])).resolves.toMatchObject({ handled: true });
+		expect(process.exitCode).toBe(1);
+		expect(fetcher).not.toHaveBeenCalled();
+		expect(mocks.packageCommands).toEqual([]);
+	});
+
+	it("PAPI-51 documents the read-only check in update help", async () => {
+		await expect(handlePublicCommand(["update", "--help"])).resolves.toMatchObject({ handled: true });
+		expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/--check.*without installing/));
 	});
 });
 
@@ -938,5 +958,199 @@ Socket.prototype.connect = unexpectedConnection;`,
 		expect(result.status).not.toBe(0);
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain(diagnostic);
+	});
+});
+
+describe("PAPI-50 telemetry CLI", () => {
+	const initial = { theme: "fixture", telemetry: { localMirror: true } };
+	let root: string;
+	let agentDir: string;
+	let sessionDir: string;
+	let settings: string;
+	let projectSettings: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "prime-telemetry-cli-"));
+		agentDir = join(root, "agent");
+		sessionDir = join(root, "sessions");
+		settings = join(agentDir, "settings.json");
+		projectSettings = join(root, ".prime", "agent", "settings.json");
+		mkdirSync(agentDir);
+		mkdirSync(join(root, ".prime", "agent"), { recursive: true });
+		writeFileSync(settings, JSON.stringify(initial));
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	describe("dispatcher", () => {
+		let originalExitCode: typeof process.exitCode;
+		let fetchGuard: MockInstance<typeof fetch>;
+		let connectGuard: MockInstance<Socket["connect"]>;
+
+		beforeEach(() => {
+			originalExitCode = process.exitCode;
+			vi.spyOn(process, "cwd").mockReturnValue(root);
+			vi.stubEnv(ENV_AGENT_DIR, agentDir);
+			vi.stubEnv(ENV_SESSION_DIR, sessionDir);
+			vi.stubEnv("PI_OFFLINE", undefined);
+			vi.stubEnv("DO_NOT_TRACK", undefined);
+			vi.stubEnv("PRIME_AGENT_TELEMETRY", undefined);
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			function unexpectedConnection(): never {
+				throw new Error("Telemetry settings command attempted a connection");
+			}
+			fetchGuard = vi.spyOn(globalThis, "fetch").mockImplementation(unexpectedConnection);
+			connectGuard = vi.spyOn(Socket.prototype, "connect").mockImplementation(unexpectedConnection);
+		});
+
+		afterEach(() => {
+			try {
+				expect(fetchGuard).not.toHaveBeenCalled();
+				expect(connectGuard).not.toHaveBeenCalled();
+				expect(existsSync(sessionDir)).toBe(false);
+				expect(readdirSync(agentDir)).toEqual(["settings.json"]);
+			} finally {
+				vi.restoreAllMocks();
+				vi.unstubAllEnvs();
+				process.exitCode = originalExitCode;
+			}
+		});
+
+		async function run(...args: string[]) {
+			vi.mocked(console.log).mockClear();
+			vi.mocked(console.error).mockClear();
+			process.exitCode = undefined;
+			expect((await handlePublicCommand(["telemetry", ...args])).handled).toBe(true);
+			return {
+				exitCode: process.exitCode ?? 0,
+				stdout: vi.mocked(console.log).mock.calls.flat().join("\n"),
+				stderr: vi.mocked(console.error).mock.calls.flat().join("\n"),
+			};
+		}
+
+		async function status(pattern: RegExp, ...args: string[]) {
+			const result = await run(...args);
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(result.stdout).toMatch(pattern);
+		}
+
+		it("reports effective precedence without writing settings", async () => {
+			await status(/enabled.*settings/i);
+			const projectText = JSON.stringify({ telemetry: { enabled: false } });
+			writeFileSync(projectSettings, projectText);
+			vi.stubEnv("PRIME_AGENT_TELEMETRY", "invalid");
+			await status(/disabled.*settings/i, "status");
+			vi.stubEnv("PRIME_AGENT_TELEMETRY", "yes");
+			await status(/enabled.*PRIME_AGENT_TELEMETRY/, "status");
+			expect(readFileSync(settings, "utf8")).toBe(JSON.stringify(initial));
+			expect(readFileSync(projectSettings, "utf8")).toBe(projectText);
+		});
+
+		it("persists only the global switch and keeps opt-outs effective", async () => {
+			const projectText = JSON.stringify({ telemetry: { enabled: false } });
+			writeFileSync(projectSettings, projectText);
+			await status(/disabled.*settings/i, "off");
+			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
+				...initial,
+				telemetry: { ...initial.telemetry, enabled: false },
+			});
+			expect(readFileSync(projectSettings, "utf8")).toBe(projectText);
+			rmSync(projectSettings);
+			await status(/disabled.*settings/i, "status"); // Fresh dispatch reloads global settings.
+			writeFileSync(projectSettings, projectText);
+			await status(/disabled.*settings/i, "on");
+			expect(readFileSync(projectSettings, "utf8")).toBe(projectText);
+			vi.stubEnv("DO_NOT_TRACK", "1");
+			vi.stubEnv("PRIME_AGENT_TELEMETRY", "1");
+			await status(/disabled.*DO_NOT_TRACK/, "on");
+			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({
+				...initial,
+				telemetry: { ...initial.telemetry, enabled: true },
+			});
+		});
+
+		it("shows help and rejects invalid arguments and settings without saving", async () => {
+			await status(/telemetry \[status\|on\|off\]/, "--help");
+			const invalid = await run("off", "extra");
+			expect(invalid.exitCode).toBe(1);
+			expect(invalid.stderr).toMatch(/Usage:.*telemetry/i);
+			expect(readFileSync(settings, "utf8")).toBe(JSON.stringify(initial));
+			writeFileSync(settings, "{");
+			const failed = await run("off");
+			expect(failed.exitCode).toBe(1);
+			expect(failed.stderr).toMatch(/settings/i);
+			expect(failed.stdout).not.toMatch(/saved/i);
+			expect(readFileSync(settings, "utf8")).toBe("{");
+		});
+
+		it("reports a write failure without claiming to save", async () => {
+			const storage = new InMemorySettingsStorage();
+			const manager = SettingsManager.fromStorage(storage);
+			vi.spyOn(storage, "withLock").mockImplementation(() => {
+				throw new Error("fixture write failure");
+			});
+			vi.spyOn(SettingsManager, "create").mockReturnValue(manager);
+			const failed = await run("off");
+			expect(failed.exitCode).toBe(1);
+			expect(failed.stderr).toMatch(/fixture write failure/);
+			expect(failed.stdout).not.toMatch(/saved/i);
+		});
+	});
+
+	it("routes --offline telemetry through the public CLI without connecting", () => {
+		const guard = join(root, "no-network.cjs");
+		const attemptedNetwork = join(root, "network-attempted");
+		writeFileSync(
+			guard,
+			`
+const { writeFileSync } = require("node:fs");
+function unexpectedConnection() {
+  writeFileSync(${JSON.stringify(attemptedNetwork)}, "attempted");
+  throw new Error("Telemetry settings command attempted a connection");
+}
+globalThis.fetch = unexpectedConnection;
+require("node:net").Socket.prototype.connect = unexpectedConnection;`,
+		);
+		const result = spawnSync(
+			process.execPath,
+			[
+				"--import",
+				resolve(__dirname, "../../../node_modules/tsx/dist/loader.mjs"),
+				"--import",
+				pathToFileURL(guard).href,
+				resolve(__dirname, "../src/cli.ts"),
+				"--offline",
+				"telemetry",
+			],
+			{
+				cwd: root,
+				env: {
+					PATH: process.env.PATH,
+					SystemRoot: process.env.SystemRoot,
+					HOME: root,
+					USERPROFILE: root,
+					TMPDIR: root,
+					TMP: root,
+					TEMP: root,
+					TSX_TSCONFIG_PATH: resolve(__dirname, "../../../tsconfig.json"),
+					[ENV_AGENT_DIR]: agentDir,
+					[ENV_SESSION_DIR]: sessionDir,
+					DO_NOT_TRACK: "1",
+					PRIME_AGENT_TELEMETRY: "1",
+				},
+				encoding: "utf8",
+				timeout: 10_000,
+			},
+		);
+		expect(result.error, result.stderr).toBeUndefined();
+		expect(existsSync(attemptedNetwork)).toBe(false);
+		expect(existsSync(sessionDir)).toBe(false);
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.stdout).toMatch(/disabled.*PI_OFFLINE/);
+		expect(readFileSync(settings, "utf8")).toBe(JSON.stringify(initial));
+		expect(readdirSync(agentDir)).toEqual(["settings.json"]);
 	});
 });

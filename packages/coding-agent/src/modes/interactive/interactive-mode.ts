@@ -181,7 +181,7 @@ import { type TruncationResult, truncateTail } from "../../core/tools/truncate.j
 import { PRIME_COMPACT_BUTTERFLY_LOGO } from "../../themes/prime-logo.js";
 import { getChangelogPath, parseChangelog } from "../../utils/changelog.js";
 import { spawnHidden, spawnSyncHidden } from "../../utils/child-process.js";
-import { copyToClipboard } from "../../utils/clipboard.js";
+import { clipboardCopyStatus, copyToClipboardWithOutcome } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
 import { parseGitUrl } from "../../utils/git.js";
 import { resizeImage } from "../../utils/image-resize.js";
@@ -6972,8 +6972,8 @@ export class InteractiveMode {
 
 	private async copyFullscreenSelection(text: string): Promise<void> {
 		try {
-			await copyToClipboard(text);
-			this.showStatus("Copied selection to clipboard");
+			const outcome = await copyToClipboardWithOutcome(text);
+			this.showStatus(clipboardCopyStatus(outcome, "Selection"));
 		} catch (error) {
 			this.showError(`Failed to copy selection: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -11626,8 +11626,8 @@ export class InteractiveMode {
 		}
 
 		try {
-			await copyToClipboard(text);
-			this.showStatus("Copied last agent message to clipboard");
+			const outcome = await copyToClipboardWithOutcome(text);
+			this.showStatus(clipboardCopyStatus(outcome, "Last agent message"));
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));
 		}

@@ -3,6 +3,7 @@ import { APP_NAME, SELF_UPDATE_INTERACTIVE_CHILD_ENV, VERSION } from "../config.
 import { AuthStorage } from "../core/auth-storage.js";
 import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
+import { resolveTelemetrySetting } from "../core/telemetry.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
 import {
 	getLatestPiRelease,
@@ -138,6 +139,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runShutdown(args.slice(1));
 		case "package":
 			return runPackage(args.slice(1));
+		case "telemetry":
+			return runTelemetry(args.slice(1));
 		case "factory":
 			await runFactoryCommand(args.slice(1));
 			return HANDLED;
@@ -331,6 +334,28 @@ async function runShutdown(args: string[]): Promise<PublicCommandResult> {
 	const options = parseBooleanOptions(args, new Set(["--force", "--json"]), "shutdown");
 	if (!options) return HANDLED;
 	await runShutdownAll(options.has("--json"), options.has("--force"));
+	return HANDLED;
+}
+
+async function runTelemetry(args: string[]): Promise<PublicCommandResult> {
+	const operands = args.filter((arg) => arg !== "--offline");
+	const action = operands[0] ?? "status";
+	if (operands.length > 1 || !["status", "on", "off"].includes(action)) {
+		return fail(`Usage: ${APP_NAME} ${getCommandSpec(["telemetry"])!.usage}`);
+	}
+	const settings = SettingsManager.create(process.cwd());
+	const [loadError] = settings.drainErrors();
+	if (loadError) return fail(`Could not read ${loadError.scope} settings: ${loadError.error.message}`);
+	if (action !== "status") {
+		const enabled = action === "on";
+		settings.setTelemetryEnabled(enabled);
+		await settings.flush();
+		const [writeError] = settings.drainErrors("global");
+		if (writeError) return fail(`Could not save global telemetry preference: ${writeError.error.message}`);
+		console.log(`Saved global telemetry preference: ${enabled ? "on" : "off"}.`);
+	}
+	const { enabled, source } = resolveTelemetrySetting(settings);
+	console.log(`Telemetry is ${enabled ? "enabled" : "disabled"} (${source}).`);
 	return HANDLED;
 }
 
