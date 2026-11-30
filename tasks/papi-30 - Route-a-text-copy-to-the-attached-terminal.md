@@ -1,10 +1,10 @@
 ---
 id: PAPI-30
 title: Route a text copy to the attached terminal
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-30T15:03:00Z'
+updated_date: '2026-11-30T15:05:00Z'
 labels: []
 milestone: m-0
 dependencies: []
