@@ -1,10 +1,10 @@
 ---
 id: PAPI-51
 title: Check selected release channel without installation
-status: Ready for Merge
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:31:00Z'
+updated_date: '2026-11-30T15:11:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -57,6 +57,8 @@ Public-command suite passed 95/95, including 17 PAPI-51 cases. Disabling the che
 Owner review (Request Changes): the --stable override fixture on 0c9fd98b4960f773fb204cb8d73d8c2a2be66e9e stores updateChannel:"preview", which is not the canonical persisted opt-in and can collapse to the stable default. Set the saved preference to "nightly"; require stable-only manifest fetch, no installation, and unchanged saved nightly bytes. Demonstrate a failing negative control that ignores explicit --stable, restore production code, and run the modified test file and applicable checks. Test-only unless this reveals a product defect. Merge remains on hold.
 
 Review revision for 0c9fd98b4960f773fb204cb8d73d8c2a2be66e9e: the --stable override fixture now starts with persisted updateChannel "nightly". It asserts only the listing and stable manifest are fetched, no package update or daemon command runs, and saved settings bytes are unchanged. Negative control ignoring explicit --stable selected preview and failed this one case (16 other PAPI-51 cases passed); production code was restored exactly. Full public-command.test.ts passed 95/95 and npm run check passed on the restored, test-only diff.
+
+Owner integration finding: published main advanced to 64c0b775db960af7fb1d64a59310ea70c19a24cc after PAPI-50. Candidate fcc45f877b44735202a06d1954848a76dd6e3278 needs isolated integration; merge-tree reports conflicts in public-command.test.ts and docs/upstream-feature-inventory.md. Preserve both features and inventory rows. Keep real SettingsManager with an isolated agent directory for persisted channel checks, separate from PAPI-50 routing settings spy. Run the full public-command test file and project checks; report the tested successor. No merge to main.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
