@@ -4,7 +4,7 @@ title: Route a text copy to the attached terminal
 status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-29T19:41:00Z'
+updated_date: '2026-11-30T15:03:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -68,6 +68,18 @@ Slice 3 candidate: inside tmux preserve policy, cap and explicit client targetin
 
 Review correction for 404520e42ad01bc4f996e0828549d8d61d6ec336: an SSH X11 helper may succeed on a forwarded display; helper success does not establish the clipboard location. Shared copy feedback now reports helper success on the remote host and that Pi sent no terminal copy request. No routing, cap, helper preference, API or login guard change. From packages/coding-agent: `npx tsx ../../node_modules/vitest/dist/cli.js --run test/clipboard.test.ts -t "oversized SSH X11"` failed as expected against the original wording; `npx tsx ../../node_modules/vitest/dist/cli.js --run test/clipboard.test.ts test/clipboard-binary-binding.test.ts test/login-dialog.test.ts test/interactive-mode-command-usage.test.ts --sequence.shuffle --sequence.seed=30` passed 85/85. From the repo root, `npm run check`, `npm run check:test-policy`, and `git diff --check` passed. The oversized SSH/X11 test stubs xclip on DISPLAY=localhost:10.0 and verifies the payload and no terminal write. No real SSH/X11, display or clipboard access.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-11-30T15:03:00Z
+
+---
+
+Owner integration validation: target main 816db295327b79976ba6dc9b22e02666c0661271; tested Episode successor 6fdd4cd5a5e3ffb2b1df3407f4f3ae1357eaed77. PAPI-30 diff against the new target matches the previously reviewed diff byte for byte. In packages/coding-agent, `npx tsx ../../node_modules/vitest/dist/cli.js --run test/clipboard.test.ts test/clipboard-binary-binding.test.ts test/login-dialog.test.ts test/interactive-mode-command-usage.test.ts --sequence.shuffle --sequence.seed=30` and `npx tsx ../../node_modules/vitest/dist/cli.js --run test/clipboard.test.ts test/clipboard-binary-binding.test.ts test/login-dialog.test.ts test/interactive-mode-command-usage.test.ts --sequence.shuffle --sequence.seed=3052` passed 85/85 each. The isolated two-client tmux PTY fixture passed targeting, mirroring, policy-off, no-viewer, and missing-Ms cases; it checks terminal request bytes, not clipboard contents. `npm run check`, `npm run check:test-policy`, and `git diff --check` passed. No live SSH/mosh, physical Termux, or OS clipboard verification. Ready for Merge unchanged; no code merge.
+
+---
+<!-- COMMENTS:END -->
 
 ## Final Summary
 
