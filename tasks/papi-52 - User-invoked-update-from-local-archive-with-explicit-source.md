@@ -1,10 +1,10 @@
 ---
 id: PAPI-52
 title: User-invoked update from local archive with explicit source
-status: Ready for Merge
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T20:38:00Z'
+updated_date: '2026-11-30T15:20:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -82,6 +82,8 @@ Validation: `npm run check` passed (including pre-commit and browser bundle smok
 
 Platform-identity revision ec0c726727c03fae3751779db90433d93fadaf09: the local archive updater passes the platform verified by the tagged manifest to the installer. The installer rejects a mismatch before its staging, executable probes or activation. The updater requires the v2 local-archive capability marker, so an earlier installer cannot bypass the check. A disposable public CLI regression proved that current, previous and public links and installed release directories stay unchanged, with no archive or inventory download. Removing the guard in a disposable copy let the fixture update succeed and made the regression fail; the copy was removed. Normal downloads, channel behavior, rollback and shared CLI hunks were unchanged.
 Validation: `npm run check` and pre-commit passed (including browser bundle smoke, not interactive UAT). From `packages/coding-agent`: `../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/native-installer.test.ts test/native-update.test.ts test/public-command.test.ts test/pi-release-discovery.test.ts --sequence.shuffle --sequence.seed=5283` (231 passed, 1 existing real-archive case skipped). The same runner with `--run test/native-installer.test.ts -t PAPI-52 --sequence.shuffle --sequence.seed=5284` passed all 19 selected tests. No live installation or restart.
+
+Integration finding: PAPI-51 landed on published main ef8227e45e13b345b4023fbc307c53a640186093. PAPI-52 standalone ec0c726727c03fae3751779db90433d93fadaf09 is accepted on its prior target, not validated on this one. In the existing Episode resolve the overlapping dispatcher and update help hunks, preserving check-first (including the interactive/coordinator shortcut exclusion), archive/source before legacy parsing, telemetry and ordinary update/rollback. Run the agreed combined CLI and disposable archive checks before reporting a successor tuple. No merge to main authorized.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
