@@ -4,7 +4,7 @@ title: User-invoked update from local archive with explicit source
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-30T15:20:00Z'
+updated_date: '2026-11-30T15:34:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -84,6 +84,9 @@ Platform-identity revision ec0c726727c03fae3751779db90433d93fadaf09: the local a
 Validation: `npm run check` and pre-commit passed (including browser bundle smoke, not interactive UAT). From `packages/coding-agent`: `../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/native-installer.test.ts test/native-update.test.ts test/public-command.test.ts test/pi-release-discovery.test.ts --sequence.shuffle --sequence.seed=5283` (231 passed, 1 existing real-archive case skipped). The same runner with `--run test/native-installer.test.ts -t PAPI-52 --sequence.shuffle --sequence.seed=5284` passed all 19 selected tests. No live installation or restart.
 
 Integration finding: PAPI-51 landed on published main ef8227e45e13b345b4023fbc307c53a640186093. PAPI-52 standalone ec0c726727c03fae3751779db90433d93fadaf09 is accepted on its prior target, not validated on this one. In the existing Episode resolve the overlapping dispatcher and update help hunks, preserving check-first (including the interactive/coordinator shortcut exclusion), archive/source before legacy parsing, telemetry and ordinary update/rollback. Run the agreed combined CLI and disposable archive checks before reporting a successor tuple. No merge to main authorized.
+
+Combined validation for PAPI-52 Episode commit `e9ba6877ce1d3724a7b4087e6e5bd12c16a04c0f` against exact published `main` `ef8227e45e13b345b4023fbc307c53a640186093`. The merge preserves the interactive/coordinator shortcut exclusion for `--check`, check-first dispatch, archive/source forwarding before legacy parsing, both update help entries, telemetry, ordinary updates and rollback. Disposable installer-owned fixtures verified metadata-only checks in normal and interactive-child mode, coordinator+check and archive/source mixed with check (alone or paired, both orders) rejected before metadata lookup or installer downloads with release links unchanged, valid local archive installation, offline rollback and follow-up on the canonical Pi stable feed. No live install, activation, restart, release or merge to main.
+Validation: `npm run check` and pre-commit passed (browser bundle smoke only). `cd packages/coding-agent && ../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/native-installer.test.ts test/native-update.test.ts test/public-command.test.ts test/pi-release-discovery.test.ts --sequence.shuffle --sequence.seed=5253` passed 263 tests with one existing real-archive case skipped. `cd packages/coding-agent && ../../node_modules/.bin/tsx ../../node_modules/vitest/dist/cli.js --run test/native-installer.test.ts test/public-command.test.ts -t 'PAPI-52 keeps|PAPI-52 rejects mixed|documents the read-only' --sequence.shuffle --sequence.seed=5254` passed all 11 selected tests. In isolated network-denied copies, breaking check-first dispatch, dropping the shortcut exclusion or removing archive help each caused the expected assertion failures.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
