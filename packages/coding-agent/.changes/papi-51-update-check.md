@@ -1,0 +1,1 @@
+- Added `prime-agent update --check` to check the selected Pi release channel without installing or changing the saved channel.

@@ -41,6 +41,7 @@ _COMPLETION_SUFFIX = b"\x1f"
 _CANCEL_TERM_GRACE = 0.5
 _CANCEL_KILL_WAIT = 2.0
 _COMPLETION_NOTICE_COMMAND_CAP = 1000
+_BASH_COMMAND_MIME = "application/vnd.prime-agent.bash-command+json"
 _ASYNCIO_WRAPPER_CALLBACKS = {
     ("asyncio.tasks", "gather.<locals>._done_callback"),
     ("asyncio.tasks", "shield.<locals>._inner_done_callback"),
@@ -969,7 +970,16 @@ def bash(command: str) -> BashHandle:
     if not isinstance(command, str) or not command:
         raise TypeError("command must be a non-empty str")
     _install_shutdown_hook()
-    return BashHandle(command)
+    handle = BashHandle(command)
+    repl = sys.modules.get("rlm.repl")
+    if repl is not None and repl.is_active() and repl.current_cell_completion_context() is not None:
+        repl.emit({
+            _BASH_COMMAND_MIME: {
+                "command": command[:_COMPLETION_NOTICE_COMMAND_CAP],
+                "lines": sum(1 for line in command.splitlines() if line.strip()),
+            }
+        })
+    return handle
 
 
 def _shell() -> str:

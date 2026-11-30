@@ -18,6 +18,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "../src/cli/daemon-update-restart.js";
 import { getNativeUpdatePlan } from "../src/cli/native-update.js";
 import { handlePublicCommand } from "../src/cli/public-command.js";
 import { DaemonClient } from "../src/modes/daemon/daemon-client.js";
@@ -306,7 +307,7 @@ exit 1
 	return { shim, requests: () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean) };
 }
 
-async function publicUpdate(args: string[], shim: string, offline = false) {
+async function publicUpdate(args: string[], shim: string, offline = false, interactiveChild = false) {
 	const savedPath = process.execPath;
 	const savedExitCode = process.exitCode;
 	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -320,7 +321,7 @@ async function publicUpdate(args: string[], shim: string, offline = false) {
 		PRIME_AGENT_INTERNAL_DAEMON_SUPERVISOR_SOCKET: daemonSocket(),
 		PRIME_AGENT_INSTALL_DIR: installationRoot(),
 		PRIME_AGENT_INSTALL_LINK: "0",
-		PRIME_AGENT_INTERACTIVE_SELF_UPDATE: "",
+		PRIME_AGENT_INTERACTIVE_SELF_UPDATE: interactiveChild ? "1" : "",
 		PI_OFFLINE: offline ? "1" : "",
 		DO_NOT_TRACK: "1",
 	};
@@ -783,6 +784,59 @@ download_prime_agent_package "$1" "$prime_agent_base_url/releases/v$1/$prime_age
 			expect(result.code, result.output).toBe(0);
 		}
 	}
+
+	it.each([false, true])("PAPI-52 keeps PAPI-51 check metadata-only (interactive child: %s)", async (child) => {
+		await installPublicArchiveBaseline();
+		const settings = join(home, "agent/settings.json");
+		mkdirSync(dirname(settings), { recursive: true });
+		const saved = '{"updateChannel":"stable"}\n';
+		writeFileSync(settings, saved);
+		const prior = readlinkSync(command());
+		const previous = join(dirname(command()), "previous");
+		const priorPrevious = readlinkSync(previous);
+		const stable = taggedRelease("1.0.3");
+		const preview = taggedRelease("1.0.4-preview.1");
+		const fetches = mockPublicReleaseFeed(preview, stable);
+		const downloads = mockInstallerDownloads();
+
+		const result = await publicUpdate(["--check", "--preview"], downloads.shim, false, child);
+		expect(result.code, result.output).toBe(0);
+		expect(result.output).toMatch(/channel: preview; latest: 1\.0\.4-preview\.1/);
+		expect(fetches).toContain(`${preview.base}/pi-release-manifest.json`);
+		expect(
+			fetches.every((url) => url.includes("/api.github.com/") || url.endsWith("/pi-release-manifest.json")),
+		).toBe(true);
+		expect(downloads.requests()).toEqual([]);
+		expect(readlinkSync(command())).toBe(prior);
+		expect(readlinkSync(previous)).toBe(priorPrevious);
+		expect(readFileSync(settings, "utf8")).toBe(saved);
+	});
+
+	it.each(
+		[
+			[DAEMON_UPDATE_RESTART_COORDINATOR_FLAG],
+			["--archive", "/missing/prime-agent.tar.gz"],
+			["--source", piReleases],
+			["--archive", "/missing/prime-agent.tar.gz", "--source", piReleases],
+		].flatMap((flags) => [{ args: ["--check", ...flags] }, { args: [...flags, "--check"] }]),
+	)("PAPI-52 rejects mixed check arguments $args without changing the managed install", async ({ args }) => {
+		await installPublicArchiveBaseline();
+		const prior = readlinkSync(command());
+		const previous = join(dirname(command()), "previous");
+		const priorPrevious = readlinkSync(previous);
+		const releases = readdirSync(join(installationRoot(), "releases"));
+		const fetches = mockPublicReleaseFeed(taggedRelease("1.0.3"));
+		const downloads = mockInstallerDownloads();
+
+		const result = await publicUpdate(args, downloads.shim);
+		expect(result.code, result.output).toBe(1);
+		expect(result.output).toMatch(/update --check/);
+		expect(fetches).toEqual([]);
+		expect(downloads.requests()).toEqual([]);
+		expect(readlinkSync(command())).toBe(prior);
+		expect(readlinkSync(previous)).toBe(priorPrevious);
+		expect(readdirSync(join(installationRoot(), "releases"))).toEqual(releases);
+	});
 
 	it("PAPI-52 installs a published preview archive locally, rolls back offline, and still follows stable", async () => {
 		await installPublicArchiveBaseline();

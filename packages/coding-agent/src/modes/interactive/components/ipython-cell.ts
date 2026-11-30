@@ -5,8 +5,10 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import stripAnsi from "strip-ansi";
 import { formatAgentMessageParticipant } from "../../../core/agent-messages.js";
-import { previewIpythonCode, pythonStatementLines } from "../../../core/tools/code-preview.js";
+import type { KernelBashCommands } from "../../../core/kernel/index.js";
+import { previewBashCommand, previewIpythonCode, pythonStatementLines } from "../../../core/tools/code-preview.js";
 import { generateDiffString } from "../../../core/tools/edit-diff.js";
 import { parseIpythonBashCell } from "../../../core/tools/ipython-cell-code.js";
 import { getLanguageFromPath, highlightCode, theme } from "../theme/theme.js";
@@ -72,6 +74,7 @@ interface IpythonDetails {
 	backgroundOutput?: string;
 	diffs?: DiffDisplay[];
 	sentAgentMessages?: SentAgentMessageDisplay[];
+	bashCommands?: KernelBashCommands;
 	error?: IpythonErrorDetails;
 }
 
@@ -153,8 +156,32 @@ function readDetails(details: unknown): IpythonDetails {
 		backgroundOutput: typeof record.backgroundOutput === "string" ? record.backgroundOutput : undefined,
 		diffs: readDiffDisplays(record.diffs),
 		sentAgentMessages: readSentAgentMessages(record.sentAgentMessages),
+		bashCommands: readBashCommands(record.bashCommands),
 		error,
 	};
+}
+
+function readBashCommands(value: unknown): KernelBashCommands | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const { first, count, lines } = value as Partial<KernelBashCommands>;
+	if (
+		typeof first !== "string" ||
+		!first ||
+		first.length > 2000 ||
+		typeof count !== "number" ||
+		!Number.isSafeInteger(count) ||
+		count < 1 ||
+		typeof lines !== "number" ||
+		!Number.isSafeInteger(lines) ||
+		lines < 0
+	)
+		return undefined;
+	return { first, count, lines };
+}
+
+function inputLineCount(code: string): number {
+	const body = parseIpythonBashCell(code)?.body ?? code;
+	return body.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
 }
 
 function readSentAgentMessages(value: unknown): SentAgentMessageDisplay[] | undefined {
@@ -393,8 +420,14 @@ export class IPythonCellComponent implements Component {
 	private collapsedLine(details: IpythonDetails): string {
 		const code = this.state.code.trimEnd();
 		const isBashCell = parseIpythonBashCell(code) !== undefined;
-		const preview = previewIpythonCode(code);
-		const languageLabel = isBashCell && preview.language !== "bash" ? `bash · ${preview.language}` : preview.language;
+		const bash = details.bashCommands;
+		const dominant = bash && bash.lines * 2 >= inputLineCount(code) ? bash : undefined;
+		const preview = dominant ? previewBashCommand(stripAnsi(dominant.first)) : previewIpythonCode(code);
+		const languageLabel = dominant
+			? "bash"
+			: isBashCell && preview.language !== "bash"
+				? `bash · ${preview.language}`
+				: preview.language;
 		const parts = [`${this.marker(details)} ${theme.fg("muted", languageLabel)}`];
 
 		if (preview.text) {
@@ -404,6 +437,8 @@ export class IPythonCellComponent implements Component {
 		} else if (!this.state.executionStarted) {
 			parts.push(theme.fg("dim", "waiting for code"));
 		}
+
+		if (dominant && dominant.count > 1) parts.push(theme.fg("dim", `+${dominant.count - 1} more`));
 
 		const counts = this.lineCounts(details);
 		if (counts) {
@@ -448,9 +483,7 @@ export class IPythonCellComponent implements Component {
 	// `↑in ↓out lines` — the "lines" unit disambiguates from the token counts on
 	// the activity line. Output is omitted for edits (the diff shows on expand).
 	private lineCounts(details: IpythonDetails): string | undefined {
-		const bashCell = parseIpythonBashCell(this.state.code);
-		const body = (bashCell?.body ?? this.state.code).split(/\r?\n/);
-		const input = body.filter((line) => line.trim().length > 0).length;
+		const input = inputLineCount(this.state.code);
 
 		const hasDiffs = (details.diffs?.length ?? 0) > 0;
 		const sentMessages = details.sentAgentMessages ?? [];

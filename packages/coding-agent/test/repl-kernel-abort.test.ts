@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ExtensionContext } from "../src/core/extensions/types.js";
 import {
 	AGENT_MESSAGE_DISPLAY_MIME,
+	BASH_ACTIVITY_DISPLAY_MIME,
+	BASH_COMMAND_DISPLAY_MIME,
+	createDeferred,
 	type KernelSentAgentMessage,
 	ReplKernelManager,
 } from "../src/core/kernel/index.js";
+import { createIpythonToolDefinition, type IpythonKernelProvisioner } from "../src/core/tools/ipython.js";
 
 type ExecuteResult = Awaited<ReturnType<ReplKernelManager["execute"]>>;
 
@@ -443,6 +448,47 @@ describe("ReplKernelManager abort handling", () => {
 			expect(writeLine.mock.calls.map((call) => (call[0] as { type?: string }).type)).toContain("shutdown");
 			expect(killSignals).toContain("SIGTERM");
 		});
+	});
+
+	it("PAPI-34 passes only current-cell launch details to the tool result", async () => {
+		let written = createDeferred<void>();
+		const writeLine = async () => written.resolve();
+		const { manager, internals } = runningManagerWith(writeLine);
+		const provisioner = { ensure: async () => manager } as unknown as IpythonKernelProvisioner;
+		const tool = createIpythonToolDefinition(process.cwd(), { provisioner });
+		const execute = (code: string) => tool.execute("call", { code }, undefined, undefined, {} as ExtensionContext);
+		const launch = (id: string | null, command: string, lines: number) => {
+			internals.handleEvent({ event: "display", id, data: { [BASH_COMMAND_DISPLAY_MIME]: { command, lines } } });
+		};
+		try {
+			const result = execute("await helper()");
+			await written.promise;
+			const id = requireExecution(internals).requestId;
+			launch(null, "printf unrelated", 1);
+			launch(id, "printf first", 1);
+			launch(id, "printf second", 2);
+			internals.handleEvent({
+				event: "display",
+				id,
+				data: {
+					[BASH_ACTIVITY_DISPLAY_MIME]: { id: "a".repeat(32), pid: 1, active: false },
+				},
+			});
+			internals.handleEvent({ event: "done", id, status: "ok" });
+			const settled = await result;
+			expect(settled.details.bashCommands).toEqual({ first: "printf first", count: 2, lines: 3 });
+			expect(settled.content).toEqual([{ type: "text", text: "" }]);
+
+			written = createDeferred<void>();
+			const next = execute("42");
+			await written.promise;
+			const nextId = requireExecution(internals).requestId;
+			launch(id, "printf late", 5);
+			internals.handleEvent({ event: "done", id: nextId, status: "ok" });
+			expect((await next).details).not.toHaveProperty("bashCommands");
+		} finally {
+			manager.disposeSync();
+		}
 	});
 
 	// Output that is not owned by the running cell must never leak into its stdout.

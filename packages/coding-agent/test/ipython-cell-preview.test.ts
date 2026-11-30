@@ -1,3 +1,4 @@
+import stripAnsi from "strip-ansi";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { IPythonCellComponent } from "../src/modes/interactive/components/ipython-cell.js";
 import { initTheme, preloadCodeHighlighter, theme } from "../src/modes/interactive/theme/theme.js";
@@ -65,6 +66,22 @@ describe("IPythonCellComponent collapsed preview styling", () => {
 
 		expect(raw).toContain(theme.fg("dim", "!git status --short"));
 		expect(raw).not.toContain(theme.fg("bashMode", "!git status --short"));
+	});
+
+	it("PAPI-34 uses attributed shell metadata at the dominance boundary and keeps the original source", () => {
+		useTruecolor();
+		const code = "await helper()\nif False:\n    await bash('printf never')\nprint('done')";
+		const state = { code, details: { status: "ok", bashCommands: { first: "printf first", count: 2, lines: 2 } } };
+		const collapsed = renderCell(state);
+		expect(collapsed).toContain("printf first");
+		expect(collapsed).toContain("+1 more");
+		expect(collapsed).not.toContain("never");
+		const expanded = stripAnsi(renderCell({ ...state, expanded: true }));
+		expect(expanded).toContain("await helper()");
+		expect(expanded).toContain("printf never");
+		const old = renderCell({ code, details: { status: "ok" } });
+		expect(old).not.toContain("+1 more");
+		expect(renderCell({ ...state, code: `${code}\nprint(42)` })).not.toContain("printf first");
 	});
 
 	it("keeps syntax highlighting on the expanded python code block", () => {
