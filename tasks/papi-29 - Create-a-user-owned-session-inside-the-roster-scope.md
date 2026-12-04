@@ -1,10 +1,10 @@
 ---
 id: PAPI-29
 title: Create a user-owned session inside the roster scope
-status: Blocked
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-28T19:39:00Z'
+updated_date: '2026-12-04T05:53:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -50,6 +50,14 @@ created: 2026-11-28T19:39:00Z
 ---
 
 Episode creation blocked: the allocated Orca worktree was prepared and its launch run dispatched, but Prime Agent startup stopped at a daemon-version mismatch prompt warning that takeover would terminate one busy session. Binding timed out; no Episode session or execute admission was verified. The same operation and resources are preserved, with no replay. Unblock by resolving the daemon-version mismatch without interrupting active work, then reconcile the existing launch and initial-assignment evidence before any supported same-operation recovery.
+
+---
+
+created: 2026-12-04T05:53:00Z
+
+---
+
+The daemon mismatch was cleared without replay. Under operator approval, retired only failed allocation 862d122c-4817-4dfc-927f-09cd37f1023b at f02d0183a47b6e76a3cb6debfc03b7459bb7ec06; verified worktree, branch and owner slot removed. Disabled launch automation 4a3b5bf6-1119-4941-8c3a-8c4ee88bee2b and run 2b59ff7b-5a4e-42d8-86ea-0c3c01f259a5 were preserved. The watch timeout does not establish historical assignment delivery or nondelivery. Restoring the reviewed plan for one separately authorized fresh Episode after readiness; no fresh assignment sent by this update.
 
 ---
 <!-- COMMENTS:END -->
