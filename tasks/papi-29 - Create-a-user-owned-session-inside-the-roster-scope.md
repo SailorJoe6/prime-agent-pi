@@ -4,7 +4,7 @@ title: Create a user-owned session inside the roster scope
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-04T06:27:00Z'
+updated_date: '2026-12-04T06:38:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -50,7 +50,7 @@ v0.10.0 scoped new session. Agents view + daemon create. No worker spawn, child 
 <!-- AC:BEGIN -->
 - [x] #1 Scoped New in A (different cwd from launch) opens a user session one level below A in A’s cwd.
 - [x] #2 Back returns to that row in A.
-- [ ] #3 Unscoped New remains a root.
+- [x] #3 Unscoped New remains a root.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -74,6 +74,8 @@ Daemon slice at e44d1174a7cd426d1d23819b5c956e17764da2b5: optional create.roster
 Agents view slice at 83e74ec0fdb9ca661452f619091223090d38b5ab: New uses the resolved saved scope root even with a different row highlighted, and omits the scoped field without a saved scope. Live and saved user-owned rows appear directly in that scope, including empty fresh sessions, without counting as workers. The three new scoped regressions failed before the fix; all 168 tests in agents-view-mode, agents-view-state, agents-view-roster and agents-view-empty-sessions passed, as did npm run check and pre-commit. Changelog and parity inventory updated. No criteria checked yet: still need the combined offline New and exact Back selection proof through the normal supervisor path (including unscoped root), plus old-client/new-daemon wire coverage before candidate review.
 
 Production-path Back checkpoint at 3e4d58a89c584dba12009d2185b29ddfd98bba9d: isolated supervisor and ordinary worker, faux offline provider, saved scope A and competing row with a different launch cwd. Drives real Agents view and chat keyboard actions: Ctrl+N opens an empty top-level user session in A; Back+Enter reopens the exact created session; Left out of restored scope reopens A. Verified saved file ID, cwd and display parent; no fork path or RLM child ID. The regression exposed hidden draft rows and a failed immediate reopen during empty detach eviction; scoped drafts now remain visible and are exempt from that immediate eviction. Validation: 222 tests in 4685-daemon-client-modes, agents-view-mode, agents-view-state and daemon-session-list; focused PAPI-29 shuffled with seeds 19 and 41; npm run check and pre-commit passed. Criteria 1 and 2 checked. Unscoped root New through Agents view and old-client/new-daemon wire proof remain, followed by independent same-provider Astra review. Not a merge candidate.
+
+Root New and wire checkpoint at 7903068926e91d5e2cc0083c6f04153d19d2d516 (test-only): in the same production Agents view flow, Ctrl+N at root opens a distinct, empty depth-zero user session in launch cwd, without roster parent, worker ID or fork lineage. Back+Enter opens an existing nonempty row, not the ordinary empty draft. A separate raw Unix socket fixture sends the pre-change protocol-7/schema-31 create envelope without a roster parent to the new capability-advertising supervisor, proving it returns and persists an ordinary root. Prior new-client/old-daemon refusal remains covered. All 397 targeted tests, both focused shuffle seeds (19 and 41), npm run check and pre-commit passed. A deliberate all-drafts-visible negative control timed out at navigation; it was reverted and is not assertion-level evidence. Criterion 3 checked. Independent exact-candidate review pending.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -95,3 +97,9 @@ The daemon mismatch was cleared without replay. Under operator approval, retired
 
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Scoped New opens a fresh user-owned session directly under the saved scope root in that root’s cwd, without worker ownership or inherited transcript. Back restores that scope and selects the exact session. Unscoped New opens a fresh ordinary root in the launch cwd and leaves ordinary empty draft navigation unchanged. Offline Agents view, supervisor, persistence, and both mixed-version create cases are covered. This summary records implementation and validation; review and lifecycle decisions are separate.
+<!-- SECTION:FINAL_SUMMARY:END -->
