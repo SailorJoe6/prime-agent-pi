@@ -4,7 +4,7 @@ title: Create a user-owned session inside the roster scope
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-04T05:58:00Z'
+updated_date: '2026-12-04T06:00:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -41,6 +41,12 @@ v0.10.0 scoped new session. Agents view + daemon create. No worker spawn, child 
 3. Reuse the roster’s open/back and selection state so returning from the new chat retains A’s scope and selects the exact created row. Keep existing navigation for other rows and root New.
 4. Prove through the roster action and daemon create/readback with offline fixtures: distinct launch and A directories, a fresh user-owned row directly under A (not a spawned child), Back restoring A and the exact created selection, and unscoped New still creating a root. Use existing agents-view and daemon suites, with a failing regression control; run changed tests directly and the required project/test-policy checks. Add a coding-agent changelog fragment and update the scoped New entry in the parity inventory without claiming adjacent features.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First slice: prove that a fresh saved session can carry a display-only scope parent through session-file write/readback without changing its RLM depth or fork lineage. Existing New sends the launch config unchanged and no parent. Released v0.10.0 selects scope-root file and cwd (or ordinary New if no saved parent). Wire, row placement, and Back remain open until the production create/roster integration is tested.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
