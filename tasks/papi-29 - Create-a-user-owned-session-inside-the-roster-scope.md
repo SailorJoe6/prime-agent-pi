@@ -4,7 +4,7 @@ title: Create a user-owned session inside the roster scope
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-04T06:09:00Z'
+updated_date: '2026-12-04T06:14:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -29,6 +29,11 @@ modified_files:
   - packages/coding-agent/src/modes/daemon/scoped-session-create.ts
   - packages/coding-agent/test/daemon-mode.test.ts
   - packages/coding-agent/test/daemon-client.test.ts
+  - packages/coding-agent/src/modes/agents-view/agents-view-mode.ts
+  - packages/coding-agent/src/modes/agents-view/agents-view-state.ts
+  - packages/coding-agent/test/agents-view-mode.test.ts
+  - packages/coding-agent/test/agents-view-state.test.ts
+  - packages/coding-agent/.changes/papi-29-scoped-new.md
 type: feature
 ordinal: 29000
 ---
@@ -63,6 +68,8 @@ First slice: prove that a fresh saved session can carry a display-only scope par
 Storage slice implemented at code commit 54df2d8dc3250492c4e6b7adf65f4547d7a3f9d3: optional rosterParentSession round-trips through fresh JSONL as rosterParentSessionPath; separate from parentSession and RLM depth. Offline fixture uses a parent at RLM depth 2 and confirms a fresh empty transcript at ordinary depth 0 in the scope cwd; ordinary creation writes no roster edge. Regression failed before implementation on missing rosterParentSessionPath; all 50 file-operations tests and npm run check passed. No acceptance criteria checked: wire/create and live/saved roster placement plus exact Back selection still need end-to-end verification. No user-visible change in this slice.
 
 Daemon slice at e44d1174a7cd426d1d23819b5c956e17764da2b5: optional create.rosterParentSession uses the saved scope cwd, creates and persists an empty top-level session, and carries a display-only path in live and saved daemon summaries. No RLM ownership/depth change. Protocol 7 schema 32 gates the optional create field with scoped_session_create. The daemon regression failed on launch cwd and absent roster edge before implementation; the four daemon suites passed 216 tests, focused PAPI-29 rerun passed 4, and npm run check passed. Still open: wire the Agents view resolved scope root into create, place live/saved rows, verify exact Back and root New, and confirm old-client/new-daemon behavior at the wire boundary before merge review. No product criteria checked; not a merge candidate.
+
+Agents view slice at 83e74ec0fdb9ca661452f619091223090d38b5ab: New uses the resolved saved scope root even with a different row highlighted, and omits the scoped field without a saved scope. Live and saved user-owned rows appear directly in that scope, including empty fresh sessions, without counting as workers. The three new scoped regressions failed before the fix; all 168 tests in agents-view-mode, agents-view-state, agents-view-roster and agents-view-empty-sessions passed, as did npm run check and pre-commit. Changelog and parity inventory updated. No criteria checked yet: still need the combined offline New and exact Back selection proof through the normal supervisor path (including unscoped root), plus old-client/new-daemon wire coverage before candidate review.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
