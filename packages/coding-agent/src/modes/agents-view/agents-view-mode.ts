@@ -2028,6 +2028,7 @@ export class AgentsViewMode implements Component, Focusable {
 	private async createNewSession(): Promise<boolean> {
 		if (this.creatingNewSession || this.stopped) return false;
 		this.creatingNewSession = true;
+		const rosterParentSession = this.scopeRootSummary?.sessionFile;
 		try {
 			const client = await this.connectDedicatedClient();
 			try {
@@ -2036,6 +2037,7 @@ export class AgentsViewMode implements Component, Focusable {
 					type: "create",
 					config: this.options.config,
 					env: collectDaemonClientEnv(),
+					...(rosterParentSession ? { rosterParentSession } : {}),
 				});
 				const created = expectSessionSummary(requireDaemonData(response));
 				// The view can finish mid-create; kill the fresh session instead of orphaning it.

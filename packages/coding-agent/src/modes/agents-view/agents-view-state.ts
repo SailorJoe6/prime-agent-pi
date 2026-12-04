@@ -301,6 +301,7 @@ export function summaryForUnifiedRecord(record: UnifiedSessionRecord): SessionSu
 			usage: record.daemon.usage ?? saved.usage,
 			sessionFile: record.daemon.sessionFile ?? canonicalSessionPath(saved.path),
 			parentSessionPath: record.daemon.parentSessionPath ?? saved.parentSessionPath,
+			rosterParentSessionPath: record.daemon.rosterParentSessionPath ?? saved.rosterParentSessionPath,
 			rlmDepth: record.daemon.rlmDepth ?? saved.rlmDepth,
 			created: record.daemon.created ?? saved.created.toISOString(),
 			modified: record.daemon.modified ?? saved.modified.toISOString(),
@@ -319,6 +320,7 @@ export function summaryForUnifiedRecord(record: UnifiedSessionRecord): SessionSu
 		sessionId: saved.id,
 		sessionFile: canonicalSessionPath(saved.path),
 		parentSessionPath: saved.parentSessionPath,
+		rosterParentSessionPath: saved.rosterParentSessionPath,
 		sessionName: saved.name,
 		cwd: saved.cwd,
 		isStreaming: false,
@@ -491,6 +493,7 @@ export function filterEmptyAgentsViewSessions(
 			Boolean(record.saved?.allMessagesText.trim()) ||
 			(summary.usage?.cost ?? 0) > 0 ||
 			isSubagentSummary(summary) ||
+			Boolean(summary.rosterParentSessionPath) ||
 			preservedSessionIds.has(summary.sessionId);
 		if (!keep) continue;
 		let current: UnifiedSessionRecord | undefined = record;
@@ -609,6 +612,11 @@ function findParentRecord(
 	record: UnifiedSessionRecord,
 	byKey: ReadonlyMap<string, UnifiedSessionRecord>,
 ): UnifiedSessionRecord | undefined {
+	const rosterParentPath = record.daemon?.rosterParentSessionPath ?? record.saved?.rosterParentSessionPath;
+	if (rosterParentPath) {
+		const parent = byKey.get(fileIdentity(rosterParentPath));
+		if (parent) return parent;
+	}
 	const daemonKeys = record.daemon ? getParentKeys(record.daemon) : [];
 	const savedKey = record.saved?.parentSessionPath ? fileIdentity(record.saved.parentSessionPath) : undefined;
 	for (const key of savedKey ? [...daemonKeys, savedKey] : daemonKeys) {

@@ -1317,6 +1317,30 @@ describe("agents view reply delivery on inactive sessions", () => {
 		expect(submit).toHaveBeenCalledWith("expanded paste body", "followUp");
 	});
 
+	it.each([
+		["saved scope", "/tmp/scope.jsonl", "/tmp/scope.jsonl"],
+		["scope without a file", null, undefined],
+		["unscoped", undefined, undefined],
+	] as const)("PAPI-29: New uses the resolved %s, not the selected row", async (_case, scopeFile, parent) => {
+		const config = { cwd: "/tmp/launch" };
+		const request = vi.fn(async (_command: object) => ({ success: true, data: summary() }));
+		const self = {
+			options: { config },
+			scopeRootSummary: scopeFile === undefined ? undefined : summary({ sessionFile: scopeFile ?? undefined }),
+			rows: [{ summary: summary({ sessionFile: "/tmp/highlighted.jsonl" }) }],
+			selectedIndex: 0,
+			connectDedicatedClient: async () => ({ close: vi.fn(), request }),
+			setStatusMessage: vi.fn(),
+			selectSummary: vi.fn(),
+			finish: vi.fn(),
+		};
+		expect(await invoke("createNewSession", self)).toBe(true);
+		const command = request.mock.calls[0]?.[0];
+		expect(command).toMatchObject({ type: "create", config });
+		if (parent) expect(command).toHaveProperty("rosterParentSession", parent);
+		else expect(command).not.toHaveProperty("rosterParentSession");
+	});
+
 	// [the view finishes mid-create, the requests the dedicated connection carries]
 	it.each([
 		["opens it", false, ["create"]],
