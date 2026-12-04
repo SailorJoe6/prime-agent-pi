@@ -71,6 +71,7 @@ export interface SessionSummary {
 	parentActiveSessionId?: string;
 	parentSessionId?: string;
 	parentSessionPath?: string;
+	rosterParentSessionPath?: string;
 	rlmChildId?: string;
 	repliedSinceTask?: boolean;
 	rlmParentNodeId?: string;
@@ -409,6 +410,7 @@ export function summaryForActiveSession(
 		parentActiveSessionId: metadata.parentActiveSessionId,
 		parentSessionId: metadata.parentSessionId,
 		parentSessionPath: savedSession?.parentSessionPath ?? metadata.parentSessionFile,
+		rosterParentSessionPath: session.sessionManager.getHeader?.()?.rosterParentSession,
 		rlmChildId: metadata.rlmChildId,
 		...(metadata.kind === "subagent" && session.repliedToParentSinceTask !== undefined
 			? { repliedSinceTask: session.repliedToParentSinceTask }
@@ -596,6 +598,7 @@ export function summaryForInactiveSession(
 		lastActivityAt: session.modified.toISOString(),
 		firstMessage: session.firstMessage,
 		parentSessionPath: session.parentSessionPath,
+		rosterParentSessionPath: session.rosterParentSessionPath,
 		rlmDepth: session.rlmDepth,
 		usage: session.usage,
 		// Carry the persisted recap/verdict so an off-daemon session keeps its

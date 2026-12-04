@@ -176,6 +176,7 @@ import {
 	withPassiveRlmDescendantInfos,
 } from "./rlm-ledger.js";
 import { serializeSavedSessionInfo } from "./saved-session-info.js";
+import { resolveRosterCreateScope } from "./scoped-session-create.js";
 import { SNAPSHOT_TARGET_CHUNK_BYTES, SnapshotTranscriptCache } from "./snapshot-transcript-cache.js";
 import { WorkerRecoveryJournal } from "./worker-recovery-journal.js";
 
@@ -3154,6 +3155,8 @@ export class DaemonSupervisor {
 			}
 			createCommand = { ...command, name: normalizedName };
 		}
+		const scope = await resolveRosterCreateScope(command);
+		if (scope) createCommand = { ...createCommand, config: { ...command.config, cwd: scope.cwd } };
 		const ownerClientId = command.lifecycle === "client_owned" ? clientId : undefined;
 		if (command.sessionPath) {
 			const activeMatches = this.matchWorkers(command.sessionPath);

@@ -141,10 +141,52 @@ describe("PAPI-7 daemon model admission", () => {
 			setResponses: faux.setResponses,
 			command: (command: Extract<DaemonCommand, { type: "set_model" | "cycle_model" }>) =>
 				daemon.handleCommand(makeClient("papi7-client", command.activeSessionId), command),
+			control: (command: DaemonCommand) => daemon.handleCommand(makeClient("papi29-client", ""), command),
 			createSavedSession: () => SessionManager.create(tempDir, sessionDir),
 			restore: (sessionPath: string) => daemon.createRuntime({ type: "create", sessionPath }),
 		};
 	}
+
+	it("PAPI-29 creates a fresh user session in the saved scope cwd and reports its roster parent", async () => {
+		const fixture = setup();
+		const parent = fixture.createSavedSession();
+		const scopeCwd = join(parent.getCwd(), "scope");
+		mkdirSync(scopeCwd);
+		const scopedParent = SessionManager.create(scopeCwd, parent.getSessionDir());
+		scopedParent.flushNow();
+		const parentPath = scopedParent.getSessionFile()!;
+
+		const result = await fixture.control({ type: "create", rosterParentSession: parentPath });
+		expect(result).toMatchObject({
+			success: true,
+			data: {
+				cwd: scopeCwd,
+				runtimeKind: "top-level",
+				rlmDepth: 0,
+				rosterParentSessionPath: parentPath,
+				messageCount: 0,
+			},
+		});
+		const created = (result?.success ? result.data : undefined) as SessionSummary;
+		expect(created.sessionFile).not.toBe(parentPath);
+		expect(created.parentSessionPath).toBeUndefined();
+		expect(created.rlmChildId).toBeUndefined();
+		expect(await readSessionInfo(created.sessionFile!)).toMatchObject({
+			id: created.sessionId,
+			cwd: scopeCwd,
+			rosterParentSessionPath: parentPath,
+			rlmDepth: 0,
+			messageCount: 0,
+		});
+		const unscoped = await fixture.control({ type: "create" });
+		expect(unscoped).toMatchObject({
+			success: true,
+			data: { cwd: parent.getCwd(), runtimeKind: "top-level", rlmDepth: 0 },
+		});
+		expect(
+			((unscoped?.success ? unscoped.data : undefined) as SessionSummary).rosterParentSessionPath,
+		).toBeUndefined();
+	});
 
 	it("admits a case-folded bare exact match on startup but refuses an explicit model outside the allowlist", async () => {
 		const fixture = setup();

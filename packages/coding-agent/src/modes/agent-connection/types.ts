@@ -130,6 +130,7 @@ export interface AgentConnectionSavedSessionInfo {
 	name?: string;
 	state?: AgentConnectionSavedSessionState;
 	parentSessionPath?: string;
+	rosterParentSessionPath?: string;
 	rlmDepth?: number;
 	created: Date;
 	modified: Date;

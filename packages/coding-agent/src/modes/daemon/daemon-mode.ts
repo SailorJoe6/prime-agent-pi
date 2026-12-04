@@ -247,6 +247,7 @@ import {
 	writeRlmSubagentDisplayEntry,
 } from "./rlm-subagent-display.js";
 import { serializeSavedSessionInfo } from "./saved-session-info.js";
+import { resolveRosterCreateScope } from "./scoped-session-create.js";
 import {
 	createSnapshotTranscriptChunks,
 	SNAPSHOT_TARGET_CHUNK_BYTES,
@@ -1780,7 +1781,9 @@ export class AgentDaemon {
 		command: Extract<DaemonCommand, { type: "create" }>,
 		runtimeOpenGuard?: RuntimeOpenGuard,
 	): Promise<ActiveSessionState> {
+		const scope = await resolveRosterCreateScope(command);
 		const config = mergeAgentSessionRuntimeConfig(this.options.defaultSessionConfig, command.config);
+		if (scope) config.cwd = scope.cwd;
 		if (!config.cwd) {
 			throw new Error("Active session config is missing cwd");
 		}
@@ -1916,6 +1919,7 @@ export class AgentDaemon {
 					: command.continueRecent
 						? SessionManager.continueRecent(cwd, config.sessionDir)
 						: SessionManager.create(cwd, config.sessionDir);
+			if (scope) sessionManager.newSession({ rosterParentSession: scope.path });
 		} catch (error) {
 			sessionLease?.release();
 			releaseOpenReservation();
@@ -1991,6 +1995,7 @@ export class AgentDaemon {
 				await runtime.dispose().catch(() => undefined);
 				throw new RuntimeOpenCancelledError();
 			}
+			if (scope) sessionManager.flushNow();
 			const state = await this.addRuntime(
 				runtime,
 				command.name,

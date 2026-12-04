@@ -242,6 +242,30 @@ describe("DaemonClient", () => {
 		}
 	});
 
+	it.each([
+		[31, []],
+		[32, []],
+		[31, ["scoped_session_create"]],
+	] as const)(
+		"PAPI-29 refuses scoped create before writing to schema %i with capabilities %j",
+		async (schema, caps) => {
+			const client = new DaemonClient("/tmp/prime-agent.sock");
+			try {
+				const connected = client.connect();
+				const socket = netMock.sockets[0]!;
+				socket.emit("connect");
+				await connected;
+				emitHello(socket, 7, [...caps], schema);
+				await expect(client.request({ type: "create", rosterParentSession: "/tmp/parent.jsonl" })).rejects.toThrow(
+					"scoped_session_create",
+				);
+				expect(socket.writes).toEqual([]);
+			} finally {
+				client.close();
+			}
+		},
+	);
+
 	it("does not send subagent deletion to an old daemon without the capability", async () => {
 		const client = new DaemonClient("/tmp/prime-agent.sock");
 		const connect = client.connect();

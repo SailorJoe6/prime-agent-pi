@@ -69,8 +69,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 29 adds the capability-gated abort_and_send_queued command.
 // Revision 30 adds structured update_restarting failure info for opens fenced by an update restart.
 // Revision 31 adds capability-gated, attached-session factory run reads and actions.
-export const DAEMON_SCHEMA_REVISION = 31;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-31-d3dc76604ade";
+// Revision 32 adds capability-gated scoped session creation and optional roster-only parent metadata.
+export const DAEMON_SCHEMA_REVISION = 32;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-32-d1df4a8f7f87";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
@@ -117,7 +118,8 @@ export type DaemonServerCapability =
 	| "acp_mcp_servers"
 	| "direct_peer_transport"
 	| "abort_and_send_queued"
-	| "factory_runs";
+	| "factory_runs"
+	| "scoped_session_create";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -164,6 +166,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"acp_mcp_servers",
 	"abort_and_send_queued",
 	"factory_runs",
+	"scoped_session_create",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -402,6 +405,7 @@ export type DaemonCommand =
 			id?: string;
 			type: "create";
 			sessionPath?: string;
+			rosterParentSession?: string;
 			continueRecent?: boolean;
 			noSession?: boolean;
 			name?: string;
@@ -1016,6 +1020,9 @@ export function getDaemonCommandCompatibilities(command: DaemonCommand): readonl
 	if (command.type === "cancel_prompt_admission" && command.cancelOwned === true) {
 		requirements.push(OWNED_PROMPT_CANCELLATION_COMMAND);
 	}
+	if (command.type === "create" && command.rosterParentSession !== undefined) {
+		requirements.push({ minProtocol: 7, minSchemaRevision: 32, capability: "scoped_session_create" });
+	}
 	return [...requirements, DAEMON_COMMAND_COMPATIBILITY[command.type]];
 }
 
@@ -1095,6 +1102,7 @@ export interface DaemonSavedSessionInfo {
 	name?: string;
 	state?: AgentConnectionSavedSessionState;
 	parentSessionPath?: string;
+	rosterParentSessionPath?: string;
 	rlmDepth?: number;
 	created: string;
 	modified: string;
