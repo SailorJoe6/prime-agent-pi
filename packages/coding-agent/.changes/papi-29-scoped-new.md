@@ -1,1 +1,1 @@
-- Changed Agents view New to open a fresh user session in the current saved scope and select it when returning to that scope.
+- Changed Agents view New to open a fresh user session in the current saved scope and select it on Back, clearing any prior roster search in that scope.

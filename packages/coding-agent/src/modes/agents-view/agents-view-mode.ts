@@ -2049,6 +2049,8 @@ export class AgentsViewMode implements Component, Focusable {
 					}
 					return false;
 				}
+				// A previous search can hide the new row when Back restores this scope.
+				if (rosterParentSession) this.persistentState.query = "";
 				this.selectSummary(created);
 				this.finish({ type: "open", summary: created });
 				return true;

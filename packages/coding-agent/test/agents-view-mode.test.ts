@@ -1327,6 +1327,7 @@ describe("agents view reply delivery on inactive sessions", () => {
 		const self = {
 			options: { config },
 			scopeRootSummary: scopeFile === undefined ? undefined : summary({ sessionFile: scopeFile ?? undefined }),
+			persistentState: { query: "prior search" },
 			rows: [{ summary: summary({ sessionFile: "/tmp/highlighted.jsonl" }) }],
 			selectedIndex: 0,
 			connectDedicatedClient: async () => ({ close: vi.fn(), request }),
@@ -1339,6 +1340,7 @@ describe("agents view reply delivery on inactive sessions", () => {
 		expect(command).toMatchObject({ type: "create", config });
 		if (parent) expect(command).toHaveProperty("rosterParentSession", parent);
 		else expect(command).not.toHaveProperty("rosterParentSession");
+		expect(self.persistentState.query).toBe(parent ? "" : "prior search");
 	});
 
 	// [the view finishes mid-create, the requests the dedicated connection carries]

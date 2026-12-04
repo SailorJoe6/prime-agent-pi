@@ -358,7 +358,7 @@ describe("ENG-4685 daemon-backed client modes", () => {
 				return result.data as SessionSummary;
 			};
 			const scope = await seed("Scope A");
-			const other = await seed("Other row", scope.sessionFile);
+			const other = await seed("matchonlyb", scope.sessionFile);
 			expect(other.rosterParentSessionPath).toBe(scope.sessionFile);
 			const services = {
 				settingsManager: SettingsManager.inMemory(),
@@ -404,10 +404,12 @@ describe("ENG-4685 daemon-backed client modes", () => {
 				]);
 				input[mount]!(data);
 			};
-			await send(0, "\x0e"); // Ctrl+N, with the other session the only row in scope.
+			for (const key of "matchonlyb") await send(0, key);
+			await send(0, "\x0e"); // Ctrl+N with a search that matches only the other session.
 			await send(1, "\x1b[D"); // Back from the new chat.
 			await send(2, "\r"); // Reopen the restored selection.
 			await send(3, "\x1b[D");
+			await send(4, "\x15"); // Clear any search before testing Left out of the scope.
 			await send(4, "\x1b[D"); // Leave the restored scope; the backing chat must be A.
 			await send(5, "\x1b[D");
 			await send(6, "\x0e"); // Ctrl+N in the root roster.
@@ -421,7 +423,10 @@ describe("ENG-4685 daemon-backed client modes", () => {
 			const created = opened[0]!;
 			expect(created.sessionId).not.toBe(scope.sessionId);
 			expect(created.sessionId).not.toBe(other.sessionId);
-			expect(opened[1]!.sessionId).toBe(created.sessionId);
+			expect(
+				opened[1]!.sessionId,
+				`Back + Enter must reopen the new session, not the search match ${other.sessionId}`,
+			).toBe(created.sessionId);
 			expect(created).toMatchObject({
 				cwd: scopeCwd,
 				runtimeKind: "top-level",
