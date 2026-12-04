@@ -4,7 +4,7 @@ title: Create a user-owned session inside the roster scope
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-04T06:38:00Z'
+updated_date: '2026-12-04T06:43:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -49,7 +49,7 @@ v0.10.0 scoped new session. Agents view + daemon create. No worker spawn, child 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Scoped New in A (different cwd from launch) opens a user session one level below A in A’s cwd.
-- [x] #2 Back returns to that row in A.
+- [ ] #2 Back returns to that row in A.
 - [x] #3 Unscoped New remains a root.
 <!-- AC:END -->
 
@@ -76,6 +76,8 @@ Agents view slice at 83e74ec0fdb9ca661452f619091223090d38b5ab: New uses the reso
 Production-path Back checkpoint at 3e4d58a89c584dba12009d2185b29ddfd98bba9d: isolated supervisor and ordinary worker, faux offline provider, saved scope A and competing row with a different launch cwd. Drives real Agents view and chat keyboard actions: Ctrl+N opens an empty top-level user session in A; Back+Enter reopens the exact created session; Left out of restored scope reopens A. Verified saved file ID, cwd and display parent; no fork path or RLM child ID. The regression exposed hidden draft rows and a failed immediate reopen during empty detach eviction; scoped drafts now remain visible and are exempt from that immediate eviction. Validation: 222 tests in 4685-daemon-client-modes, agents-view-mode, agents-view-state and daemon-session-list; focused PAPI-29 shuffled with seeds 19 and 41; npm run check and pre-commit passed. Criteria 1 and 2 checked. Unscoped root New through Agents view and old-client/new-daemon wire proof remain, followed by independent same-provider Astra review. Not a merge candidate.
 
 Root New and wire checkpoint at 7903068926e91d5e2cc0083c6f04153d19d2d516 (test-only): in the same production Agents view flow, Ctrl+N at root opens a distinct, empty depth-zero user session in launch cwd, without roster parent, worker ID or fork lineage. Back+Enter opens an existing nonempty row, not the ordinary empty draft. A separate raw Unix socket fixture sends the pre-change protocol-7/schema-31 create envelope without a roster parent to the new capability-advertising supervisor, proving it returns and persists an ordinary root. Prior new-client/old-daemon refusal remains covered. All 397 targeted tests, both focused shuffle seeds (19 and 41), npm run check and pre-commit passed. A deliberate all-drafts-visible negative control timed out at navigation; it was reverted and is not assertion-level evidence. Criterion 3 checked. Independent exact-candidate review pending.
+
+Independent openai-codex/gpt-6.2-astra review of exact published code 7903068926e91d5e2cc0083c6f04153d19d2d516 and task 340c84f3f6bb2ce34a1bf95b488a3b1db57f7670, compared with integration e9ba6877ce1d3724a7b4087e6e5bd12c16a04c0f: AC 1 and 3 supported; AC 2 fails when a search within A matches only existing row B. Ctrl+N creates N correctly, but Back restores the search and filters out N before selection restoration; Enter goes to B. Reviewer reproduced this in the candidate reconcile/filter/row code and identified the supported key path in agents-view-mode.ts (1168–1171, 1542–1562, 2052–2054). Existing full-path regression uses an empty query. Reopened AC 2 and narrowed the summary. Proposed next bounded repair, pending owner disposition: make N visible and selected on return after successful scoped New, without changing ordinary opens or root New; add a red/green production-path Back+Enter regression with the search matching only B, then repeat exact-candidate review. Old-client/new-daemon evidence is a wire fixture, not a historical binary run. No code or lifecycle change for this review record; not ready to merge.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -101,5 +103,5 @@ The daemon mismatch was cleared without replay. Under operator approval, retired
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Scoped New opens a fresh user-owned session directly under the saved scope root in that root’s cwd, without worker ownership or inherited transcript. Back restores that scope and selects the exact session. Unscoped New opens a fresh ordinary root in the launch cwd and leaves ordinary empty draft navigation unchanged. Offline Agents view, supervisor, persistence, and both mixed-version create cases are covered. This summary records implementation and validation; review and lifecycle decisions are separate.
+Scoped New opens a fresh user-owned session directly under A in A’s cwd. Back restores A and selects the exact new session without a search filter, but an active search can hide the new row and select a different one. Unscoped New opens a fresh ordinary root in the launch cwd; the offline test also verifies ordinary empty draft navigation. Both mixed-version create directions have offline coverage (old-client/new-daemon uses a wire fixture). The active-search Back defect remains open.
 <!-- SECTION:FINAL_SUMMARY:END -->
