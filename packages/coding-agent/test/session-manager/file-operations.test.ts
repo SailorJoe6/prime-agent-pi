@@ -191,6 +191,40 @@ describe("session tree metadata", () => {
 		return JSON.parse(readFileSync(file, "utf8").split("\n")[0] ?? "{}");
 	}
 
+	it("PAPI-29 persists a roster scope parent without inheriting RLM depth or the parent's conversation", async () => {
+		vi.stubEnv("RLM_DEPTH", "0");
+		const scopeCwd = join(tempDir, "scope");
+		mkdirSync(scopeCwd);
+		const parent = SessionManager.create(scopeCwd, tempDir);
+		parent.newSession({ rlmDepth: 2 });
+		parent.appendMessage({ role: "user", content: "parent only", timestamp: 1 });
+		parent.flushNow();
+		const parentFile = parent.getSessionFile();
+		if (!parentFile) throw new Error("Missing parent session file");
+
+		const scoped = SessionManager.create(scopeCwd, tempDir);
+		scoped.newSession({ rosterParentSession: parentFile });
+		scoped.flushNow();
+		const scopedFile = scoped.getSessionFile();
+		if (!scopedFile) throw new Error("Missing scoped session file");
+
+		expect(scopedFile).not.toBe(parentFile);
+		expect(headerOf(scopedFile)).not.toHaveProperty("parentSession");
+		expect(await readSessionInfo(scopedFile)).toMatchObject({
+			cwd: scopeCwd,
+			rosterParentSessionPath: parentFile,
+			parentSessionPath: undefined,
+			rlmDepth: 0,
+			messageCount: 0,
+		});
+
+		const unscoped = SessionManager.create(tempDir, tempDir);
+		unscoped.flushNow();
+		const unscopedFile = unscoped.getSessionFile();
+		if (!unscopedFile) throw new Error("Missing unscoped session file");
+		expect(headerOf(unscopedFile)).not.toHaveProperty("rosterParentSession");
+	});
+
 	it.each(["2.5", "2oops", "9007199254740993"])("rejects invalid RLM_DEPTH value %s", (value) => {
 		vi.stubEnv("RLM_DEPTH", value);
 		expect(() => SessionManager.create(tempDir, tempDir)).toThrow("RLM_DEPTH must be a non-negative integer");

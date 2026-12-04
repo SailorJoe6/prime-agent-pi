@@ -79,6 +79,8 @@ export interface SessionHeader {
 	timestamp: string;
 	cwd: string;
 	parentSession?: string;
+	/** Roster placement only; not an RLM or transcript ancestry edge. */
+	rosterParentSession?: string;
 	rlmDepth?: number;
 	git?: GitContext;
 }
@@ -86,6 +88,7 @@ export interface SessionHeader {
 export interface NewSessionOptions {
 	id?: string;
 	parentSession?: string;
+	rosterParentSession?: string;
 	rlmDepth?: number;
 }
 
@@ -261,6 +264,7 @@ export interface SessionInfo {
 	/** Last model the session ran with, from model_change entries and assistant messages. */
 	model?: SessionModelRef;
 	parentSessionPath?: string;
+	rosterParentSessionPath?: string;
 	rlmDepth: number;
 	created: Date;
 	modified: Date;
@@ -1652,6 +1656,9 @@ function snapshotSessionInfo(
 		state: acc.state,
 		model: acc.model,
 		parentSessionPath,
+		...(typeof header.rosterParentSession === "string" && header.rosterParentSession
+			? { rosterParentSessionPath: header.rosterParentSession }
+			: {}),
 		rlmDepth,
 		created: new Date(header.timestamp),
 		modified,
@@ -1843,6 +1850,7 @@ export class SessionManager {
 			timestamp,
 			cwd: this.cwd,
 			parentSession: options?.parentSession,
+			rosterParentSession: options?.rosterParentSession,
 			rlmDepth,
 			git,
 		};
