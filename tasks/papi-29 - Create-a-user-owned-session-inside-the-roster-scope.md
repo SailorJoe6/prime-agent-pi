@@ -4,7 +4,7 @@ title: Create a user-owned session inside the roster scope
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-04T06:14:00Z'
+updated_date: '2026-12-04T06:27:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -34,6 +34,8 @@ modified_files:
   - packages/coding-agent/test/agents-view-mode.test.ts
   - packages/coding-agent/test/agents-view-state.test.ts
   - packages/coding-agent/.changes/papi-29-scoped-new.md
+  - >-
+    packages/coding-agent/test/suite/regressions/4685-daemon-client-modes.test.ts
 type: feature
 ordinal: 29000
 ---
@@ -46,8 +48,8 @@ v0.10.0 scoped new session. Agents view + daemon create. No worker spawn, child 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Scoped New in A (different cwd from launch) opens a user session one level below A in A’s cwd.
-- [ ] #2 Back returns to that row in A.
+- [x] #1 Scoped New in A (different cwd from launch) opens a user session one level below A in A’s cwd.
+- [x] #2 Back returns to that row in A.
 - [ ] #3 Unscoped New remains a root.
 <!-- AC:END -->
 
@@ -70,6 +72,8 @@ Storage slice implemented at code commit 54df2d8dc3250492c4e6b7adf65f4547d7a3f9d
 Daemon slice at e44d1174a7cd426d1d23819b5c956e17764da2b5: optional create.rosterParentSession uses the saved scope cwd, creates and persists an empty top-level session, and carries a display-only path in live and saved daemon summaries. No RLM ownership/depth change. Protocol 7 schema 32 gates the optional create field with scoped_session_create. The daemon regression failed on launch cwd and absent roster edge before implementation; the four daemon suites passed 216 tests, focused PAPI-29 rerun passed 4, and npm run check passed. Still open: wire the Agents view resolved scope root into create, place live/saved rows, verify exact Back and root New, and confirm old-client/new-daemon behavior at the wire boundary before merge review. No product criteria checked; not a merge candidate.
 
 Agents view slice at 83e74ec0fdb9ca661452f619091223090d38b5ab: New uses the resolved saved scope root even with a different row highlighted, and omits the scoped field without a saved scope. Live and saved user-owned rows appear directly in that scope, including empty fresh sessions, without counting as workers. The three new scoped regressions failed before the fix; all 168 tests in agents-view-mode, agents-view-state, agents-view-roster and agents-view-empty-sessions passed, as did npm run check and pre-commit. Changelog and parity inventory updated. No criteria checked yet: still need the combined offline New and exact Back selection proof through the normal supervisor path (including unscoped root), plus old-client/new-daemon wire coverage before candidate review.
+
+Production-path Back checkpoint at 3e4d58a89c584dba12009d2185b29ddfd98bba9d: isolated supervisor and ordinary worker, faux offline provider, saved scope A and competing row with a different launch cwd. Drives real Agents view and chat keyboard actions: Ctrl+N opens an empty top-level user session in A; Back+Enter reopens the exact created session; Left out of restored scope reopens A. Verified saved file ID, cwd and display parent; no fork path or RLM child ID. The regression exposed hidden draft rows and a failed immediate reopen during empty detach eviction; scoped drafts now remain visible and are exempt from that immediate eviction. Validation: 222 tests in 4685-daemon-client-modes, agents-view-mode, agents-view-state and daemon-session-list; focused PAPI-29 shuffled with seeds 19 and 41; npm run check and pre-commit passed. Criteria 1 and 2 checked. Unscoped root New through Agents view and old-client/new-daemon wire proof remain, followed by independent same-provider Astra review. Not a merge candidate.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
