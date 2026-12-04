@@ -4,7 +4,7 @@ title: Create a user-owned session inside the roster scope
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-04T06:00:00Z'
+updated_date: '2026-12-04T06:02:00Z'
 labels: []
 milestone: m-0
 dependencies: []
@@ -16,6 +16,10 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#commands-installation-and-terminal-controls
+modified_files:
+  - docs/upstream-feature-inventory.md
+  - packages/coding-agent/src/core/session-manager.ts
+  - packages/coding-agent/test/session-manager/file-operations.test.ts
 type: feature
 ordinal: 29000
 ---
@@ -46,6 +50,8 @@ v0.10.0 scoped new session. Agents view + daemon create. No worker spawn, child 
 
 <!-- SECTION:NOTES:BEGIN -->
 First slice: prove that a fresh saved session can carry a display-only scope parent through session-file write/readback without changing its RLM depth or fork lineage. Existing New sends the launch config unchanged and no parent. Released v0.10.0 selects scope-root file and cwd (or ordinary New if no saved parent). Wire, row placement, and Back remain open until the production create/roster integration is tested.
+
+Storage slice implemented at code commit 54df2d8dc3250492c4e6b7adf65f4547d7a3f9d3: optional rosterParentSession round-trips through fresh JSONL as rosterParentSessionPath; separate from parentSession and RLM depth. Offline fixture uses a parent at RLM depth 2 and confirms a fresh empty transcript at ordinary depth 0 in the scope cwd; ordinary creation writes no roster edge. Regression failed before implementation on missing rosterParentSessionPath; all 50 file-operations tests and npm run check passed. No acceptance criteria checked: wire/create and live/saved roster placement plus exact Back selection still need end-to-end verification. No user-visible change in this slice.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
