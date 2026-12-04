@@ -1,10 +1,10 @@
 ---
 id: PAPI-29
 title: Create a user-owned session inside the roster scope
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-04T06:57:00Z'
+updated_date: '2026-12-04T07:00:00Z'
 labels: []
 milestone: m-0
 dependencies: []
