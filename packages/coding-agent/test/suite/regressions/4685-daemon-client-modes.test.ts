@@ -1,7 +1,9 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { ProcessTerminal } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -116,6 +118,53 @@ async function runCli(
 	});
 	children.delete(child);
 	return { ...exit, stdout, stderr };
+}
+
+async function startPapi29Daemon() {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi29-")));
+	tempRoots.add(root);
+	const agentDir = join(root, "agent");
+	const socketPath = join(root, "daemon.sock");
+	daemonSockets.add(socketPath);
+	const boot = await runCli(
+		[
+			"--daemon-socket",
+			socketPath,
+			"--model",
+			"faux/faux",
+			"--extension",
+			fauxExtensionPath,
+			"--no-tools",
+			"--no-skills",
+			"--no-context-files",
+			"--print",
+		],
+		{ agentDir },
+	);
+	expect(boot, boot.stderr).toMatchObject({ code: 0 });
+
+	const config = {
+		agentDir,
+		cwd: root,
+		provider: "faux",
+		model: "faux",
+		extensions: [fauxExtensionPath],
+		noTools: true,
+		noSkills: true,
+		noContextFiles: true,
+		telemetryDisabled: true as const,
+	};
+	return { root, agentDir, socketPath, config };
+}
+
+async function expectFreshRoot(summary: SessionSummary, cwd: string) {
+	expect(summary).toMatchObject({ cwd, runtimeKind: "top-level", rlmDepth: 0, messageCount: 0 });
+	expect(summary.rosterParentSessionPath).toBeUndefined();
+	expect(summary.parentSessionPath).toBeUndefined();
+	expect(summary.rlmChildId).toBeUndefined();
+	const saved = await readSessionInfo(summary.sessionFile!);
+	expect(saved).toMatchObject({ id: summary.sessionId, cwd, messageCount: 0 });
+	expect(saved?.rosterParentSessionPath).toBeUndefined();
 }
 
 async function runRpc(
@@ -287,42 +336,10 @@ describe("ENG-4685 daemon-backed client modes", () => {
 		expect(existsSync(socketPath)).toBe(true);
 	}, 90_000);
 
-	it("PAPI-29 opens New in the saved scope and reopens the same row after Back", async () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi29-")));
-		tempRoots.add(root);
-		const agentDir = join(root, "agent");
+	it("PAPI-29 opens New in scope, restores Back, and keeps root New compatible", async () => {
+		const { root, agentDir, socketPath, config } = await startPapi29Daemon();
 		const scopeCwd = join(root, "scope");
 		mkdirSync(scopeCwd);
-		const socketPath = join(root, "daemon.sock");
-		daemonSockets.add(socketPath);
-		const boot = await runCli(
-			[
-				"--daemon-socket",
-				socketPath,
-				"--model",
-				"faux/faux",
-				"--extension",
-				fauxExtensionPath,
-				"--no-tools",
-				"--no-skills",
-				"--no-context-files",
-				"--print",
-			],
-			{ agentDir },
-		);
-		expect(boot, boot.stderr).toMatchObject({ code: 0 });
-
-		const config = {
-			agentDir,
-			cwd: root,
-			provider: "faux",
-			model: "faux",
-			extensions: [fauxExtensionPath],
-			noTools: true,
-			noSkills: true,
-			noContextFiles: true,
-			telemetryDisabled: true as const,
-		};
 		const client = new DaemonClient(socketPath);
 		try {
 			await client.connect();
@@ -352,7 +369,7 @@ describe("ENG-4685 daemon-backed client modes", () => {
 			};
 			const opened: SessionSummary[] = [];
 			const input: ((data: string) => void)[] = [];
-			const terminalStarted = Array.from({ length: 7 }, () => createDeferred());
+			const terminalStarted = Array.from({ length: 11 }, () => createDeferred());
 			const terminal = ProcessTerminal.prototype;
 			vi.spyOn(terminal, "start").mockImplementation((onInput) => {
 				input.push(onInput);
@@ -393,9 +410,13 @@ describe("ENG-4685 daemon-backed client modes", () => {
 			await send(3, "\x1b[D");
 			await send(4, "\x1b[D"); // Leave the restored scope; the backing chat must be A.
 			await send(5, "\x1b[D");
-			await send(6, "\x04");
+			await send(6, "\x0e"); // Ctrl+N in the root roster.
+			await send(7, "\x1b[D"); // Leave the new root empty.
+			await send(8, "\r"); // The empty root must not replace a roster row.
+			await send(9, "\x1b[D");
+			await send(10, "\x04");
 			await view;
-			expect(opened).toHaveLength(3);
+			expect(opened).toHaveLength(5);
 			expect(opened[2]!.sessionId).toBe(scope.sessionId);
 			const created = opened[0]!;
 			expect(created.sessionId).not.toBe(scope.sessionId);
@@ -416,10 +437,47 @@ describe("ENG-4685 daemon-backed client modes", () => {
 				rosterParentSessionPath: scope.sessionFile,
 				messageCount: 0,
 			});
+
+			const ordinary = opened[3]!;
+			expect(opened.slice(0, 3).map((session) => session.sessionId)).not.toContain(ordinary.sessionId);
+			expect([scope.sessionId, other.sessionId]).toContain(opened[4]!.sessionId);
+			await expectFreshRoot(ordinary, root);
 		} finally {
 			vi.restoreAllMocks();
 			vi.unstubAllEnvs();
 			client.close();
+		}
+	});
+
+	it("PAPI-29 accepts a schema-31 client create envelope as a fresh root", async () => {
+		const { root, socketPath, config } = await startPapi29Daemon();
+		// Freeze the protocol-7 / schema-31 client's create envelope. It does not
+		// know about scoped_session_create or send a roster parent.
+		const legacySocket = createConnection(socketPath);
+		const lines = createInterface({ input: legacySocket });
+		try {
+			const incoming = lines[Symbol.asyncIterator]();
+			const hello = JSON.parse((await incoming.next()).value!);
+			expect(hello).toMatchObject({
+				type: "daemon_hello",
+				serverCapabilities: expect.arrayContaining(["scoped_session_create"]),
+			});
+			legacySocket.write(
+				`${JSON.stringify({
+					type: "command",
+					id: "legacy-create",
+					clientId: "legacy-roster-client",
+					protocol: { name: "prime-agent.daemon", version: 7 },
+					command: { type: "create", config },
+				})}\n`,
+			);
+			const response = JSON.parse((await incoming.next()).value!);
+			expect(response).toMatchObject({ type: "response", id: "legacy-create", command: "create", success: true });
+			const legacy = response.data as SessionSummary;
+			await expectFreshRoot(legacy, root);
+		} finally {
+			lines.close();
+			legacySocket.destroy();
 		}
 	});
 
