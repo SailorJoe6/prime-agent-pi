@@ -109,7 +109,7 @@ export function shouldShowAgentsViewSession(summary: SessionSummary, manuallyIna
 	if (manuallyInactive) {
 		return false;
 	}
-	return summary.lifecycle === "live";
+	return summary.lifecycle === "live" || (summary.lifecycle === "draft" && Boolean(summary.rosterParentSessionPath));
 }
 
 // Emptiness is judged from the wire summary, which carries message counts only.

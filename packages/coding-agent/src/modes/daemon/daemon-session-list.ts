@@ -136,11 +136,12 @@ export function scheduledJobRegistrations(scheduledJobs: readonly AgentCronJob[]
 	return { activeHeartbeatSessionIds, heartbeatSessionIds, cronSessionIds, heartbeatSessionFiles, cronSessionFiles };
 }
 
-/** Naming signals intent to return, so named sessions are exempt even when empty. */
+/** Named and explicitly scoped sessions are meant to remain available after chat closes. */
 export function isEvictableEmptySessionSummary(summary: SessionSummary): boolean {
 	return (
 		summary.messageCount === 0 &&
 		!summary.sessionName &&
+		!summary.rosterParentSessionPath &&
 		!isSessionSummaryBusy(summary) &&
 		summary.hasRegisteredCronJob !== true
 	);

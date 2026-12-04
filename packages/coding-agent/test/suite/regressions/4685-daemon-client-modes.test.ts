@@ -1,19 +1,27 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { ProcessTerminal } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCliSubprocessEnv, createCliSubprocessLaunchSpec } from "../../../src/cli/subprocess-launch.js";
 import { ENV_AGENT_DIR } from "../../../src/config.js";
+import { AuthStorage } from "../../../src/core/auth-storage.js";
 import type { AutonomousRuntimeState } from "../../../src/core/autonomous.js";
+import { ModelRegistry } from "../../../src/core/model-registry.js";
+import { readSessionInfo, SessionManager } from "../../../src/core/session-manager.js";
+import { SettingsManager } from "../../../src/core/settings-manager.js";
+import { runAgentsViewMode } from "../../../src/modes/agents-view/agents-view-mode.js";
 import type { DaemonSocketClient } from "../../../src/modes/daemon/active-session-state.js";
 import { DaemonClient } from "../../../src/modes/daemon/daemon-client.js";
+import type { SessionSummary } from "../../../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../../../src/modes/daemon/daemon-supervisor.js";
 import { waitForHeadlessCompletion } from "../../../src/modes/headless-completion.js";
 import { RpcClient } from "../../../src/modes/rpc/rpc-client.js";
 import { createRpcExtensionUiBridge } from "../../../src/modes/rpc/rpc-extension-ui-context.js";
 import { createHarness, getAssistantTexts, getUserTexts, type Harness } from "../harness.js";
+import { createDeferred } from "../scheduling.js";
 
 const fixturePath = resolve(__dirname, "../../fixtures/rpc-connection-mode-fixture.ts");
 const fauxExtensionPath = resolve(__dirname, "../../fixtures/eng-4600-faux-extension.ts");
@@ -278,6 +286,142 @@ describe("ENG-4685 daemon-backed client modes", () => {
 		}
 		expect(existsSync(socketPath)).toBe(true);
 	}, 90_000);
+
+	it("PAPI-29 opens New in the saved scope and reopens the same row after Back", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi29-")));
+		tempRoots.add(root);
+		const agentDir = join(root, "agent");
+		const scopeCwd = join(root, "scope");
+		mkdirSync(scopeCwd);
+		const socketPath = join(root, "daemon.sock");
+		daemonSockets.add(socketPath);
+		const boot = await runCli(
+			[
+				"--daemon-socket",
+				socketPath,
+				"--model",
+				"faux/faux",
+				"--extension",
+				fauxExtensionPath,
+				"--no-tools",
+				"--no-skills",
+				"--no-context-files",
+				"--print",
+			],
+			{ agentDir },
+		);
+		expect(boot, boot.stderr).toMatchObject({ code: 0 });
+
+		const config = {
+			agentDir,
+			cwd: root,
+			provider: "faux",
+			model: "faux",
+			extensions: [fauxExtensionPath],
+			noTools: true,
+			noSkills: true,
+			noContextFiles: true,
+			telemetryDisabled: true as const,
+		};
+		const client = new DaemonClient(socketPath);
+		try {
+			await client.connect();
+			const sessionDir = join(agentDir, "sessions");
+			const seed = async (label: string, rosterParentSession?: string) => {
+				const manager = SessionManager.create(scopeCwd, sessionDir);
+				if (rosterParentSession) manager.newSession({ rosterParentSession });
+				manager.appendMessage({ role: "user", content: label, timestamp: Date.now() });
+				manager.flushNow();
+				const result = await client.request({
+					type: "create",
+					config: { ...config, cwd: scopeCwd },
+					sessionPath: manager.getSessionFile()!,
+				});
+				if (!result.success) throw new Error(result.error);
+				return result.data as SessionSummary;
+			};
+			const scope = await seed("Scope A");
+			const other = await seed("Other row", scope.sessionFile);
+			expect(other.rosterParentSessionPath).toBe(scope.sessionFile);
+			const services = {
+				settingsManager: SettingsManager.inMemory(),
+				modelRegistry: ModelRegistry.create(AuthStorage.inMemory()),
+				getInitialCwd: () => root,
+				getInitialSessionName: () => undefined,
+				getThemes: () => [],
+			};
+			const opened: SessionSummary[] = [];
+			const input: ((data: string) => void)[] = [];
+			const terminalStarted = Array.from({ length: 7 }, () => createDeferred());
+			const terminal = ProcessTerminal.prototype;
+			vi.spyOn(terminal, "start").mockImplementation((onInput) => {
+				input.push(onInput);
+				terminalStarted[input.length - 1]?.resolve();
+			});
+			vi.spyOn(terminal, "stop").mockImplementation(() => {});
+			for (const method of ["write", "setTitle", "hideCursor", "showCursor"] as const) {
+				vi.spyOn(terminal, method).mockImplementation(() => {});
+			}
+			vi.stubEnv(ENV_AGENT_DIR, agentDir);
+			vi.stubEnv("PI_SKIP_VERSION_CHECK", "1");
+			vi.spyOn(terminal, "drainInput").mockResolvedValue();
+			const view = runAgentsViewMode({
+				socketPath,
+				config,
+				uiServices: services,
+				initialSession: scope,
+				initialScopeKey: { sessionId: scope.sessionId },
+				createUiServicesForSession: async (session) => {
+					opened.push(session);
+					return services;
+				},
+			});
+			// Await the actual terminal mounts. Sending Enter with no movement on
+			// return proves which row is selected, not just which IDs are cached.
+			const send = async (mount: number, data: string) => {
+				await Promise.race([
+					terminalStarted[mount]!.promise,
+					view.then(() => {
+						throw new Error("Agents view ended early");
+					}),
+				]);
+				input[mount]!(data);
+			};
+			await send(0, "\x0e"); // Ctrl+N, with the other session the only row in scope.
+			await send(1, "\x1b[D"); // Back from the new chat.
+			await send(2, "\r"); // Reopen the restored selection.
+			await send(3, "\x1b[D");
+			await send(4, "\x1b[D"); // Leave the restored scope; the backing chat must be A.
+			await send(5, "\x1b[D");
+			await send(6, "\x04");
+			await view;
+			expect(opened).toHaveLength(3);
+			expect(opened[2]!.sessionId).toBe(scope.sessionId);
+			const created = opened[0]!;
+			expect(created.sessionId).not.toBe(scope.sessionId);
+			expect(created.sessionId).not.toBe(other.sessionId);
+			expect(opened[1]!.sessionId).toBe(created.sessionId);
+			expect(created).toMatchObject({
+				cwd: scopeCwd,
+				runtimeKind: "top-level",
+				rosterParentSessionPath: scope.sessionFile,
+				rlmDepth: 0,
+				messageCount: 0,
+			});
+			expect(created.rlmChildId).toBeUndefined();
+			expect(created.parentSessionPath).toBeUndefined();
+			expect(await readSessionInfo(created.sessionFile!)).toMatchObject({
+				id: created.sessionId,
+				cwd: scopeCwd,
+				rosterParentSessionPath: scope.sessionFile,
+				messageCount: 0,
+			});
+		} finally {
+			vi.restoreAllMocks();
+			vi.unstubAllEnvs();
+			client.close();
+		}
+	});
 
 	it("keeps the rollback frontend fully off the daemon path", async () => {
 		const root = mkdtempSync(join(tmpdir(), "prime-agent-4685-rollback-"));
