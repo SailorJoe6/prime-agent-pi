@@ -4,7 +4,7 @@ title: Select prompt additions by resolved model
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T22:00:00Z'
+updated_date: '2026-12-05T22:12:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -76,4 +76,12 @@ Regression sensitivity: disabling runtime additions forwarding caused five failu
 Validation qualifications: initial extended image tests lacked catalog assets (eight failures). Generated real ignored catalog assets with npm run catalog:assets (1369 models, 42 transports, 69 MCP services). Then one existing image test failed because inherited OPENAI_API_KEY made its assumed-unusable model usable. The identical failure was reproduced with original HEAD runtime; no unrelated test was changed. Removing that key only from the test process produced both complete 164-test passes. No lifecycle status, merge, main, release, repair, activation or restart was performed.
 
 Owner review of 873889c30636a82089b71ec63aa2c0e868aaac4e: AC #1 is not accepted yet. During an event-gated tool call on alpha, public setModel(beta) led to provider captures (alpha,A), (alpha,B), (beta,B); expected (alpha,A), (alpha,A), (beta,B). The active loop pins its serving model but reads the refreshed live prompt. Keep model selection available; make additions follow the model actually serving each request. Prove this with a deterministic faux-provider capture, retaining AC #2 fail-open diagnostics and existing prompt/routing compatibility. Prior Episode evidence is retained; review the repaired candidate independently before merge readiness.
+
+AC #1 repair candidate: code commit 92bc661d7bdbf6d1b23f8d0cc04faf3c4cd27f55 on JLanders/prime-agent-papi-19-episode-540a2f71 rebases the composed prompt base at the provider request boundary to the actual serving model, before semantic request recording. Public setModel remains available during the active loop; no agent-core or protocol change. Existing custom-prompt bypass, append, extension wrappers/full replacements, image routing, backup/restoration and AC #2 stderr/fail-open diagnostics remain covered.
+
+Deterministic event-gated faux-provider regression in test/suite/agent-session-prompt.test.ts: against unchanged production 873889c30636a82089b71ec63aa2c0e868aaac4e it failed with (alpha,A), (alpha,B), (beta,B). With the repair it proves (alpha,A), (alpha,A), (beta,B), beta is publicly selected while the alpha tool is pending, append and extension wrapper occur once, and requests complete. Uses suite/harness.ts and deferred tool completion, not sleeps or live provider calls.
+
+Repair validation: direct test/suite/agent-session-prompt.test.ts passed 37/37. npm run check passed (test-policy, TypeScript, installer, 31 push-guard cases and browser-smoke). From packages/coding-agent, `env -u OPENAI_API_KEY npx tsx ../../node_modules/vitest/dist/cli.js --run test/suite/agent-session-prompt.test.ts test/suite/agent-session-model-extension.test.ts test/suite/agent-session-retry-events.test.ts test/image-model-override.test.ts test/model-prompts.test.ts test/public-command.test.ts --sequence.shuffle --sequence.seed=17` passed 277/277; seed 41 also passed 277/277. Used generated real ignored catalog assets; inherited OPENAI_API_KEY was unset only for test processes. No paid provider calls.
+
+This records repair evidence, not acceptance of AC #1 or merge readiness. The owner's nonacceptance finding above remains in force pending independent review of this new candidate. Publication-only continuation made no further implementation, lifecycle, main, release, repair-ref, activation, restart or ownership changes.
 <!-- SECTION:NOTES:END -->
