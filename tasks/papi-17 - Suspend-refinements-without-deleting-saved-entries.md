@@ -1,10 +1,10 @@
 ---
 id: PAPI-17
 title: Suspend refinements without deleting saved entries
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T20:35:00Z'
+updated_date: '2026-12-05T20:48:00Z'
 labels: []
 milestone: m-1
 dependencies: []
