@@ -4,7 +4,7 @@ title: Reattach opt-in persistent shells after restart
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T22:35:00Z'
+updated_date: '2026-12-05T22:37:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -41,3 +41,9 @@ v0.10.1 Persistent shells, runtime/daemon + durable records. Ordinary transient 
 3. Validate process ownership at recovery and before any operation that can signal a process. Use an OS-backed identity-bound handle or an owned supervisor that can act on its own child; a PID or process-group number alone (even after a check followed by racy numeric signaling) is not sufficient. Treat missing, stale, foreign or unverifiable identity as unavailable for live attachment/control. Negotiate optional daemon support through the existing capability handshake; absent capability must leave ordinary startup, resume and `bash()` working and reject unsupported persistence explicitly, not silently run it as transient. Follow schema/map and cross-version test rules for any wire changes.
 4. Prove the three acceptance criteria with focused Python runtime and TypeScript kernel/daemon tests. Use a disposable agent directory, session and daemon with an event-gated toy command. Restart the kernel and daemon in separate cases; resume the same session and verify the original job ID, output from both sides of the restart, exact exit result (including completion while disconnected), and no second launch. Verify transient behavior, unchanged legacy session restore, old/new capability combinations where applicable, and stale/missing identity with an unrelated owned sentinel that receives no attachment or signal. Run the touched native test files and repository checks; record supported platform coverage and negative controls. Document opt-in, recovery within the saved session, and clear unsupported-case behavior; add the applicable changelog fragment. No live-daemon restart or PAPI-26 UI/commands.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1: implement an internal detached shell worker with session/shell-keyed output and completed-result records, plus process-boundary tests proving completion after its launcher exits and no second execution of the same record. This is foundation work only: public bash(persistent=True), live attachment/control, bootstrap/daemon negotiation, and actual kernel/daemon restart acceptance remain for later slices. Ordinary bash stays unchanged; no acceptance criterion is claimed complete.
+<!-- SECTION:NOTES:END -->
