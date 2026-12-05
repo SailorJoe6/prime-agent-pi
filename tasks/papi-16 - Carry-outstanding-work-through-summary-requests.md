@@ -1,10 +1,10 @@
 ---
 id: PAPI-16
 title: Carry outstanding work through summary requests
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T20:05:00Z'
+updated_date: '2026-12-05T20:17:00Z'
 labels: []
 milestone: m-1
 dependencies: []
