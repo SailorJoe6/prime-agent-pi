@@ -1,7 +1,7 @@
 ---
 id: PAPI-16
 title: Carry outstanding work through summary requests
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
 updated_date: '2026-12-05T20:28:00Z'
