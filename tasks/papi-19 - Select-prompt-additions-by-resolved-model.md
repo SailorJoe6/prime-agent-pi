@@ -4,7 +4,7 @@ title: Select prompt additions by resolved model
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T21:31:00Z'
+updated_date: '2026-12-05T21:33:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -40,3 +40,9 @@ Apply ordered shipped/user rules during prompt composition. Keep ordinary append
 3. Compose the additions once in the default system prompt using the existing resolved-model and prompt paths. Build from the unchanged base on rebuild or model change so stale additions cannot carry over. Preserve upstream custom-prompt replacement behavior, ordinary append, and existing extension hook order and overrides. Share resolution with offline `prime-agent prompt` where a model identity is available, without adding provider calls or changing model selection or the preview output schema.
 4. Use temporary maps/files and faux-provider request capture to prove ordered matching, user precedence, deduplication, unmatched and model-change behavior, continued usable requests and out-of-context diagnostics on errors, plus append/custom/extension compatibility. Cover offline preview and clean JSON where wired. Document the config and error behavior, add a coding-agent changelog fragment, and run affected tests and `npm run check`.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1: implement the standalone model-prompt resolver and deterministic file-backed tests. This slice does not wire prompt composition or offline preview; acceptance criteria remain unchecked until request-path integration is proven.
+<!-- SECTION:NOTES:END -->
