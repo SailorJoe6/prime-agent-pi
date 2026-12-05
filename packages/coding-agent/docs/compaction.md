@@ -237,6 +237,12 @@ Both compaction and branch summarization use the same structured format:
 ### Blocked
 - [Issues, if any]
 
+## Outstanding Work
+- [Known in-flight children: name, task, status; rlm.list_subagents()]
+- [Pending background jobs: command, status, existing result or notification delivery path]
+- [Active goal or heartbeats: objective or schedule; goal.get() and rlm_heartbeat.list()]
+- [Or "(none)" if no outstanding work is known]
+
 ## Key Decisions
 - **[Decision]**: [Rationale]
 
@@ -255,6 +261,10 @@ path/to/file2.ts
 path/to/changed.ts
 </modified-files>
 ```
+
+The default initial, update, and branch summary requests ask for known outstanding work alongside ordinary progress. Update requests ask to retain still-pending items from the previous summary and update or remove them when newer evidence changes their status. Recovery context includes child lookup pointers, pending job result or notification delivery paths (such as a saved output path or the `[bash-done]` completion follow-up), and goal or heartbeat lookup pointers. A missing Python handle must not be treated as awaitable.
+
+This is guidance to the summarizing model, not a live inventory or a guarantee that every item will appear in its output. It does not restart work, replay jobs, or deliver results. Custom summary hooks and replacement branch instructions still control their own output.
 
 ### Message Serialization
 

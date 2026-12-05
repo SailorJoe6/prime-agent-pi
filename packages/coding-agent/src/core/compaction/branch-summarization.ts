@@ -239,6 +239,12 @@ Use this EXACT format:
 ### Blocked
 - [Issues preventing progress, if any]
 
+## Outstanding Work
+- [Known in-flight children: name / task / status (recovery pointer: rlm.list_subagents())]
+- [Pending background jobs: command / status / existing result or notification delivery path, such as a saved output path or the [bash-done] completion follow-up; do not assume a lost handle can be awaited]
+- [Active goal or heartbeats: objective / schedule (lookup pointers: goal.get() and rlm_heartbeat.list())]
+- [Or "(none)" if no outstanding work is known]
+
 ## Key Decisions
 - **[Decision]**: [Brief rationale]
 

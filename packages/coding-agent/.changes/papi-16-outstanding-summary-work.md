@@ -1,0 +1,1 @@
+- Added summary request guidance to retain known in-flight work and its recovery pointers during compaction and branch navigation.

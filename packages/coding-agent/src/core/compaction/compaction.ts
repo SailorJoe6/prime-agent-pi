@@ -463,6 +463,12 @@ Use this EXACT format:
 ### Blocked
 - [Issues preventing progress, if any]
 
+## Outstanding Work
+- [Known in-flight children: name / task / status (recovery pointer: rlm.list_subagents())]
+- [Pending background jobs: command / status / existing result or notification delivery path, such as a saved output path or the [bash-done] completion follow-up; do not assume a lost handle can be awaited]
+- [Active goal or heartbeats: objective / schedule (lookup pointers: goal.get() and rlm_heartbeat.list())]
+- [Or "(none)" if no outstanding work is known]
+
 ## Key Decisions
 - **[Decision]**: [Brief rationale]
 
@@ -485,6 +491,7 @@ Update the existing structured summary with new information. RULES:
 - ADD new progress, decisions, and context from the new messages
 - UPDATE the Progress section: move items from "In Progress" to "Done" when completed
 - UPDATE "Next Steps" based on what was accomplished
+- PRESERVE still-pending items in "Outstanding Work" from the previous summary; update or remove them when newer evidence changes their status
 - PRESERVE exact file paths, function names, and error messages
 - If something is no longer relevant, you may remove it
 
@@ -505,6 +512,12 @@ Use this EXACT format:
 
 ### Blocked
 - [Current blockers - remove if resolved]
+
+## Outstanding Work
+- [Known in-flight children: name / task / status (recovery pointer: rlm.list_subagents())]
+- [Pending background jobs: command / status / existing result or notification delivery path, such as a saved output path or the [bash-done] completion follow-up; do not assume a lost handle can be awaited]
+- [Active goal or heartbeats: objective / schedule (lookup pointers: goal.get() and rlm_heartbeat.list())]
+- [Or "(none)" if no outstanding work is known]
 
 ## Key Decisions
 - **[Decision]**: [Brief rationale] (preserve all previous, add new)

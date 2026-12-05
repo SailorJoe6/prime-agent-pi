@@ -160,6 +160,32 @@ function setStreaming(harness: Harness, streaming: boolean): void {
 	(harness.session.agent.state as { isStreaming: boolean }).isStreaming = streaming;
 }
 
+function expectOutstandingWorkInstructions(instructions: string): void {
+	expect(instructions).toContain("## Outstanding Work");
+	const outstandingWork = instructions.split("## Outstanding Work")[1].split(/\n## /)[0];
+	for (const pattern of [
+		/\(none\)[^\n]*no[^\n]*outstanding/i,
+		/do not assume[^\n]*lost handle[^\n]*await/i,
+		/in.flight|running|pending/i,
+		/subagents?|child(?:ren)?/i,
+		/known/i,
+		/name/i,
+		/task/i,
+		/status/i,
+		/rlm\.list_subagents\(\)/,
+		/(?:pending|background|async).*jobs?|jobs?.*(?:pending|background|async)/is,
+		/existing[^\n]*(?:result|notification)[^\n]*(?:delivery|path)/i,
+		/results?/i,
+		/notifications?|delivery|follow.up/i,
+		/goals?/i,
+		/heartbeats?/i,
+		/goal\.get\(\)/,
+		/rlm_heartbeat\.list\(\)/,
+	]) {
+		expect(outstandingWork).toMatch(pattern);
+	}
+}
+
 describe("AgentSession compaction", () => {
 	const harnesses: Harness[] = [];
 	const tempDirs: string[] = [];
@@ -202,6 +228,79 @@ describe("AgentSession compaction", () => {
 		};
 	}
 
+	it("PAPI-16: requests outstanding work in initial and update compactions without losing focus or ordinary sections", async () => {
+		const harness = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+		});
+		harnesses.push(harness);
+		const requests: string[] = [];
+		const workState = [
+			"Finished the request parser investigation in src/request.ts; the error path still needs review.",
+			"Child reviewer-child is running the task: review src/request.ts error handling; refresh with rlm.list_subagents().",
+			"Background job capture-7 runs the focused request test and is pending; output is saved at /tmp/capture-7.log and arrives through [bash-done].",
+			"Active goal: finish request capture coverage (goal.get()); heartbeat review-watch checks reviewer-child on its scheduled interval (rlm_heartbeat.list()).",
+		].join("\n");
+		const previousSummary =
+			"Still pending: reviewer-child checks src/request.ts; job capture-7 awaits its result notification.";
+		const capture = (context: { messages: unknown[] }) => {
+			const text = context.messages.map(getMessageText).join("\n");
+			if (text.includes("Use this EXACT format:")) requests.push(text);
+			return fauxAssistantMessage(previousSummary);
+		};
+		harness.setResponses([
+			fauxAssistantMessage(workState),
+			fauxAssistantMessage("Continue implementing the error path regression."),
+			capture,
+			capture,
+		]);
+		await harness.session.prompt("Implement the request capture regression.");
+		await harness.session.prompt("Continue the current work.");
+		const focus = "Preserve the src/request.ts investigation and its file paths.";
+		await harness.session.compact(focus);
+		harness.setResponses([
+			fauxAssistantMessage("New evidence: capture-7 finished; reviewer-child is still running."),
+			capture,
+			capture,
+		]);
+		await harness.session.prompt("Update the investigation.");
+		await harness.session.compact(focus);
+
+		expect(requests).toHaveLength(2);
+		expect(requests[0]).not.toContain("<previous-summary>");
+		const initialConversation = requests[0].split("<conversation>")[1].split("</conversation>")[0];
+		expect(initialConversation).toContain(workState);
+		expect(requests[1]).toContain(`<previous-summary>\n${previousSummary}`);
+		for (const request of requests) {
+			const instructions = request.slice(request.lastIndexOf("</conversation>") + "</conversation>".length);
+			for (const section of [
+				"## Goal",
+				"## Constraints & Preferences",
+				"## Progress",
+				"### Done",
+				"### In Progress",
+				"### Blocked",
+				"## Key Decisions",
+				"## Next Steps",
+				"## Critical Context",
+			]) {
+				expect(instructions).toContain(section);
+			}
+			expect(instructions).toContain(`<user-instructions>`);
+			expect(instructions).toContain(focus);
+			expect(instructions).toContain("Python kernel keeps running");
+			expectOutstandingWorkInstructions(instructions);
+		}
+		const updateInstructions = requests[1].slice(
+			requests[1].lastIndexOf("</previous-summary>") + "</previous-summary>".length,
+		);
+		expect(updateInstructions).toMatch(
+			/(?:preserve|retain|carry)[^\n]*(?:pending|outstanding)[^\n]*(?:previous|prior)|(?:previous|prior)[^\n]*(?:pending|outstanding)[^\n]*(?:preserve|retain|carry)/i,
+		);
+		expect(updateInstructions).toMatch(
+			/(?:update|remove)[^\n]*(?:newer|new|latest)[^\n]*(?:evidence|information)|(?:newer|new|latest)[^\n]*(?:evidence|information)[^\n]*(?:update|remove)/i,
+		);
+	});
+
 	it("manually compacts using an extension-provided summary", async () => {
 		const harness = await createHarness({
 			settings: { compaction: { keepRecentTokens: 1 } },
@@ -211,8 +310,10 @@ describe("AgentSession compaction", () => {
 
 		await harness.session.prompt("one");
 		await harness.session.prompt("two");
+		const providerCallsBefore = harness.faux.state.callCount;
 		const result = await harness.session.compact();
 
+		expect(harness.faux.state.callCount).toBe(providerCallsBefore);
 		expect(result.summary).toBe("summary from extension");
 		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
 		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
