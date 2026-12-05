@@ -4,7 +4,7 @@ title: Align Pi source and packaged release version metadata
 status: In Progress
 assignee: []
 created_date: '2026-12-05T16:53:00Z'
-updated_date: '2026-12-05T17:00:00Z'
+updated_date: '2026-12-05T17:02:00Z'
 labels: []
 dependencies: []
 documentation:
@@ -37,3 +37,9 @@ Align the product version metadata and its consumers so source and packaged Pi i
 3. Exercise the actual source launcher and an exact nonpublishing packaged candidate at `0.10.0.2`. Use deterministic isolated feeds with older, equal and newer revisions; prove both entry points report and compare the same public identity without installing or restarting. Run the focused regressions and required repository checks. Record source SHA, package provenance and observed results, and revalidate if source changes.
 4. Return the exact candidate and dogfood instructions for after normal review and authorized nonpublishing merge: fast-forward Joe’s clean source checkout to the reviewed main commit and verify with its checkout-local launcher. Do not change Joe’s checkout or running service. Keep the release on hold until Joe confirms source dogfood; no release tag, publication, live install or restart. Keep the DGX Spark distribution test separate from this ticket’s version checks.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1 selected: resolve runtime VERSION from existing piRelease public identity (including staged preview sequence), record source identity 0.10.0.2 separately from unchanged lockstep npm 0.9.8 metadata, and cover source/staged runtime behavior. Preserve legacy native staging by clearing source Pi identity when explicitly staging a legacy version. Native archive package.json.version encoding plus coordinated installer/local-archive/installed-target validation is a subsequent slice; exact packaged candidate and final dogfood evidence remain outstanding. No release, live install, restart, or primary-checkout change is authorized.
+<!-- SECTION:NOTES:END -->
