@@ -4,7 +4,7 @@ title: Align Pi source and packaged release version metadata
 status: In Progress
 assignee: []
 created_date: '2026-12-05T16:53:00Z'
-updated_date: '2026-12-05T17:38:00Z'
+updated_date: '2026-12-05T17:48:00Z'
 labels: []
 dependencies: []
 documentation:
@@ -25,8 +25,10 @@ modified_files:
   - packages/coding-agent/test/config.test.ts
   - packages/coding-agent/test/native-installer.test.ts
   - packages/coding-agent/test/native-update.test.ts
+  - packages/coding-agent/test/release-workflow.test.ts
   - scripts/assemble-release-archives.mjs
   - scripts/check-installer.mjs
+  - scripts/pack-prime-agent-release.mjs
 type: bug
 ordinal: 67000
 ---
@@ -95,12 +97,16 @@ Remaining boundaries/gaps: Joe source dogfood still deferred, release on hold un
 Owner accepted slice 2 version/feed evidence at code7bc6f29f691cda22c32e283d707b2e22df641795 and task4337caec5d1bf9f45a196d8737d484a656576f0d, but requires two confirmed in-scope revisions before merge readiness. (1) Generic legacy Node tarball staging copies the source piRelease, causing legacy tarballs to report Pi0.10.0.2 instead of their selected release version. Clear inherited identity in generic staging, as native staging already does, while preserving the Pi npm packer explicit identity. Add focused behavioral regression coverage for BOTH generic legacy and explicit Pi paths. (2) Correct docs and ticket dogfood guidance: checkout-local --version unconditionally reports identity; live update --check prints Current only when valid release metadata is available and can otherwise fail. Deterministic isolated feeds provide the actual version/comparison proof. Earlier unconditional live Current expectations in these notes are superseded by this correction. Refresh clean-source nonpublishing native artifact and actual source/native version/feed provenance for the resulting new code commit; preserve exact Legacy-Publication: skip line. Existing slice2 artifact qualifies only code7bc6f29, not future source. Retain all actual limits: no merge/live install/activation/restart/tag/release; dogfood deferred and DGX Spark separate. This handoff records scope only and implements neither finding; canonical transport owns sole execute follow-up.
 
 Review revision slice admitted: implementing the generic Node packer identity correction with focused real legacy and explicit Pi regressions. docs/pi-release-engineering.md and the dogfood instructions above now state that --version reports checkout identity without release metadata, whereas the live update --check Current output depends on valid metadata. Deterministic isolated feeds remain comparison proof. New exact clean-commit native artifact/version/feed evidence will replace the previous candidate mapping after the revised code is committed. No lifecycle or live runtime changes.
+
+Review revisions complete at 169f689b6e147b66cd84ddc911907d4c29b3ccf3, pushed and directly verified on JLanders/prime-agent-papi-67-episode-23a1f24a with exact Legacy-Publication: skip. Generic Node staging clears inherited piRelease; explicit Pi staging still assigns its selected identity. Packed/extracted fixture CLI reports legacy 9.8.7 and explicit Pi 0.10.0.4-preview.3 (npm 0.10.0-preview.3+pi.4). Both deliberate reversals failed at the real CLI version assertion; 17 release-workflow tests passed direct and shuffled seeds 67 and 6701. Logs: /tmp/papi-67-legacy-staging-logs/. Full npm run check and normal commit hooks passed (/tmp/papi-67-revision-check.log and /tmp/papi-67-revision-commit.log).
+
+Fresh exact Darwin ARM64 archive at /tmp/p67-revision-tw1bvgc6/native/prime-agent-pi-0.10.0.2-darwin-arm64.tar.gz; receipt and SHA256SUMS alongside it. Clean source 169f689b6e147b66cd84ddc911907d4c29b3ccf3; catalog 01f4d46dd5157ec73f8faf440214088237c81d59; Bun 1.4.0. Archive SHA256 a0bcbda7f142e3cf3fc2be3d5a372c1d440bf2f0f9258638732964e8af83bf08; executable SHA256 553df4d39ceeb41e28cd817c6d4293e7bc4df97fc458b7d1671e0f9fc8cfec56. Both independently recomputed; package piRelease matches sidecar. Valid npm version 0.10.0+pi.2; four workspace versions and lockfile stay 0.9.8. Checksum/runtime-free version/help smoke and one exact compiled artifact startup case passed (other seven not selected). Actual checkout and native both report public 0.10.0.2. Isolated stable feeds 0.10.0.1, 0.10.0.2 and 0.10.0.10 yielded no/no/yes update with Current 0.10.0.2 on both entry points. Empty metadata yielded exit 1 without Current on both. Metadata-only fetches; no settings or session writes. Build, startup and runtime logs at /tmp/p67-revision-tw1bvgc6. Reproduce with the historical build recipe above using this new source SHA and a fresh output directory.
+
+Current SOURCE DOGFOOD instructions (not executed; supersede prior candidate SHA): only after authorized nonpublishing fast-forward to the reviewed 169f689b6e147b66cd84ddc911907d4c29b3ccf3, confirm the clean primary checkout is at exactly that SHA, then run ./prime-agent.sh --version (0.10.0.2 without release metadata). The optional live ./prime-agent.sh update --check reports Current only when valid release metadata is available; record channel/feed and outcome. Use isolated feeds as deterministic proof. No main merge, install, activation, restart, tag, release, dogfood or DGX testing performed. Evidence does not qualify a full native lifecycle, other targets or a release. All three acceptance criteria remain checked; owner review pending.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Completed PAPI-67 implementation candidate 7bc6f29f691cda22c32e283d707b2e22df641795. Source and exact clean native Darwin ARM64 candidate report public0.10.0.2 and correctly compare deterministic older/equal/newer feeds; staged npm metadata is0.10.0+pi.2 while workspace/lock remain0.9.8. Coordinated native archive, local-archive updater, installed-target/rollback and shell metadata validation; preserved public identity and legacy rollback. Full npm check and normal hooks passed. Installer128passed normally and shuffle67; focused stable/preview2passed seed6701; native/config29 and archive4passed normal+both seeds; related213passed; exact native smoke/artifact startup passed. Archive SHA256 91d5c7808cfc564bf72cc2f78f8160b8233c6c3a61440b80db402924f74bb5d9, executable e1efd5a006046094a48ff5fbccf33f3a062a27f2dbfa1d69034dd1c3e5d46f38; exact source and catalog provenance in notes. All3 ACs checked, status intentionally In Progress pending owner review. Source dogfood instructions are recorded but not executed; no merge/activation/restart/release. Darwin ARM64 version/feed proof is not full release qualification; other targets, source dogfood and DGX Spark remain separate.
-
-Owner review disposition: slice2 version/feed evidence accepted, but candidate is NOT merge-ready until inherited Pi identity is cleared from generic legacy Node tarball staging (explicit Pi packing retained) and conditional live-metadata dogfood claims are corrected. Focused legacy/Pi regressions and refreshed clean exact native/source version/feed evidence are pending. No new code work occurred in handoff.
+Both review revisions implemented at 169f689b6e147b66cd84ddc911907d4c29b3ccf3: legacy Node staging no longer inherits source Pi identity; explicit Pi staging is preserved; live-check documentation is conditional on valid metadata. Focused tests (17 direct and both shuffles), two red proofs, full check and normal hooks passed. Exact clean Darwin ARM64 and checkout report 0.10.0.2, agree on older/equal/newer feeds, and fail without Current on absent metadata. Staged npm version 0.10.0+pi.2. Exact artifact hashes and instructions in Notes. In Progress pending owner review; no merge or release actions.
 <!-- SECTION:FINAL_SUMMARY:END -->
