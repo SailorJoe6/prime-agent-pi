@@ -1,10 +1,10 @@
 ---
 id: PAPI-17
 title: Suspend refinements without deleting saved entries
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T21:17:00Z'
+updated_date: '2026-12-05T21:18:00Z'
 labels: []
 milestone: m-1
 dependencies: []
