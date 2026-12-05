@@ -1,10 +1,10 @@
 ---
 id: PAPI-67
 title: Align Pi source and packaged release version metadata
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-12-05T16:53:00Z'
-updated_date: '2026-12-05T17:48:00Z'
+updated_date: '2026-12-05T17:49:00Z'
 labels: []
 dependencies: []
 documentation:
