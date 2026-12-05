@@ -4,7 +4,7 @@ title: Suspend refinements without deleting saved entries
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T20:48:00Z'
+updated_date: '2026-12-05T20:50:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -40,3 +40,9 @@ Provide a master setting for harness refinement generation, application and inje
 3. While off, suppress digest construction/injection and exclude typed refinement notices/digests (including embedded compaction digest fields) when projecting context for model requests. Check the SDK request conversion and the compaction/branch summary builders, without rewriting transcripts or removing ordinary messages. On re-enable use the same saved entries and normal digest freshness rules. No promise to erase prior prose or recall requests already sent. Keep unrelated factory and scheduling changes out of this ticket.
 4. Use isolated settings/state and captured faux-provider requests to prove the toggle persists globally, disabled manual/automatic work does not generate or apply changes (including a plan released after switching off), and a fresh disabled session omits a seeded entry that appears again after re-enabling. Assert unchanged saved entries and scheduling preferences. Cover retained typed context where it can reach requests. Update settings docs and a changelog fragment; run the affected suites and project checks.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Execution slice: implement the global Harness refinements switch end to end, with live admission/application gates and typed-context projection. Settings/UI and projection changes are delegated in this same Episode worktree; all code will be reviewed and committed as one slice. Saved state/history and autoRefine scheduling preferences remain unchanged. Validation uses isolated settings/state and faux-provider requests; no runtime activation or merge.
+<!-- SECTION:NOTES:END -->
