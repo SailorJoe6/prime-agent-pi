@@ -4,7 +4,7 @@ title: Choose a retention-aware automatic compaction percentage
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T18:58:00Z'
+updated_date: '2026-12-05T19:03:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -16,6 +16,17 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - packages/coding-agent/docs/compaction.md
+  - packages/coding-agent/docs/settings.md
+modified_files:
+  - packages/coding-agent/docs/compaction.md
+  - packages/coding-agent/docs/settings.md
+  - packages/coding-agent/src/core/compaction/compaction.ts
+  - packages/coding-agent/src/core/settings-manager.ts
+  - packages/coding-agent/test/compaction.test.ts
+  - packages/coding-agent/test/settings-manager.test.ts
+  - packages/coding-agent/test/suite/agent-session-compaction.test.ts
+  - packages/coding-agent/.changes/papi-15-compaction-percentage.md
 type: feature
 ordinal: 15000
 ---
@@ -28,8 +39,8 @@ Expose the trigger percentage in settings while retaining reserve and keep setti
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Changing a valid percentage moves the trigger for a fixed model window.
-- [ ] #2 Low percentages floor at retained history plus summary reserve without repeatedly compacting the same history; high settings respect available headroom.
+- [x] #1 Changing a valid percentage moves the trigger for a fixed model window.
+- [x] #2 Low percentages floor at retained history plus summary reserve without repeatedly compacting the same history; high settings respect available headroom.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -44,4 +55,14 @@ Expose the trigger percentage in settings while retaining reserve and keep setti
 
 <!-- SECTION:NOTES:BEGIN -->
 Implemented the percentage threshold in the existing shared shouldCompact path (both AgentSession callers already use it), plus settings resolution, documentation and focused regression cases. No daemon wire changes. Validation in progress. This fresh Episode required npm ci; install completed without lockfile changes. npm reported 30 dependency vulnerabilities (10 moderate, 16 high, 4 critical); no dependency upgrade or audit fix is included in this task.
+
+Validation: npm run check passed (Biome, required check:test-policy, TypeScript, installer, 31 push-guard cases, browser-smoke). Focused compaction.test.ts: 41/41; settings-manager.test.ts: 82/82; suite/agent-session-compaction.test.ts: 50/50, also 50/50 with --sequence.shuffle --sequence.seed=15 and =95. Run focused files from packages/coding-agent with npx tsx ../../node_modules/vitest/dist/cli.js --run <file>.
+Red controls: reverting shouldCompact to the prior reserve-only comparison failed 10 new unit cases; bypassing settings validation/scope fallback failed 13 settings cases; returning the raw requested threshold without bounds failed 2 session and 3 unit cases; forcing resolved percentage95 failed 3 session wiring cases. All temporary mutations restored. Initial session fixture attempts failed because faux computes actual usage rather than preserving supplied Usage counters; corrected fixtures use real sized content. Existing manual, requested, overflow, hooks and goal-continuation regressions remain green. No paid/live-provider calls.
+Acceptance: valid percentages move the automatic trigger for fixed windows/history; low requests floor at keepRecentTokens + 2*reserveTokens + 1, with the existing stale-usage/no-progress protections preserved; the contextWindow - reserveTokens ceiling wins over both high percentages and a conflicting floor. Optional field preserves existing extension callers. Both AgentSession sites already call shouldCompact; no session-control or daemon wire change was needed. No runtime activation, merge or lifecycle-status mutation.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added compaction.thresholdPercent (finite 1–100, fractions supported, default95), valid-scope precedence and retention/headroom-bounded automatic triggering. Updated settings/compaction docs and changelog. All three focused suites, seeded session runs, red controls and npm run check completed; candidate awaits owning Conversation review. Status remains In Progress.
+<!-- SECTION:FINAL_SUMMARY:END -->
