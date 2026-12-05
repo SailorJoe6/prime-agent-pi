@@ -54,6 +54,24 @@ def prepare(root: Path, session_id: str, command: str) -> ShellRecord:
     return record
 
 
+def launch(record: ShellRecord) -> subprocess.Popen[bytes]:
+    """Start a prepared request outside the launcher session; retain only local ownership.
+
+    The returned Popen belongs to this launcher, not to a recovering interpreter.
+    Recovery reads the same record and never calls launch().
+    """
+    _component(record.session_id)
+    _component(record.shell_id)
+    return subprocess.Popen(
+        [
+            sys.executable, "-m", "rlm._persistent_shell",
+            str(record.directory.parent.parent), record.session_id, record.shell_id,
+        ],
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
 def _write_json(path: Path, value: dict[str, object]) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -107,7 +125,7 @@ def _notify(event: str, record: ShellRecord) -> None:
     data = {"event": event, "sessionId": record.session_id, "shellId": record.shell_id}
     try:
         os.write(sys.stdout.fileno(), (json.dumps(data) + "\n").encode())
-    except OSError:
+    except (AttributeError, OSError):
         pass
 
 

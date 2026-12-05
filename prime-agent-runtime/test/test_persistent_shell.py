@@ -36,50 +36,67 @@ async def close_worker(worker: subprocess.Popen[bytes]) -> None:
 
 class PersistentShellTest(unittest.IsolatedAsyncioTestCase):
     async def test_papi_25_completion_survives_launcher_exit(self):
+        for missing_stdout in (False, True):
+            with self.subTest(missing_stdout=missing_stdout):
+                await self.check_launcher_exit(missing_stdout)
+
+    async def check_launcher_exit(self, missing_stdout: bool):
         with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
             listener.settimeout(5)
             count = Path(tmp) / "launches"
+            session = Path(tmp) / "os-session"
             toy = (
-                "import socket, sys; from pathlib import Path; "
+                "import os, socket, sys; from pathlib import Path; "
+                f"Path({str(session)!r}).write_text(str(os.getsid(0))); "
                 f"Path({str(count)!r}).open('a').write('launch\\n'); "
-                "print('before restart', flush=True); "
+                "print('before launcher exit', flush=True); "
                 f"s = socket.create_connection({listener.getsockname()!r}, timeout=5); "
                 "s.sendall(b'ready'); s.recv(1); s.close(); "
-                "print('after restart', flush=True); sys.exit(7)"
+                "print('after launcher exit', flush=True); sys.exit(7)"
             )
             record = prepare(Path(tmp) / "shells", "saved-session", f"exec {shlex.quote(sys.executable)} -c {shlex.quote(toy)}")
             launcher_code = (
-                "import os, subprocess, sys; "
-                f"subprocess.Popen({worker_args(record)!r}, stdin=subprocess.DEVNULL, "
-                "stdout=sys.stdout, stderr=sys.stderr, start_new_session=True); os._exit(0)"
+                "import os, sys; from pathlib import Path; "
+                "from rlm._persistent_shell import ShellRecord, launch; "
+                + ("os.close(1); " if missing_stdout else "")
+                + f"worker = launch(ShellRecord(Path({str(record.directory)!r}), {record.session_id!r}, {record.shell_id!r})); "
+                "print(worker.pid, file=sys.stderr, flush=True); "
+                "sys.stdin.buffer.read(1); os._exit(0)"
             )
             launcher = subprocess.Popen(
-                [sys.executable, "-c", launcher_code], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                [sys.executable, "-c", launcher_code], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
             connection = None
             try:
                 connection, _ = await asyncio.to_thread(listener.accept)
                 connection.settimeout(5)
                 self.assertEqual(await asyncio.to_thread(connection.recv, 5), b"ready")
+                # The launcher waits for our stdin byte. Toy readiness follows
+                # its flushed output, so these bytes precede launcher exit.
+                self.assertIsNone(launcher.poll())
+                self.assertEqual((record.directory / "output").read_text(), "before launcher exit\n")
+                launcher.stdin.write(b"x")
+                launcher.stdin.flush()
                 self.assertEqual(await asyncio.to_thread(launcher.wait, timeout=5), 0)
                 self.assertIsNone(load_completed(record))
-                self.assertEqual((record.directory / "output").read_text(), "before restart\n")
                 connection.sendall(b"x")
                 stdout, stderr = await asyncio.to_thread(launcher.communicate, timeout=10)
-                self.assertEqual(stderr, b"")
+                # Observe detachment through the child's OS session, not by
+                # trusting a saved numeric ID as permission to signal it.
+                self.assertEqual(stderr.decode().strip(), session.read_text())
                 events = [json.loads(line) for line in stdout.splitlines()]
-                self.assertEqual([event["event"] for event in events], ["started", "completed"])
+                self.assertEqual([event["event"] for event in events], [] if missing_stdout else ["started", "completed"])
                 for event in events:
                     self.assertEqual(event["sessionId"], record.session_id)
                     self.assertEqual(event["shellId"], record.shell_id)
                 result = load_completed(record)
                 self.assertIsNotNone(result)
                 self.assertEqual(result.exit_code, 7)
-                self.assertEqual(result.output, "before restart\nafter restart\n")
+                self.assertEqual(result.output, "before launcher exit\nafter launcher exit\n")
                 self.assertGreaterEqual(result.duration, 0)
-                # Reopen without any initiating Python objects and without running the request.
                 reopen = (
                     "from pathlib import Path; from rlm._persistent_shell import ShellRecord, load_completed; "
                     f"r = load_completed(ShellRecord(Path({str(record.directory)!r}), {record.session_id!r}, {record.shell_id!r})); "
@@ -90,11 +107,13 @@ class PersistentShellTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(load_completed(record), result)
                 self.assertEqual(count.read_text(), "launch\n")
             finally:
+                if launcher.stdin is not None:
+                    launcher.stdin.close()
+                    launcher.stdin = None
                 if connection is not None:
                     connection.close()
-                # Closing the toy gate releases the detached child even on assertion
-                # failure. Its socket deadline also bounds a failed handshake. Do
-                # not signal an orphan using a numeric PID from a record.
+                # Release owned gates, not numeric PIDs read from records.
+                # The toy's socket deadline bounds an interrupted handshake.
                 await close_worker(launcher)
 
     async def test_papi_25_concurrent_workers_claim_request_once(self):
@@ -183,10 +202,15 @@ class PersistentShellTest(unittest.IsolatedAsyncioTestCase):
 
     def test_papi_25_session_identity_cannot_escape_store(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for session_id in ("", "..", "../other", "/absolute", "back\\slash"):
+            store = Path(tmp) / "store"
+            store.mkdir()
+            # Even with validation disabled, every candidate stays inside tmp.
+            invalid = ("", "..", "../other", str(Path(tmp) / "absolute"), "back\\slash")
+            for session_id in invalid:
                 with self.subTest(session_id=session_id), self.assertRaises(ValueError):
-                    prepare(Path(tmp), session_id, "echo no")
-            self.assertEqual(list(Path(tmp).iterdir()), [])
+                    prepare(store, session_id, "echo no")
+            self.assertEqual(list(store.iterdir()), [])
+            self.assertEqual(list(Path(tmp).iterdir()), [store])
 
 
 if __name__ == "__main__":

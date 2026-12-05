@@ -15,15 +15,21 @@ The record directory is private on POSIX, with request/output/result files
 created mode `0600`. These files contain command text and output, not an
 independent persisted copy of the environment.
 
-A detached Python worker executes a prepared request:
+`launch(record)` starts a prepared request in a new OS session, with disconnected
+stdin. It returns a `Popen` owned only by the initiating process; that object is
+not saved or trusted during recovery. A fresh interpreter reads the original
+record with `load_completed`, without calling `prepare` or `launch` again.
+This launcher is internal and is not wired into kernel or daemon teardown.
+
+The equivalent worker entry point is:
 
 ```text
 python -m rlm._persistent_shell ROOT SESSION_ID SHELL_ID
 ```
 
-The launcher must detach the worker from its transient lifecycle. The tests use
-`start_new_session=True`; the live kernel and daemon do not launch this worker
-in this slice. The worker inherits its launch environment and applies the
+The internal launcher uses `start_new_session=True`; the live kernel and daemon
+do not launch this worker in this slice. The worker inherits its launch
+environment and applies the
 existing noninteractive shell environment. Preparation captures the configured
 shell, command prefix, and working directory.
 
@@ -34,7 +40,8 @@ Output goes directly to the record's `output` file, independently of launcher
 pipes. After the shell exits, the worker syncs output and atomically publishes
 `result.json` with the session ID, shell ID, exit code, elapsed duration, and
 output byte boundary. Optional `started`/`completed` lines on worker stdout are
-observations only; a closed launcher pipe does not prevent result publication.
+observations only; a closed pipe or absent stdout does not prevent result
+publication. These events do not authorize process control.
 
 `load_completed(record)` reads the completed result without launching or
 signalling anything. It checks the recorded identity and result fields. Missing,
@@ -71,11 +78,20 @@ uv run python -m unittest test.test_persistent_shell test.test_bash.BashTest.tes
 ```
 
 The process-boundary tests gate a toy job through a local socket on port `0`.
-They verify launcher exit while the job is still running, output before/after
-that exit, a fresh-interpreter completed-result read, exact nonzero exit status,
-a single launch under competing workers, and completion with a closed launcher
-pipe. Other cases check unavailable records and session path confinement. They
-use unique temporary paths and no provider APIs or live daemon.
+They hold the launcher on an input gate until the toy has flushed its first
+output and announced readiness. Only then do they release and await launcher
+exit; a separate toy gate releases the second output. This establishes output
+ordering across launcher exit, not kernel or daemon restart. Both an inherited
+stdout pipe and a missing stdout descriptor exercise `launch(record)`, original
+saved-session/shell identity, a fresh-interpreter completed-result read, exact
+nonzero exit, and one command launch. Other cases cover competing workers,
+closed notification pipes, unavailable records and session path confinement.
+Invalid path inputs stay within an outer disposable fixture even if validation
+is disabled. Tests use unique temporary paths and no provider APIs or live daemon.
+
+The original slice-1 test did not order its first output before launcher exit;
+its earlier pass was completion-after-exit evidence only. The input gate above
+corrects that test and its claim.
 
 Recorded slice validation: the six focused tests passed. The five-test worker
 suite also passed in shuffled order with seeds `17`, `43`, and `91` (Python
@@ -85,6 +101,14 @@ corresponding test: force exit code `0`, remove exclusive record creation,
 ignore session identity, propagate a closed notification pipe error, and bypass
 session path validation. The repository `npm run check` includes the required
 `npm run check:test-policy`.
+
+Slice 2 reran the same six focused tests and all three shuffle seeds after
+adding the internal launcher and correcting the gates. Three disposable-source
+negative controls failed their target tests: restore the old absent-stdout
+error, disable the launcher's OS-session detachment, and bypass session path
+validation. The last control used only the corrected outer fixture; the earlier
+slice-1 path control was not valid evidence of fixture isolation. Repository
+`npm run check` passed, including `check:test-policy`.
 
 Current execution evidence is macOS arm64, Python 3.11. This does not establish
 kernel/daemon restart acceptance, Windows lifecycle support, or release parity.
