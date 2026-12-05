@@ -1,10 +1,10 @@
 ---
 id: PAPI-19
 title: Select prompt additions by resolved model
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T22:12:00Z'
+updated_date: '2026-12-05T22:16:00Z'
 labels: []
 milestone: m-1
 dependencies: []
