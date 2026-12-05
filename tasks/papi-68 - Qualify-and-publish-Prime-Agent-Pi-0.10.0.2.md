@@ -1,0 +1,38 @@
+---
+id: PAPI-68
+title: Qualify and publish Prime Agent Pi 0.10.0.2
+status: In Progress
+assignee: []
+created_date: '2026-12-05T18:48:00Z'
+labels: []
+dependencies: []
+documentation:
+  - docs/product-contract.md
+  - docs/pi-release-engineering.md
+type: task
+ordinal: 68000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Qualify and publish Prime Agent Pi stable 0.10.0.2 (npm encoding 0.10.0+pi.2) after Joe’s source dogfood confirmation and explicit release direction. Starting approved source is merged 169f689b6e147b66cd84ddc911907d4c29b3ccf3; PAPI-67 is Done and its Episode was finalized. Preserve that upstream v0.10.0 plus two Pi-only fixes release basis; do not incorporate ongoing m-1/v0.10.1 parity. Any packaging-only source revision must be separately reviewed/merged before stable publication. Reuse PAPI-61/PAPI-67 evidence as context, not qualification of different artifact bytes.
+
+Own the finite remaining five stable checks under docs/product-contract.md: required repository tests; TypeScript extensibility, Python-first, Orca and Prime Claw compatibility; exact-bundle Docker install/update/offline rollback with preserved state; bounded upstream v0.10.0 parity evidence; exact version/release notes/checksums/provenance. Obtain all eight native targets from one exact-source/pinned-catalog validation run and retain tested bytes unchanged for publication. Confirm explicit merged stable bump evidence and live release/tag collision before authorized GitHub Release publication. No npm registry release or inherited upstream/legacy publisher. Joe’s dogfood hold is lifted; this task grants no new compatibility break or local runtime restart. DGX Spark actual distribution testing follows with Joe, not unattended installation.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 All five stable checks identify the exact pinned source and tested artifacts, with environment and coverage limits recorded.
+- [ ] #2 All eight native archives, installer, notes, manifest and checksums consistently identify public 0.10.0.2 and encoded npm 0.10.0+pi.2.
+- [ ] #3 Stable publication uses the exact tested bytes after explicit merged-bump and collision verification; published assets and Pi discovery are verified without live install/restart.
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Pin source and catalog, coordinate with parity owner, inspect stable-bump evidence and release/tag collision. Record any real merge requirement separately; keep PAPI-67 closed.
+2. Run artifact-only CI on the pinned release branch; require ordinary checks plus all eight Pi target jobs at one source/catalog. Download and independently hash archives/executables, verify identity metadata and take exact-source installer bytes.
+3. Exercise the exact bundles through applicable integration checks and Docker install/update/offline rollback preserving existing state. Record real environment, coverage limits and failures; repair only authorized in-scope issues and requalify changed bytes.
+4. Assemble immutable notes, installer, manifest and SHA256SUMS and verify stable eligibility against all five checks. Publish authorized Pi stable only when explicit merged bump and exact tested evidence support it. Verify published assets/discovery without live activation and report the distribution for Joe’s separate Spark test.
+<!-- SECTION:PLAN:END -->
