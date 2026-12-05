@@ -1,10 +1,10 @@
 ---
 id: PAPI-25
 title: Reattach opt-in persistent shells after restart
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T22:31:00Z'
+updated_date: '2026-12-05T22:35:00Z'
 labels: []
 milestone: m-1
 dependencies: []
