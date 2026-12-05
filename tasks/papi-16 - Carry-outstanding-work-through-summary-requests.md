@@ -4,7 +4,7 @@ title: Carry outstanding work through summary requests
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T20:22:00Z'
+updated_date: '2026-12-05T20:24:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -55,6 +55,8 @@ Include recoverable work in initial, update and branch summary prompts. Preserve
 PAPI-16 execution slice: verified exact independent task evidence at 7dc3367f43584e62a7e4ddc869495fd6ca0c38b0 and Episode base 95c65095b0773da9c225317c88773e2f51f0a0a1. Inspected upstream 00ec2549e2d1507e6ad4e803936ee87ca2bf450b and Pi request seams. Adding prompt-only Outstanding Work guidance for initial/update/default branch summaries; faux-provider request tests will prove baseline failure before production edits. No live inventory, lifecycle changes, runtime activation, or recovery execution.
 
 Implemented initial/update compaction and default branch request guidance in the existing templates. Existing section text, kernel note, request budgeting, custom focus, branch replacement and hook execution remain unchanged. Faux-provider regressions capture actual session requests, separate transcript fixtures from requested guidance, and include ordinary progress plus pending child/job/goal/heartbeat context. Baseline: 3 expected missing-section failures, 61 pass (/tmp/papi16-tests-baseline.log). After change: 64/64 pass; final realistic-fixture run also 64/64 (/tmp/papi16-tests-postchange-fixtures.log). Command from packages/coding-agent: npx tsx ../../node_modules/vitest/dist/cli.js --run test/suite/agent-session-compaction.test.ts test/suite/agent-session-branch-summary-auxiliary-model.test.ts. npm run check passed, including test-policy, types, installer, push-guard and browser-smoke (/tmp/papi16-check.log); final-file rerun is being retained separately. Added docs/compaction.md guidance and coding-agent changelog fragment. Prompt-only behavior; no runtime inventory/restart/result delivery guarantee. Split-turn prefix template is unchanged; selected task covers initial/update history and default branch requests.
+
+Published code candidate 09d575e64f1c3b237aaf69204ba5bda285d86a7b to refs/heads/JLanders/prime-agent-papi-16-episode-7fc73302; git ls-remote confirms the exact head. Final-file npm run check passed (/tmp/papi16-check-final.log) and all pre-commit checks passed again (/tmp/papi16-commit.log). Code and nested task workspaces are clean. Both modified suites passed 64/64 with realistic pending-work fixtures. Candidate ready for owning Conversation review; no merge, lifecycle status change, activation or cleanup performed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
