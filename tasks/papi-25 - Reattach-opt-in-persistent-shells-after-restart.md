@@ -4,7 +4,7 @@ title: Reattach opt-in persistent shells after restart
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T22:37:00Z'
+updated_date: '2026-12-05T22:43:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -16,6 +16,11 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - docs/persistent-shell-worker.md
+modified_files:
+  - prime-agent-runtime/src/rlm/_persistent_shell.py
+  - prime-agent-runtime/test/test_persistent_shell.py
+  - docs/persistent-shell-worker.md
 type: feature
 ordinal: 25000
 ---
@@ -46,4 +51,10 @@ v0.10.1 Persistent shells, runtime/daemon + durable records. Ordinary transient 
 
 <!-- SECTION:NOTES:BEGIN -->
 Slice 1: implement an internal detached shell worker with session/shell-keyed output and completed-result records, plus process-boundary tests proving completion after its launcher exits and no second execution of the same record. This is foundation work only: public bash(persistent=True), live attachment/control, bootstrap/daemon negotiation, and actual kernel/daemon restart acceptance remain for later slices. Ordinary bash stays unchanged; no acceptance criterion is claimed complete.
+
+Slice 1 implemented: internal rlm._persistent_shell worker and completed-result reader. Records bind the supplied saved-session ID and a fresh shell ID, claim execution exclusively, capture output directly on disk, and atomically publish exit/duration/output-boundary metadata. No records authorize live process control. Missing/foreign/malformed/truncated completion is unavailable and read-only, not a relaunch trigger.
+
+Validation (macOS arm64, CPython 3.11.11): from prime-agent-runtime, `uv run python -m unittest test.test_persistent_shell test.test_bash.BashTest.test_await_returns_result -v` passed 6 tests. The 5-test worker suite passed shuffled seeds 17, 43, 91, stopping on first failure. Five disposable-source negative controls each failed its target test (wrong exit, nonexclusive creation, ignored session identity, fatal notification-pipe closure, bypassed path validation). Repository `npm run check` passed, including check:test-policy. Audit prompted direct-child kill/reap cleanup and protected concurrent-worker allocation; orphaned toy cleanup uses its socket gate/deadline rather than an unverified numeric PID. Test output is in this Episode execution log.
+
+Scope/limits: internal foundation only, documented in docs/persistent-shell-worker.md. Direct shell exit snapshot, not yet BashHandle foreground fence or descendant/cancellation semantics. Disk output is unbounded; completed in-memory output uses the existing bounded head/tail buffer. No public persistence opt-in, live attachment/control, daemon wire/startup changes, session migration, runtime activation, or live-daemon restart. All 3 acceptance criteria remain unchecked; actual kernel/daemon restart tests and platform/capability integration remain future slices. No user-facing changelog fragment yet because this checkpoint exposes no supported feature.
 <!-- SECTION:NOTES:END -->
