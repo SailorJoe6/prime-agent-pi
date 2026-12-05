@@ -4,20 +4,29 @@ title: Align Pi source and packaged release version metadata
 status: In Progress
 assignee: []
 created_date: '2026-12-05T16:53:00Z'
-updated_date: '2026-12-05T17:28:00Z'
+updated_date: '2026-12-05T17:35:00Z'
 labels: []
 dependencies: []
 documentation:
   - docs/product-contract.md
   - docs/pi-release-engineering.md
 modified_files:
-  - packages/coding-agent/package.json
-  - packages/coding-agent/src/config.ts
-  - packages/coding-agent/scripts/copy-binary-assets.mjs
-  - packages/coding-agent/test/config.test.ts
-  - packages/coding-agent/test/assemble-release-archives.test.ts
-  - packages/coding-agent/.changes/papi-67-runtime-version.md
   - docs/pi-release-engineering.md
+  - install.sh
+  - packages/coding-agent/.changes/papi-67-runtime-version.md
+  - packages/coding-agent/package.json
+  - packages/coding-agent/scripts/copy-binary-assets.mjs
+  - packages/coding-agent/src/cli/native-update.ts
+  - packages/coding-agent/src/config.ts
+  - packages/coding-agent/src/utils/native-installation.ts
+  - packages/coding-agent/test/assemble-release-archives.test.ts
+  - packages/coding-agent/test/compiled-artifact.test.ts
+  - packages/coding-agent/test/config-native-update.test.ts
+  - packages/coding-agent/test/config.test.ts
+  - packages/coding-agent/test/native-installer.test.ts
+  - packages/coding-agent/test/native-update.test.ts
+  - scripts/assemble-release-archives.mjs
+  - scripts/check-installer.mjs
 type: bug
 ordinal: 67000
 ---
@@ -32,9 +41,9 @@ Align the product version metadata and its consumers so source and packaged Pi i
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The source launcher and an exact packaged candidate report public version `0.10.0.2` via `prime-agent --version`.
-- [ ] #2 `prime-agent update --check` uses that same current public version on both paths; deterministic feed tests distinguish older, equal, and newer Pi revisions and do not install or restart.
-- [ ] #3 npm workspace and staged package metadata remain valid and lockstep where required; staged `0.10.0.2` maps to `0.10.0+pi.2` under the documented encoding, without using npm SemVer ordering for public repair revisions.
+- [x] #1 The source launcher and an exact packaged candidate report public version `0.10.0.2` via `prime-agent --version`.
+- [x] #2 `prime-agent update --check` uses that same current public version on both paths; deterministic feed tests distinguish older, equal, and newer Pi revisions and do not install or restart.
+- [x] #3 npm workspace and staged package metadata remain valid and lockstep where required; staged `0.10.0.2` maps to `0.10.0+pi.2` under the documented encoding, without using npm SemVer ordering for public repair revisions.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -72,10 +81,20 @@ Exact clean code candidate published: 7bc6f29f691cda22c32e283d707b2e22df641795 o
 Built clean Darwin ARM64 native candidate from this exact commit with Node25.6.0 and Bun1.4.0, using clean pinned catalog01f4d46dd5157ec73f8faf440214088237c81d59. Receipt sourceDirty:false; archive prime-agent-pi-0.10.0.2-darwin-arm64.tar.gz SHA256 91d5c7808cfc564bf72cc2f78f8160b8233c6c3a61440b80db402924f74bb5d9; extracted executable SHA256 e1efd5a006046094a48ff5fbccf33f3a062a27f2dbfa1d69034dd1c3e5d46f38. Retained directory /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-67-candidate-1kd8hb0d/native, extraction /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-67-candidate-1kd8hb0d/extracted; receipt pi-native-darwin-arm64.json and SHA256SUMS. Extracted package.json.version is valid npm0.10.0+pi.2 and piRelease matches pi-release.json (public0.10.0.2, stable, exact source/catalog/platform). Four workspace versions/lockfile stay0.9.8. Native smoke passed checksums, runtime-free --version and --help. Exact artifact startup case passed directly against this archive; other7 compiled-artifact cases were not selected. The startup regression failed when a temporary disposable preload stubbed CLI output to npm0.10.0+pi.2, then passed without it; precommit artifact startup also passed shuffle67/6701.
 
 Actual checkout-local prime-agent.sh and exact extracted native prime-agent both report0.10.0.2. Deterministic older0.10.0.1/equal0.10.0.2/newer0.10.0.10 feeds report current0.10.0.2 and respectively no/no/yes update on BOTH entry points. Manual Node/Bun preloads replace fetch only, not runtime VERSION/comparison; exactly listing+manifest requested per feed, no installers/archives or settings/session writes. No real release contacted. Procedure/fixtures retained at /tmp/p67-final-6jemqrwu; node /tmp/p67-final-6jemqrwu/verify-runtime.mjs /Users/jlanders/worktrees/prime-agent/prime-agent-papi-67-episode-23a1f24a <new-disposable-probe-root-with-feed.cjs-and-feeds.json> /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-67-candidate-1kd8hb0d/extracted/prime-agent. Logs /tmp/papi-67-slice2-{native-final,smoke-final,artifact-final,runtime-final,check-fixed,commit,related}.log. This is native Darwin ARM64 version/feed evidence, not full exact-bundle install/update/rollback/Docker validation, other platforms, upstream parity, source dogfood or release readiness. Release remains on hold; DGX Spark remains separate.
+
+PAPI-67 implementation candidate complete; this final evidence supersedes earlier pending/slice-only statements, not their failure history. Full installer suite passed128/128 runnable tests both normally and shuffled seed67; the1 preexisting conditional legacy real-archive integration was not supplied. Focused changed stable/preview install-offline-rollback-stable-update cases passed2/2 with seed6701 (other127 not selected), no retries. Shell tests use synthetic executable fixtures, not the exact native artifact. Full logs /tmp/papi-67-slice2-shell-{red,green,shuffle67,shuffle6701,check-installer}.log. Other modified suites/archive checks and required full check/precommit passed as recorded above. Final code remains exactly 7bc6f29f691cda22c32e283d707b2e22df641795, pushed and clean; tests after commit made no source changes. The single tested native candidate and its receipt remain the clean-source artifact recorded above.
+
+Acceptance evidence: AC1 verified actual checkout-local launcher AND exact clean Darwin ARM64 native executable report public0.10.0.2. AC2 verified both actual entry points classify isolated older0.10.0.1/equal0.10.0.2/newer0.10.0.10 as no/no/yes update, current0.10.0.2, only listing+manifest requests, no install/restart/settings/session writes (/tmp/papi-67-slice2-runtime-final.log). AC3 verified staged package.version0.10.0+pi.2 is npm-valid, staged public identity0.10.0.2, workspace4/lockfile stay0.9.8; stable/preview local archive and installed-target/rollback checks accept encoded metadata and retain public probes/paths, including legacy downstream rollback. Tests use numeric Pi comparison, not npm build-metadata precedence. All3 criteria checked; lifecycle remains In Progress for owner review.
+
+Reproduce the exact native build without publication from clean code 7bc6f29f691cda22c32e283d707b2e22df641795: use Node25.6.0 and BUN_BINARY pointing to Bun1.4.0; clean catalog checkout01f4d46dd5157ec73f8faf440214088237c81d59; run npm run catalog:assets -- --catalog-dir "$CATALOG", then BUN_BINARY="$BUN_BINARY" node_modules/.bin/tsx scripts/build-pi-native-archive.mjs darwin-arm64 "$CATALOG" "$NEW_OUTPUT_DIR" 0.10.0.2, then bash scripts/smoke-pi-native-archive.sh "$NEW_OUTPUT_DIR" darwin-arm64. Archive/executable hashes for the retained tested bytes are 91d5c7808cfc564bf72cc2f78f8160b8233c6c3a61440b80db402924f74bb5d9 / e1efd5a006046094a48ff5fbccf33f3a062a27f2dbfa1d69034dd1c3e5d46f38. A rebuild can have different archive bytes; do not substitute it for this tested receipt without rerunning probes.
+
+Exact post-review SOURCE DOGFOOD instructions (NOT EXECUTED): only after Joe authorizes the nonpublishing fast-forward of canonical main to reviewed commit 7bc6f29f691cda22c32e283d707b2e22df641795, use his clean source checkout /Users/jlanders/code/prime-agent, not this Episode: cd /Users/jlanders/code/prime-agent; git status --short (stop if dirty); git fetch origin main; git merge --ff-only 7bc6f29f691cda22c32e283d707b2e22df641795; test "$(git rev-parse HEAD)" = "7bc6f29f691cda22c32e283d707b2e22df641795"; ./prime-agent.sh --version (expect0.10.0.2); ./prime-agent.sh update --check (expect Current:0.10.0.2 and report actual channel/feed). If reviewed source differs, revalidate that source and do not claim these artifact bytes cover it. The reviewed head commit contains Legacy-Publication: skip; retain that exact head for an authorized nonpublishing main push. These instructions do not install/restart or authorize a merge, service change or release.
+
+Remaining boundaries/gaps: Joe source dogfood still deferred, release on hold until confirmed. Exact native artifact validation covers Darwin ARM64 version/help/feed only, not a new exact-bundle full native lifecycle/Docker release qualification, other7 native targets, real GitHub discovery, or broad compiled-artifact/Python/API compatibility. Existing metadata/install/update/rollback regressions are fixtures and do not qualify a release. DGX Spark testing stays separate. No merge, live install/activation/restart, tag, release publication, ownership mutation, lifecycle change or cleanup performed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Partial implementation checkpoint: runtime Pi public identity is fixed in published code aecda18720c481e448c2b37ac6fa673af238787b. Source reports 0.10.0.2; staged stable/preview manifest fixtures use their selected public identity. Legacy staging does not retain the source Pi identity. Required checks, 30 focused tests (normal plus shuffle seeds 67/6701), and 116 related tests passed. This is not a completed task or release candidate: native npm version encoding with coordinated validators, exact packaged-candidate checks and source dogfood remain. No merge, release, live install or restart authorized or performed.
+Completed PAPI-67 implementation candidate 7bc6f29f691cda22c32e283d707b2e22df641795. Source and exact clean native Darwin ARM64 candidate report public0.10.0.2 and correctly compare deterministic older/equal/newer feeds; staged npm metadata is0.10.0+pi.2 while workspace/lock remain0.9.8. Coordinated native archive, local-archive updater, installed-target/rollback and shell metadata validation; preserved public identity and legacy rollback. Full npm check and normal hooks passed. Installer128passed normally and shuffle67; focused stable/preview2passed seed6701; native/config29 and archive4passed normal+both seeds; related213passed; exact native smoke/artifact startup passed. Archive SHA256 91d5c7808cfc564bf72cc2f78f8160b8233c6c3a61440b80db402924f74bb5d9, executable e1efd5a006046094a48ff5fbccf33f3a062a27f2dbfa1d69034dd1c3e5d46f38; exact source and catalog provenance in notes. All3 ACs checked, status intentionally In Progress pending owner review. Source dogfood instructions are recorded but not executed; no merge/activation/restart/release. Darwin ARM64 version/feed proof is not full release qualification; other targets, source dogfood and DGX Spark remain separate.
 <!-- SECTION:FINAL_SUMMARY:END -->
