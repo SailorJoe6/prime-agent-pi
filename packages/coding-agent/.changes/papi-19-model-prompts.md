@@ -1,1 +1,1 @@
-- Added a model-prompt rule resolver as groundwork for model-specific prompt additions; runtime integration remains pending.
+- Added ordered model-specific prompt additions to default session prompts and offline previews, with user-file precedence and configuration diagnostics on stderr.

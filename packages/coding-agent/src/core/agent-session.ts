@@ -37,6 +37,7 @@ import {
 	resetApiProviders,
 	supportsServiceTier,
 } from "@earendil-works/pi-ai";
+import { getAgentDir } from "../config.js";
 import { theme } from "../modes/interactive/theme/theme.js";
 import { stripFrontmatter } from "../utils/frontmatter.js";
 import { sleep } from "../utils/sleep.js";
@@ -226,6 +227,7 @@ import {
 	RLM_CHILD_FAILURE_CUSTOM_TYPE,
 	RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE,
 } from "./messages.js";
+import { resolveModelPrompts } from "./model-prompts.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { findExactModelReferenceMatch } from "./model-resolver.js";
 import { throwIfPromptAdmissionCancelled } from "./prompt-admission.js";
@@ -5510,12 +5512,21 @@ export class AgentSession {
 			loaderAppendSystemPrompt.length > 0 ? loaderAppendSystemPrompt.join("\n\n") : undefined;
 		const loadedSkills = this._modelVisibleSkills();
 		const loadedContextFiles = this._resourceLoader.getAgentsFiles().agentsFiles;
+		let modelPromptAdditions: string | undefined;
+		if (!loaderSystemPrompt) {
+			const resolved = resolveModelPrompts({ model: this._runModel(), agentDir: this._agentDir ?? getAgentDir() });
+			modelPromptAdditions = resolved.text;
+			for (const diagnostic of resolved.diagnostics) {
+				console.warn(diagnostic);
+			}
+		}
 
 		this._baseSystemPromptOptions = {
 			cwd: this._cwd,
 			skills: loadedSkills,
 			contextFiles: loadedContextFiles,
 			customPrompt: loaderSystemPrompt,
+			modelPromptAdditions,
 			appendSystemPrompt,
 			messagesPath: this.sessionManager.getSessionFile(),
 			selectedTools: validToolNames,
@@ -5527,6 +5538,12 @@ export class AgentSession {
 			genericMcpServers: this._mcpManager?.getEnabledPersistentGenericServers(),
 		};
 		return buildSystemPrompt(this._baseSystemPromptOptions);
+	}
+
+	private _refreshModelSystemPrompt(): void {
+		const previousBase = this._baseSystemPrompt;
+		this._baseSystemPrompt = this._rebuildSystemPrompt(this.getActiveToolNames());
+		this.agent.state.systemPrompt = this._refreshExtensionSystemPrompt(this.agent.state.systemPrompt, previousBase);
 	}
 
 	private _refreshExtensionSystemPrompt(extensionPrompt: string, baseSnapshot: string): string {
@@ -7254,6 +7271,7 @@ export class AgentSession {
 					// turn re-read the override, so they keep serving it; the next dispatch
 					// overwrites it with its fresh decision.
 					this.agent.modelOverride = this._imageModelOverrideForTurns(activeTurns());
+					this._refreshModelSystemPrompt();
 				},
 				prepare: async () => {
 					if (executionPolicy.nextTurnContextTiming === "preparation") {
@@ -7355,6 +7373,7 @@ export class AgentSession {
 					// before_agent_start injections land after the earlier per-turn
 					// decision and may carry images the session model cannot serve.
 					this.agent.modelOverride = this._imageModelOverrideForTurns(turns, preparedMessages);
+					this._refreshModelSystemPrompt();
 					return turns.some((action) => action.suppressAutonomousContinuation)
 						? this._runWithAutonomousContinuationSuppressed(() => this.agent.prompt(preparedMessages))
 						: this.agent.prompt(preparedMessages);
@@ -8411,6 +8430,7 @@ export class AgentSession {
 		previousModel: Model<any> | undefined,
 		source: "set" | "cycle" | "restore",
 	): Promise<void> {
+		this._refreshModelSystemPrompt();
 		const emit = () =>
 			this._modelSelectEmitContext.run(true, () => this._emitModelSelect(nextModel, previousModel, source));
 		this._modelSelectEmitQueueIdle = false;
@@ -13895,6 +13915,7 @@ export class AgentSession {
 		}
 		// Session-log the switch so primary->backup->primary transitions stay debuggable.
 		this.sessionManager.appendModelChange(backupModel.provider, backupModel.id);
+		this._refreshModelSystemPrompt();
 		this._backupModel = {
 			backup: backupModel,
 			primary: snapshot?.primary ?? previousModel,
@@ -14449,6 +14470,7 @@ export class AgentSession {
 		// would keep the tier the backup clamped it to.
 		this._clampServiceTierForModel(backup.serviceTier);
 		this.sessionManager.appendModelChange(backup.primary.provider, backup.primary.id);
+		this._refreshModelSystemPrompt();
 		return `${backup.primary.provider}/${backup.primary.id}`;
 	}
 

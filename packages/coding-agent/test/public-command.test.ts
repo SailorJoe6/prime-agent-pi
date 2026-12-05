@@ -811,6 +811,119 @@ Socket.prototype.connect = unexpectedConnection;`,
 		}
 	}
 
+	function configureModelPrompts(cwd: string, agentDir: string) {
+		writeFileSync(
+			join(agentDir, "models.json"),
+			JSON.stringify({
+				providers: {
+					preview: {
+						api: "openai-completions",
+						baseUrl: "https://preview.invalid/v1",
+						apiKey: "not-a-real-key",
+						models: [{ id: "family/model-a" }, { id: "family/model-b" }],
+					},
+				},
+			}),
+		);
+		writeFileSync(
+			join(agentDir, "model-prompts.toml"),
+			'[[rule]]\nmatch = ["preview/family/model-a"]\nfiles = ["model-a.md"]\n',
+		);
+		writeFileSync(join(agentDir, "model-a.md"), "PAPI-19 model-specific addition.");
+		writeFileSync(join(cwd, ".prime", "agent", "APPEND_SYSTEM.md"), "PAPI-19 appended instructions.");
+	}
+
+	it.each([
+		{ selector: "preview/model-a:high", saved: false },
+		{ selector: "preview/family/model-a", saved: true },
+		{ selector: "model-a", saved: false },
+	])(
+		"PAPI-19 resolves $selector locally before selecting default prompt additions (saved $saved)",
+		({ selector, saved }) => {
+			const result = runCli(["prompt", "--json", ...(saved ? [] : ["--model", selector])], (cwd, agentDir) => {
+				configureModelPrompts(cwd, agentDir);
+				if (saved) {
+					writeFileSync(
+						join(cwd, ".prime", "agent", "settings.json"),
+						JSON.stringify({ defaultProvider: "preview", defaultModel: "family/model-a" }),
+					);
+				}
+			});
+			expect(result.status, result.stderr).toBe(0);
+			const preview = JSON.parse(result.stdout);
+			expect(Object.keys(preview).sort()).toEqual(["cwd", "dynamic", "instructions", "model", "static"]);
+			expect(preview.model).toBe(selector);
+			expect(preview.instructions).toContain("Python REPL");
+			expect(preview.instructions).toContain("PAPI-19 model-specific addition.");
+			expect(preview.static).toContain("PAPI-19 model-specific addition.");
+			expect(preview.instructions.indexOf("PAPI-19 model-specific addition.")).toBeLessThan(
+				preview.instructions.indexOf("PAPI-19 appended instructions."),
+			);
+		},
+	);
+
+	it("PAPI-19 preserves the saved model ID instead of resolving it as a CLI suffix alias", () => {
+		const result = runCli(["prompt", "--json"], (cwd, agentDir) => {
+			configureModelPrompts(cwd, agentDir);
+			writeFileSync(
+				join(cwd, ".prime", "agent", "settings.json"),
+				JSON.stringify({ defaultProvider: "preview", defaultModel: "model-a" }),
+			);
+			writeFileSync(join(agentDir, "saved-model.md"), "PAPI-19 saved model identity.");
+			writeFileSync(
+				join(agentDir, "model-prompts.toml"),
+				readFileSync(join(agentDir, "model-prompts.toml"), "utf8") +
+					'[[rule]]\nmatch = ["preview/model-a"]\nfiles = ["saved-model.md"]\n',
+			);
+		});
+		expect(result.status, result.stderr).toBe(0);
+		const preview = JSON.parse(result.stdout);
+		expect(preview.model).toBe("preview/model-a");
+		expect(preview.instructions).toContain("PAPI-19 saved model identity.");
+		expect(preview.instructions).not.toContain("PAPI-19 model-specific addition.");
+	});
+
+	it.each(["default", "custom", "custom-invalid-map", "different-model", "no-model"])(
+		"PAPI-19 preserves %s prompt selection and append behavior in text output",
+		(kind) => {
+			const args =
+				kind === "no-model" ? [] : ["--model", kind === "different-model" ? "preview/model-b" : "preview/model-a"];
+			const result = runCli(["prompt", ...args], (cwd, agentDir) => {
+				configureModelPrompts(cwd, agentDir);
+				if (kind.startsWith("custom")) {
+					writeFileSync(join(cwd, ".prime", "agent", "SYSTEM.md"), "PAPI-19 custom replacement.");
+					if (kind === "custom-invalid-map") writeFileSync(join(agentDir, "model-prompts.toml"), "[[rule");
+				}
+			});
+			expect(result.status, result.stderr).toBe(0);
+			expect(result.stdout).toContain("PAPI-19 appended instructions.");
+			if (kind === "default") expect(result.stdout).toContain("PAPI-19 model-specific addition.");
+			else expect(result.stdout).not.toContain("PAPI-19 model-specific addition.");
+			if (kind.startsWith("custom")) {
+				expect(result.stdout).toContain("PAPI-19 custom replacement.");
+				expect(result.stderr).not.toContain("Model prompt additions disabled");
+			}
+		},
+	);
+
+	it.each(["malformed-map", "missing-file"])(
+		"PAPI-19 reports %s only on stderr while keeping JSON preview usable",
+		(kind) => {
+			const result = runCli(["prompt", "--json", "--model", "preview/model-a"], (cwd, agentDir) => {
+				configureModelPrompts(cwd, agentDir);
+				if (kind === "malformed-map") writeFileSync(join(agentDir, "model-prompts.toml"), "[[rule");
+				else rmSync(join(agentDir, "model-a.md"));
+			});
+			expect(result.status, result.stderr).toBe(0);
+			const preview = JSON.parse(result.stdout);
+			expect(preview.model).toBe("preview/model-a");
+			expect(preview.instructions).toContain("PAPI-19 appended instructions.");
+			expect(result.stdout).not.toContain("Model prompt additions disabled");
+			expect(result.stdout).not.toContain("PAPI-19 model-specific addition.");
+			expect(result.stderr).toContain("Model prompt additions disabled");
+		},
+	);
+
 	it("previews the invocation directory and Python defaults in JSON without a model", () => {
 		const result = runCli(["prompt", "--json"]);
 		expect(result.status, result.stderr).toBe(0);

@@ -1,12 +1,19 @@
 # Model prompt additions (PAPI-19)
 
-## Current implementation checkpoint
+## Prompt composition
 
-The standalone resolver is implemented in
-`packages/coding-agent/src/core/model-prompts.ts`. It is not yet connected to
-session prompt composition or `prime-agent prompt`. Creating the configuration
-below does not yet change requests. Custom prompts, append behavior, model
-selection, and extension hooks are unchanged by this checkpoint.
+Matching additions enter the default system prompt before project resources
+and ordinary append text. Rebuilding the prompt or changing the resolved model
+recomputes additions from the base; unmatched models do not retain previous
+additions. Routed image requests and backup retries use the serving model’s
+additions while retaining existing model-selection behavior. Custom system
+prompts replace the default and do not receive model additions. Extension hooks
+still see the composed prompt and can extend or replace it.
+
+Offline `prime-agent prompt` uses local model metadata to resolve an explicit
+`--model`, or uses the exact saved provider/model pair. It does not contact
+providers. When no identity resolves, no model additions are included. The
+preview output schema and ordinary append behavior are unchanged.
 
 ## Configuration format
 
@@ -41,16 +48,18 @@ Only missing user files can fall back to shipped content.
 An absent optional user map is normal. All referenced files are validated,
 even for unmatched rules or when no model is supplied. An invalid map or file
 disables all model additions. The resolver returns diagnostics separately from
-text and does not print them or send them to a provider. Wiring those
-diagnostics to session UI and CLI stderr remains part of the integration work.
+text and does not print them or send them to a provider. Sessions and offline
+preview report them on stderr, never in model context or machine-readable
+stdout. Custom replacement prompts bypass model additions and their diagnostics.
 
 ## Validation
 
 From `packages/coding-agent`:
 
 ```sh
-npx tsx ../../node_modules/vitest/dist/cli.js --run test/model-prompts.test.ts
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/model-prompts.test.ts test/suite/agent-session-prompt.test.ts test/public-command.test.ts
 ```
 
-The suite uses temporary maps and files. Request capture, offline preview, and
-custom-prompt/append/extension integration coverage remain for the next slice.
+Tests use temporary maps/files, faux-provider request captures, and offline CLI
+processes. Shipped/user precedence uses a shipped fixture because the bundled
+defaults are empty. No live provider calls or credentials are needed.
