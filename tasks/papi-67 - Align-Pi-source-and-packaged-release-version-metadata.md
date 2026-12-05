@@ -4,7 +4,7 @@ title: Align Pi source and packaged release version metadata
 status: In Progress
 assignee: []
 created_date: '2026-12-05T16:53:00Z'
-updated_date: '2026-12-05T17:06:00Z'
+updated_date: '2026-12-05T17:16:00Z'
 labels: []
 dependencies: []
 documentation:
@@ -62,6 +62,8 @@ Slice 1 published code candidate: aecda18720c481e448c2b37ac6fa673af238787b on JL
 Final validation: config.test.ts + assemble-release-archives.test.ts passed 30/30 normally and with --sequence.shuffle --sequence.seed=67 and =6701 (/tmp/papi-67-green.log, /tmp/papi-67-seed67.log, /tmp/papi-67-seed6701.log). version-check.test.ts + public-command.test.ts passed 116/116 (/tmp/papi-67-related.log). npm run check passed directly and again inside the unbypassed precommit hook (/tmp/papi-67-check.log, /tmp/papi-67-commit.log). No post-test source changes. Fixture catalogs only; no packaged artifact or real catalog release validation claimed. All commands ran from this Episode; focused tests ran from packages/coding-agent with npx tsx ../../node_modules/vitest/dist/cli.js --run and named files. No install or restart occurred.
 
 This completes only the bounded runtime-identity slice. PAPI-67 remains In Progress with all ACs unchecked because native encoded metadata and exact packaged-candidate provenance/version/feed proof remain outstanding. Next slice should coordinate the native archive and all three existing validators noted above before claiming the package metadata criterion. Final source dogfood instructions still wait for review and authorized nonpublishing merge; do not activate or change Joe runtime.
+
+Slice 2 admitted after owner acceptance of slice 1. Coordinating encoded native archive package metadata with shell installer, local-archive and installed-target/rollback checks, while keeping public executable/directory versions and stable/preview behavior. Archive stable/preview regression fails against old staging (raw public version vs encoded npm version); changing staging to piRelease.packageVersion makes all four archive tests pass. Root will record exact nonpublishing packaged CLI/version/feed provenance. No live install, activation, merge, restart, tag or release publication; source dogfood and DGX Spark remain separate.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
