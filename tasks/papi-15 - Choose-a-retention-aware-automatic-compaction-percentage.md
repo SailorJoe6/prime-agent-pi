@@ -4,7 +4,7 @@ title: Choose a retention-aware automatic compaction percentage
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T19:03:00Z'
+updated_date: '2026-12-05T19:07:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -60,6 +60,19 @@ Validation: npm run check passed (Biome, required check:test-policy, TypeScript,
 Red controls: reverting shouldCompact to the prior reserve-only comparison failed 10 new unit cases; bypassing settings validation/scope fallback failed 13 settings cases; returning the raw requested threshold without bounds failed 2 session and 3 unit cases; forcing resolved percentage95 failed 3 session wiring cases. All temporary mutations restored. Initial session fixture attempts failed because faux computes actual usage rather than preserving supplied Usage counters; corrected fixtures use real sized content. Existing manual, requested, overflow, hooks and goal-continuation regressions remain green. No paid/live-provider calls.
 Acceptance: valid percentages move the automatic trigger for fixed windows/history; low requests floor at keepRecentTokens + 2*reserveTokens + 1, with the existing stale-usage/no-progress protections preserved; the contextWindow - reserveTokens ceiling wins over both high percentages and a conflicting floor. Optional field preserves existing extension callers. Both AgentSession sites already call shouldCompact; no session-control or daemon wire change was needed. No runtime activation, merge or lifecycle-status mutation.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: pi-upstream-parity
+created: 2026-12-05T19:07:00Z
+
+---
+
+Owner review of 9cba5fe20f6ab774765d422fc80e2bd9d6de4c32: AC2 is not yet accepted. Astra reproduced repeat summaries via AgentSession.prompt with fresh faux responses and the built-in summarizer (20k window, 1%, keep 5k, reserve 1k): counts 0/1/2/3, redundant summaries at the same retained boundary with empty new slices. Pre-stamped responses in the original test masked the issue. Revise the same Episode within automatic-threshold scope so unchanged history is not summarized again while real progress can still compact. Preserve manual/requested/overflow paths and hooks. Use fresh response factories and prove red/green through the public path, including no repeat summary provider call. Coordinate a separate window before any Episode task-store write.
+
+---
+<!-- COMMENTS:END -->
 
 ## Final Summary
 
