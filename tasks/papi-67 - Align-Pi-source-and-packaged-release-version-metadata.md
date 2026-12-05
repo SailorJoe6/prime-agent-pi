@@ -4,11 +4,19 @@ title: Align Pi source and packaged release version metadata
 status: In Progress
 assignee: []
 created_date: '2026-12-05T16:53:00Z'
-updated_date: '2026-12-05T17:02:00Z'
+updated_date: '2026-12-05T17:05:00Z'
 labels: []
 dependencies: []
 documentation:
   - docs/product-contract.md
+  - docs/pi-release-engineering.md
+modified_files:
+  - packages/coding-agent/package.json
+  - packages/coding-agent/src/config.ts
+  - packages/coding-agent/scripts/copy-binary-assets.mjs
+  - packages/coding-agent/test/config.test.ts
+  - packages/coding-agent/test/assemble-release-archives.test.ts
+  - packages/coding-agent/.changes/papi-67-runtime-version.md
   - docs/pi-release-engineering.md
 type: bug
 ordinal: 67000
@@ -42,4 +50,10 @@ Align the product version metadata and its consumers so source and packaged Pi i
 
 <!-- SECTION:NOTES:BEGIN -->
 Slice 1 selected: resolve runtime VERSION from existing piRelease public identity (including staged preview sequence), record source identity 0.10.0.2 separately from unchanged lockstep npm 0.9.8 metadata, and cover source/staged runtime behavior. Preserve legacy native staging by clearing source Pi identity when explicitly staging a legacy version. Native archive package.json.version encoding plus coordinated installer/local-archive/installed-target validation is a subsequent slice; exact packaged candidate and final dogfood evidence remain outstanding. No release, live install, restart, or primary-checkout change is authorized.
+
+Slice 1 implementation: source package piRelease.publicVersion is 0.10.0.2 while workspace/package-lock npm versions remain unchanged at 0.9.8. Runtime VERSION now takes exact piRelease publicVersion plus optional preview sequence, falling back to package.version for legacy packages. Generic binary version staging clears copied Pi identity before assembly optionally writes the exact selected Pi identity. No wire/feed/channel changes.
+
+Evidence so far (Darwin arm64, Node 25.6.0): ./prime-agent.sh --version reports 0.10.0.2. Focused config and archive suites passed 30/30 (/tmp/papi-67-green.log). Tests run the real source CLI in disposable HOME/cwd with source or staged manifest fixtures and deterministic older/equal/newer stable and preview feeds; only listing/manifest fetches are accepted, settings and session storage stay absent. These staged-manifest tests are not an exact packaged candidate. npm run check passed (/tmp/papi-67-check.log), including test policy, installer, push guard and browser smoke; Biome formatted the two changed test files. Real red evidence: old runtime returned 0.9.8, 0.10.0+pi.2 and 0.10.0-preview.3+pi.2 instead of public identities (/tmp/papi-67-red4.log); legacy archive regression also failed before copied piRelease was cleared (/tmp/papi-67-archive-red.log). Earlier test-harness attempts failed on preload escaping/reporting and the CLI existing stderr output for --version; corrected the harness rather than retrying to green. Additional shuffled and related tests are pending.
+
+Remaining task work: encode native package.json.version as piRelease.packageVersion together with src/cli/native-update.ts local-archive validation, src/utils/native-installation.ts installed-target/rollback validation and install.sh metadata validation. Add focused stable/preview/rollback coverage in those existing suites. Then build and verify an exact nonpublishing packaged 0.10.0.2 candidate, record clean source/package provenance, and provide post-review nonpublishing-merge source dogfood instructions. No acceptance criterion is yet fully checked. Release stays on hold for Joe source dogfood; DGX Spark distribution testing remains separate.
 <!-- SECTION:NOTES:END -->
