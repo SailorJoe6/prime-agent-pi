@@ -1,6 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
-import { delimiter, join } from "path";
+import { delimiter, join, resolve } from "path";
+import { pathToFileURL } from "url";
 import { afterEach, describe, expect, test } from "vitest";
 import {
 	detectInstallMethod,
@@ -11,6 +13,8 @@ import {
 	getSelfUpdateUnavailableInstruction,
 	getSessionsDir,
 } from "../src/config.js";
+
+import { listingUrl, taggedRelease } from "./fixtures/pi-release-feed.js";
 
 const execPathDescriptor = Object.getOwnPropertyDescriptor(process, "execPath");
 const originalEnv = {
@@ -290,6 +294,108 @@ describe("getDaemonLogPath", () => {
 			expect(getDaemonLogPath("/a//b.sock")).toBe(getDaemonLogPath("/a/b.sock"));
 		} finally {
 			if (platformDescriptor) Object.defineProperty(process, "platform", platformDescriptor);
+		}
+	});
+});
+
+describe("PAPI-67 runtime release identity", () => {
+	test.each([
+		{ label: "source", packageVersion: undefined, previewSequence: undefined },
+		{ label: "staged stable", packageVersion: "0.10.0+pi.2", previewSequence: undefined },
+		{ label: "staged preview", packageVersion: "0.10.0-preview.3+pi.2", previewSequence: 3 },
+	])("$label reports and checks the public identity, not npm precedence", ({ packageVersion, previewSequence }) => {
+		const root = mkdtempSync(join(tmpdir(), "pi-runtime-version-"));
+		try {
+			const agentDir = join(root, "agent");
+			const packageDir = join(root, "package");
+			const requestsPath = join(root, "requests.jsonl");
+			const guard = join(root, "feed.cjs");
+			const feedPath = join(root, "feed.json");
+			mkdirSync(agentDir);
+			mkdirSync(packageDir);
+			const current = `0.10.0.2${previewSequence === undefined ? "" : `-preview.${previewSequence}`}`;
+			if (packageVersion !== undefined) {
+				writeFileSync(
+					join(packageDir, "package.json"),
+					JSON.stringify({
+						version: packageVersion,
+						piConfig: { name: "prime-agent", configDir: ".prime/agent" },
+						piRelease: { publicVersion: "0.10.0.2", previewSequence },
+					}),
+				);
+			}
+			writeFileSync(
+				guard,
+				`
+const { appendFileSync, readFileSync } = require("node:fs");
+globalThis.fetch = async (input) => {
+  const url = String(input);
+  appendFileSync(${JSON.stringify(requestsPath)}, JSON.stringify(url) + "\\n");
+  const release = JSON.parse(readFileSync(${JSON.stringify(feedPath)}, "utf8"));
+  if (url === ${JSON.stringify(listingUrl)}) return Response.json([release.listing]);
+  if (url === release.base + "/pi-release-manifest.json") return Response.json(release.manifest);
+  throw new Error("Unexpected payload request: " + url);
+};`,
+			);
+			const run = (args: string[]) => {
+				const result = spawnSync(
+					process.execPath,
+					[
+						"--import",
+						resolve(__dirname, "../../../node_modules/tsx/dist/loader.mjs"),
+						"--import",
+						pathToFileURL(guard).href,
+						resolve(__dirname, "../src/cli.ts"),
+						...args,
+					],
+					{
+						cwd: root,
+						env: {
+							PATH: process.env.PATH,
+							SystemRoot: process.env.SystemRoot,
+							HOME: root,
+							USERPROFILE: root,
+							TMPDIR: root,
+							TEMP: root,
+							TMP: root,
+							TSX_TSCONFIG_PATH: resolve(__dirname, "../../../tsconfig.json"),
+							PRIME_AGENT_CODING_AGENT_DIR: agentDir,
+							...(packageVersion === undefined ? {} : { PI_PACKAGE_DIR: packageDir }),
+						},
+						encoding: "utf8",
+						timeout: 20_000,
+					},
+				);
+				expect(result.error, result.stderr).toBeUndefined();
+				expect(result.status, result.stderr).toBe(0);
+				return `${result.stdout}${result.stderr}`.trim();
+			};
+			expect(run(["--version"])).toBe(current);
+			expect(existsSync(requestsPath)).toBe(false);
+			const versions =
+				previewSequence === undefined
+					? ["0.10.0.1", current, "0.10.0.10"]
+					: ["0.10.0.2-preview.2", current, "0.10.0.2-preview.10"];
+			const expectedRequests: string[] = [];
+			for (const [index, version] of versions.entries()) {
+				const release = taggedRelease(version);
+				writeFileSync(feedPath, JSON.stringify(release));
+				const stdout = run(["update", "--check", ...(previewSequence === undefined ? [] : ["--preview"])]);
+				expect(stdout).toContain(`Current: ${current};`);
+				expect(stdout).toContain(`latest: ${version}.`);
+				expect(stdout).toContain(index === 2 ? "Update available." : "No update available.");
+				expectedRequests.push(listingUrl, `${release.base}/pi-release-manifest.json`);
+			}
+			expect(
+				readFileSync(requestsPath, "utf8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line)),
+			).toEqual(expectedRequests);
+			expect(existsSync(join(agentDir, "settings.json"))).toBe(false);
+			expect(existsSync(join(agentDir, "sessions"))).toBe(false);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });

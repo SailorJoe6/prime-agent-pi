@@ -1,6 +1,9 @@
 {
 	"name": "@earendil-works/pi-coding-agent",
 	"version": "0.9.8",
+	"piRelease": {
+		"publicVersion": "0.10.0.2"
+	},
 	"description": "Coding agent CLI with a persistent Python REPL kernel and session management",
 	"type": "module",
 	"piConfig": {

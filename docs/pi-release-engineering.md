@@ -40,6 +40,38 @@ Run the focused tests from `packages/coding-agent`:
 npx tsx ../../node_modules/vitest/dist/cli.js --run test/pi-release-version.test.ts
 ```
 
+## Source runtime identity (PAPI-67)
+
+The Builder advances `piRelease.publicVersion` in
+`packages/coding-agent/package.json` when the approved Pi product version
+changes. Source currently identifies itself as `0.10.0.2`. This is separate
+from the inherited lockstep workspace npm versions, which remain `0.9.8`.
+Do not put a raw four-component public version into npm workspace metadata or
+use npm precedence to compare repair revisions.
+
+Runtime `VERSION`, including `--version` and `update --check`, reads
+`piRelease.publicVersion` plus an optional `-preview.N` suffix from that package
+manifest. Staged Pi packages replace the source identity with their exact
+release identity, so a staged stable or preview does not inherit the source
+version. Legacy staging explicitly clears the source Pi identity and continues
+to use its staged package version.
+
+This runtime repair does not yet change the native archive manifest's existing
+public `version` field. Encoding that field as npm SemVer requires coordinated
+installer, local-archive and installed-target validation changes. Exact packaged
+candidate checks and source dogfood remain separate evidence; the source field
+alone is not a parity, publication or activation claim. Release stays on hold
+until normal review, an authorized nonpublishing merge, and Joe's source
+dogfood confirmation. This work does not update Joe's checkout or running
+service, tag or publish a release, install on a live host, or restart anything.
+The DGX Spark distribution check is separate from these version checks.
+
+Run the runtime regressions from `packages/coding-agent`:
+
+```sh
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/config.test.ts test/assemble-release-archives.test.ts
+```
+
 ## Local pack and install smoke (PAPI-61)
 
 From the repository root on macOS, with the project dependencies installed in
