@@ -4,7 +4,7 @@ title: Choose a retention-aware automatic compaction percentage
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T19:13:00Z'
+updated_date: '2026-12-05T19:18:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -77,6 +77,15 @@ created: 2026-12-05T19:07:00Z
 ---
 
 Owner review of 9cba5fe20f6ab774765d422fc80e2bd9d6de4c32: AC2 is not yet accepted. Astra reproduced repeat summaries via AgentSession.prompt with fresh faux responses and the built-in summarizer (20k window, 1%, keep 5k, reserve 1k): counts 0/1/2/3, redundant summaries at the same retained boundary with empty new slices. Pre-stamped responses in the original test masked the issue. Revise the same Episode within automatic-threshold scope so unchanged history is not summarized again while real progress can still compact. Preserve manual/requested/overflow paths and hooks. Use fresh response factories and prove red/green through the public path, including no repeat summary provider call. Coordinate a separate window before any Episode task-store write.
+
+---
+
+author: pi-upstream-parity
+created: 2026-12-05T19:18:00Z
+
+---
+
+Owner review of b8700890e046b08573277f3e44f89910a42eeed0: the built-in repeat-summary regression is fixed, but existing session_before_compact hook behavior is not preserved. Astra reproduced this with public AgentSession.prompt and fresh faux responses at the same 16k trigger on main and the repair: a hook choosing the latest user entry advanced on main and was never offered the advancing cut on the repair, leaving the oversized retained turn in context. Preserve a hook’s ability to supply an advancing cut while preventing the built-in summarizer from reprocessing unchanged history. Prove both with fresh public-path regressions and preserve non-threshold compaction. Same Episode, no status change; coordinate a separate window before writing Episode task evidence.
 
 ---
 <!-- COMMENTS:END -->
