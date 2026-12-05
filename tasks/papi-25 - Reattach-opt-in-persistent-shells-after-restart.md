@@ -4,7 +4,7 @@ title: Reattach opt-in persistent shells after restart
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T22:43:00Z'
+updated_date: '2026-12-05T22:48:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -58,3 +58,15 @@ Validation (macOS arm64, CPython 3.11.11): from prime-agent-runtime, `uv run pyt
 
 Scope/limits: internal foundation only, documented in docs/persistent-shell-worker.md. Direct shell exit snapshot, not yet BashHandle foreground fence or descendant/cancellation semantics. Disk output is unbounded; completed in-memory output uses the existing bounded head/tail buffer. No public persistence opt-in, live attachment/control, daemon wire/startup changes, session migration, runtime activation, or live-daemon restart. All 3 acceptance criteria remain unchecked; actual kernel/daemon restart tests and platform/capability integration remain future slices. No user-facing changelog fragment yet because this checkpoint exposes no supported feature.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-12-05T22:48:00Z
+
+---
+
+Owner review of slice 1 (code f236906a, evidence 3fab569a): accepted as an internal worker foundation only. Six focused passes and negative controls support launch-once and completed-result capture after launcher exit; they do not prove public restart recovery. Before exposure: correct the claim that the existing test proves output was written on both sides of launcher exit, confine invalid-path test data to its disposable fixture, and keep durable result capture independent of an absent launcher stdout stream (or explicitly guarantee a valid stream through the supported launcher). Continue with the saved-session opt-in and existing-job recovery within PAPI-25; preserve transient bash and legacy startup/resume. All criteria remain open. No live-daemon restart or PAPI-26 expansion.
+
+---
+<!-- COMMENTS:END -->
