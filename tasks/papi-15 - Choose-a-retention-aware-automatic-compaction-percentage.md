@@ -1,10 +1,10 @@
 ---
 id: PAPI-15
 title: Choose a retention-aware automatic compaction percentage
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T18:51:00Z'
+updated_date: '2026-12-05T18:55:00Z'
 labels: []
 milestone: m-1
 dependencies: []
