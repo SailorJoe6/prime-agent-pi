@@ -4,7 +4,7 @@ title: Select prompt additions by resolved model
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T21:33:00Z'
+updated_date: '2026-12-05T21:38:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -16,6 +16,14 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#providers-model-selection-and-web-search
+  - docs/model-prompts.md
+modified_files:
+  - package-lock.json
+  - packages/coding-agent/package.json
+  - packages/coding-agent/src/core/model-prompts.ts
+  - packages/coding-agent/test/model-prompts.test.ts
+  - docs/model-prompts.md
+  - packages/coding-agent/.changes/papi-19-model-prompts.md
 type: feature
 ordinal: 19000
 ---
@@ -45,4 +53,10 @@ Apply ordered shipped/user rules during prompt composition. Keep ordinary append
 
 <!-- SECTION:NOTES:BEGIN -->
 Slice 1: implement the standalone model-prompt resolver and deterministic file-backed tests. This slice does not wire prompt composition or offline preview; acceptance criteria remain unchecked until request-path integration is proven.
+
+Slice 1 complete: standalone resolver at packages/coding-agent/src/core/model-prompts.ts. Supports ordered shipped/user TOML rules, resolved provider/model suffix globs, normalized-name deduplication, user-file precedence, regular UTF-8 file validation, containment checks, and separate diagnostics. No session/CLI integration yet; both acceptance criteria intentionally remain unchecked. Code commit: 28fbdba55238d0026a6c5e99c6cd73b4ae0a95b2. Documentation: docs/model-prompts.md. Dependency smol-toml 1.9.1 was published 2026-10-09, satisfying the seven-day minimum.
+
+Evidence: from packages/coding-agent, `npx tsx ../../node_modules/vitest/dist/cli.js --run test/model-prompts.test.ts` passed all 28 tests. Stubbing the resolver caused 21/26 failures; restoring it passed. Independent read-only review found descending invalid glob ranges were not rejected. Fixed that supported configuration error; two regression cases fail when the fix is temporarily removed and all 28 pass with it restored. Final `npm run check` passed, including test policy, TypeScript, installer, 31 push-guard cases, and browser-smoke check. No network providers or paid tokens used in tests.
+
+Remaining: wire into default prompt/rebuild/model changes and offline preview; route diagnostics outside model context/stdout; prove custom prompt/append/extension compatibility and provider request capture. No lifecycle, activation, merge or release performed.
 <!-- SECTION:NOTES:END -->
