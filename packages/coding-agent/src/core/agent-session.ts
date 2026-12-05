@@ -3832,7 +3832,12 @@ export class AgentSession {
 			return false;
 		}
 
-		if (!hasCompactionProgress(this.sessionManager.getBranch(), settings)) return false;
+		if (
+			!hasCompactionProgress(this.sessionManager.getBranch(), settings) &&
+			!this._extensionRunner.hasHandlers("session_before_compact")
+		) {
+			return false;
+		}
 
 		// Goal continuation takes exclusive priority over autonomous continuation, matching _getContinuationMessages.
 		if (this._queueGoalContinuationForThresholdCompaction(context.message)) {
@@ -8900,6 +8905,7 @@ export class AgentSession {
 		headers?: Record<string, string>;
 		customInstructions?: string;
 		signal: AbortSignal;
+		requireProgress?: boolean;
 	}): Promise<CompactionResult> {
 		const { model, apiKey, headers, customInstructions, signal } = options;
 		const pathEntries = this.sessionManager.getBranch();
@@ -8951,6 +8957,9 @@ export class AgentSession {
 			if (extensionCompaction) {
 				({ summary, firstKeptEntryId, tokensBefore, details, usage } = extensionCompaction);
 			} else {
+				if (options.requireProgress && !hasCompactionProgress(pathEntries, settings)) {
+					throw new CompactionSkippedError("Compaction would retain the same context boundary");
+				}
 				// Compaction fires at context peak, and the summarizer runs with its own
 				// prompt prefix (a different system prompt, no tools), so it cannot hit
 				// the session's cached prefix: on the session model the summary re-reads
@@ -10307,7 +10316,8 @@ export class AgentSession {
 		if (contextTokens === undefined) return false;
 		if (
 			shouldCompact(contextTokens, contextWindow, settings) &&
-			hasCompactionProgress(this.sessionManager.getBranch(), settings)
+			(hasCompactionProgress(this.sessionManager.getBranch(), settings) ||
+				this._extensionRunner.hasHandlers("session_before_compact"))
 		) {
 			if (queueAutonomousContinuation && this._queueGoalContinuationForThresholdCompaction(assistantMessage)) {
 				this._continueAfterThresholdCompaction = true;
@@ -10442,6 +10452,7 @@ export class AgentSession {
 				headers: authResult.headers,
 				customInstructions,
 				signal: this._autoCompactionAbortController.signal,
+				requireProgress: reason === "threshold",
 			});
 
 			this._emit({
