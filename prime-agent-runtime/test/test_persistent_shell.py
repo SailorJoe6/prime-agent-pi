@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
+import os
 from pathlib import Path
 import shlex
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
+
+from rlm import recover_shell
 
 from rlm._persistent_shell import ShellRecord, load_completed, prepare
 
@@ -199,6 +206,127 @@ class PersistentShellTest(unittest.IsolatedAsyncioTestCase):
             (record.directory / "output").unlink()
             self.assertIsNone(load_completed(record))
             self.assertFalse((record.directory / "claimed").exists())
+
+    async def test_papi_25_unreleased_launch_gate_never_executes_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            count = Path(tmp) / "launches"
+            record = prepare(Path(tmp) / "shells", "session", f"printf forbidden > {shlex.quote(str(count))}")
+            worker = subprocess.Popen(worker_args(record) + ["--gated"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                event = json.loads(await asyncio.to_thread(worker.stdout.readline))
+                self.assertEqual(event, {"event": "started", "sessionId": record.session_id,
+                                         "shellId": record.shell_id})
+                self.assertFalse(count.exists())
+                worker.stdin.close()
+                worker.stdin = None
+                await asyncio.to_thread(worker.communicate, timeout=5)
+                self.assertEqual(worker.returncode, 0)
+                self.assertFalse(count.exists())
+                self.assertIsNone(load_completed(record))
+            finally:
+                if worker.stdin is not None:
+                    worker.stdin.close()
+                    worker.stdin = None
+                await close_worker(worker)
+
+    async def test_papi_25_disconnected_waiter_does_not_stop_original_job(self):
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(5)
+            toy = (
+                "import socket; "
+                f"s = socket.create_connection({listener.getsockname()!r}, timeout=5); "
+                "s.sendall(b'ready'); s.recv(1); s.close(); print('survived'); exit(19)"
+            )
+            record = prepare(Path(tmp), "session", f"exec {shlex.quote(sys.executable)} -c {shlex.quote(toy)}")
+            worker = subprocess.Popen(worker_args(record), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            gate = None
+            writer = None
+            try:
+                gate, _ = await asyncio.to_thread(listener.accept)
+                gate.settimeout(5)
+                self.assertEqual(await asyncio.to_thread(gate.recv, 5), b"ready")
+                endpoint = json.loads((record.directory / "endpoint.json").read_text())
+                token = json.loads((record.directory / "request.json").read_text())["token"]
+                reader, writer = await asyncio.open_connection("127.0.0.1", endpoint["port"])
+                challenge = b"1" * 64
+                writer.write(challenge + b"\n")
+                await writer.drain()
+                self.assertEqual((await asyncio.wait_for(reader.readline(), 5)).strip(),
+                                 hmac.new(token.encode(), challenge, hashlib.sha256).hexdigest().encode())
+                proof = hmac.new(token.encode(), challenge + b":wait", hashlib.sha256).hexdigest().encode()
+                writer.write(b"wait " + proof + b"\n")
+                await writer.drain()
+                self.assertEqual(await asyncio.wait_for(reader.readline(), 5), b"waiting\n")
+                writer.close()
+                await writer.wait_closed()
+                writer = None
+                with mock.patch.dict(os.environ, {
+                    "PRIME_AGENT_PERSISTENT_SHELL_ROOT": tmp,
+                    "PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID": "session",
+                }):
+                    recovered = await asyncio.to_thread(recover_shell, record.shell_id)
+                self.assertIsNone(recovered.poll())
+                gate.sendall(b"x")
+                result = await asyncio.wait_for(recovered, 5)
+                self.assertEqual((result.exit_code, result.output), (19, "survived\n"))
+                await asyncio.to_thread(worker.communicate, timeout=5)
+                self.assertEqual(worker.returncode, 0)
+            finally:
+                if writer is not None:
+                    writer.close()
+                    await writer.wait_closed()
+                if gate is not None:
+                    gate.close()
+                await close_worker(worker)
+
+    async def test_papi_25_recovery_rejects_unrelated_endpoint_without_control(self):
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(5)
+            record = prepare(Path(tmp), "session", "echo must-not-run")
+            (record.directory / "endpoint.json").write_text(json.dumps({
+                "schemaVersion": 1, "sessionId": record.session_id,
+                "shellId": record.shell_id, "port": listener.getsockname()[1],
+            }))
+            observed = []
+            errors = []
+
+            def sentinel():
+                try:
+                    with listener.accept()[0] as connection:
+                        connection.settimeout(5)
+                        with connection.makefile("rb") as reader:
+                            observed.append(reader.readline(130))
+                            # A different listener cannot prove the saved worker secret.
+                            connection.sendall(b"0" * 64 + b"\n")
+                            observed.append(reader.read())
+                except BaseException as exc:
+                    errors.append(exc)
+
+            sentinel_thread = threading.Thread(target=sentinel)
+            sentinel_thread.start()
+            try:
+                with mock.patch.dict(os.environ, {
+                    "PRIME_AGENT_PERSISTENT_SHELL_ROOT": tmp,
+                    "PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID": "session",
+                }):
+                    with self.assertRaisesRegex(RuntimeError, "identity is unavailable"):
+                        await asyncio.to_thread(recover_shell, record.shell_id)
+                await asyncio.to_thread(sentinel_thread.join, 10)
+                self.assertFalse(sentinel_thread.is_alive())
+                self.assertEqual(errors, [])
+                self.assertEqual(len(observed), 2)
+                self.assertRegex(observed[0], rb"^[0-9a-f]{64}\n$")
+                self.assertEqual(observed[1], b"")
+                self.assertFalse((record.directory / "claimed").exists())
+                self.assertFalse((record.directory / "output").exists())
+            finally:
+                listener.close()
+                await asyncio.to_thread(sentinel_thread.join, 10)
 
     def test_papi_25_session_identity_cannot_escape_store(self):
         with tempfile.TemporaryDirectory() as tmp:

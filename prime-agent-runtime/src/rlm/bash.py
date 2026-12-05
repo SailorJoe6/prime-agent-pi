@@ -15,7 +15,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast, overload
 
 from . import _winjob
 
@@ -172,6 +172,10 @@ class BashResult:
     exit_code: int
     output: str
     duration: float
+
+
+# Keep the result's original serialization identity; the lean handle imports it.
+from .persistent_shell import PersistentShellHandle
 
 
 class _BoundedBuffer:
@@ -952,8 +956,25 @@ class BashHandle:
         return f"<BashHandle pid={self._pid} {state} command={self.command!r}>"
 
 
-def bash(command: str) -> BashHandle:
+@overload
+def bash(command: str, *, persistent: Literal[False] = False) -> BashHandle: ...
+
+
+@overload
+def bash(command: str, *, persistent: Literal[True]) -> PersistentShellHandle: ...
+
+
+@overload
+def bash(command: str, *, persistent: bool) -> BashHandle | PersistentShellHandle: ...
+
+
+def bash(command: str, *, persistent: bool = False) -> BashHandle | PersistentShellHandle:
     """Start a shell command immediately; await the handle for the result.
+
+    `persistent=True` returns a read-only durable handle in saved POSIX sessions.
+    Keep its shell_id and use recover_shell(shell_id) after kernel restart.
+    Persistent awaits detach on cancellation; they never signal a saved PID.
+    Ordinary calls below retain their existing lifecycle and result semantics.
 
     `await bash(cmd)` is a one-shot: cancelling the await (e.g. an interrupt)
     kills the command's process group. `h = bash(cmd)` used as a background
@@ -969,6 +990,10 @@ def bash(command: str) -> BashHandle:
     """
     if not isinstance(command, str) or not command:
         raise TypeError("command must be a non-empty str")
+    if persistent:
+        from ._persistent_shell import start
+
+        return start(command)
     _install_shutdown_hook()
     handle = BashHandle(command)
     repl = sys.modules.get("rlm.repl")
@@ -980,6 +1005,13 @@ def bash(command: str) -> BashHandle:
             }
         })
     return handle
+
+
+def recover_shell(shell_id: str) -> PersistentShellHandle:
+    """Recover an opted-in job in this saved session, never start it again."""
+    from ._persistent_shell import recover
+
+    return recover(shell_id)
 
 
 def _shell() -> str:

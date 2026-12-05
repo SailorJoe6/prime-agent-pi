@@ -11340,10 +11340,13 @@ export class AgentSession {
 	private _rlmKernelEnv(): Record<string, string> {
 		// Kernel env is provisioning-time only: RLM_MAX_DEPTH may be stale in an already-running kernel;
 		// the TypeScript-side spawn check remains authoritative.
+		const sessionArtifactDir = this.sessionManager.getSessionArtifactDir();
 		const env: Record<string, string> = {
 			RLM_DEPTH: String(this._rlmDepth),
 			RLM_MAX_DEPTH: String(this._rlmMaxDepth),
 			RLM_GLOBAL_HARNESS_STATE_DIR: getGlobalHarnessStateDir(),
+			PRIME_AGENT_PERSISTENT_SHELL_ROOT: sessionArtifactDir ? join(sessionArtifactDir, "persistent-shells") : "",
+			PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID: sessionArtifactDir ? this.sessionId : "",
 		};
 		const rlmSessionDir = this._ensureRlmSessionDir();
 		if (rlmSessionDir) {

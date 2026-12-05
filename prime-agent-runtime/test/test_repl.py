@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 import queue
+import shlex
+import socket
 import signal
 import subprocess
 import sys
@@ -11,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 SRC = os.path.join(os.path.dirname(__file__), "..", "src")
@@ -857,6 +860,168 @@ class ReplTest(unittest.TestCase):
                 return
             time.sleep(0.05)
         self.fail(f"bash child {pid} survived runtime shutdown")
+
+    def test_papi_25_recovers_live_shell_after_actual_kernel_restart(self):
+        # This restarts disposable Python kernels, not the daemon or this test process.
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(10)
+            count_path = os.path.join(tmp, "launches")
+            toy_path = os.path.join(tmp, "toy.py")
+            root = os.path.join(tmp, "shells")
+            env = {
+                "PRIME_AGENT_PERSISTENT_SHELL_ROOT": root,
+                "PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID": "papi-25-owner",
+            }
+            toy = "\n".join([
+                "import socket, sys",
+                f"with open({count_path!r}, 'a') as launches:",
+                "    launches.write('launch\\n')",
+                "print('before-restart', flush=True)",
+                f"with socket.create_connection({listener.getsockname()!r}, timeout=10) as gate:",
+                "    gate.settimeout(30)",
+                "    gate.sendall(b'ready')",
+                "    assert gate.recv(1) == b'G'",
+                "print('after-restart', flush=True)",
+                "sys.exit(7)",
+            ])
+            with open(toy_path, "w", encoding="utf-8") as script:
+                script.write(toy)
+            command = shlex.join([sys.executable, toy_path])
+            original = ReplProcess(env)
+            fresh = None
+            foreign = None
+            gate = None
+            launched = False
+            finished = False
+
+            def inspect(repl, rid, code):
+                events = repl.execute(rid, code)
+                self.assertEqual(one(events, "done")["status"], "ok", events)
+                self.assertEqual(stream_text(events, "stderr"), "")
+                self.assertIsNone(one(events, "host_request"))
+                self.assertTrue(all(event.get("id") == rid for event in events
+                                    if event.get("event") == "stdout"), events)
+                return json.loads(stream_text(events, "stdout"))
+
+            def records():
+                return {
+                    str(path.relative_to(root)): path.read_bytes()
+                    for path in Path(root).rglob("*") if path.is_file()
+                }
+
+            try:
+                self.assertEqual(original.ready()[0]["event"], "ready")
+                started = inspect(original, "persistent-launch", "\n".join([
+                    "from rlm import bash, recover_shell",
+                    "import json",
+                    f"handle = bash({command!r}, persistent=True)",
+                    "print(json.dumps({'shell_id': handle.shell_id}))",
+                ]))
+                launched = True
+                shell_id = started["shell_id"]
+                self.assertIsInstance(shell_id, str)
+                self.assertTrue(shell_id)
+                gate, _ = listener.accept()
+                gate.settimeout(10)
+                with gate.makefile("rb") as ready:
+                    self.assertEqual(ready.read(5), b"ready")
+                before = inspect(original, "persistent-before", "print(json.dumps([handle.output(), handle.poll() is None]))")
+                self.assertEqual(before, ["before-restart\n", True])
+
+                self.assertEqual(original.shutdown(), 0)
+                self.assertEqual(original.proc.returncode, 0)
+                original.close()
+                fresh = ReplProcess(env)
+                self.assertEqual(fresh.ready()[0]["event"], "ready")
+                self.assertNotEqual(fresh.proc.pid, original.proc.pid)
+                restored = inspect(fresh, "persistent-recover", "\n".join([
+                    "from rlm import recover_shell",
+                    "import json",
+                    f"handle = recover_shell({shell_id!r})",
+                    "print(json.dumps({'shell_id': handle.shell_id,",
+                    "                  'output': handle.output(), 'running': handle.poll() is None}))",
+                ]))
+                self.assertEqual(restored, {**started, "output": "before-restart\n", "running": True})
+
+                # Rejected recovery must neither change durable records nor launch a command.
+                baseline = records()
+                foreign = ReplProcess({**env, "PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID": "papi-25-foreign"})
+                self.assertEqual(foreign.ready()[0]["event"], "ready")
+                for repl, rid, candidate in (
+                    (foreign, "foreign-shell", shell_id),
+                    (fresh, "missing-shell", "00000000-0000-4000-8000-000000000000"),
+                ):
+                    rejected = repl.execute(rid, f"from rlm import recover_shell\nrecover_shell({candidate!r})")
+                    self.assertEqual(one(rejected, "done")["status"], "error", rejected)
+                    self.assertEqual(one(rejected, "error")["ename"], "RuntimeError", rejected)
+                    self.assertEqual(records(), baseline)
+                self.assertEqual(foreign.shutdown(), 0)
+
+                # The fresh kernel is executing the consumer before the toy may finish.
+                fresh.send({"type": "execute", "id": "persistent-finish", "code": "\n".join([
+                    "from rlm.repl import host_request",
+                    "await host_request({'type': 'papi-25-await-ready'})",
+                    "result = await handle",
+                    "print(json.dumps([result.exit_code, result.output]))",
+                ])})
+                barrier = wait_for_host_request(fresh, [])
+                self.assertEqual(barrier["data"], {"type": "papi-25-await-ready"})
+                reply_ok(fresh, barrier)
+                gate.sendall(b"G")
+                gate.close()
+                gate = None
+                completed = fresh.until_done("persistent-finish")
+                self.assertEqual(one(completed, "done")["status"], "ok", completed)
+                self.assertIsNone(one(completed, "host_request"))
+                self.assertEqual(stream_text(completed, "stderr"), "")
+                self.assertTrue(all(event.get("id") == "persistent-finish" for event in completed
+                                    if event.get("event") == "stdout"), completed)
+                self.assertEqual(json.loads(stream_text(completed, "stdout")),
+                                 [7, "before-restart\nafter-restart\n"])
+                finished = True
+                checked = inspect(fresh, "persistent-poll", "print(json.dumps([handle.poll().exit_code, handle.poll().output]))")
+                self.assertEqual(checked, [7, "before-restart\nafter-restart\n"])
+                with open(count_path, encoding="utf-8") as launches:
+                    self.assertEqual(launches.read(), "launch\n")
+                self.assertEqual(fresh.shutdown(), 0)
+            finally:
+                # Release the gate on assertion failure too, then await the owned command
+                # before closing its surviving kernel and removing the private directory.
+                if gate is not None:
+                    try:
+                        gate.sendall(b"G")
+                    except OSError:
+                        pass
+                    gate.close()
+                try:
+                    if launched and not finished:
+                        if fresh is not None and fresh.proc.poll() is None:
+                            fresh.execute("persistent-cleanup", f"await recover_shell({shell_id!r})")
+                        elif original.proc.poll() is None:
+                            original.execute("persistent-cleanup", "await handle")
+                finally:
+                    for repl in (foreign, fresh, original):
+                        if repl is not None:
+                            repl.close()
+
+    def test_papi_25_unbound_kernel_rejects_persistence_but_keeps_ordinary_bash(self):
+        repl = ReplProcess({
+            "PRIME_AGENT_PERSISTENT_SHELL_ROOT": "",
+            "PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID": "",
+        })
+        try:
+            self.assertEqual(repl.ready()[0]["event"], "ready")
+            rejected = repl.execute("unbound-persistent", "from rlm import bash\nbash('printf forbidden', persistent=True)")
+            self.assertEqual(one(rejected, "done")["status"], "error", rejected)
+            self.assertEqual(one(rejected, "error")["ename"], "RuntimeError", rejected)
+            ordinary = repl.execute("unbound-ordinary", "(await bash('printf ordinary')).output")
+            self.assertEqual(one(ordinary, "done")["status"], "ok", ordinary)
+            self.assertEqual(one(ordinary, "result")["text"], "'ordinary'")
+            self.assertEqual(repl.shutdown(), 0)
+        finally:
+            repl.close()
 
     def test_async_bash_completion_notifies_only_after_an_unawaited_creating_cell(self):
         direct = self.repl.execute(

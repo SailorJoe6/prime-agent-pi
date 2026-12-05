@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .bash import BashHandle, BashResult, bash
+from .bash import BashHandle, BashResult, bash, recover_shell
 from .factory import FACTORY_HELP, FactoryRuns, definition_graph, require_factory_enabled
 from .harness import HarnessEntry, HarnessScope, HarnessState, RefinementEvent, get_harness_state
 
@@ -676,6 +676,7 @@ __all__ = [
     "create_session",
     "RefinementEvent",
     "bash",
+    "recover_shell",
     "delete_subagent",
     "rename",
     "emit",
