@@ -1,10 +1,10 @@
 ---
 id: PAPI-17
 title: Suspend refinements without deleting saved entries
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-05T20:35:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -31,3 +31,12 @@ Provide a master setting for harness refinement generation, application and inje
 - [ ] #1 With refinements off, neither manual nor automatic requests apply edits and saved entries remain intact.
 - [ ] #2 Fresh sessions omit refinement context while off. Re-enabling restores access to the same entries.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add the enabled-by-default, global-only **Harness refinements** switch to Pi’s settings and `/settings`. Use the same live policy in the session that owns refinement; workspace settings must not override it. Leave `autoRefine` enabled/interval/cooldown/compaction preferences untouched.
+2. Gate manual admission (including Python `refine.run()` and manual CLI/RPC routes) and automatic review/planning in `AgentSession`. Recheck at the shared `_applyRefine` boundary before mutating or saving state so a plan already in flight cannot write while disabled. Refuse manual requests clearly; drop disabled work without recording a successful edit. Keep saved entries and history intact.
+3. While off, suppress digest construction/injection and exclude typed refinement notices/digests (including embedded compaction digest fields) when projecting context for model requests. Check the SDK request conversion and the compaction/branch summary builders, without rewriting transcripts or removing ordinary messages. On re-enable use the same saved entries and normal digest freshness rules. No promise to erase prior prose or recall requests already sent. Keep unrelated factory and scheduling changes out of this ticket.
+4. Use isolated settings/state and captured faux-provider requests to prove the toggle persists globally, disabled manual/automatic work does not generate or apply changes (including a plan released after switching off), and a fresh disabled session omits a seeded entry that appears again after re-enabling. Assert unchanged saved entries and scheduling preferences. Cover retained typed context where it can reach requests. Update settings docs and a changelog fragment; run the affected suites and project checks.
+<!-- SECTION:PLAN:END -->
