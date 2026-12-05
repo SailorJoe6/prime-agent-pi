@@ -4,7 +4,7 @@ title: Suspend refinements without deleting saved entries
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T20:57:00Z'
+updated_date: '2026-12-05T21:02:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -70,6 +70,19 @@ Mutation proof: merged rather than global-only settings failed all 9 setting cas
 
 Independent read-only review identified the disabled-compaction restore gap, now fixed and mutation-proven; no additional concrete blockers. No new daemon wire commands/events. No runtime activation, release, merge, lifecycle status change, or resource cleanup. Candidate is ready for owning Conversation review; status remains In Progress.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: pi-upstream-parity
+created: 2026-12-05T21:02:00Z
+
+---
+
+Owner review of ae89e79afa6bf30c37adcfdcea938c0a972c385f: not ready to merge. In an attached daemon chat, `/settings` saves the switch through the separate UI SettingsManager, but the existing worker continues to read its cached global value. Astra reproduced the stale read with two real managers; owner verified the UI/worker wiring. This leaves refinement generation, late apply and context projection enabled after the UI says off. Revise in the existing Episode: make the active worker honor the persisted global switch at the current gates. Prove off/on across distinct UI and worker settings lifecycles, including no late apply while off, omitted context, and restoration from the same entries. Preserve saved entries and scheduling settings; no wire change prescribed. Existing candidate test evidence remains historical; no status change.
+
+---
+<!-- COMMENTS:END -->
 
 ## Final Summary
 
