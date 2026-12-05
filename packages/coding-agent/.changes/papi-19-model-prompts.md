@@ -1,0 +1,1 @@
+- Added a model-prompt rule resolver as groundwork for model-specific prompt additions; runtime integration remains pending.
