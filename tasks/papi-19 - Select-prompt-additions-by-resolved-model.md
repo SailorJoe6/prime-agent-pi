@@ -1,10 +1,10 @@
 ---
 id: PAPI-19
 title: Select prompt additions by resolved model
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T21:22:00Z'
+updated_date: '2026-12-05T21:31:00Z'
 labels: []
 milestone: m-1
 dependencies: []
