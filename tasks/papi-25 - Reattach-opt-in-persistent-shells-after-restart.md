@@ -1,10 +1,10 @@
 ---
 id: PAPI-25
 title: Reattach opt-in persistent shells after restart
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-05T22:31:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -32,3 +32,12 @@ v0.10.1 Persistent shells, runtime/daemon + durable records. Ordinary transient 
 - [ ] #2 Ordinary nonpersistent job remains ordinary.
 - [ ] #3 Stale identity never attaches to or stops another process.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add an explicit Python opt-in (`bash(cmd, persistent=True)`) for local jobs in a saved session. Keep the existing `bash(cmd)` handle, await, interrupt and teardown semantics unchanged. Use the existing session ID from kernel bootstrap, not a new ID or a serialized Python handle. Adapt upstream e8dc89969 behavior to Pi; do not bring over bounded waits or shell browsing/control (PAPI-26).
+2. Keep only opted-in jobs outside kernel/daemon transient cleanup. Use a session-scoped durable record keyed by a stable shell ID, with output and a definitive exit result captured independently of the initiating kernel/daemon. On reopening the same session, recover that handle or its completed result without launching the command again. Keep legacy session files readable and unchanged; absent or unusable shell records must not block session restore or trigger a relaunch.
+3. Validate process ownership at recovery and before any operation that can signal a process. Use an OS-backed identity-bound handle or an owned supervisor that can act on its own child; a PID or process-group number alone (even after a check followed by racy numeric signaling) is not sufficient. Treat missing, stale, foreign or unverifiable identity as unavailable for live attachment/control. Negotiate optional daemon support through the existing capability handshake; absent capability must leave ordinary startup, resume and `bash()` working and reject unsupported persistence explicitly, not silently run it as transient. Follow schema/map and cross-version test rules for any wire changes.
+4. Prove the three acceptance criteria with focused Python runtime and TypeScript kernel/daemon tests. Use a disposable agent directory, session and daemon with an event-gated toy command. Restart the kernel and daemon in separate cases; resume the same session and verify the original job ID, output from both sides of the restart, exact exit result (including completion while disconnected), and no second launch. Verify transient behavior, unchanged legacy session restore, old/new capability combinations where applicable, and stale/missing identity with an unrelated owned sentinel that receives no attachment or signal. Run the touched native test files and repository checks; record supported platform coverage and negative controls. Document opt-in, recovery within the saved session, and clear unsupported-case behavior; add the applicable changelog fragment. No live-daemon restart or PAPI-26 UI/commands.
+<!-- SECTION:PLAN:END -->
