@@ -283,10 +283,24 @@ esac`);
 		const feed = join(fixture, tag);
 		const app = join(feed, "application");
 		const file = `prime-agent-pi-${version}-darwin-arm64.tar.gz`;
+		const match = /^(\d+\.\d+\.\d+)(?:\.(\d+))?(-preview\.(\d+))?$/.exec(version);
+		if (!match) throw new Error(`Invalid fixture version: ${version}`);
+		const [, upstream, revision, preview, sequence] = match;
+		const packageVersion = `${upstream}${preview ?? ""}${revision ? `+pi.${revision}` : ""}`;
+		const identity = {
+			publicVersion: `${upstream}${revision ? `.${revision}` : ""}`,
+			...(sequence ? { previewSequence: Number(sequence) } : {}),
+			channel: sequence ? "preview" : "stable",
+			packageVersion,
+			sourceSha: "a".repeat(40),
+			catalogSha: "b".repeat(40),
+			platform: "darwin-arm64",
+		};
+		const metadata = JSON.stringify(identity);
 		const entries = {
 			"prime-agent": `#!/bin/sh\ncase "$1" in --version) echo '${version}' ;; --help) echo help ;; *) exit 1 ;; esac\n`,
-			"package.json": JSON.stringify({ version }),
-			"pi-release.json": "{}\n",
+			"package.json": JSON.stringify({ version: packageVersion, piRelease: identity }),
+			"pi-release.json": metadata,
 			"prime-agent-runtime/pyproject.toml": "",
 			"prime-agent-runtime/src/rlm/repl.py": "",
 			"theme/prime.json": "{}\n",
@@ -306,7 +320,7 @@ esac`);
 		const inventory = join(feed, "SHA256SUMS");
 		writeFileSync(inventory, `${sha256}  ${file}\n`);
 		const url = `${repo}/releases/download/${tag}`;
-		return { archive, archiveBytes, inventory, sha256, version, env: { PRIME_AGENT_PI_TAG: tag, FIXTURE_FEED: feed }, routes: [`${url}/SHA256SUMS`, `${url}/${file}`] };
+		return { archive, archiveBytes, inventory, sha256, version, metadata, env: { PRIME_AGENT_PI_TAG: tag, FIXTURE_FEED: feed }, routes: [`${url}/SHA256SUMS`, `${url}/${file}`] };
 	};
 	const stable = release("0.10.2.1");
 	const preview = release("0.10.2.2-preview.3");
@@ -346,7 +360,7 @@ esac`);
 		PRIME_AGENT_EXPECTED_SHA256: stable.sha256,
 	}, true, stable.routes);
 	check(readlinkSync(activePath) !== stableLink && activeVersion() === stable.version, "same-tag repair did not activate a fresh stable release");
-	check(readFileSync(releaseMetadata(), "utf8") === "{}\n", "same-tag repair did not restore Pi release metadata");
+	check(readFileSync(releaseMetadata(), "utf8") === stable.metadata, "same-tag repair did not restore Pi release metadata");
 	check(readlinkSync(previousPath) === previewLink, "same-tag repair retained the damaged Pi target instead of the healthy rollback target");
 
 	writeFileSync(preview.inventory, `${preview.sha256}  prime-agent-${preview.version}.tgz\n`);

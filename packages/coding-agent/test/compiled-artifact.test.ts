@@ -397,7 +397,7 @@ exit "$status"
 		}
 	});
 
-	it("has verified checksums, clean sidecars, and runtime-free help/version startup", async () => {
+	it("PAPI-67 has verified checksums, clean sidecars, and public help/version startup", async () => {
 		const sum = createHash("sha256").update(readFileSync(archive!)).digest("hex");
 		expect(readFileSync(join(dirname(archive!), "SHA256SUMS"), "utf8")).toContain(`${sum}  ${basename(archive!)}`);
 		const listing = execFileSync("tar", ["-tzf", archive!], { encoding: "utf8" });
@@ -413,7 +413,10 @@ exit "$status"
 		for (const name of ["node", "npm", "bun"]) expect(existsSync(join(environment.PATH!, name))).toBe(false);
 		const metadata = JSON.parse(readFileSync(join(extracted, "package.json"), "utf8"));
 		expect(metadata.name).toBe("@earendil-works/pi-coding-agent");
-		expect(await run(["--version"])).toMatchObject({ code: 0, stdout: `${metadata.version}\n` });
+		const version = metadata.piRelease
+			? `${metadata.piRelease.publicVersion}${metadata.piRelease.previewSequence === undefined ? "" : `-preview.${metadata.piRelease.previewSequence}`}`
+			: metadata.version;
+		expect(await run(["--version"])).toMatchObject({ code: 0, stdout: `${version}\n` });
 		const help = await run(["--help"]);
 		expect(help.code, help.stderr).toBe(0);
 		expect(help.stdout).toContain("Python REPL");

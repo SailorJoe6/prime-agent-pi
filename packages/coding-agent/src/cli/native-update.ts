@@ -89,7 +89,7 @@ function validateLocalArchiveMetadata(archive: string, release: DiscoveredPiRele
 			const metadata = record(value);
 			return metadata && Object.entries(expected).every(([key, field]) => metadata[key] === field);
 		};
-		if (pkg?.version === release.tag.slice(4) && matches(pkg.piRelease) && matches(read("pi-release.json"))) return;
+		if (pkg?.version === release.packageVersion && matches(pkg.piRelease) && matches(read("pi-release.json"))) return;
 	} catch {
 		// A missing or unreadable member is also invalid release metadata.
 	}

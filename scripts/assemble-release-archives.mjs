@@ -45,7 +45,7 @@ export function assembleBinaryArchives({ binaryDir, artifactsDir, version, requi
 		try {
 			const assets = ["prime-agent", ...binaryAssets.filter((asset) => !piRelease || asset !== "install.sh")];
 			for (const name of assets) cpSync(join(source, name), join(staging, name), { recursive: true });
-			setBinaryVersion(staging, version);
+			setBinaryVersion(staging, piRelease?.packageVersion ?? version);
 			const identity = piRelease && { ...piRelease, platform };
 			if (identity) {
 				const metadataPath = join(staging, "package.json");

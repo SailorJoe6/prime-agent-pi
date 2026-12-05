@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { encodePiPackageVersion } from "./pi-release-version.js";
 
 /**
  * Compiled release platforms, mirroring scripts/release-platforms.mjs. Linux
@@ -99,12 +100,34 @@ function validateNativeInstallation(target: NativeInstallationTarget | undefined
 			if (realpathSync(dirname(assetPath)) !== dirname(assetPath)) return undefined;
 		}
 		if (readFileSync(join(releaseDir, ".archive-sha256"), "utf8").trim() !== target.sha256) return undefined;
-		const metadata = JSON.parse(readFileSync(join(releaseDir, "package.json"), "utf8")) as { version?: unknown };
-		if (metadata.version !== target.version) return undefined;
+		const metadata = JSON.parse(readFileSync(join(releaseDir, "package.json"), "utf8")) as {
+			version?: unknown;
+			piRelease?: {
+				publicVersion?: unknown;
+				previewSequence?: unknown;
+				packageVersion?: unknown;
+			};
+		};
 		// Match the shell installer: .install-source identifies Pi targets; legacy targets lack this asset.
 		const source = readFileSync(join(releaseDir, ".install-source"), "utf8");
-		if (source.replace(/\n+$/, "") === PI_INSTALL_SOURCE && !lstatSync(join(releaseDir, "pi-release.json")).isFile())
-			return undefined;
+		if (source.replace(/\n+$/, "") === PI_INSTALL_SOURCE) {
+			const pi = metadata.piRelease;
+			if (
+				!pi ||
+				typeof pi.publicVersion !== "string" ||
+				(pi.previewSequence !== undefined && typeof pi.previewSequence !== "number")
+			)
+				return undefined;
+			const identity = { publicVersion: pi.publicVersion, previewSequence: pi.previewSequence };
+			const publicVersion = `${pi.publicVersion}${pi.previewSequence === undefined ? "" : `-preview.${pi.previewSequence}`}`;
+			if (
+				publicVersion !== target.version ||
+				pi.packageVersion !== encodePiPackageVersion(identity) ||
+				metadata.version !== pi.packageVersion
+			)
+				return undefined;
+			if (!lstatSync(join(releaseDir, "pi-release.json")).isFile()) return undefined;
+		} else if (metadata.version !== target.version) return undefined;
 		const baseUrl = source.trim();
 		if (!["https:", "http:"].includes(new URL(baseUrl).protocol)) return undefined;
 		return { ...target, baseUrl };

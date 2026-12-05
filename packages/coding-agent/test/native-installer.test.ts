@@ -231,7 +231,7 @@ function piArchive(
 	writeFileSync(
 		join(source, "package.json"),
 		JSON.stringify({
-			version: damage === "package version" ? "9.9.9" : version,
+			version: damage === "package version" ? "9.9.9" : packageVersion,
 			piRelease: damage === "embedded identity" ? { ...identity, sourceSha: "e".repeat(40) } : identity,
 		}),
 	);
@@ -732,7 +732,7 @@ download_prime_agent_package "$1" "$prime_agent_base_url/releases/v$1/$prime_age
 			const archive = join(root, "local candidate.tar.gz");
 			execFileSync("tar", ["-xzf", join(root, publish("1.0.2")), "-C", source]);
 			rmSync(join(source, "install.sh"));
-			writeFileSync(join(source, "pi-release.json"), JSON.stringify({ version: "1.0.2", platform }));
+			writeFileSync(join(source, "pi-release.json"), JSON.stringify({ packageVersion: "1.0.2", platform }));
 			const probe = join(source, "candidate-was-probed");
 			const version = scenario === "wrong version" ? "1.0.3" : "1.0.2";
 			writeFileSync(join(source, "prime-agent"), `#!/bin/sh\ntouch "$CANDIDATE_PROBE"\necho '${version}'\n`, {
@@ -838,57 +838,64 @@ download_prime_agent_package "$1" "$prime_agent_base_url/releases/v$1/$prime_age
 		expect(readdirSync(join(installationRoot(), "releases"))).toEqual(releases);
 	});
 
-	it("PAPI-52 installs a published preview archive locally, rolls back offline, and still follows stable", async () => {
-		await installPublicArchiveBaseline();
-		const prior = readlinkSync(command());
-		const previousPath = join(dirname(command()), "previous");
-		const publicPath = join(home, ".local/bin/prime-agent");
-		const publicLink = readlinkSync(publicPath);
-		const settings = join(home, "agent/settings.json");
-		mkdirSync(dirname(settings), { recursive: true });
-		writeFileSync(settings, '{"updateChannel":"stable"}\n');
-		const local = piArchive("1.0.2.1-preview.2");
-		const stable = piArchive("1.0.3");
-		const newestPreview = taggedRelease("1.0.4-preview.1");
-		const fetches = mockPublicReleaseFeed(newestPreview, stable.release, local.release);
-		const downloads = mockInstallerDownloads(stable);
+	it.each(["1.0.2.2", "1.0.2.2-preview.3"])(
+		"PAPI-67 installs encoded Pi package %s, rolls back offline, and still follows stable",
+		async (version) => {
+			await installPublicArchiveBaseline();
+			const prior = readlinkSync(command());
+			const previousPath = join(dirname(command()), "previous");
+			const publicPath = join(home, ".local/bin/prime-agent");
+			const publicLink = readlinkSync(publicPath);
+			const settings = join(home, "agent/settings.json");
+			mkdirSync(dirname(settings), { recursive: true });
+			writeFileSync(settings, '{"updateChannel":"stable"}\n');
+			const local = piArchive(version);
+			const stable = piArchive("1.0.3");
+			const newestPreview = taggedRelease("1.0.4-preview.1");
+			const fetches = mockPublicReleaseFeed(newestPreview, stable.release, local.release);
+			const downloads = mockInstallerDownloads(stable);
 
-		const result = await publicUpdate(["--archive", local.archive, "--source", piReleases], downloads.shim);
-		expect(result.code, result.output).toBe(0);
-		const localTarget = readlinkSync(command());
-		expect(execFileSync(publicPath, ["--version"], { encoding: "utf8" })).toBe("1.0.2.1-preview.2\n");
-		expect(readlinkSync(previousPath)).toBe(prior);
-		expect(readlinkSync(publicPath)).toBe(publicLink);
-		expect(readFileSync(join(dirname(realpathSync(command())), ".install-source"), "utf8").trim()).toBe(
-			piReleases.slice(0, -"/releases".length),
-		);
-		expect(fetches).toContain(`${local.release.base}/pi-release-manifest.json`);
-		expect(fetches).toContain(`${local.release.base}/install-pi.sh`);
-		expect(fetches.filter((url) => url.endsWith(".tar.gz") || url.endsWith("/SHA256SUMS"))).toEqual([]);
-		expect(downloads.requests()).toEqual([]);
-		expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ updateChannel: "stable" });
+			const result = await publicUpdate(["--archive", local.archive, "--source", piReleases], downloads.shim);
+			expect(result.code, result.output).toBe(0);
+			const localTarget = readlinkSync(command());
+			expect(basename(dirname(realpathSync(command())))).toBe(`${version}-${platform}-${local.artifact.sha256}`);
+			expect(JSON.parse(readFileSync(join(dirname(realpathSync(command())), "package.json"), "utf8")).version).toBe(
+				local.release.manifest.packageVersion,
+			);
+			expect(execFileSync(publicPath, ["--version"], { encoding: "utf8" })).toBe(`${version}\n`);
+			expect(readlinkSync(previousPath)).toBe(prior);
+			expect(readlinkSync(publicPath)).toBe(publicLink);
+			expect(readFileSync(join(dirname(realpathSync(command())), ".install-source"), "utf8").trim()).toBe(
+				piReleases.slice(0, -"/releases".length),
+			);
+			expect(fetches).toContain(`${local.release.base}/pi-release-manifest.json`);
+			expect(fetches).toContain(`${local.release.base}/install-pi.sh`);
+			expect(fetches.filter((url) => url.endsWith(".tar.gz") || url.endsWith("/SHA256SUMS"))).toEqual([]);
+			expect(downloads.requests()).toEqual([]);
+			expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ updateChannel: "stable" });
 
-		fetches.length = 0;
-		const rollback = await publicUpdate(["--rollback"], downloads.shim, true);
-		expect(rollback.code, rollback.output).toBe(0);
-		expect(readlinkSync(command())).toBe(prior);
-		expect(readlinkSync(previousPath)).toBe(localTarget);
-		const restoreArchive = await publicUpdate(["--rollback"], downloads.shim, true);
-		expect(restoreArchive.code, restoreArchive.output).toBe(0);
-		expect(readlinkSync(command())).toBe(localTarget);
-		expect(fetches).toEqual([]);
-		expect(downloads.requests()).toEqual([]);
+			fetches.length = 0;
+			const rollback = await publicUpdate(["--rollback"], downloads.shim, true);
+			expect(rollback.code, rollback.output).toBe(0);
+			expect(readlinkSync(command())).toBe(prior);
+			expect(readlinkSync(previousPath)).toBe(localTarget);
+			const restoreArchive = await publicUpdate(["--rollback"], downloads.shim, true);
+			expect(restoreArchive.code, restoreArchive.output).toBe(0);
+			expect(readlinkSync(command())).toBe(localTarget);
+			expect(fetches).toEqual([]);
+			expect(downloads.requests()).toEqual([]);
 
-		const update = await publicUpdate([], downloads.shim);
-		expect(update.code, update.output).toBe(0);
-		expect(execFileSync(publicPath, ["--version"], { encoding: "utf8" })).toBe("1.0.3\n");
-		expect(readlinkSync(previousPath)).toBe(localTarget);
-		expect(fetches).toContain(`${stable.release.base}/install-pi.sh`);
-		expect(downloads.requests()).toEqual([
-			`${stable.release.base}/SHA256SUMS`,
-			`${stable.release.base}/${stable.artifact.file}`,
-		]);
-	});
+			const update = await publicUpdate([], downloads.shim);
+			expect(update.code, update.output).toBe(0);
+			expect(execFileSync(publicPath, ["--version"], { encoding: "utf8" })).toBe("1.0.3\n");
+			expect(readlinkSync(previousPath)).toBe(localTarget);
+			expect(fetches).toContain(`${stable.release.base}/install-pi.sh`);
+			expect(downloads.requests()).toEqual([
+				`${stable.release.base}/SHA256SUMS`,
+				`${stable.release.base}/${stable.artifact.file}`,
+			]);
+		},
+	);
 
 	it.each([
 		"package version",

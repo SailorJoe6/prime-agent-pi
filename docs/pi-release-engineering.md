@@ -56,15 +56,49 @@ release identity, so a staged stable or preview does not inherit the source
 version. Legacy staging explicitly clears the source Pi identity and continues
 to use its staged package version.
 
-This runtime repair does not yet change the native archive manifest's existing
-public `version` field. Encoding that field as npm SemVer requires coordinated
-installer, local-archive and installed-target validation changes. Exact packaged
-candidate checks and source dogfood remain separate evidence; the source field
-alone is not a parity, publication or activation claim. Release stays on hold
-until normal review, an authorized nonpublishing merge, and Joe's source
-dogfood confirmation. This work does not update Joe's checkout or running
+Native Pi archives also use the encoded npm version in `package.json.version`.
+Their `piRelease` object and `pi-release.json` carry the public version and the
+encoding separately. The installer, local-archive updater and installed-target
+rollback validator check that encoding while keeping public versions in release
+directories, executable probes and update comparisons. Legacy archives continue
+to use their package version without Pi metadata.
+
+Exact packaged candidate checks and source dogfood remain separate evidence;
+the source field alone is not a parity, publication or activation claim. Release
+stays on hold until normal review, an authorized nonpublishing merge, and Joe's
+source dogfood confirmation. This work does not update Joe's checkout or running
 service, tag or publish a release, install on a live host, or restart anything.
 The DGX Spark distribution check is separate from these version checks.
+
+For a nonpublishing candidate, use the native build and extraction smoke below
+with public version `0.10.0.2`. Require a clean source checkout and the pinned
+catalog. Retain the receipt, archive and executable hashes, extracted package
+metadata and the checkout-local `--version` output. The receipt must name the
+exact reviewed source commit, `sourceDirty: false`, and that catalog commit.
+Run `update --check` against deterministic older (`0.10.0.1`), equal
+(`0.10.0.2`) and newer (`0.10.0.10`) feeds through both entry points. A test
+preload may replace fetch with metadata-only fixture responses; it must not
+replace runtime version resolution or comparison logic. Record that isolation
+rather than claiming live-release discovery or install coverage.
+
+After review and an explicitly authorized nonpublishing fast-forward of main,
+Joe can dogfood the source without changing the running service. From his clean
+source checkout (not the Episode worktree):
+
+```sh
+git status --short                       # Stop if not clean.
+git fetch origin main
+reviewed=<exact-reviewed-main-commit>    # Supplied with the candidate evidence.
+git merge --ff-only "$reviewed"
+test "$(git rev-parse HEAD)" = "$reviewed"
+./prime-agent.sh --version               # Must report 0.10.0.2.
+./prime-agent.sh update --check           # Must show Current: 0.10.0.2.
+```
+
+These are post-authorization instructions, not commands run by this Episode.
+The source launcher uses the checkout's existing dependencies. This read-only
+version check does not install or restart. Confirm source dogfood separately;
+do not treat it as permission to publish or activate a runtime.
 
 Run the runtime regressions from `packages/coding-agent`:
 
@@ -171,6 +205,7 @@ and a clean checkout of the real catalog next to the source:
 ```sh
 npm ci
 catalog=../prime-agent-catalog
+npm run catalog:assets -- --catalog-dir "$catalog"
 out="$(mktemp -d)/native"
 node_modules/.bin/tsx scripts/build-pi-native-archive.mjs \
   darwin-arm64 "$catalog" "$out" 0.10.2.10 3

@@ -2012,11 +2012,23 @@ prime_agent_native_validate_release_metadata() {
 	done
 	[ "$(cat "$native_metadata_dir/.archive-sha256")" = "$native_metadata_digest" ] || return 1
 	native_metadata_package_version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$native_metadata_dir/package.json")
-	[ "$native_metadata_package_version" = "$native_metadata_version" ] || return 1
+	native_metadata_expected_package_version="$native_metadata_version"
 	native_metadata_source=$(cat "$native_metadata_dir/.install-source")
 	if [ "$native_metadata_source" = "$prime_agent_pi_repo" ]; then
 		prime_agent_native_validate_asset "$native_metadata_dir" pi-release.json || return 1
+		prime_agent_pi_valid_version "$native_metadata_version" || return 1
+		native_metadata_public_version=${native_metadata_version%-preview.*}
+		native_metadata_preview=${native_metadata_version#"$native_metadata_public_version"}
+		case "$native_metadata_public_version" in
+			*.*.*.*)
+				native_metadata_revision=${native_metadata_public_version##*.}
+				native_metadata_expected_package_version="${native_metadata_public_version%.*}$native_metadata_preview+pi.$native_metadata_revision"
+				;;
+		esac
+		native_metadata_pi_package_version=$(sed -n 's/.*"packageVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$native_metadata_dir/pi-release.json")
+		[ "$native_metadata_pi_package_version" = "$native_metadata_expected_package_version" ] || return 1
 	fi
+	[ "$native_metadata_package_version" = "$native_metadata_expected_package_version" ] || return 1
 	case "$native_metadata_source" in http://*|https://*) ;; *) return 1 ;; esac
 }
 
