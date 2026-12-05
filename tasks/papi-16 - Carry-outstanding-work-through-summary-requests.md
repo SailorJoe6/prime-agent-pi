@@ -4,7 +4,7 @@ title: Carry outstanding work through summary requests
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T20:19:00Z'
+updated_date: '2026-12-05T20:22:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -16,6 +16,15 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - packages/coding-agent/docs/compaction.md
+modified_files:
+  - packages/coding-agent/src/core/compaction/compaction.ts
+  - packages/coding-agent/src/core/compaction/branch-summarization.ts
+  - packages/coding-agent/docs/compaction.md
+  - packages/coding-agent/.changes/papi-16-outstanding-summary-work.md
+  - packages/coding-agent/test/suite/agent-session-compaction.test.ts
+  - >-
+    packages/coding-agent/test/suite/agent-session-branch-summary-auxiliary-model.test.ts
 type: feature
 ordinal: 16000
 ---
@@ -28,8 +37,8 @@ Include recoverable work in initial, update and branch summary prompts. Preserve
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A captured initial request asks for an in-flight child and its recovery pointer alongside ordinary progress.
-- [ ] #2 Update and branch requests ask for pending jobs, delivery paths and active goal or heartbeat pointers.
+- [x] #1 A captured initial request asks for an in-flight child and its recovery pointer alongside ordinary progress.
+- [x] #2 Update and branch requests ask for pending jobs, delivery paths and active goal or heartbeat pointers.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -44,4 +53,12 @@ Include recoverable work in initial, update and branch summary prompts. Preserve
 
 <!-- SECTION:NOTES:BEGIN -->
 PAPI-16 execution slice: verified exact independent task evidence at 7dc3367f43584e62a7e4ddc869495fd6ca0c38b0 and Episode base 95c65095b0773da9c225317c88773e2f51f0a0a1. Inspected upstream 00ec2549e2d1507e6ad4e803936ee87ca2bf450b and Pi request seams. Adding prompt-only Outstanding Work guidance for initial/update/default branch summaries; faux-provider request tests will prove baseline failure before production edits. No live inventory, lifecycle changes, runtime activation, or recovery execution.
+
+Implemented initial/update compaction and default branch request guidance in the existing templates. Existing section text, kernel note, request budgeting, custom focus, branch replacement and hook execution remain unchanged. Faux-provider regressions capture actual session requests, separate transcript fixtures from requested guidance, and include ordinary progress plus pending child/job/goal/heartbeat context. Baseline: 3 expected missing-section failures, 61 pass (/tmp/papi16-tests-baseline.log). After change: 64/64 pass; final realistic-fixture run also 64/64 (/tmp/papi16-tests-postchange-fixtures.log). Command from packages/coding-agent: npx tsx ../../node_modules/vitest/dist/cli.js --run test/suite/agent-session-compaction.test.ts test/suite/agent-session-branch-summary-auxiliary-model.test.ts. npm run check passed, including test-policy, types, installer, push-guard and browser-smoke (/tmp/papi16-check.log); final-file rerun is being retained separately. Added docs/compaction.md guidance and coding-agent changelog fragment. Prompt-only behavior; no runtime inventory/restart/result delivery guarantee. Split-turn prefix template is unchanged; selected task covers initial/update history and default branch requests.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added Outstanding Work guidance to initial, update and default branch summary requests: known child identity/status and lookup, pending job delivery context, active goal/heartbeat lookup, none-known guidance, and still-pending carry-forward on updates. Captured actual faux-provider requests; verified custom focus, replacement and compaction hook behavior. Both acceptance criteria demonstrated by passing request-capture tests; code candidate awaits Conversation review. Status remains In Progress.
+<!-- SECTION:FINAL_SUMMARY:END -->
