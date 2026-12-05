@@ -1,9 +1,10 @@
 ---
 id: PAPI-67
 title: Align Pi source and packaged release version metadata
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-05T16:53:00Z'
+updated_date: '2026-12-05T16:58:00Z'
 labels: []
 dependencies: []
 documentation:
@@ -27,3 +28,12 @@ Align the product version metadata and its consumers so source and packaged Pi i
 - [ ] #2 `prime-agent update --check` uses that same current public version on both paths; deterministic feed tests distinguish older, equal, and newer Pi revisions and do not install or restart.
 - [ ] #3 npm workspace and staged package metadata remain valid and lockstep where required; staged `0.10.0.2` maps to `0.10.0+pi.2` under the documented encoding, without using npm SemVer ordering for public repair revisions.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the source launcher and native/staged CLI into the runtime version and update-check paths. Give Pi source an explicit public identity of `0.10.0.2` separate from npm SemVer, and have `--version` and `update --check` consume the same resolved identity. Honor the exact staged release identity for packaged builds, including preview suffixes where applicable. Reuse existing release metadata/encoding where practical; do not change the updater protocol or channel policy.
+2. Check the build/staging and archive verification paths together. Keep workspace versions and lockfiles valid and in lockstep where required, and verify stable staged npm metadata encodes `0.10.0.2` as `0.10.0+pi.2`. If separating fields affects existing native archive checks, keep the existing supported archive behavior and match the public identity against the verified release metadata, not npm precedence. Add a short changelog fragment and document where the Builder advances the source identity.
+3. Exercise the actual source launcher and an exact nonpublishing packaged candidate at `0.10.0.2`. Use deterministic isolated feeds with older, equal and newer revisions; prove both entry points report and compare the same public identity without installing or restarting. Run the focused regressions and required repository checks. Record source SHA, package provenance and observed results, and revalidate if source changes.
+4. Return the exact candidate and dogfood instructions for after normal review and authorized nonpublishing merge: fast-forward Joe’s clean source checkout to the reviewed main commit and verify with its checkout-local launcher. Do not change Joe’s checkout or running service. Keep the release on hold until Joe confirms source dogfood; no release tag, publication, live install or restart. Keep the DGX Spark distribution test separate from this ticket’s version checks.
+<!-- SECTION:PLAN:END -->
