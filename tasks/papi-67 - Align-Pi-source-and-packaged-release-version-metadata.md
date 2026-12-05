@@ -4,7 +4,7 @@ title: Align Pi source and packaged release version metadata
 status: In Progress
 assignee: []
 created_date: '2026-12-05T16:53:00Z'
-updated_date: '2026-12-05T17:16:00Z'
+updated_date: '2026-12-05T17:21:00Z'
 labels: []
 dependencies: []
 documentation:
@@ -64,6 +64,8 @@ Final validation: config.test.ts + assemble-release-archives.test.ts passed 30/3
 This completes only the bounded runtime-identity slice. PAPI-67 remains In Progress with all ACs unchecked because native encoded metadata and exact packaged-candidate provenance/version/feed proof remain outstanding. Next slice should coordinate the native archive and all three existing validators noted above before claiming the package metadata criterion. Final source dogfood instructions still wait for review and authorized nonpublishing merge; do not activate or change Joe runtime.
 
 Slice 2 admitted after owner acceptance of slice 1. Coordinating encoded native archive package metadata with shell installer, local-archive and installed-target/rollback checks, while keeping public executable/directory versions and stable/preview behavior. Archive stable/preview regression fails against old staging (raw public version vs encoded npm version); changing staging to piRelease.packageVersion makes all four archive tests pass. Root will record exact nonpublishing packaged CLI/version/feed provenance. No live install, activation, merge, restart, tag or release publication; source dogfood and DGX Spark remain separate.
+
+Slice 2 progress: encoded native stable/preview archive staging and all three existing validation paths are implemented. The disposable precommit Darwin ARM64 native prototype was built with Bun 1.4.0 and public catalog 01f4d46dd5157ec73f8faf440214088237c81d59 (1209 models, 42 transport tuples, 69 MCP services). Its metadata is valid npm 0.10.0+pi.2; actual checkout launcher and extracted native CLI both report 0.10.0.2 and correctly classify isolated feeds 0.10.0.1/equal 0.10.0.2/newer 0.10.0.10, with metadata-only fetches and no settings/session writes. This is NOT final exact-commit evidence: prototype receipt records aecda187 with sourceDirty:true. Final clean-commit rebuild remains. Updated the existing compiled artifact startup assertion for separate public/npm versions; it failed under a temporary output stub returning encoded npm identity and passed normally and shuffled. Full npm check exposed one additional affected Pi fixture in scripts/check-installer.mjs (old metadata caused missing previous link); correcting that fixture without weakening checks. First native build also exposed stale source fixture catalogs overriding generated dist catalogs; documented catalog generation from the pin corrected it. Logs /tmp/papi-67-slice2-{native-prebuild,native-prebuild2,runtime-precommit,runtime-precommit2,artifact-red,artifact-green,artifact-seed67,check}.log retain both failures and corrections. No live operations or lifecycle changes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
