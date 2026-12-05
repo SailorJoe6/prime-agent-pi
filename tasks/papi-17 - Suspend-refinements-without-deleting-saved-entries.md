@@ -4,7 +4,7 @@ title: Suspend refinements without deleting saved entries
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T20:50:00Z'
+updated_date: '2026-12-05T20:57:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -16,6 +16,22 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - packages/coding-agent/docs/settings.md
+modified_files:
+  - packages/coding-agent/docs/settings.md
+  - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/src/core/compaction/branch-summarization.ts
+  - packages/coding-agent/src/core/compaction/compaction.ts
+  - packages/coding-agent/src/core/messages.ts
+  - packages/coding-agent/src/core/settings-manager.ts
+  - packages/coding-agent/src/modes/interactive/components/settings-selector.ts
+  - packages/coding-agent/src/modes/interactive/interactive-mode.ts
+  - packages/coding-agent/test/compaction.test.ts
+  - packages/coding-agent/test/session-command-messages.test.ts
+  - packages/coding-agent/test/settings-manager.test.ts
+  - >-
+    packages/coding-agent/test/suite/agent-session-refine-auxiliary-model.test.ts
+  - packages/coding-agent/.changes/papi-17-suspend-refinements.md
 type: feature
 ordinal: 17000
 ---
@@ -28,8 +44,8 @@ Provide a master setting for harness refinement generation, application and inje
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With refinements off, neither manual nor automatic requests apply edits and saved entries remain intact.
-- [ ] #2 Fresh sessions omit refinement context while off. Re-enabling restores access to the same entries.
+- [x] #1 With refinements off, neither manual nor automatic requests apply edits and saved entries remain intact.
+- [x] #2 Fresh sessions omit refinement context while off. Re-enabling restores access to the same entries.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,4 +61,18 @@ Provide a master setting for harness refinement generation, application and inje
 
 <!-- SECTION:NOTES:BEGIN -->
 Execution slice: implement the global Harness refinements switch end to end, with live admission/application gates and typed-context projection. Settings/UI and projection changes are delegated in this same Episode worktree; all code will be reviewed and committed as one slice. Saved state/history and autoRefine scheduling preferences remain unchanged. Validation uses isolated settings/state and faux-provider requests; no runtime activation or merge.
+
+Implemented one end-to-end slice. Global-only harnessRefinements defaults on; /settings changes the owning live SettingsManager. Manual /refine/RPC and refine.run admission, automatic review/planning, and the shared apply boundary enforce the switch. Saved entries/history and autoRefine preferences are not deleted or reset. Model projection filters typed digests/notices and embedded compaction digests without rewriting transcripts or ordinary prose. Normal/split compaction and branch summaries share that policy. Re-enabling restores retained context; disabled compaction re-arms lazy digest delivery for the next enabled turn.
+
+Validation (from packages/coding-agent): npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/session-command-messages.test.ts test/compaction.test.ts test/suite/agent-session-refine-auxiliary-model.test.ts test/suite/agent-session-serialized-refine.test.ts test/suite/agent-session-compaction.test.ts test/suite/agent-session-branch-summary-auxiliary-model.test.ts — 225/225 pass. Repeated the same command with --sequence.shuffle --sequence.seed=17 and seed=71: 225/225 pass each. Root npm run check passes in full, including test-policy, TypeScript, installer, 31 push-guard cases, and browser smoke. git diff --check passes.
+
+Mutation proof: merged rather than global-only settings failed all 9 setting cases; bypassed typed-context filter failed all 4 projection/summary cases; removed admission/apply guard failed both manual/in-flight cases; removed automatic gates failed both interactive/serialized automatic cases; bypassed AgentSession converter filtering failed retained-context regression; removed disabled-compaction re-arm failed restore regression. All production behavior restored before final full validation. The first strengthened in-flight fixture run failed due to a duplicate create ID; corrected fixture to update the seeded entry, then reran normal and both shuffle seeds without retries. Initial worker attempts before npm ci could not load the runner; no assertions ran. npm ci completed without lockfile changes and reported existing audit vulnerabilities; dependency/security changes remain outside scope.
+
+Independent read-only review identified the disabled-compaction restore gap, now fixed and mutation-proven; no additional concrete blockers. No new daemon wire commands/events. No runtime activation, release, merge, lifecycle status change, or resource cleanup. Candidate is ready for owning Conversation review; status remains In Progress.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added the global Harness refinements switch to pause generation, application, and injected context while retaining saved harness entries/history and automatic scheduling preferences. Covered live toggles, fresh sessions, in-flight proposals, retained typed context, summaries, and re-enable after disabled compaction. All 225 focused tests pass normally and with shuffle seeds 17/71; full repository check passes. Awaiting owner review; no merge or activation.
+<!-- SECTION:FINAL_SUMMARY:END -->
