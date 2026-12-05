@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type * as PiAi from "@earendil-works/pi-ai";
@@ -33,6 +33,7 @@ import {
 	type RefinementProposal,
 	saveHarnessState,
 } from "../../src/core/refinement/index.js";
+import { SettingsManager } from "../../src/core/settings-manager.js";
 import { createHarness, getMessageText, type Harness } from "./harness.js";
 import { createDeferred } from "./scheduling.js";
 
@@ -92,6 +93,22 @@ describe("AgentSession refinement auxiliary model", () => {
 		return harness;
 	}
 
+	async function createAttachedHarness(options: Parameters<typeof createHarness>[0] = {}) {
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify(options.settings ?? {}));
+		const uiSettings = SettingsManager.create(agentDir, agentDir);
+		const workerSettings = SettingsManager.create(agentDir, agentDir);
+		// The suite harness normally uses memory storage; supply the worker's real storage at construction.
+		const factory = vi.spyOn(SettingsManager, "inMemory").mockReturnValueOnce(workerSettings);
+		try {
+			const harness = await createHarness({ rlmDepth: 0, ...options });
+			harnesses.push(harness);
+			expect(harness.settingsManager).not.toBe(uiSettings);
+			return { ...harness, uiSettings };
+		} finally {
+			factory.mockRestore();
+		}
+	}
+
 	const proposal: RefinementProposal = {
 		summary: "Record test guidance",
 		rationale: "Keep this durable marker available",
@@ -117,9 +134,9 @@ describe("AgentSession refinement auxiliary model", () => {
 	it("PAPI-17: disabled manual and agent-host refinement reject without generating or changing durable state", async () => {
 		const seeded = seedState();
 		let proposals = 0;
-		const harness = await createHarness({
+		const harness = await createAttachedHarness({
 			persistSession: true,
-			settings: { harnessRefinements: false },
+			settings: { harnessRefinements: true },
 			extensionFactories: [
 				(pi) => {
 					pi.on("session_before_refine", async () => {
@@ -129,7 +146,8 @@ describe("AgentSession refinement auxiliary model", () => {
 				},
 			],
 		});
-		harnesses.push(harness);
+		harness.uiSettings.setHarnessRefinementsEnabled(false);
+		await harness.uiSettings.flush();
 		await expect(harness.session.refine()).rejects.toThrow(/disabled/i);
 		expect(() => harness.session.handleRefineHostRequest("refine.run", { instructions: "remember this" })).toThrow(
 			/disabled/i,
@@ -148,11 +166,11 @@ describe("AgentSession refinement auxiliary model", () => {
 			const seeded = seedState();
 			const reviews: string[] = [];
 			let proposals = 0;
-			const harness = await createHarness({
+			const harness = await createAttachedHarness({
 				persistSession: true,
 				serializedRefine,
 				settings: {
-					harnessRefinements: false,
+					harnessRefinements: true,
 					autoRefine: { enabled: true, turnInterval: 1, cooldownMs: 0, compact: true },
 					compaction: { keepRecentTokens: 1 },
 				},
@@ -176,7 +194,9 @@ describe("AgentSession refinement auxiliary model", () => {
 					},
 				],
 			});
-			harnesses.push(harness);
+			const autoRefineBefore = harness.settingsManager.getAutoRefineSettings();
+			harness.uiSettings.setHarnessRefinementsEnabled(false);
+			await harness.uiSettings.flush();
 			const localSeed = seedState(getLocalHarnessStateDir(harness.sessionManager.getSessionArtifactDir()));
 			harness.setResponses([fauxAssistantMessage("First response"), fauxAssistantMessage("Second response")]);
 			await harness.session.prompt("First turn");
@@ -185,6 +205,8 @@ describe("AgentSession refinement auxiliary model", () => {
 			await harness.session.disposeAsync();
 			expect(readFileSync(localSeed.path, "utf8")).toBe(localSeed.bytes);
 			expect(reviews).toEqual([]);
+			expect(harness.settingsManager.getAutoRefineSettings()).toEqual(autoRefineBefore);
+			expect(SettingsManager.create(agentDir, agentDir).getAutoRefineSettings()).toEqual(autoRefineBefore);
 			expect(proposals).toBe(0);
 			expect(harness.faux.state.callCount).toBe(2);
 			expect(completeSimpleMock).not.toHaveBeenCalled();
@@ -198,11 +220,63 @@ describe("AgentSession refinement auxiliary model", () => {
 		},
 	);
 
+	it.each([false, true])(
+		"PAPI-17: UI reenabling resumes automatic generation with unchanged autoRefine (serialized=%s)",
+		async (serializedRefine) => {
+			const reviews: string[] = [];
+			let proposals = 0;
+			const harness = await createAttachedHarness({
+				persistSession: true,
+				serializedRefine,
+				settings: {
+					harnessRefinements: false,
+					autoRefine: { enabled: true, turnInterval: 1, cooldownMs: 0, compact: true },
+				},
+				autoRefineReviewer: async ({ reason }) => {
+					reviews.push(reason);
+					return { shouldRefine: true, rationale: "Record the marker" };
+				},
+				extensionFactories: [
+					(pi) => {
+						pi.on("session_before_refine", async () => {
+							proposals++;
+							return { proposal };
+						});
+					},
+				],
+			});
+			const autoRefineBefore = harness.settingsManager.getAutoRefineSettings();
+			harness.setResponses([fauxAssistantMessage("Disabled response"), fauxAssistantMessage("Enabled response")]);
+			await harness.session.prompt("Disabled turn");
+			expect(reviews).toEqual([]);
+			expect(proposals).toBe(0);
+			const completed = createDeferred();
+			const unsubscribe = harness.session.subscribe((event) => {
+				if (event.type === "refine_complete") completed.resolve();
+			});
+			try {
+				harness.uiSettings.setHarnessRefinementsEnabled(true);
+				await harness.uiSettings.flush();
+				await harness.session.prompt("Enabled turn");
+				await completed.promise;
+				expect(reviews).toEqual(["turn_interval"]);
+				expect(proposals).toBe(1);
+				expect(completeSimpleMock).not.toHaveBeenCalled();
+				expect(harness.eventsOfType("refine_complete")).toHaveLength(1);
+				expect(harness.settingsManager.getAutoRefineSettings()).toEqual(autoRefineBefore);
+				const state = loadHarnessState(getLocalHarnessStateDir(harness.sessionManager.getSessionArtifactDir()));
+				expect(JSON.stringify(state)).toContain("PAPI_17_DURABLE_MARKER");
+			} finally {
+				unsubscribe();
+			}
+		},
+	);
+
 	it("PAPI-17: disabling during a real extension proposal prevents apply, history, notices, and success", async () => {
 		const seeded = seedState();
 		const reached = createDeferred();
 		const release = createDeferred();
-		const harness = await createHarness({
+		const harness = await createAttachedHarness({
 			persistSession: true,
 			extensionFactories: [
 				(pi) => {
@@ -219,7 +293,6 @@ describe("AgentSession refinement auxiliary model", () => {
 				},
 			],
 		});
-		harnesses.push(harness);
 		const localSeed = seedState(getLocalHarnessStateDir(harness.sessionManager.getSessionArtifactDir()));
 		const entriesBefore = [...harness.sessionManager.getEntries()];
 		const messagesBefore = [...harness.session.messages];
@@ -227,7 +300,8 @@ describe("AgentSession refinement auxiliary model", () => {
 		const rejected = expect(pending).rejects.toThrow(/disabled/i);
 		try {
 			await reached.promise;
-			harness.settingsManager.setHarnessRefinementsEnabled(false);
+			harness.uiSettings.setHarnessRefinementsEnabled(false);
+			await harness.uiSettings.flush();
 		} finally {
 			release.resolve();
 		}
@@ -238,7 +312,8 @@ describe("AgentSession refinement auxiliary model", () => {
 		expect(readFileSync(localSeed.path, "utf8")).toBe(localSeed.bytes);
 		expect(harness.eventsOfType("refine_complete")).toHaveLength(0);
 		expect(completeSimpleMock).not.toHaveBeenCalled();
-		harness.settingsManager.setHarnessRefinementsEnabled(true);
+		harness.uiSettings.setHarnessRefinementsEnabled(true);
+		await harness.uiSettings.flush();
 		const result = await harness.session.refine();
 		expect(result.appliedEdits).toHaveLength(1);
 		expect(result.appliedEdits[0].applied).toBe(true);
@@ -248,15 +323,15 @@ describe("AgentSession refinement auxiliary model", () => {
 	it("PAPI-17: a fresh disabled session omits seeded entries and reenabling restores the same entries to provider context", async () => {
 		const seeded = seedState();
 		const contexts: string[] = [];
-		const harness = await createHarness({ settings: { harnessRefinements: false } });
-		harnesses.push(harness);
+		const harness = await createAttachedHarness({ settings: { harnessRefinements: false } });
 		const capture = (context: { systemPrompt?: string; messages: unknown[] }) => {
 			contexts.push([context.systemPrompt, ...context.messages.map(getMessageText)].join("\n"));
 			return fauxAssistantMessage("Captured");
 		};
 		harness.setResponses([capture, capture]);
 		await harness.session.prompt("Capture disabled context");
-		harness.settingsManager.setHarnessRefinementsEnabled(true);
+		harness.uiSettings.setHarnessRefinementsEnabled(true);
+		await harness.uiSettings.flush();
 		await harness.session.prompt("Capture enabled context");
 		expect(contexts).toHaveLength(2);
 		expect(contexts[0]).not.toContain("PAPI_17_DURABLE_MARKER");
@@ -265,8 +340,7 @@ describe("AgentSession refinement auxiliary model", () => {
 	});
 
 	it("PAPI-17: live toggles filter retained typed harness context without rewriting the transcript", async () => {
-		const harness = await createHarness();
-		harnesses.push(harness);
+		const harness = await createAttachedHarness();
 		const state = loadHarnessState();
 		const result = applyRefinementProposal(
 			state,
@@ -296,10 +370,12 @@ describe("AgentSession refinement auxiliary model", () => {
 			return fauxAssistantMessage("Context captured");
 		};
 		harness.setResponses([capture, capture]);
-		harness.settingsManager.setHarnessRefinementsEnabled(false);
+		harness.uiSettings.setHarnessRefinementsEnabled(false);
+		await harness.uiSettings.flush();
 		await harness.session.prompt("Capture live disabled context");
 		expect(JSON.stringify(harness.session.messages.slice(0, retained.length))).toBe(snapshot);
-		harness.settingsManager.setHarnessRefinementsEnabled(true);
+		harness.uiSettings.setHarnessRefinementsEnabled(true);
+		await harness.uiSettings.flush();
 		await harness.session.prompt("Capture restored context");
 		expect(contexts).toHaveLength(2);
 		for (const marker of ["PAPI_17_COMPACT_DIGEST", "PAPI_17_TYPED_DIGEST", "PAPI_17_NOTICE_MARKER"]) {
@@ -314,7 +390,7 @@ describe("AgentSession refinement auxiliary model", () => {
 	it("PAPI-17: reenabling after disabled compaction restores saved entries beside the ordinary summary", async () => {
 		const seeded = seedState();
 		const contexts: string[] = [];
-		const harness = await createHarness({
+		const harness = await createAttachedHarness({
 			persistSession: true,
 			settings: { compaction: { keepRecentTokens: 1 }, autoRefine: { enabled: false } },
 			extensionFactories: [
@@ -329,17 +405,18 @@ describe("AgentSession refinement auxiliary model", () => {
 				},
 			],
 		});
-		harnesses.push(harness);
 		const capture = (context: { systemPrompt?: string; messages: unknown[] }) => {
 			contexts.push([context.systemPrompt, ...context.messages.map(getMessageText)].join("\n"));
 			return fauxAssistantMessage("Saved response");
 		};
 		harness.setResponses([capture, capture, capture]);
 		await harness.session.prompt("Start enabled");
-		harness.settingsManager.setHarnessRefinementsEnabled(false);
+		harness.uiSettings.setHarnessRefinementsEnabled(false);
+		await harness.uiSettings.flush();
 		await harness.session.prompt("Continue disabled");
 		await harness.session.compact();
-		harness.settingsManager.setHarnessRefinementsEnabled(true);
+		harness.uiSettings.setHarnessRefinementsEnabled(true);
+		await harness.uiSettings.flush();
 		await harness.session.prompt("Restore saved entries");
 		expect(contexts).toHaveLength(3);
 		expect(contexts[0]).toContain("PAPI_17_DURABLE_MARKER");

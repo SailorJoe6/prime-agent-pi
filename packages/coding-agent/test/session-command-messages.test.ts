@@ -21,7 +21,7 @@ import { CompactionOutcomeMessageComponent } from "../src/modes/interactive/comp
 import { buildConversationComponents } from "../src/modes/interactive/components/conversation-components.js";
 import { SlashCommandMessageComponent } from "../src/modes/interactive/components/slash-command-message.js";
 import { SlashCommandResultMessageComponent } from "../src/modes/interactive/components/slash-command-result-message.js";
-import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { initTheme, preloadCodeHighlighter, preloadThemeValidator } from "../src/modes/interactive/theme/theme.js";
 
 const componentOptions = {
 	ui: { requestRender: vi.fn() } as unknown as TUI,
@@ -42,8 +42,9 @@ function customMessage(customType: string, details?: unknown): CustomMessage {
 }
 
 describe("session command messages", () => {
-	beforeAll(() => {
+	beforeAll(async () => {
 		initTheme("dark");
+		await Promise.all([preloadCodeHighlighter(), preloadThemeValidator()]);
 	});
 
 	test("excludes durable command, result, and compaction outcome entries from LLM context", () => {

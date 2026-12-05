@@ -461,6 +461,7 @@ export class SettingsManager {
 	private globalSettingsLoadError: Error | null = null; // Track if global settings file had parse errors
 	private projectSettingsLoadError: Error | null = null; // Track if project settings file had parse errors
 	private writeQueue: Promise<void> = Promise.resolve();
+	private pendingHarnessRefinements: { enabled: boolean } | undefined;
 	private errors: SettingsError[];
 
 	private constructor(
@@ -1115,13 +1116,30 @@ export class SettingsManager {
 	}
 
 	getHarnessRefinementsEnabled(): boolean {
+		if (this.pendingHarnessRefinements) return this.pendingHarnessRefinements.enabled;
+		try {
+			// Attached UIs and workers have separate managers; read the persisted global choice at each gate.
+			this.storage.withLock("global", (current) => {
+				const settings: unknown = current === undefined ? {} : JSON.parse(current);
+				if (isSettingsObject(settings))
+					this.globalSettings.harnessRefinements = settings.harnessRefinements !== false;
+				return undefined;
+			});
+		} catch {
+			// As with reload(), retain the last readable preference on storage errors.
+		}
 		return this.globalSettings.harnessRefinements !== false;
 	}
 
 	setHarnessRefinementsEnabled(enabled: boolean): void {
+		const pending = { enabled };
+		this.pendingHarnessRefinements = pending;
 		this.globalSettings.harnessRefinements = enabled;
 		this.markModified("harnessRefinements");
 		this.save();
+		void this.writeQueue.then(() => {
+			if (this.pendingHarnessRefinements === pending) this.pendingHarnessRefinements = undefined;
+		});
 	}
 
 	getAutoRefineSettings(): { enabled: boolean; turnInterval: number; compact: boolean; cooldownMs: number } {

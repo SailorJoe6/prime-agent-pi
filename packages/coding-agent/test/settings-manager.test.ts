@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
-import { SettingsManager } from "../src/core/settings-manager.js";
+import { InMemorySettingsStorage, SettingsManager } from "../src/core/settings-manager.js";
 
 describe("SettingsManager", () => {
 	const testDir = join(tmpdir(), `prime-settings-${randomUUID()}`);
@@ -214,6 +214,79 @@ describe("SettingsManager", () => {
 				expect(manager.getHarnessRefinementsEnabled()).toBe(harnessRefinements !== false);
 			},
 		);
+
+		it("PAPI-17 observes persisted off/on in an existing worker without reloading its other settings", async () => {
+			const autoRefine = { enabled: false, turnInterval: 7, compact: false, cooldownMs: 1234 };
+			writeSettings(globalPath, { autoRefine, theme: "dark" });
+			writeSettings(projectPath, { harnessRefinements: true });
+			const worker = SettingsManager.create(projectDir, agentDir);
+			const ui = SettingsManager.create(projectDir, agentDir);
+			expect(worker.getHarnessRefinementsEnabled()).toBe(true);
+
+			for (const enabled of [false, true]) {
+				ui.setHarnessRefinementsEnabled(enabled);
+				expect(ui.getHarnessRefinementsEnabled()).toBe(enabled);
+				await ui.flush();
+				expect(worker.getHarnessRefinementsEnabled()).toBe(enabled);
+				expect(worker.getAutoRefineSettings()).toEqual(autoRefine);
+				expect(readSettings(globalPath)).toEqual({ autoRefine, theme: "dark", harnessRefinements: enabled });
+				expect(readSettings(projectPath)).toEqual({ harnessRefinements: true });
+			}
+
+			ui.setHarnessRefinementsEnabled(false);
+			await ui.flush();
+			worker.setTheme("light");
+			await worker.flush();
+			expect(worker.getHarnessRefinementsEnabled()).toBe(false);
+			expect(readSettings(globalPath)).toEqual({ autoRefine, theme: "light", harnessRefinements: false });
+		});
+
+		it("PAPI-17 retains the last readable switch on invalid storage and recovers without reload", async () => {
+			const worker = SettingsManager.create(projectDir, agentDir);
+			const ui = SettingsManager.create(projectDir, agentDir);
+			ui.setHarnessRefinementsEnabled(false);
+			await ui.flush();
+			expect(worker.getHarnessRefinementsEnabled()).toBe(false);
+			writeFileSync(globalPath, "{ invalid json");
+			expect(worker.getHarnessRefinementsEnabled()).toBe(false);
+			writeSettings(globalPath, { harnessRefinements: true });
+			expect(worker.getHarnessRefinementsEnabled()).toBe(true);
+		});
+
+		it("PAPI-17 keeps the latest local switch until its own queued write completes", async () => {
+			const storage = new InMemorySettingsStorage();
+			let themeWritten!: () => void;
+			let enabledWritten!: () => void;
+			const themeWrite = new Promise<void>((resolve) => {
+				themeWritten = resolve;
+			});
+			const enabledWrite = new Promise<void>((resolve) => {
+				enabledWritten = resolve;
+			});
+			const manager = SettingsManager.fromStorage({
+				withLock(scope, fn) {
+					let written: string | undefined;
+					storage.withLock(scope, (current) => {
+						written = fn(current);
+						return written;
+					});
+					if (scope === "global" && written !== undefined) {
+						const settings = JSON.parse(written);
+						if (settings.harnessRefinements === undefined) themeWritten();
+						if (settings.harnessRefinements === true) enabledWritten();
+					}
+				},
+			});
+			manager.setTheme("light");
+			manager.setHarnessRefinementsEnabled(true);
+			manager.setHarnessRefinementsEnabled(false);
+			await themeWrite;
+			expect(manager.getHarnessRefinementsEnabled()).toBe(false);
+			await enabledWrite;
+			expect(manager.getHarnessRefinementsEnabled()).toBe(false);
+			await manager.flush();
+			expect(SettingsManager.fromStorage(storage).getHarnessRefinementsEnabled()).toBe(false);
+		});
 
 		it("round-trips the master switch without changing autoRefine preferences or project settings", async () => {
 			const autoRefine = { enabled: false, turnInterval: 7, compact: false, cooldownMs: 1234 };
