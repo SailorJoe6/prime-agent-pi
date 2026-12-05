@@ -615,6 +615,21 @@ export interface CompactionPreparation {
 	settings: CompactionSettings;
 }
 
+/** Threshold compaction must advance past an existing retained boundary. */
+export function hasCompactionProgress(pathEntries: SessionEntry[], settings: CompactionSettings): boolean {
+	for (let i = pathEntries.length - 1; i >= 0; i--) {
+		const entry = pathEntries[i];
+		if (entry.type !== "compaction") continue;
+		const preparation = prepareCompaction(pathEntries, settings);
+		return (
+			preparation !== undefined &&
+			preparation.firstKeptEntryId !== entry.firstKeptEntryId &&
+			(preparation.messagesToSummarize.length > 0 || preparation.turnPrefixMessages.length > 0)
+		);
+	}
+	return true;
+}
+
 export function prepareCompaction(
 	pathEntries: SessionEntry[],
 	settings: CompactionSettings,

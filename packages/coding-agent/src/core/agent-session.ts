@@ -115,6 +115,7 @@ import {
 	estimateContextTokens,
 	estimateSummaryRequestTokens,
 	generateBranchSummary,
+	hasCompactionProgress,
 	prepareCompaction,
 	serializeConversation,
 	shouldCompact,
@@ -3830,6 +3831,8 @@ export class AgentSession {
 		if (contextTokens === undefined || !shouldCompact(contextTokens, contextWindow, settings)) {
 			return false;
 		}
+
+		if (!hasCompactionProgress(this.sessionManager.getBranch(), settings)) return false;
 
 		// Goal continuation takes exclusive priority over autonomous continuation, matching _getContinuationMessages.
 		if (this._queueGoalContinuationForThresholdCompaction(context.message)) {
@@ -10302,7 +10305,10 @@ export class AgentSession {
 		// assistant usage are included, matching the /usage context display.
 		const contextTokens = this._getThresholdContextTokens(assistantMessage, compactionTimestamp);
 		if (contextTokens === undefined) return false;
-		if (shouldCompact(contextTokens, contextWindow, settings)) {
+		if (
+			shouldCompact(contextTokens, contextWindow, settings) &&
+			hasCompactionProgress(this.sessionManager.getBranch(), settings)
+		) {
 			if (queueAutonomousContinuation && this._queueGoalContinuationForThresholdCompaction(assistantMessage)) {
 				this._continueAfterThresholdCompaction = true;
 			} else if (

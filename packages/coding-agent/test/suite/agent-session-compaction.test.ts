@@ -609,6 +609,54 @@ describe("AgentSession compaction", () => {
 		expect(getMessageText(harness.session.messages.at(-1))).toBe("fresh context");
 	});
 
+	it("PAPI-15: does not re-summarize an unchanged retained boundary through prompt", async () => {
+		const systemPrompt = "PAPI-15 compaction regression assistant.";
+		const harness = await createHarness({
+			systemPrompt,
+			models: [{ id: "faux-1", contextWindow: 20_000 }],
+			settings: { compaction: { thresholdPercent: 1, reserveTokens: 1_000, keepRecentTokens: 5_000 } },
+		});
+		harnesses.push(harness);
+		let summaryRequests = 0;
+		let conversationRequests = 0;
+		harness.setResponses(
+			Array.from({ length: 20 }, () => (context) => {
+				if (context.systemPrompt !== harness.session.systemPrompt) {
+					summaryRequests++;
+					return fauxAssistantMessage("Built-in summary of earlier history.");
+				}
+				conversationRequests++;
+				return fauxAssistantMessage(`Response ${conversationRequests}`);
+			}),
+		);
+
+		const summaryCounts: number[] = [];
+		const retainedBoundaries: Array<string | undefined> = [];
+		for (const prompt of ["x".repeat(800), "x".repeat(32_000), "continue", "continue again", "y".repeat(32_000)]) {
+			await harness.session.prompt(prompt);
+			summaryCounts.push(summaryRequests);
+			retainedBoundaries.push(
+				harness.sessionManager
+					.getEntries()
+					.filter((entry) => entry.type === "compaction")
+					.at(-1)?.firstKeptEntryId,
+			);
+		}
+
+		// Short turns leave the oversized retained user message at the cut point.
+		// A later large user message moves that boundary and must compact again.
+		expect(summaryCounts).toEqual([0, 1, 1, 1, 2]);
+		expect(retainedBoundaries[0]).toBeUndefined();
+		expect(retainedBoundaries[1]).toBeTruthy();
+		expect(retainedBoundaries.slice(1, 4)).toEqual(Array(3).fill(retainedBoundaries[1]));
+		expect(retainedBoundaries[4]).not.toBe(retainedBoundaries[1]);
+		const compactions = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		expect(compactions).toHaveLength(2);
+		expect(compactions.every((entry) => entry.fromHook === false)).toBe(true);
+		expect(conversationRequests).toBe(5);
+		expect(getMessageText(harness.session.messages.at(-1))).toBe("Response 5");
+	});
+
 	// Threshold decision matrix: which assistant messages trigger auto-compaction.
 	it.each([
 		{
