@@ -1,10 +1,10 @@
 ---
 id: PAPI-16
 title: Carry outstanding work through summary requests
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-05T20:05:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -31,3 +31,11 @@ Include recoverable work in initial, update and branch summary prompts. Preserve
 - [ ] #1 A captured initial request asks for an in-flight child and its recovery pointer alongside ordinary progress.
 - [ ] #2 Update and branch requests ask for pending jobs, delivery paths and active goal or heartbeat pointers.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Adapt released upstream `00ec2549e2d1507e6ad4e803936ee87ca2bf450b` at the existing Pi request seams: `buildSummarizationPrompt` for initial and update compaction, and the default template in `branch-summarization.ts` for tree-navigation summaries. Add a short Outstanding Work section alongside ordinary progress. Keep the existing sections, compaction and tree hooks, custom focus and branch replacement behavior, and request budgeting paths.
+2. Ask for known in-flight child name/task/status and `rlm.list_subagents()` as its recovery pointer. Ask for pending jobs and their existing result or notification delivery paths, plus the active goal or heartbeat and the supported lookup pointers (`goal.get()` and `rlm_heartbeat.list()`). Use Pi's actual delivery terminology; do not imply that a lost handle can be awaited. For an update, retain still-pending items from the previous summary and update or remove them when newer evidence changes their status. Report no outstanding work when none is known. This is summary guidance only: no live inventory collection, restart, replay, result delivery, or promise of model compliance.
+3. Capture actual initial, update (with a prior summary), and default branch requests using the existing faux-provider session suites. Use transcript fixtures with ordinary progress and pending work; assert what each request asks the model to retain, including update and branch job/delivery and goal/heartbeat pointers. Check that existing sections and supported custom-instruction/hook behavior remain intact. Prove the new request assertions fail before the change and pass after it. Run the modified suites and `npm run check`; add a short coding-agent changelog fragment describing the summary guidance, not guaranteed recovery.
+<!-- SECTION:PLAN:END -->
