@@ -184,6 +184,14 @@ The configured agent directory contains `telemetry.jsonl`, with one UTF-8 JSON r
 
 The effective threshold is the requested percentage of the model window, raised to `keepRecentTokens + 2 * reserveTokens + 1` and capped at `contextWindow - reserveTokens`. The headroom cap wins when the bounds conflict. Invalid percentages are treated as unset; a valid project value overrides global, otherwise the valid global value or `95` applies. See [Compaction](compaction.md#when-it-triggers).
 
+### Harness refinements
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `harnessRefinements` | boolean | `true` | Global-only master switch for refinement generation, application, and context injection |
+
+Use **Harness refinements** in `/settings` or set `"harnessRefinements": false` in `~/.prime/agent/settings.json` to disable refinements. Project settings cannot override this choice. Disabling it keeps existing harness entries and `autoRefine` preferences intact. Saved harness entries, including memory, skills, and subagent entries, are omitted from the context digest while disabled. Typed refinement notices retained in history are also omitted from newly assembled model requests. This does not erase earlier assistant prose or requests already sent to a provider. Re-enabling it makes the saved entries and preferences available again. Direct harness CRUD and native bundled tools remain available.
+
 ### Branch Summary
 
 | Setting | Type | Default | Description |

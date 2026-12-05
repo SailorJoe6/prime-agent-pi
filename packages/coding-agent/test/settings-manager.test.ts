@@ -203,6 +203,42 @@ describe("SettingsManager", () => {
 		});
 	});
 
+	describe("PAPI-17 global harness refinements", () => {
+		it.each([undefined, true, false, null, "false", 0, {}, []])(
+			"uses only the global boolean preference (%j)",
+			(harnessRefinements) => {
+				writeSettings(globalPath, { harnessRefinements });
+				writeSettings(projectPath, { harnessRefinements: harnessRefinements === false });
+				const manager = SettingsManager.create(projectDir, agentDir);
+				manager.applyOverrides({ harnessRefinements: harnessRefinements === false });
+				expect(manager.getHarnessRefinementsEnabled()).toBe(harnessRefinements !== false);
+			},
+		);
+
+		it("round-trips the master switch without changing autoRefine preferences or project settings", async () => {
+			const autoRefine = { enabled: false, turnInterval: 7, compact: false, cooldownMs: 1234 };
+			writeSettings(globalPath, { autoRefine, theme: "dark" });
+			writeSettings(projectPath, { harnessRefinements: true });
+			const manager = SettingsManager.create(projectDir, agentDir);
+			expect(manager.getHarnessRefinementsEnabled()).toBe(true);
+
+			for (const enabled of [false, true]) {
+				manager.setHarnessRefinementsEnabled(enabled);
+				expect(manager.getHarnessRefinementsEnabled()).toBe(enabled);
+				await manager.flush();
+				const restored = SettingsManager.create(projectDir, agentDir);
+				expect(restored.getHarnessRefinementsEnabled()).toBe(enabled);
+				expect(restored.getAutoRefineSettings()).toEqual(autoRefine);
+				expect(readSettings(globalPath)).toEqual({ autoRefine, theme: "dark", harnessRefinements: enabled });
+				expect(readSettings(projectPath)).toEqual({ harnessRefinements: true });
+			}
+
+			writeSettings(globalPath, { autoRefine, harnessRefinements: false });
+			await manager.reload();
+			expect(manager.getHarnessRefinementsEnabled()).toBe(false);
+		});
+	});
+
 	describe("PAPI-14 global factory opt-in", () => {
 		it.each([undefined, {}, { enabled: "true" }, { enabled: 1 }, true, null, []].map((factory) => ({ factory })))(
 			"ignores project and runtime opt-ins for missing or malformed global factory (%j)",

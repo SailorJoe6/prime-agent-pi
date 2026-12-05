@@ -213,12 +213,14 @@ import {
 	createRlmChildTerminalNoticeMessage,
 	createSessionSlashCommandMessage,
 	createSessionSlashCommandResultMessage,
+	filterRefinementContext,
 	HARNESS_DIGEST_CUSTOM_TYPE,
 	type HarnessDigestDetails,
 	HEARTBEAT_PROMPT_CUSTOM_TYPE,
 	HEARTBEAT_PROMPT_PREVIEW_LABEL,
 	IPYTHON_STATE_RESTORED_CUSTOM_TYPE,
 	isSessionSlashCommandMessage,
+	type LlmContextPolicy,
 	PYTHON_SKILLS_UNAVAILABLE_CUSTOM_TYPE,
 	type RefinementSource,
 	RLM_CHILD_FAILURE_CUSTOM_TYPE,
@@ -1687,6 +1689,7 @@ export class AgentSession {
 	private readonly _unpersistedOutcomes: CustomMessage[] = [];
 	/** Fresh/empty contexts defer digest injection to the first committed turn so untouched sessions stay empty. */
 	private _harnessDigestPending = false;
+	private readonly _refinementContextPolicy: LlmContextPolicy;
 
 	private _bashAbortControllers = new Set<AbortController>();
 	private _userBashRunning = false;
@@ -1828,6 +1831,12 @@ export class AgentSession {
 		this.agent = config.agent;
 		this.sessionManager = config.sessionManager;
 		this.settingsManager = config.settingsManager;
+		this._refinementContextPolicy = {
+			harnessRefinementsEnabled: () => this.settingsManager.getHarnessRefinementsEnabled(),
+		};
+		const originalConvertToLlm = this.agent.convertToLlm;
+		this.agent.convertToLlm = (messages) =>
+			originalConvertToLlm.call(this.agent, filterRefinementContext(messages, this._refinementContextPolicy));
 		this._validateBuiltInModel = config.validateBuiltInModel;
 		this._serviceTierPreference = config.serviceTierPreference ?? config.agent.state.serviceTier;
 		this._scopedModels = config.scopedModels ?? [];
@@ -3613,6 +3622,7 @@ export class AgentSession {
 	 * execution only — never another model request.
 	 */
 	private _maybeStartSerializedBackgroundPlan(): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) return;
 		if (!this._serializedRefine || this._disposed || this._disposing) {
 			return;
 		}
@@ -4131,6 +4141,7 @@ export class AgentSession {
 				};
 			}
 			case "refine.run": {
+				this._requireHarnessRefinementsEnabled();
 				const instructions = payload.instructions;
 				if (instructions !== undefined && typeof instructions !== "string") {
 					throw new Error("refine.run instructions must be a string when provided");
@@ -7300,7 +7311,7 @@ export class AgentSession {
 					if (executionPolicy.nextTurnContextTiming === "commit") {
 						nextTurnMessages = this._takePendingNextTurnMessages();
 					}
-					if (this._harnessDigestPending) {
+					if (this._harnessDigestPending && this.settingsManager.getHarnessRefinementsEnabled()) {
 						// The first-turn digest rides the turn's delivery records so a
 						// cancelled first turn strips it with the rest of the turn.
 						this._harnessDigestPending = false;
@@ -8972,7 +8983,7 @@ export class AgentSession {
 					// The summary request serializes the whole conversation, so a
 					// smaller auxiliary window must fall back to the session model
 					// instead of failing over-limit and stranding the context.
-					estimateSummaryRequestTokens(preparation, customInstructions),
+					estimateSummaryRequestTokens(preparation, customInstructions, this._refinementContextPolicy),
 				)) ?? {
 					model,
 					apiKey,
@@ -9019,6 +9030,7 @@ export class AgentSession {
 					summaryCall,
 					providerRetryPolicy(this.settingsManager),
 					this.sessionId,
+					this._refinementContextPolicy,
 				));
 			}
 
@@ -9036,8 +9048,11 @@ export class AgentSession {
 			}
 			this._semanticEdges.finishCompaction(semanticCompaction.compactionId, "completed");
 			// Attached mechanically; the digest never flows through the summarizer LLM.
+			if (!this.settingsManager.getHarnessRefinementsEnabled()) this._harnessDigestPending = true;
 			const { digest: harnessDigest, stateFingerprint: harnessStateFingerprint } =
-				this._harnessDigestWithFingerprint();
+				this.settingsManager.getHarnessRefinementsEnabled()
+					? this._harnessDigestWithFingerprint()
+					: { digest: undefined, stateFingerprint: undefined };
 			this.sessionManager.appendCompaction(
 				summary,
 				firstKeptEntryId,
@@ -9099,6 +9114,14 @@ export class AgentSession {
 			getLocalHarnessStateDir(this.sessionManager.getSessionArtifactDir()) ??
 			(this._rlmSessionDir ? getLocalHarnessStateDir(this._rlmSessionDir) : undefined)
 		);
+	}
+
+	private _requireHarnessRefinementsEnabled(): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			throw new RefineSkippedError(
+				"Harness refinements are disabled. Enable Harness refinements in /settings to refine.",
+			);
+		}
 	}
 
 	private _autoRefineAllowedForSession(): boolean {
@@ -9370,6 +9393,7 @@ export class AgentSession {
 	}
 
 	private _scheduleAutoRefine(reason: AutoRefineReason, branchVersion = this._autoRefineBranchVersion): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) return;
 		const timer = setTimeout(() => {
 			this._scheduledAutoRefineTimers.delete(timer);
 			if (branchVersion !== this._autoRefineBranchVersion) {
@@ -9383,6 +9407,10 @@ export class AgentSession {
 	}
 
 	private async _maybeAutoRefine(reason: AutoRefineReason): Promise<void> {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			this._discardPendingAutoRefine();
+			return;
+		}
 		if (this._disposed || this._disposing) {
 			this._discardPendingAutoRefine();
 			return;
@@ -9596,12 +9624,18 @@ export class AgentSession {
 	}
 
 	private async _reviewAutoRefine(context: AutoRefineReviewRequest, signal?: AbortSignal): Promise<AutoRefineReview> {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			return { shouldRefine: false, rationale: "Harness refinements are disabled." };
+		}
 		if (this._autoRefineReviewer) {
 			return this._autoRefineReviewer(context, signal);
 		}
 		const refinementModel = await this._resolveAuxiliaryModel("refinement");
 		if (!refinementModel) {
 			return { shouldRefine: false, rationale: "No model selected." };
+		}
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			return { shouldRefine: false, rationale: "Harness refinements are disabled." };
 		}
 		return reviewAutoRefine(
 			this.agent.state.messages,
@@ -9702,6 +9736,10 @@ export class AgentSession {
 
 	/** Cold-boundary digest delivery: empty contexts defer to the first committed turn (untouched sessions must stay empty); non-empty contexts append only when the newest in-context digest mismatches disk. */
 	private _ensureHarnessDigestContext(): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			this._harnessDigestPending = true;
+			return;
+		}
 		if (this.agent.state.messages.length === 0) {
 			this._harnessDigestPending = true;
 			return;
@@ -9711,6 +9749,7 @@ export class AgentSession {
 	}
 
 	private _appendHarnessDigestIfStale(): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) return;
 		const { digest, stateFingerprint } = this._harnessDigestWithFingerprint();
 		const latest = this._latestContextHarnessDigestDetails();
 		if (latest && this._harnessDigestIsFresh(latest, digest, stateFingerprint)) return;
@@ -9822,6 +9861,7 @@ export class AgentSession {
 		} = {},
 		internal: { skipAbort?: boolean; trigger?: "manual" | "auto"; source?: RefinementSource } = {},
 	): Promise<RefinementResult> {
+		this._requireHarnessRefinementsEnabled();
 		// Queued /refine executes from the session-input pump between turns;
 		// refine never aborts the agent (planning is backgrounded and the apply
 		// phase waits for quiescence), so skipAbort only asserts the pump's
@@ -9954,6 +9994,7 @@ export class AgentSession {
 		signal: AbortSignal,
 		trigger: "manual" | "auto" = "manual",
 	): Promise<RefinementPlan> {
+		this._requireHarnessRefinementsEnabled();
 		if (this._disposed) {
 			throw new Error("Cannot refine a disposed session.");
 		}
@@ -9966,6 +10007,7 @@ export class AgentSession {
 		if (!refinementModel) {
 			throw new Error(formatNoModelSelectedMessage());
 		}
+		this._requireHarnessRefinementsEnabled();
 		const globalHarnessStateDir = getGlobalHarnessStateDir();
 		const localHarnessStateDir = this._localHarnessStateDir();
 		const requestedScope = options.global ? "global" : "local";
@@ -10023,6 +10065,7 @@ export class AgentSession {
 				};
 			}
 		}
+		this._requireHarnessRefinementsEnabled();
 		const plan = await planRefinement(
 			this.agent.state.messages,
 			planningState,
@@ -10079,6 +10122,7 @@ export class AgentSession {
 		refineAbort: AbortController,
 		source: RefinementSource,
 	): Promise<RefinementResult> {
+		this._requireHarnessRefinementsEnabled();
 		if (this._disposed) {
 			throw new Error("Cannot refine a disposed session.");
 		}
@@ -14950,6 +14994,7 @@ export class AgentSession {
 					// rather than truncate away branch context or fail over-limit and
 					// strand the navigation.
 					estimateBranchSummaryRequestTokens(entriesToSummarize, {
+						contextPolicy: this._refinementContextPolicy,
 						contextWindow: model.contextWindow,
 						reserveTokens: branchSummarySettings.reserveTokens,
 						customInstructions,
@@ -14961,6 +15006,7 @@ export class AgentSession {
 					headers,
 				};
 				const result = await generateBranchSummary(entriesToSummarize, {
+					contextPolicy: this._refinementContextPolicy,
 					model: summarization.model,
 					apiKey: summarization.apiKey,
 					headers: summarization.headers,

@@ -1,0 +1,1 @@
+- Added a global Harness refinements setting to pause refinement generation, application, and context injection without deleting saved entries or changing automatic scheduling preferences.

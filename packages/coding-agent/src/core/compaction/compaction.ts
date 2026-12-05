@@ -14,6 +14,7 @@ import {
 	createCompactionSummaryMessage,
 	createCustomMessage,
 	HARNESS_DIGEST_CUSTOM_TYPE,
+	type LlmContextPolicy,
 } from "../messages.js";
 import { completeWithProviderRetry, type ProviderRetryPolicy } from "../provider-retry.js";
 import { buildSessionContext, type CompactionEntry, type SessionEntry } from "../session-manager.js";
@@ -562,11 +563,12 @@ export async function generateSummary(
 	retry?: ProviderRetryPolicy,
 	sessionId?: string,
 	recentStateAnchor?: string,
+	contextPolicy?: LlmContextPolicy,
 ): Promise<SummarySlice> {
 	const maxTokens = historySummaryCompletionBudget(reserveTokens);
 
 	// Serialize before the LLM call so it summarizes rather than continues this conversation.
-	const conversationText = serializeConversation(convertToLlm(currentMessages));
+	const conversationText = serializeConversation(convertToLlm(currentMessages, contextPolicy));
 	const promptText = buildHistorySummaryPrompt(
 		conversationText,
 		previousSummary,
@@ -850,6 +852,7 @@ export async function compact(
 	summaryCall: SummaryCallRunner = (call) => call(headers),
 	retry?: ProviderRetryPolicy,
 	sessionId?: string,
+	contextPolicy?: LlmContextPolicy,
 ): Promise<CompactionResult> {
 	const {
 		firstKeptEntryId,
@@ -883,6 +886,7 @@ export async function compact(
 							retry,
 							sessionId,
 							recentStateAnchor,
+							contextPolicy,
 						),
 					)
 				: Promise.resolve<SummarySlice>({ summary: "No prior history." }),
@@ -897,6 +901,7 @@ export async function compact(
 					thinkingLevel,
 					retry,
 					sessionId,
+					contextPolicy,
 				),
 			),
 		]);
@@ -917,6 +922,7 @@ export async function compact(
 				retry,
 				sessionId,
 				recentStateAnchor,
+				contextPolicy,
 			),
 		);
 		slices.push(result);
@@ -957,9 +963,10 @@ async function generateTurnPrefixSummary(
 	thinkingLevel?: ThinkingLevel,
 	retry?: ProviderRetryPolicy,
 	sessionId?: string,
+	contextPolicy?: LlmContextPolicy,
 ): Promise<SummarySlice> {
 	const maxTokens = turnPrefixSummaryCompletionBudget(reserveTokens);
-	const llmMessages = convertToLlm(messages);
+	const llmMessages = convertToLlm(messages, contextPolicy);
 	const conversationText = serializeConversation(llmMessages);
 	const promptText = buildTurnPrefixSummaryPrompt(conversationText);
 	const summarizationMessages = [
@@ -1007,7 +1014,11 @@ async function generateTurnPrefixSummary(
  * The largest slice wins: routing must fit every request the compaction will
  * issue, not the average. 0 means no summary request is applicable.
  */
-export function estimateSummaryRequestTokens(preparation: CompactionPreparation, customInstructions?: string): number {
+export function estimateSummaryRequestTokens(
+	preparation: CompactionPreparation,
+	customInstructions?: string,
+	contextPolicy?: LlmContextPolicy,
+): number {
 	const { messagesToSummarize, turnPrefixMessages, isSplitTurn, previousSummary, recentStateAnchor, settings } =
 		preparation;
 	const systemPromptTokens = Math.ceil(SUMMARIZATION_SYSTEM_PROMPT.length / 4);
@@ -1019,7 +1030,7 @@ export function estimateSummaryRequestTokens(preparation: CompactionPreparation,
 	const issuesHistoryCall = messagesToSummarize.length > 0 || !(isSplitTurn && turnPrefixMessages.length > 0);
 	if (issuesHistoryCall) {
 		const promptText = buildHistorySummaryPrompt(
-			serializeConversation(convertToLlm(messagesToSummarize)),
+			serializeConversation(convertToLlm(messagesToSummarize, contextPolicy)),
 			previousSummary,
 			recentStateAnchor,
 			customInstructions,
@@ -1032,7 +1043,9 @@ export function estimateSummaryRequestTokens(preparation: CompactionPreparation,
 	// A split turn's prefix summary is a separate request with its own body and
 	// a smaller completion budget, so it can exceed the history slice.
 	if (turnPrefixMessages.length > 0) {
-		const promptText = buildTurnPrefixSummaryPrompt(serializeConversation(convertToLlm(turnPrefixMessages)));
+		const promptText = buildTurnPrefixSummaryPrompt(
+			serializeConversation(convertToLlm(turnPrefixMessages, contextPolicy)),
+		);
 		required = Math.max(
 			required,
 			systemPromptTokens +

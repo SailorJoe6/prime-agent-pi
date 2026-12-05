@@ -13,7 +13,9 @@ import {
 	createBranchSummaryMessage,
 	createCompactionSummaryMessage,
 	createCustomMessage,
+	filterRefinementContext,
 	HARNESS_DIGEST_CUSTOM_TYPE,
+	type LlmContextPolicy,
 } from "../messages.js";
 import { completeWithProviderRetry, type ProviderRetryPolicy } from "../provider-retry.js";
 import type { ReadonlySessionManager, SessionEntry } from "../session-manager.js";
@@ -78,6 +80,7 @@ export interface GenerateBranchSummaryOptions {
 	retry?: ProviderRetryPolicy;
 	/** Tokens reserved for prompt + LLM response (default 16384) */
 	reserveTokens?: number;
+	contextPolicy?: LlmContextPolicy;
 }
 /**
  * Collect entries that should be summarized when navigating from one position to another.
@@ -169,7 +172,11 @@ function getMessageFromEntry(entry: SessionEntry): AgentMessage | undefined {
  * @param entries - Entries in chronological order
  * @param tokenBudget - Maximum tokens to include (0 = no limit)
  */
-export function prepareBranchEntries(entries: SessionEntry[], tokenBudget: number = 0): BranchPreparation {
+export function prepareBranchEntries(
+	entries: SessionEntry[],
+	tokenBudget: number = 0,
+	contextPolicy?: LlmContextPolicy,
+): BranchPreparation {
 	const messages: AgentMessage[] = [];
 	const fileOps = createFileOps();
 	let totalTokens = 0;
@@ -192,7 +199,8 @@ export function prepareBranchEntries(entries: SessionEntry[], tokenBudget: numbe
 	}
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
-		const message = getMessageFromEntry(entry);
+		const originalMessage = getMessageFromEntry(entry);
+		const message = originalMessage ? filterRefinementContext([originalMessage], contextPolicy)[0] : undefined;
 		if (!message) continue;
 		extractFileOpsFromMessage(message, fileOps);
 
@@ -307,17 +315,18 @@ export async function generateBranchSummary(
 		replaceInstructions,
 		retry,
 		reserveTokens = 16384,
+		contextPolicy,
 	} = options;
 	const tokenBudget = branchSummaryTokenBudget(model.contextWindow, reserveTokens);
 
-	const { messages, fileOps } = prepareBranchEntries(entries, tokenBudget);
+	const { messages, fileOps } = prepareBranchEntries(entries, tokenBudget, contextPolicy);
 
 	// Nothing model-visible remains after filtering.
 	if (messages.length === 0) {
 		return { summary: "No content to summarize" };
 	}
 	// Serialize before the LLM call so it summarizes rather than continues this branch.
-	const conversationText = serializeConversation(convertToLlm(messages));
+	const conversationText = serializeConversation(convertToLlm(messages, contextPolicy));
 	const promptText = buildBranchSummaryPrompt(conversationText, customInstructions, replaceInstructions);
 
 	const summarizationMessages = [
@@ -364,6 +373,7 @@ export interface EstimateBranchSummaryRequestTokensOptions {
 	contextWindow?: number;
 	/** Tokens reserved for prompt + LLM response (default 16384) */
 	reserveTokens?: number;
+	contextPolicy?: LlmContextPolicy;
 	/** Optional custom instructions for summarization */
 	customInstructions?: string;
 	/** If true, customInstructions replaces the default prompt instead of being appended */
@@ -389,10 +399,10 @@ export function estimateBranchSummaryRequestTokens(
 	entries: SessionEntry[],
 	options: EstimateBranchSummaryRequestTokensOptions = {},
 ): number {
-	const { contextWindow, reserveTokens = 16384, customInstructions, replaceInstructions } = options;
+	const { contextWindow, reserveTokens = 16384, customInstructions, replaceInstructions, contextPolicy } = options;
 	// Mirrors generateBranchSummary: the same budget decides which entries fit.
 	const tokenBudget = branchSummaryTokenBudget(contextWindow, reserveTokens);
-	const { messages } = prepareBranchEntries(entries, tokenBudget);
+	const { messages } = prepareBranchEntries(entries, tokenBudget, contextPolicy);
 	if (messages.length === 0) {
 		// No wire request is issued for this shape, but a resolved model whose
 		// window is at or below the reserve would slice with a non-positive
@@ -402,7 +412,7 @@ export function estimateBranchSummaryRequestTokens(
 		return reserveTokens + 1;
 	}
 	const promptText = buildBranchSummaryPrompt(
-		serializeConversation(convertToLlm(messages)),
+		serializeConversation(convertToLlm(messages, contextPolicy)),
 		customInstructions,
 		replaceInstructions,
 	);

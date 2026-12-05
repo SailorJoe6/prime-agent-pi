@@ -221,6 +221,7 @@ export interface Settings {
 	followUpMode?: "all" | "one-at-a-time";
 	theme?: string;
 	compaction?: CompactionSettings;
+	harnessRefinements?: boolean; // Global-only master switch; default: true
 	autoRefine?: AutoRefineSettings;
 	agentTraces?: AgentTracesSettings;
 	telemetry?: TelemetrySettings;
@@ -1111,6 +1112,16 @@ export class SettingsManager {
 			keepRecentTokens: this.getCompactionKeepRecentTokens(),
 			thresholdPercent: this.getCompactionThresholdPercent(),
 		};
+	}
+
+	getHarnessRefinementsEnabled(): boolean {
+		return this.globalSettings.harnessRefinements !== false;
+	}
+
+	setHarnessRefinementsEnabled(enabled: boolean): void {
+		this.globalSettings.harnessRefinements = enabled;
+		this.markModified("harnessRefinements");
+		this.save();
 	}
 
 	getAutoRefineSettings(): { enabled: boolean; turnInterval: number; compact: boolean; cooldownMs: number } {

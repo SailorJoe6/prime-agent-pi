@@ -794,6 +794,27 @@ export function createHeartbeatPromptMessage(job: AgentCronJob, timestamp = Date
 	};
 }
 
+export interface LlmContextPolicy {
+	/** Read at projection time so existing sessions observe setting changes. */
+	harnessRefinementsEnabled?: () => boolean;
+}
+
+/** Project harness delivery without changing transcript messages or stored digest snapshots. */
+export function filterRefinementContext(messages: AgentMessage[], policy: LlmContextPolicy = {}): AgentMessage[] {
+	if (policy.harnessRefinementsEnabled?.() !== false) return messages;
+	return messages.flatMap((message): AgentMessage[] => {
+		if (
+			message.role === "custom" &&
+			(message.customType === REFINEMENT_NOTICE_CUSTOM_TYPE || message.customType === HARNESS_DIGEST_CUSTOM_TYPE)
+		)
+			return [];
+		if (message.role === "compactionSummary" && message.harnessDigest !== undefined) {
+			return [{ ...message, harnessDigest: undefined, harnessStateFingerprint: undefined }];
+		}
+		return [message];
+	});
+}
+
 /**
  * Transform AgentMessages (including custom types) to LLM-compatible Messages.
  *
@@ -802,8 +823,8 @@ export function createHeartbeatPromptMessage(job: AgentCronJob, timestamp = Date
  * - Compaction's generateSummary (for summarization)
  * - Custom extensions and tools
  */
-export function convertToLlm(messages: AgentMessage[]): Message[] {
-	return messages
+export function convertToLlm(messages: AgentMessage[], policy: LlmContextPolicy = {}): Message[] {
+	return filterRefinementContext(messages, policy)
 		.map((m): Message | undefined => {
 			switch (m.role) {
 				case "bashExecution":
