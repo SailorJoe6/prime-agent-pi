@@ -4,7 +4,7 @@ title: Reattach opt-in persistent shells after restart
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T22:48:00Z'
+updated_date: '2026-12-05T22:56:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -57,6 +57,14 @@ Slice 1 implemented: internal rlm._persistent_shell worker and completed-result 
 Validation (macOS arm64, CPython 3.11.11): from prime-agent-runtime, `uv run python -m unittest test.test_persistent_shell test.test_bash.BashTest.test_await_returns_result -v` passed 6 tests. The 5-test worker suite passed shuffled seeds 17, 43, 91, stopping on first failure. Five disposable-source negative controls each failed its target test (wrong exit, nonexclusive creation, ignored session identity, fatal notification-pipe closure, bypassed path validation). Repository `npm run check` passed, including check:test-policy. Audit prompted direct-child kill/reap cleanup and protected concurrent-worker allocation; orphaned toy cleanup uses its socket gate/deadline rather than an unverified numeric PID. Test output is in this Episode execution log.
 
 Scope/limits: internal foundation only, documented in docs/persistent-shell-worker.md. Direct shell exit snapshot, not yet BashHandle foreground fence or descendant/cancellation semantics. Disk output is unbounded; completed in-memory output uses the existing bounded head/tail buffer. No public persistence opt-in, live attachment/control, daemon wire/startup changes, session migration, runtime activation, or live-daemon restart. All 3 acceptance criteria remain unchecked; actual kernel/daemon restart tests and platform/capability integration remain future slices. No user-facing changelog fragment yet because this checkpoint exposes no supported feature.
+
+Slice 2 code 3d29aa4cd2fe69ce77b6dcb7673a8feed2aa0e1b is published on the same Episode branch. Added internal launch(record): starts a prepared original request in a new OS session with disconnected stdin; the returned Popen is local to the launcher and is not recovered or used as persisted control authority. A fresh interpreter reads the same saved-session/shell record after launcher exit, with exact output/exit and one launch. Ordinary bash(), kernel/daemon startup and legacy session IDs/formats are unchanged.
+
+Accepted review corrections: the toy now flushes first output and announces readiness while the launcher waits on an input gate; the test explicitly releases and awaits launcher exit before releasing second output. This proves ordering across launcher exit only, not kernel/daemon restart. Invalid path cases use a nested store and an outer disposable fixture, so disabling validation cannot write outside that fixture. Worker notification now tolerates absent stdout as well as broken pipes; both inherited-pipe and absent-descriptor launches publish the original completed result. OS-session detachment is checked using the toy's actual OS session, without signaling a numeric ID.
+
+Validation: `cd prime-agent-runtime && uv run python -m unittest test.test_persistent_shell test.test_bash.BashTest.test_await_returns_result -v` passed all 6 tests; the launch/recovery test includes both stdout modes. Five worker tests also passed shuffle seeds 17, 43, 91, stopping on first failure. Three disposable-source negative controls failed their targets: restore absent-stdout error handling, disable start_new_session, bypass session validation using only the corrected fixture. npm run check passed including check:test-policy. Initial test development failed on a malformed newline in the toy command; corrected that fixture before the passing runs. Evidence remains macOS arm64/CPython 3.11.11. docs/persistent-shell-worker.md records the repaired claims and limits.
+
+This is still an internal checkpoint, not public persistence acceptance. All 3 AC remain open. Public bash(persistent=True), session bootstrap binding, identity-safe live attachment/control, capability negotiation, BashHandle fence/descendant semantics and separate disposable kernel/daemon restart cases remain. No runtime activation/restart, PAPI-26, lifecycle mutation, merge or release. Stopping after this slice.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
