@@ -92,13 +92,18 @@ reviewed=<exact-reviewed-main-commit>    # Supplied with the candidate evidence.
 git merge --ff-only "$reviewed"
 test "$(git rev-parse HEAD)" = "$reviewed"
 ./prime-agent.sh --version               # Must report 0.10.0.2.
-./prime-agent.sh update --check           # Must show Current: 0.10.0.2.
+./prime-agent.sh update --check           # Live metadata check; see limits below.
 ```
 
 These are post-authorization instructions, not commands run by this Episode.
-The source launcher uses the checkout's existing dependencies. This read-only
-version check does not install or restart. Confirm source dogfood separately;
-do not treat it as permission to publish or activate a runtime.
+The source launcher uses the checkout's existing dependencies. `--version`
+reports the checkout identity without release metadata. The live `update --check`
+prints `Current: 0.10.0.2` only after it finds valid release metadata; it can
+otherwise fail without printing `Current`. Record that result and the selected
+channel/feed, rather than treating missing metadata as a version mismatch. Use
+the deterministic isolated feeds above to prove version comparisons. Neither
+check installs or restarts anything. Confirm source dogfood separately; do not
+treat it as permission to publish or activate a runtime.
 
 Run the runtime regressions from `packages/coding-agent`:
 
@@ -324,8 +329,9 @@ or deliberately choose a preview tag. From a new empty directory:
 ```
 
 Startup checks only release metadata. To check on demand, run `prime-agent update --check`.
-It prints the running version, selected channel, latest valid release version,
-and whether an update is available. The check uses the saved channel (stable
+When valid release metadata is available, it prints the running version,
+selected channel, latest valid release version, and whether an update is
+available. The check uses the saved channel (stable
 by default); `--preview` (or `--nightly`) and `--stable` override it for that
 invocation only. It works from source as well as from a managed install. It does
 not download installers or archives, save settings, or restart anything. If no
