@@ -4,7 +4,7 @@ title: Reattach opt-in persistent shells after restart
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T22:56:00Z'
+updated_date: '2026-12-05T23:13:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -18,9 +18,16 @@ documentation:
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
   - docs/persistent-shell-worker.md
 modified_files:
-  - prime-agent-runtime/src/rlm/_persistent_shell.py
-  - prime-agent-runtime/test/test_persistent_shell.py
   - docs/persistent-shell-worker.md
+  - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/test/agent-session-recursion.test.ts
+  - packages/coding-agent/.changes/papi-25-persistent-shell-recovery.md
+  - prime-agent-runtime/src/rlm/__init__.py
+  - prime-agent-runtime/src/rlm/_persistent_shell.py
+  - prime-agent-runtime/src/rlm/bash.py
+  - prime-agent-runtime/src/rlm/persistent_shell.py
+  - prime-agent-runtime/test/test_persistent_shell.py
+  - prime-agent-runtime/test/test_repl.py
 type: feature
 ordinal: 25000
 ---
@@ -65,6 +72,18 @@ Accepted review corrections: the toy now flushes first output and announces read
 Validation: `cd prime-agent-runtime && uv run python -m unittest test.test_persistent_shell test.test_bash.BashTest.test_await_returns_result -v` passed all 6 tests; the launch/recovery test includes both stdout modes. Five worker tests also passed shuffle seeds 17, 43, 91, stopping on first failure. Three disposable-source negative controls failed their targets: restore absent-stdout error handling, disable start_new_session, bypass session validation using only the corrected fixture. npm run check passed including check:test-policy. Initial test development failed on a malformed newline in the toy command; corrected that fixture before the passing runs. Evidence remains macOS arm64/CPython 3.11.11. docs/persistent-shell-worker.md records the repaired claims and limits.
 
 This is still an internal checkpoint, not public persistence acceptance. All 3 AC remain open. Public bash(persistent=True), session bootstrap binding, identity-safe live attachment/control, capability negotiation, BashHandle fence/descendant semantics and separate disposable kernel/daemon restart cases remain. No runtime activation/restart, PAPI-26, lifecycle mutation, merge or release. Stopping after this slice.
+
+Slice 3 code f6a2ec7fe83a3ff3c4e39ce6d940b9387d52ef79: reached the real saved-session Python path. AgentSession binds the existing saved-session ID and artifact root only for persisted sessions; ephemeral sessions explicitly clear foreign ambient bindings. bash(command, persistent=True) creates a read-only durable handle; recover_shell(original_shell_id) authenticates the original live worker or reads its completed result, without re-executing. Handle shell_id/output()/poll()/await are available; no PID, signal, kill, browsing, bounded-waits or PAPI-26 API. Persistent await cancellation detaches rather than stopping the job. Ordinary bash and its existing transient behavior are unchanged. Worker output/readiness uses separate channels and cannot inherit the kernel protocol stream. No daemon command/event/response/startup change, so no daemon protocol/schema revision or capability negotiation was introduced.
+
+Live identity is a per-request secret and fresh HMAC challenge, not a persisted PID. Completion subscribers also authenticate. Missing, foreign, malformed or unverifiable live identity fails closed and never relaunches. Completion waits are event-driven, with acknowledged subscriptions and disconnect cleanup. A release gate prevents command execution when readiness is interrupted before release; the creating interpreter owns/reaps its local Popen only. Read-only completed results retain original session/shell/output/exit identity. Public type overloads preserve ordinary BashHandle typing; BashResult keeps its original rlm.bash serialization identity for rollback.
+
+Decisive evidence: a benign socket-gated toy flushes first output before readiness, original real python -m rlm.repl kernel shuts down and exits, fresh actual kernel with same saved binding recovers the same shell ID while toy is still gated, then releases second output and obtains exact exit 7 and both output lines. Launch count remains exactly one. Foreign-session and missing-ID recovery leave durable bytes unchanged. Tests also cover subscribed waiter disconnect then reattach, pre-release EOF without execution, an unrelated endpoint unable to authenticate (no wait/control request or command launch), and unbound kernel rejecting opt-in while ordinary bash works. This is kernel-restart evidence, NOT daemon-restart acceptance.
+
+Validation on macOS arm64/CPython 3.11.11: 11 focused native Python tests passed (8 worker tests, 2 new real-kernel cases, ordinary Bash await). Combined 10 worker/new-kernel cases passed shuffled seeds 17,43,91, stopping on first failure. Full host agent-session-recursion.test.ts passed 99/99 with RLM_DEPTH=0; both new cases passed shuffled 17,43,91. Initial host full run had one existing depth assertion failure under inherited subagent RLM_DEPTH=1; no test was weakened. npm run check passed including required test-policy and no final formatting changes. git diff --check passed. Negative controls failed their targets: remove host binding fields, stub production recover() in a disposable source copy, bypass live HMAC verification, bypass release gate. No live runtime restart/activation/release occurred.
+
+Full modified Python test_repl.py was also run: 122 tests, 1 failure and 3 errors. The SAME four old tests fail on exact unchanged-HEAD source overlay: test_import_rlm_defers_the_event_loop_stack, test_sigint_during_the_deferred_boot_stays_fatal, test_papi_14_factory_actions_revalidate_exact_run_while_cell_waits, test_papi_14_inspects_live_factory_graph_while_cell_waits. Existing eager factory/asyncio startup and factory-settings failures are recorded, not skipped or repaired here. Full-suite green is not claimed. Bounded Astra review found launch-guard, cancelled-waiter and typing/serialization issues; corrected them, added gate/disconnect evidence, then reviewer reported no remaining material finding.
+
+Remaining: separate disposable daemon restart and completion-while-disconnected evidence, transient cleanup/stale-record matrix and broader platform coverage. Persistent result currently captures direct-shell exit/byte boundary, not transient BashHandle foreground fencing or descendant cleanup; output on disk remains unbounded. docs/persistent-shell-worker.md records API, transport classification, supported-case limits and baseline failures. All three acceptance criteria remain open, status In Progress unchanged. One bounded slice complete; stopping for owner review, no merge/status/ownership/finalization/cleanup actions.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
