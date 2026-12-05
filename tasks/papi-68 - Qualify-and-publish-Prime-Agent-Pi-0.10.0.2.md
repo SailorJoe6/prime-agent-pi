@@ -4,6 +4,7 @@ title: Qualify and publish Prime Agent Pi 0.10.0.2
 status: In Progress
 assignee: []
 created_date: '2026-12-05T18:48:00Z'
+updated_date: '2026-12-05T18:49:00Z'
 labels: []
 dependencies: []
 documentation:
@@ -36,3 +37,9 @@ Own the finite remaining five stable checks under docs/product-contract.md: requ
 3. Exercise the exact bundles through applicable integration checks and Docker install/update/offline rollback preserving existing state. Record real environment, coverage limits and failures; repair only authorized in-scope issues and requalify changed bytes.
 4. Assemble immutable notes, installer, manifest and SHA256SUMS and verify stable eligibility against all five checks. Publish authorized Pi stable only when explicit merged bump and exact tested evidence support it. Verify published assets/discovery without live activation and report the distribution for Joe’s separate Spark test.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Release work admitted after Joe dogfood confirmation; hold lifted for publication only after all stable checks. PAPI-67 stays closed; no duplicate Episode. Exact source 169f689b6e147b66cd84ddc911907d4c29b3ccf3 pinned on release/pi-0.10.0.2 and directly pushed; catalog 01f4d46dd5157ec73f8faf440214088237c81d59. Artifact-only CI workflow dispatch admitted exact head in run 47555964632, https://github.com/SailorJoe6/prime-agent-pi/actions/runs/47555964632 (in progress, not passing evidence yet). No Build Binaries dispatch or publication. Existing inherited legacy tags remain intact; pi-v0.10.0.2 tag lookup was HTTP404 and release list contained only three immutable cwd-fix tags, preliminary collision evidence only; recheck at publication. Coordinate m-1/v0.10.1 separately with pi-upstream-parity. Final source/artifacts remain subject to actual stable-bump provenance check and exact-bundle qualification. Retained release evidence root /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/pi-0.10.0.2-release. No local runtime restart, Spark install, or session recovery.
+<!-- SECTION:NOTES:END -->
