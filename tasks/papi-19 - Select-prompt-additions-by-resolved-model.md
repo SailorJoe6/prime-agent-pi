@@ -4,7 +4,7 @@ title: Select prompt additions by resolved model
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T21:55:00Z'
+updated_date: '2026-12-05T22:00:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -74,4 +74,6 @@ Validation: npm run check passed, including test-policy, TypeScript, installer, 
 Regression sensitivity: disabling runtime additions forwarding caused five failures; using the session instead of serving image identity caused two failures. Offline forwarding removal failed three selector cases; removing custom bypass or restoring saved-default alias matching failed their regression. All fixed bytes were restored before final runs. Independent same-provider openai-codex/gpt-6.2-astra review found serving-image and saved-identity defects; both were fixed and rechecked, with no remaining findings.
 
 Validation qualifications: initial extended image tests lacked catalog assets (eight failures). Generated real ignored catalog assets with npm run catalog:assets (1369 models, 42 transports, 69 MCP services). Then one existing image test failed because inherited OPENAI_API_KEY made its assumed-unusable model usable. The identical failure was reproduced with original HEAD runtime; no unrelated test was changed. Removing that key only from the test process produced both complete 164-test passes. No lifecycle status, merge, main, release, repair, activation or restart was performed.
+
+Owner review of 873889c30636a82089b71ec63aa2c0e868aaac4e: AC #1 is not accepted yet. During an event-gated tool call on alpha, public setModel(beta) led to provider captures (alpha,A), (alpha,B), (beta,B); expected (alpha,A), (alpha,A), (beta,B). The active loop pins its serving model but reads the refreshed live prompt. Keep model selection available; make additions follow the model actually serving each request. Prove this with a deterministic faux-provider capture, retaining AC #2 fail-open diagnostics and existing prompt/routing compatibility. Prior Episode evidence is retained; review the repaired candidate independently before merge readiness.
 <!-- SECTION:NOTES:END -->
