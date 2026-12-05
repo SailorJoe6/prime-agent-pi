@@ -1,10 +1,10 @@
 ---
 id: PAPI-15
 title: Choose a retention-aware automatic compaction percentage
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-05T18:51:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -31,3 +31,11 @@ Expose the trigger percentage in settings while retaining reserve and keep setti
 - [ ] #1 Changing a valid percentage moves the trigger for a fixed model window.
 - [ ] #2 Low percentages floor at retained history plus summary reserve without repeatedly compacting the same history; high settings respect available headroom.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add `compaction.thresholdPercent` to Pi’s existing settings resolution. Match released upstream `a498cbd49`: finite numbers from 1 through 100 (fractions allowed), default 95, invalid input treated as unset. Preserve project/global precedence and independent `enabled`, `keepRecentTokens` and `reserveTokens`. Use existing settings surfaces, not a new daemon command or settings subsystem. Document configuration and effective bounds in the compaction/settings docs and add the user-facing changelog fragment.
+2. Centralize the automatic threshold in `core/compaction/compaction.ts` and use it from both threshold checks in `core/agent-session.ts`. Raise the requested percentage to a floor that fits retained history and both summary budgets (upstream uses `keepRecentTokens + 2 * reserveTokens + 1`), then cap it at the safe ceiling. Preserve Pi’s existing reserve/output headroom semantics; when limits conflict, headroom wins. Keep post-compaction stale-usage and no-progress safeguards so unchanged retained history does not cause repeated summaries. Leave manual, overflow and model-requested compaction, summary budgets/content, hooks and continuation ordering unchanged. PAPI-16 is separate.
+3. Extend existing settings and compaction tests. Show that two valid percentages change the trigger with the same model window and history, that a low request floors without re-summarizing unchanged history, and that a high request (or a floor above the ceiling) cannot override headroom. Cover defaults, invalid/fractional values, precedence and disabled auto-compaction. Use existing faux-provider session coverage to prove the setting reaches automatic decisions and that hooks and manual/overflow behavior remain intact. Run the affected focused suites, red controls for the added behavior, and `npm run check`.
+<!-- SECTION:PLAN:END -->
