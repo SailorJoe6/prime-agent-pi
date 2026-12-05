@@ -120,12 +120,14 @@ export interface CompactionSettings {
 	enabled: boolean;
 	reserveTokens: number;
 	keepRecentTokens: number;
+	thresholdPercent?: number;
 }
 
 export const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = {
 	enabled: true,
 	reserveTokens: 16384,
 	keepRecentTokens: 20000,
+	thresholdPercent: 95,
 };
 /**
  * Calculate total context tokens from usage.
@@ -215,13 +217,22 @@ export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEst
 	};
 }
 
+/** Automatic compaction must fit retained history and summaries without consuming response headroom. */
+export function getCompactionThreshold(contextWindow: number, settings: CompactionSettings): number {
+	const value = settings.thresholdPercent;
+	const percent = typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 100 ? value : 95;
+	const requested = (contextWindow * percent) / 100;
+	const floor = settings.keepRecentTokens + 2 * settings.reserveTokens + 1;
+	return Math.min(Math.max(requested, floor), contextWindow - settings.reserveTokens);
+}
+
 /**
  * Check if compaction should trigger based on context usage.
  */
 export function shouldCompact(contextTokens: number, contextWindow: number, settings: CompactionSettings): boolean {
 	if (!settings.enabled) return false;
 	if (contextWindow <= 0) return false;
-	return contextTokens > contextWindow - settings.reserveTokens;
+	return contextTokens > getCompactionThreshold(contextWindow, settings);
 }
 /**
  * Estimate token count for a message using chars/4 heuristic.

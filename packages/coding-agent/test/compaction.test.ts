@@ -165,6 +165,38 @@ describe("shouldCompact", () => {
 	});
 });
 
+describe("PAPI-15 automatic compaction percentage", () => {
+	const settings: CompactionSettings = { enabled: true, reserveTokens: 10000, keepRecentTokens: 20000 };
+
+	it.each([
+		[50, 50000, false],
+		[50, 50001, true],
+		[80, 50001, false],
+		[80, 80001, true],
+		[50.5, 50500, false],
+		[50.5, 50501, true],
+		[1, 40001, false],
+		[1, 40002, true],
+		[100, 90000, false],
+		[100, 90001, true],
+	])("uses %s percent with %s tokens => %s", (thresholdPercent, tokens, expected) => {
+		expect(shouldCompact(tokens, 100000, { ...settings, thresholdPercent })).toBe(expected);
+	});
+
+	it.each([undefined, NaN, Infinity, -1, 0, 100.1])("defaults invalid/unset %s to 95 percent", (thresholdPercent) => {
+		const config = { ...settings, reserveTokens: 1000, thresholdPercent };
+		expect(shouldCompact(95000, 100000, config)).toBe(false);
+		expect(shouldCompact(95001, 100000, config)).toBe(true);
+	});
+
+	it("caps a retention floor above the safe ceiling and still respects disabled compaction", () => {
+		const config = { ...settings, thresholdPercent: 1, keepRecentTokens: 90000 };
+		expect(shouldCompact(90000, 100000, config)).toBe(false);
+		expect(shouldCompact(90001, 100000, config)).toBe(true);
+		expect(shouldCompact(99999, 100000, { ...config, enabled: false })).toBe(false);
+	});
+});
+
 describe("findCutPoint", () => {
 	const hugeToolResult = () => ({
 		role: "toolResult" as const,

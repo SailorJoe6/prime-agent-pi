@@ -167,6 +167,7 @@ The configured agent directory contains `telemetry.jsonl`, with one UTF-8 JSON r
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `compaction.enabled` | boolean | `true` | Enable auto-compaction |
+| `compaction.thresholdPercent` | number | `95` | Automatic trigger percentage (1–100, fractions allowed); bounded by retention and response headroom |
 | `compaction.reserveTokens` | number | `16384` | Tokens reserved for LLM response |
 | `compaction.keepRecentTokens` | number | `20000` | Recent tokens to keep (not summarized) |
 
@@ -174,11 +175,14 @@ The configured agent directory contains `telemetry.jsonl`, with one UTF-8 JSON r
 {
   "compaction": {
     "enabled": true,
+    "thresholdPercent": 95,
     "reserveTokens": 16384,
     "keepRecentTokens": 20000
   }
 }
 ```
+
+The effective threshold is the requested percentage of the model window, raised to `keepRecentTokens + 2 * reserveTokens + 1` and capped at `contextWindow - reserveTokens`. The headroom cap wins when the bounds conflict. Invalid percentages are treated as unset; a valid project value overrides global, otherwise the valid global value or `95` applies. See [Compaction](compaction.md#when-it-triggers).
 
 ### Branch Summary
 
@@ -474,6 +478,7 @@ See [packages.md](packages.md) for package management details.
   "theme": "dark",
   "compaction": {
     "enabled": true,
+    "thresholdPercent": 95,
     "reserveTokens": 16384,
     "keepRecentTokens": 20000
   },

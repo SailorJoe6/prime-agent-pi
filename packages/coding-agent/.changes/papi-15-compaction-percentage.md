@@ -1,0 +1,1 @@
+- Added `compaction.thresholdPercent` to tune automatic compaction while preserving retained history and response headroom.

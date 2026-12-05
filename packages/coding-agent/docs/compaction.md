@@ -29,10 +29,15 @@ Both use the same structured summary format and track file operations cumulative
 Auto-compaction triggers when:
 
 ```
-contextTokens > contextWindow - reserveTokens
+requested = contextWindow * thresholdPercent / 100
+retentionFloor = keepRecentTokens + 2 * reserveTokens + 1
+threshold = min(max(requested, retentionFloor), contextWindow - reserveTokens)
+contextTokens > threshold
 ```
 
-By default, `reserveTokens` is 16384 tokens (configurable in `~/.prime/agent/settings.json` or `<project-dir>/.prime/agent/settings.json`). This leaves room for the LLM's response.
+`compaction.thresholdPercent` defaults to `95`. Set a finite number from `1` through `100`; fractions are allowed. Invalid values are treated as unset, falling back to a valid global value or the default. Configure it in `~/.prime/agent/settings.json` or `<project-dir>/.prime/agent/settings.json`.
+
+The retention floor leaves space for retained history and summary budgets, so a low percentage does not immediately re-trigger on the retained tail. The ceiling preserves response headroom (`reserveTokens`, default 16384); it wins if the floor and ceiling conflict. Existing stale-usage and no-progress checks still prevent automatic re-summarization of unchanged history. The percentage changes automatic threshold decisions only, not manual, overflow, or model-requested compaction, summary budgets, or extension hooks.
 
 You can also trigger manually with `/compact [instructions]`, where optional instructions focus the summary — for example `/compact focus on the auth refactor, remember the exact migration command`. The instructions are passed to the summarization prompt with high priority, persisted on the `CompactionEntry`, and shown on the `[compaction]` message in the TUI.
 
@@ -383,6 +388,7 @@ Configure compaction in `~/.prime/agent/settings.json` or `<project-dir>/.prime/
 {
   "compaction": {
     "enabled": true,
+    "thresholdPercent": 95,
     "reserveTokens": 16384,
     "keepRecentTokens": 20000
   }
@@ -392,6 +398,7 @@ Configure compaction in `~/.prime/agent/settings.json` or `<project-dir>/.prime/
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `enabled` | `true` | Enable auto-compaction |
+| `thresholdPercent` | `95` | Automatic trigger percentage (1–100, fractions allowed), subject to the retention floor and headroom ceiling |
 | `reserveTokens` | `16384` | Tokens to reserve for LLM response |
 | `keepRecentTokens` | `20000` | Recent tokens to keep (not summarized) |
 

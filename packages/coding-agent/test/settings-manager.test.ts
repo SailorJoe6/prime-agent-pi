@@ -150,6 +150,59 @@ describe("SettingsManager", () => {
 		});
 	});
 
+	describe("PAPI-15 compaction threshold settings", () => {
+		it.each([1, 100, 72.5, 95])("preserves valid threshold %s and project precedence", (thresholdPercent) => {
+			writeSettings(globalPath, { compaction: { thresholdPercent, reserveTokens: 2048 } });
+			const global = SettingsManager.create(projectDir, agentDir);
+			expect(global.getCompactionSettings()).toEqual({
+				enabled: true,
+				reserveTokens: 2048,
+				keepRecentTokens: 20000,
+				thresholdPercent,
+			});
+
+			writeSettings(projectPath, { compaction: { thresholdPercent, keepRecentTokens: 4096 } });
+			writeSettings(globalPath, { compaction: { thresholdPercent: 80, reserveTokens: 2048 } });
+			const project = SettingsManager.create(projectDir, agentDir);
+			expect(project.getCompactionSettings()).toEqual({
+				enabled: true,
+				reserveTokens: 2048,
+				keepRecentTokens: 4096,
+				thresholdPercent,
+			});
+		});
+
+		it.each([undefined, null, "80", true, [], {}, 0, -1, 0.5, 100.5, Number.NaN, Infinity, -Infinity])(
+			"treats invalid threshold %j as unset before scope precedence",
+			(thresholdPercent) => {
+				writeSettings(globalPath, { compaction: { thresholdPercent } });
+				expect(SettingsManager.create(projectDir, agentDir).getCompactionThresholdPercent()).toBe(95);
+
+				writeSettings(globalPath, { compaction: { thresholdPercent: 82.5 } });
+				writeSettings(projectPath, { compaction: { thresholdPercent } });
+				const manager = SettingsManager.create(projectDir, agentDir);
+				expect(manager.getCompactionThresholdPercent()).toBe(82.5);
+				// Overrides can contain non-finite numbers that JSON files cannot encode.
+				manager.applyOverrides({ compaction: { thresholdPercent: thresholdPercent as number } });
+				expect(manager.getCompactionThresholdPercent()).toBe(82.5);
+			},
+		);
+
+		it("defaults legacy settings and reloads threshold edits without rewriting other compaction fields", async () => {
+			writeSettings(globalPath, { compaction: { enabled: false, reserveTokens: 1024, agentCallable: false } });
+			const manager = SettingsManager.create(projectDir, agentDir);
+			expect(manager.getCompactionThresholdPercent()).toBe(95);
+			writeSettings(globalPath, { compaction: { thresholdPercent: 90.25, reserveTokens: 1024 } });
+			await manager.reload();
+			expect(manager.getCompactionThresholdPercent()).toBe(90.25);
+			manager.setCompactionEnabled(false);
+			await manager.flush();
+			expect(readSettings(globalPath)).toEqual({
+				compaction: { thresholdPercent: 90.25, reserveTokens: 1024, enabled: false },
+			});
+		});
+	});
+
 	describe("PAPI-14 global factory opt-in", () => {
 		it.each([undefined, {}, { enabled: "true" }, { enabled: 1 }, true, null, []].map((factory) => ({ factory })))(
 			"ignores project and runtime opt-ins for missing or malformed global factory (%j)",

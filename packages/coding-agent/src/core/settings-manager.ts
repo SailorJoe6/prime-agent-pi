@@ -14,6 +14,7 @@ export interface CompactionSettings {
 	enabled?: boolean; // default: true
 	reserveTokens?: number; // default: 16384
 	keepRecentTokens?: number; // default: 20000
+	thresholdPercent?: number; // default: 95; finite values from 1 through 100, including fractions
 	agentCallable?: boolean; // default: true - expose the compact skill so the model can request compaction
 }
 
@@ -1084,15 +1085,31 @@ export class SettingsManager {
 		return this.settings.compaction?.keepRecentTokens ?? 20000;
 	}
 
+	getCompactionThresholdPercent(): number {
+		for (const settings of [this.runtimeOverrides, this.projectSettings, this.globalSettings]) {
+			const value = settings.compaction?.thresholdPercent;
+			if (typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 100) {
+				return value;
+			}
+		}
+		return 95;
+	}
+
 	getCompactionAgentCallable(): boolean {
 		return this.settings.compaction?.agentCallable ?? true;
 	}
 
-	getCompactionSettings(): { enabled: boolean; reserveTokens: number; keepRecentTokens: number } {
+	getCompactionSettings(): {
+		enabled: boolean;
+		reserveTokens: number;
+		keepRecentTokens: number;
+		thresholdPercent: number;
+	} {
 		return {
 			enabled: this.getCompactionEnabled(),
 			reserveTokens: this.getCompactionReserveTokens(),
 			keepRecentTokens: this.getCompactionKeepRecentTokens(),
+			thresholdPercent: this.getCompactionThresholdPercent(),
 		};
 	}
 

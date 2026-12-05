@@ -506,6 +506,109 @@ describe("AgentSession compaction", () => {
 		await expect(compactPromise).rejects.toThrow("Compaction cancelled");
 	});
 
+	it.each([
+		{ thresholdPercent: 50, inputTokens: 6_000, reserveTokens: 1_000, compacted: true },
+		{ thresholdPercent: 95, inputTokens: 6_000, reserveTokens: 1_000, compacted: false },
+		{ thresholdPercent: 100, inputTokens: 11_000, reserveTokens: 5_000, compacted: true },
+	])(
+		"PAPI-15: applies $thresholdPercent percent with $reserveTokens output headroom after a response",
+		async ({ thresholdPercent, inputTokens, reserveTokens, compacted }) => {
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 20_000 }],
+				settings: { compaction: { thresholdPercent, reserveTokens, keepRecentTokens: 1 } },
+				extensionFactories: [extensionCompaction("percentage summary")],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("first response"),
+				fauxAssistantMessage("second response"),
+				fauxAssistantMessage("fresh response"),
+			]);
+
+			await harness.session.prompt("first");
+			await harness.session.prompt("x".repeat(inputTokens * 4));
+
+			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(
+				compacted ? ["threshold"] : [],
+			);
+			expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(
+				compacted ? 1 : 0,
+			);
+			if (compacted) {
+				expect(harness.session.messages[0]).toMatchObject({
+					role: "compactionSummary",
+					summary: "percentage summary",
+				});
+			}
+
+			// The pre-prompt check must not compact unchanged, already summarized history again.
+			await harness.session.prompt("continue");
+			expect(harness.eventsOfType("compaction_start")).toHaveLength(compacted ? 1 : 0);
+			expect(getMessageText(harness.session.messages.at(-1))).toBe("fresh response");
+		},
+	);
+
+	it.each([
+		{ thresholdPercent: 20, compacted: true },
+		{ thresholdPercent: 95, compacted: false },
+	])(
+		"PAPI-15: applies $thresholdPercent percent before the next tool-loop request",
+		async ({ thresholdPercent, compacted }) => {
+			const callsAtCompaction: number[] = [];
+			let harness: Harness;
+			harness = await createHarness({
+				tools: [bigTool],
+				models: [{ id: "faux-1", contextWindow: 40_000 }],
+				settings: { compaction: { thresholdPercent, reserveTokens: 1_000, keepRecentTokens: 1 } },
+				extensionFactories: [
+					extensionCompaction(),
+					(pi) => {
+						pi.on("session_before_compact", () => {
+							callsAtCompaction.push(harness.faux.state.callCount);
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("big", {}), { stopReason: "toolUse" }),
+				fauxAssistantMessage("finished after tool"),
+			]);
+
+			await harness.session.prompt("run the tool");
+			await harness.session.waitForHeadlessIdle();
+
+			expect(callsAtCompaction).toEqual(compacted ? [1] : []);
+			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(
+				compacted ? ["threshold"] : [],
+			);
+			expect(getMessageText(harness.session.messages.at(-1))).toBe("finished after tool");
+			expect(harness.getPendingResponseCount()).toBe(0);
+		},
+	);
+
+	it("PAPI-15: keeps a low percentage above retained context and summary headroom", async () => {
+		const harness = await createHarness({
+			models: [{ id: "faux-1", contextWindow: 20_000 }],
+			settings: { compaction: { thresholdPercent: 1, reserveTokens: 1_000, keepRecentTokens: 5_000 } },
+			extensionFactories: [extensionCompaction()],
+		});
+		harnesses.push(harness);
+		harness.setResponses([
+			fauxAssistantMessage("below retention floor"),
+			fauxAssistantMessage("x".repeat(24_000)),
+			fauxAssistantMessage("fresh context"),
+		]);
+
+		await harness.session.prompt("x".repeat(800));
+		expect(harness.eventsOfType("compaction_start")).toEqual([]);
+		await harness.session.prompt("second");
+		expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(["threshold"]);
+		await harness.session.prompt("continue");
+		expect(harness.eventsOfType("compaction_start")).toHaveLength(1);
+		expect(getMessageText(harness.session.messages.at(-1))).toBe("fresh context");
+	});
+
 	// Threshold decision matrix: which assistant messages trigger auto-compaction.
 	it.each([
 		{
