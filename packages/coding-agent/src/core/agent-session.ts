@@ -8944,7 +8944,7 @@ export class AgentSession {
 					signal,
 				})) as SessionBeforeCompactResult | undefined;
 
-				if (result?.cancel) {
+				if (signal.aborted || result?.cancel) {
 					throw new Error("Compaction cancelled");
 				}
 

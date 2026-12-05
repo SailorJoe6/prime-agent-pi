@@ -772,6 +772,101 @@ describe("AgentSession compaction", () => {
 		expect(getMessageText(harness.session.messages.at(-1))).toBe("Response 5");
 	});
 
+	it.each([
+		{ cancel: false, outcome: "resumes without cancellation" },
+		{ cancel: true, outcome: "does not resume after user abort" },
+	])("PAPI-15: declining no-progress hook $outcome", async ({ cancel }) => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+		const hookStarted = createDeferred();
+		const hookRelease = createDeferred();
+		const abortObserved = createDeferred();
+		let toolExecuted = false;
+		const harness = await createHarness({
+			systemPrompt: "PAPI-15 cancellation regression assistant.",
+			models: [{ id: "faux-1", contextWindow: 100_000 }],
+			settings: { compaction: { thresholdPercent: 16, reserveTokens: 1_000, keepRecentTokens: 5_000 } },
+			tools: [
+				{
+					name: "probe",
+					label: "probe",
+					description: "returns a small tool result",
+					parameters: Type.Object({}),
+					execute: async () => {
+						toolExecuted = true;
+						return { content: [{ type: "text" as const, text: "probe result" }], details: {} };
+					},
+				},
+			],
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_before_compact", async (event) => {
+						if (!toolExecuted) return;
+						event.signal.addEventListener("abort", () => abortObserved.resolve(), { once: true });
+						hookStarted.resolve();
+						await hookRelease.promise;
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		let summaryRequests = 0;
+		let conversationRequests = 0;
+		harness.setResponses(
+			Array.from({ length: 12 }, () => (context) => {
+				if (context.systemPrompt !== harness.session.systemPrompt) {
+					summaryRequests++;
+					return fauxAssistantMessage("Built-in summary of earlier history.");
+				}
+				conversationRequests++;
+				return conversationRequests === 3
+					? fauxAssistantMessage(fauxToolCall("probe", {}), { stopReason: "toolUse" })
+					: fauxAssistantMessage(`Response ${conversationRequests}`);
+			}),
+		);
+		vi.setSystemTime(Date.now() + 1_000);
+		await harness.session.prompt("first");
+		vi.setSystemTime(Date.now() + 1_000);
+		await harness.session.prompt("x".repeat(68_000));
+		expect(summaryRequests).toBe(1);
+		const compactionsBefore = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		expect(compactionsBefore).toHaveLength(1);
+
+		vi.setSystemTime(Date.now() + 1_000);
+		const prompt = harness.session.prompt("run the probe then finish");
+		let abort: Promise<void> | undefined;
+		try {
+			await hookStarted.promise;
+			expect(conversationRequests).toBe(3);
+			if (cancel) {
+				abort = harness.session.abort();
+				await abortObserved.promise;
+			}
+		} finally {
+			hookRelease.resolve();
+			await prompt;
+			await abort;
+			await harness.session.waitForHeadlessIdle();
+		}
+
+		expect(conversationRequests).toBe(cancel ? 3 : 4);
+		expect(summaryRequests).toBe(1);
+		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toEqual(
+			compactionsBefore,
+		);
+		if (cancel) {
+			expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({ reason: "threshold", aborted: true });
+			expect(
+				harness.session.messages.filter((message) => message.role === "assistant").map(getMessageText),
+			).not.toContain("Response 4");
+		} else {
+			expect(harness.eventsOfType("compaction_end").at(-1)?.errorMessage).toContain("skipped");
+			expect(getMessageText(harness.session.messages.filter((message) => message.role === "assistant").at(-1))).toBe(
+				"Response 4",
+			);
+		}
+	});
+
 	// Threshold decision matrix: which assistant messages trigger auto-compaction.
 	it.each([
 		{
