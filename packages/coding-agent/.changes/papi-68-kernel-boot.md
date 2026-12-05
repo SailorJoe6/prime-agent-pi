@@ -1,0 +1,1 @@
+- Fixed Python kernel boot deferral when the factory API is installed.

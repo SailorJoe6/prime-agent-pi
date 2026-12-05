@@ -5,7 +5,6 @@ Copyright (c) 2025-2026 Prime Intellect Ltd.; distributed under the MIT license.
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import json
 import os
@@ -22,6 +21,8 @@ from .harness import HarnessState, _agent_dir, _strip_scope_prefix
 from .machine_library import select_factory
 
 if TYPE_CHECKING:
+    import asyncio
+
     from . import RLMChildResult, RLMSpawnHandle, RLMSubagent
 
 
@@ -174,6 +175,14 @@ class _Entry:
         self.answers = [""] * self.remaining
 
 
+def _new_run_event() -> asyncio.Event:
+    # Bind before any run can use asyncio; package import stays pre-ready lean.
+    global asyncio
+    import asyncio
+
+    return asyncio.Event()
+
+
 @dataclass
 class _Run:
     run_id: str
@@ -191,10 +200,10 @@ class _Run:
     ready: deque[str] = field(default_factory=deque)
     pending: deque[tuple[_Entry, int, int]] = field(default_factory=deque)
     worker: asyncio.Task[list[str]] | None = None
-    changed: asyncio.Event = field(default_factory=asyncio.Event)
+    changed: asyncio.Event = field(default_factory=_new_run_event)
     error: str | None = None
     pause_reason: str | None = None
-    pause_released: asyncio.Event = field(default_factory=asyncio.Event)
+    pause_released: asyncio.Event = field(default_factory=_new_run_event)
 
     def notify(self) -> None:
         event, self.changed = self.changed, asyncio.Event()

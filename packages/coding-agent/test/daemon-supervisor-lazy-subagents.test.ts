@@ -322,10 +322,14 @@ describe("daemon supervisor passive subagent topology", () => {
 		);
 	});
 
-	it("publishes an opening reservation before named create validation awaits", async () => {
+	it("publishes an opening reservation before named create validation awaits (PAPI-68)", async () => {
 		const directory = mkdtempSync(join(tmpdir(), "prime-supervisor-named-create-race-"));
 		tempDirs.push(directory);
 		const sessionPath = join(directory, "session.jsonl");
+		let enterSiblings!: () => void;
+		const siblingsEntered = new Promise<void>((resolve) => {
+			enterSiblings = resolve;
+		});
 		let releaseSiblings!: () => void;
 		const siblingGate = new Promise<void>((resolve) => {
 			releaseSiblings = resolve;
@@ -339,24 +343,34 @@ describe("daemon supervisor passive subagent topology", () => {
 		Object.assign(supervisor, {
 			catalog: {
 				resolve: vi.fn(async () => sessionPath),
-				siblings: vi.fn(async () => {
-					await siblingGate;
-					return [];
-				}),
 				list: vi.fn(async () => []),
 			},
+			rlmLedgerSiblings: vi.fn(async () => {
+				enterSiblings();
+				await siblingGate;
+				return [];
+			}),
 			launchWorker,
 		});
 
-		const first = supervisor.createOrReuseWorker("client", { type: "create", name: "named", sessionPath });
-		const starting = worker("starting");
-		starting.descriptor.lifecycle = "starting";
-		starting.descriptor.createCommand = { config: { cwd: "/tmp/project" }, sessionPath };
-		supervisor.workers.set(starting.descriptor.workerId, starting);
-		const second = supervisor.createOrReuseWorker("client", { type: "create", sessionPath });
-		releaseSiblings();
-		expect(await Promise.all([first, second])).toEqual([resident, resident]);
-		expect(launchWorker).toHaveBeenCalledOnce();
+		const opens: Promise<WorkerFixture>[] = [];
+		try {
+			opens.push(supervisor.createOrReuseWorker("client", { type: "create", name: "named", sessionPath }));
+			await siblingsEntered;
+			const starting = worker("starting");
+			starting.descriptor.lifecycle = "starting";
+			starting.descriptor.createCommand = { config: { cwd: "/tmp/project" }, sessionPath };
+			supervisor.workers.set(starting.descriptor.workerId, starting);
+			opens.push(supervisor.createOrReuseWorker("client", { type: "create", sessionPath }));
+			releaseSiblings();
+			expect(await Promise.all(opens)).toEqual([resident, resident]);
+			expect(launchWorker).toHaveBeenCalledOnce();
+		} finally {
+			releaseSiblings();
+			await Promise.allSettled(opens);
+			supervisor.workers.clear();
+			rmSync(directory, { recursive: true, force: true });
+		}
 	});
 
 	it("enforces session ownership when joining an in-flight open", async () => {
