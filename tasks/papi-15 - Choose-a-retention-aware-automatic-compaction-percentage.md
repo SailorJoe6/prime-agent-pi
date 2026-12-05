@@ -4,7 +4,7 @@ title: Choose a retention-aware automatic compaction percentage
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-05T19:29:00Z'
+updated_date: '2026-12-05T19:34:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -91,6 +91,15 @@ created: 2026-12-05T19:18:00Z
 ---
 
 Owner review of b8700890e046b08573277f3e44f89910a42eeed0: the built-in repeat-summary regression is fixed, but existing session_before_compact hook behavior is not preserved. Astra reproduced this with public AgentSession.prompt and fresh faux responses at the same 16k trigger on main and the repair: a hook choosing the latest user entry advanced on main and was never offered the advancing cut on the repair, leaving the oversized retained turn in context. Preserve a hook’s ability to supply an advancing cut while preventing the built-in summarizer from reprocessing unchanged history. Prove both with fresh public-path regressions and preserve non-threshold compaction. Same Episode, no status change; coordinate a separate window before writing Episode task evidence.
+
+---
+
+author: pi-upstream-parity
+created: 2026-12-05T19:34:00Z
+
+---
+
+Owner review of b4230590413b6fe4ba0b5a9602cfa168e25ed985: advancing hooks and duplicate built-in summary suppression are verified, but a user cancellation while session_before_compact is awaiting can be treated as a no-progress skip when the hook returns no summary. Astra reproduced an extra model request after cancellation during a tool turn; the explicit cancel control did not resume. Preserve cancellation precedence over the new threshold fallback skip, without changing ordinary skip/resume or hook behavior. Prove red/green through the public prompt/tool path and retain the existing advancing-hook, declining-hook, and built-in regressions. Same Episode and status; separate window before writing Episode evidence.
 
 ---
 <!-- COMMENTS:END -->
