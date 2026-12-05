@@ -1,1 +1,2 @@
 - Added ordered model-specific prompt additions to default session prompts and offline previews, with user-file precedence and configuration diagnostics on stderr.
+- Fixed model-specific prompt additions after selecting a different model during a pending tool call.

@@ -1796,6 +1796,7 @@ export class AgentSession {
 	private _toolPromptGuidelines: Map<string, string[]> = new Map();
 
 	private _baseSystemPrompt = "";
+	private _baseSystemPromptModel?: Model<string>;
 	private _baseSystemPromptOptions!: BuildSystemPromptOptions;
 	private _assistantTurnsSinceAutoRefine = 0;
 	private _lastAutoRefineReviewAt = 0;
@@ -1884,11 +1885,25 @@ export class AgentSession {
 			parentSessionId: config.semanticParentSessionId,
 			spawnedByRequestId: config.semanticSpawnedByRequestId,
 		});
-		this.agent.streamFn = wrapStreamFnWithSemanticEdges(this.agent.streamFn, this._semanticEdges, (context) => {
-			// Inspect the request after context hooks and conversion to LLM messages.
-			this._failoverRequestHasImages =
-				this.settingsManager.getProviderFailoverRoutes().length > 0 && context.messages.some(messageCarriesImages);
-		});
+		const streamWithSemanticEdges = wrapStreamFnWithSemanticEdges(
+			this.agent.streamFn,
+			this._semanticEdges,
+			(context) => {
+				// Inspect the request after context hooks and conversion to LLM messages.
+				this._failoverRequestHasImages =
+					this.settingsManager.getProviderFailoverRoutes().length > 0 &&
+					context.messages.some(messageCarriesImages);
+			},
+		);
+		this.agent.streamFn = (model, context, options) =>
+			streamWithSemanticEdges(
+				model,
+				{
+					...context,
+					systemPrompt: this._systemPromptForServingModel(context.systemPrompt, model),
+				},
+				options,
+			);
 		// A resumed child may have replied before this process started; false would
 		// claim knowledge that is not present in the session transcript.
 		this._repliedToParentSinceTask =
@@ -5512,14 +5527,10 @@ export class AgentSession {
 			loaderAppendSystemPrompt.length > 0 ? loaderAppendSystemPrompt.join("\n\n") : undefined;
 		const loadedSkills = this._modelVisibleSkills();
 		const loadedContextFiles = this._resourceLoader.getAgentsFiles().agentsFiles;
-		let modelPromptAdditions: string | undefined;
-		if (!loaderSystemPrompt) {
-			const resolved = resolveModelPrompts({ model: this._runModel(), agentDir: this._agentDir ?? getAgentDir() });
-			modelPromptAdditions = resolved.text;
-			for (const diagnostic of resolved.diagnostics) {
-				console.warn(diagnostic);
-			}
-		}
+		this._baseSystemPromptModel = this._runModel();
+		const modelPromptAdditions = loaderSystemPrompt
+			? undefined
+			: this._resolveModelPromptAdditions(this._baseSystemPromptModel);
 
 		this._baseSystemPromptOptions = {
 			cwd: this._cwd,
@@ -5538,6 +5549,28 @@ export class AgentSession {
 			genericMcpServers: this._mcpManager?.getEnabledPersistentGenericServers(),
 		};
 		return buildSystemPrompt(this._baseSystemPromptOptions);
+	}
+
+	private _resolveModelPromptAdditions(model: Model<string> | undefined): string {
+		const resolved = resolveModelPrompts({ model, agentDir: this._agentDir ?? getAgentDir() });
+		for (const diagnostic of resolved.diagnostics) console.warn(diagnostic);
+		return resolved.text;
+	}
+
+	private _systemPromptForServingModel(systemPrompt: string | undefined, model: Model<string>): string | undefined {
+		if (
+			this._baseSystemPromptOptions.customPrompt ||
+			modelsAreEqual(model, this._baseSystemPromptModel) ||
+			!systemPrompt?.includes(this._baseSystemPrompt)
+		)
+			return systemPrompt;
+		// Selection can change during a tool call, but the loop still serves its original model.
+		// Replace only the composed base, preserving extension wrappers and full replacements.
+		const servingBase = buildSystemPrompt({
+			...this._baseSystemPromptOptions,
+			modelPromptAdditions: this._resolveModelPromptAdditions(model),
+		});
+		return systemPrompt.replace(this._baseSystemPrompt, () => servingBase);
 	}
 
 	private _refreshModelSystemPrompt(): void {

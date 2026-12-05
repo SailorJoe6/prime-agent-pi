@@ -6,9 +6,11 @@ Matching additions enter the default system prompt before project resources
 and ordinary append text. Rebuilding the prompt or changing the resolved model
 recomputes additions from the base; unmatched models do not retain previous
 additions. Routed image requests and backup retries use the serving model’s
-additions while retaining existing model-selection behavior. Custom system
-prompts replace the default and do not receive model additions. Extension hooks
-still see the composed prompt and can extend or replace it.
+additions while retaining existing model-selection behavior. Selecting a model
+during a pending tool remains available; requests in the active loop keep the
+serving model’s additions, and the next loop uses the newly selected model.
+Custom system prompts replace the default and do not receive model additions.
+Extension hooks still see the composed prompt and can extend or replace it.
 
 Offline `prime-agent prompt` uses local model metadata to resolve an explicit
 `--model`, or uses the exact saved provider/model pair. It does not contact

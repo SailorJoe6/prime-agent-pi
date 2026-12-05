@@ -1200,6 +1200,75 @@ files = ["second.md"]`);
 		expect(getAssistantTexts(harness)).toEqual(Array(5).fill("usable"));
 	});
 
+	it("PAPI-19 keeps serving-model additions when setModel runs during a pending tool", async () => {
+		configure('[[rule]]\nmatch = ["alpha"]\nfiles = ["first.md"]\n[[rule]]\nmatch = ["beta"]\nfiles = ["second.md"]');
+		const reached = createDeferred();
+		const release = createDeferred();
+		const extensionsResult = await createTestExtensionsResult([
+			(pi) => {
+				pi.on("before_agent_start", (event) => ({ systemPrompt: `${event.systemPrompt}\nPAPI19_HOOK` }));
+			},
+		]);
+		const harness = await createHarness({
+			models: [{ id: "alpha" }, { id: "beta" }],
+			tools: [
+				{
+					name: "wait",
+					label: "Wait",
+					description: "Wait for model selection",
+					parameters: Type.Object({}),
+					execute: async () => {
+						reached.resolve();
+						await release.promise;
+						return { content: [{ type: "text", text: "released" }], details: {} };
+					},
+				},
+			],
+			resourceLoader: {
+				...createTestResourceLoader({ extensionsResult }),
+				getAppendSystemPrompt: () => ["PAPI19_APPEND"],
+			},
+		});
+		harnesses.push(harness);
+		const requests: Array<{ model: string; first: number; second: number }> = [];
+		const prompts: string[] = [];
+		harness.setResponses(
+			[0, 1, 2].map((index) => (context, _options, _state, model) => {
+				const prompt = context.systemPrompt ?? "";
+				prompts.push(prompt);
+				requests.push({
+					model: model.id,
+					first: prompt.split("PAPI19_FIRST").length - 1,
+					second: prompt.split("PAPI19_SECOND").length - 1,
+				});
+				return index === 0
+					? fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" })
+					: fauxAssistantMessage("usable");
+			}),
+		);
+		const running = harness.session.prompt("start on alpha");
+		try {
+			await reached.promise;
+			await harness.session.setModel(harness.getModel("beta")!);
+			expect(harness.session.model?.id).toBe("beta");
+			expect(harness.session.isStreaming).toBe(true);
+		} finally {
+			release.resolve();
+			await running;
+		}
+		await harness.session.prompt("next on beta");
+		expect(requests).toEqual([
+			{ model: "alpha", first: 1, second: 0 },
+			{ model: "alpha", first: 1, second: 0 },
+			{ model: "beta", first: 0, second: 1 },
+		]);
+		for (const prompt of prompts) {
+			expect(prompt.split("PAPI19_APPEND")).toHaveLength(2);
+			expect(prompt.split("PAPI19_HOOK")).toHaveLength(2);
+		}
+		expect(getAssistantTexts(harness).slice(-2)).toEqual(["usable", "usable"]);
+	});
+
 	it.each([
 		{ label: "invalid map", map: "rule = 7", detail: "model-prompts.toml" },
 		{ label: "missing file", map: '[[rule]]\nmatch = ["*"]\nfiles = ["missing.md"]', detail: "missing.md" },
