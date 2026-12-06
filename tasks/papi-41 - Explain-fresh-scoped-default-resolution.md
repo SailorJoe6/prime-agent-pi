@@ -4,7 +4,7 @@ title: Explain fresh scoped default resolution
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-06T05:17:00Z'
+updated_date: '2026-12-06T05:20:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -16,6 +16,13 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#providers-model-selection-and-web-search
+  - packages/coding-agent/docs/sdk.md
+modified_files:
+  - packages/coding-agent/src/core/model-resolver.ts
+  - packages/coding-agent/src/core/sdk.ts
+  - packages/coding-agent/test/sdk-session-manager.test.ts
+  - packages/coding-agent/docs/sdk.md
+  - packages/coding-agent/.changes/papi-41-scoped-sdk-startup.md
 type: feature
 ordinal: 41000
 ---
@@ -45,4 +52,6 @@ v0.10.1 waited for private defaults; fresh session create and opening status/his
 
 <!-- SECTION:NOTES:BEGIN -->
 First execution slice: prove fresh scoped selection through createAgentSession with configured enabledModels and a controlled private grant. SDK currently ignores configured scope at initial selection; CLI/daemon builds a separate early scope snapshot. Opening reason persistence and CLI/daemon wiring remain separate follow-up work.
+
+SDK slice at 2c9dac16d1ddf3cac4f8862c7b659ab828863747: fresh SDK create without an explicit model or resolved scope honors enabledModels, waits on an in-scope private default, and chooses only an authenticated scoped model or no model. Deferred grant test confirms no model is committed while waiting and reads the actual selection back from JSONL. Denial tests cover an out-of-scope decoy and no eligible alternative; opening SDK result explains the fallback. Both affected suites pass 31 tests per seed (41 and 3628); removing the wait fails the deferred-grant test; npm run check and npm run check:test-policy pass. Remaining: CLI/daemon wiring, durable fallback reason and deadline distinction, and public-path precedence controls. Both aggregate criteria remain open.
 <!-- SECTION:NOTES:END -->
