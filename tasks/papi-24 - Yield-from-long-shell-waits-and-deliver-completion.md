@@ -4,7 +4,7 @@ title: Yield from long shell waits and deliver completion
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T17:00:00Z'
+updated_date: '2026-12-06T17:03:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -44,3 +44,9 @@ Released upstream v0.10.1 bounded ordinary shell waits and owner-session complet
 
 Deferred v0.10.3 follow-up: upstream #3828 (`98bf740b001b04e26c15540066bd633f785a07e8`), originally AC2: “In completion-aware mode still-running command yields a live snapshot within one second, including repeat await, then final completion.” Do not implement its one-second policy, repeat-await refinement or parameter removal in this Episode. Preserve it for separate v0.10.3 native tracking. No release, activation or restart.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Execution checkpoint (2026-12-06): selected the explicit ordinary bash(cmd, yield_after=10) path. Omitted arguments keep legacy completion-waiting BashResult. Positive finite bounds cap at 300 seconds; persistent=True does not opt in. BashSnapshot is a separate result with output-so-far, exit_code=None, running=True and the same handle. The existing bash.completed/bash.consumed routes remain unchanged; the host passes local completion-handler availability to the kernel via environment, not a daemon wire change. Implementing event-controlled process tests and existing host completion coverage in this isolated checkout. No release, activation or restart.
+<!-- SECTION:NOTES:END -->
