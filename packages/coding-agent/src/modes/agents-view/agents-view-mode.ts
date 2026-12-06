@@ -2555,7 +2555,8 @@ export class AgentsViewMode implements Component, Focusable {
 		if (
 			resolution.droppedFrames > 0 &&
 			this.savedCatalogReady &&
-			this.client?.supportsServerCapability?.("saved_session_pages")
+			this.client?.supportsServerCapability?.("saved_session_pages") &&
+			this.persistentState.savedSessionPage?.scopeSessionId !== this.scopeKey?.sessionId
 		) {
 			void this.refreshSavedSessions({ preserveStatusOnError: true });
 		}
@@ -2683,19 +2684,36 @@ export class AgentsViewMode implements Component, Focusable {
 		const anchors = options.append ? previousPage!.anchors : this.getSavedSessionPageAnchors();
 		this.savedPageAnchorsKey = JSON.stringify(this.getSavedSessionPageAnchors(false));
 		try {
-			const page = await listDaemonSavedSessionsPage(
-				this.requireClient(),
-				this.getSavedSessionCatalogContext(),
-				"all",
-				{
-					offset,
-					limit: SAVED_SESSION_PAGE_SIZE,
-					query,
-					anchors,
-					scopeSessionId: this.scopeKey?.sessionId,
-				},
-			);
-			if (generation !== this.savedCatalogGeneration) return false;
+			const frames = this.persistentState.scopeFrames ?? [];
+			let frameIndex = frames.length - 1;
+			let scope = this.scopeKey;
+			let page: DaemonSavedSessionPage;
+			while (true) {
+				page = await listDaemonSavedSessionsPage(
+					this.requireClient(),
+					this.getSavedSessionCatalogContext(),
+					"all",
+					{
+						offset,
+						limit: SAVED_SESSION_PAGE_SIZE,
+						query,
+						anchors,
+						scopeSessionId: scope?.sessionId,
+					},
+				);
+				if (generation !== this.savedCatalogGeneration) return false;
+				if (options.append || page.nextOffset !== undefined || !scope) break;
+				// Scoped pages anchor their root even when the query does not match it.
+				// An absent root says nothing about parents outside that page's subtree.
+				const records = reconcileUnifiedSessions(
+					this.lastListedSummaries.filter((summary) =>
+						shouldShowAgentsViewSession(summary, this.inactiveAgentIdentities.has(getSummaryIdentity(summary))),
+					),
+					page.sessions,
+				);
+				if (resolveAgentsViewScopeFrames(records, [{ scope }]).root) break;
+				scope = frames[--frameIndex]?.scope;
+			}
 			const sessions = new Map(
 				(options.append ? this.savedSessions : []).map((session) => [
 					resolvePath(canonicalizePath(session.path)),
@@ -2713,7 +2731,7 @@ export class AgentsViewMode implements Component, Focusable {
 			};
 			this.persistentState.savedSessionPage = {
 				query,
-				scopeSessionId: this.scopeKey?.sessionId,
+				scopeSessionId: scope?.sessionId,
 				nextOffset: page.nextOffset,
 				total: page.total,
 				anchors,

@@ -1,2 +1,2 @@
 - Added capability-gated saved-session paging in the Agents view with full-catalog search and a local paging fallback for older daemons.
-- Fixed recursive costs for mixed live and saved families and restored the roster when a scoped session disappears.
+- Fixed recursive costs for mixed live and saved families and recovered the nearest surviving saved parent when a scoped session disappears.

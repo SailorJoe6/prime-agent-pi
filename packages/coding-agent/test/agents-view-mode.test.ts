@@ -1,8 +1,12 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setKeybindings } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
+import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
 import type { AgentConnectionSavedSessionInfo } from "../src/modes/agent-connection/types.js";
@@ -26,6 +30,7 @@ import { DaemonControlPlaneTransportError } from "../src/modes/daemon/daemon-rou
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import type { DaemonSavedSessionPage } from "../src/modes/daemon/saved-session-catalog.js";
 import * as savedSessionCatalog from "../src/modes/daemon/saved-session-catalog.js";
+import { savedSessionPage } from "../src/modes/daemon/saved-session-page.js";
 import type { InteractiveModeUiServices } from "../src/modes/interactive/interactive-mode-services.js";
 import { initTheme, stopThemeWatcher } from "../src/modes/interactive/theme/theme.js";
 import { WORKING_ICON_INTERVAL_MS } from "../src/modes/interactive/theme/working-icon.js";
@@ -1315,71 +1320,168 @@ describe("AgentsViewMode negotiated saved paging", () => {
 		}
 	});
 
-	it.each(["global", "surviving parent"] as const)(
-		"PAPI-31: refetches the resolved %s once when an exhausted scope has truly vanished",
-		async (destination) => {
-			const vanished = savedSession("vanished-scope");
-			const parent = savedSession("surviving-parent");
-			const other = {
-				...savedSession("usable-saved-row"),
-				...(destination === "surviving parent" ? { rosterParentSessionPath: parent.path } : {}),
-			};
-			const frames = [
-				...(destination === "surviving parent" ? [{ scope: { sessionId: parent.id } }] : []),
-				{ scope: { sessionId: vanished.id } },
-			];
-			let resolveLate!: (page: DaemonSavedSessionPage) => void;
-			const late = new Promise<DaemonSavedSessionPage>((resolve) => {
-				resolveLate = resolve;
-			});
-			let calls = 0;
-			const h = setup(
-				async (command) => {
-					if (++calls === 1) return late;
-					if (command.scopeSessionId === vanished.id) {
-						return command.offset === 200
-							? { sessions: [], total: 200 }
-							: {
-									sessions:
-										destination === "global"
-											? [savedSession("unrelated-context")]
-											: [parent, savedSession("unrelated-context")],
-									total: 201,
-									nextOffset: 200,
-								};
-					}
-					return { sessions: destination === "global" ? [other] : [parent, other], total: 1 };
-				},
-				{ scopeFrames: frames, query: "usable" },
+	it("PAPI-31: refetches the resolved global view once when an exhausted scope has truly vanished", async () => {
+		const vanished = savedSession("vanished-scope");
+		const other = savedSession("usable-saved-row");
+		const frames = [{ scope: { sessionId: vanished.id } }];
+		let resolveLate!: (page: DaemonSavedSessionPage) => void;
+		const late = new Promise<DaemonSavedSessionPage>((resolve) => {
+			resolveLate = resolve;
+		});
+		let calls = 0;
+		const h = setup(
+			async (command) => {
+				if (++calls === 1) return late;
+				if (command.scopeSessionId === vanished.id) {
+					return command.offset === 200
+						? { sessions: [], total: 200 }
+						: { sessions: [savedSession("unrelated-context")], total: 201, nextOffset: 200 };
+				}
+				return { sessions: [other], total: 1 };
+			},
+			{ scopeFrames: frames, query: "usable" },
+		);
+		const obsolete = invoke("refreshSavedSessions", h.view) as Promise<boolean>;
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(h.persistent.scopeFrames).toEqual(frames);
+			expect(stripAnsi(h.view.render(200).join("\n"))).not.toContain("usable-saved-row");
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(h.request).toHaveBeenCalledTimes(4);
+			expect(h.request.mock.calls[3]![0]).toMatchObject({ offset: 0, query: "usable" });
+			expect(h.request.mock.calls[3]![0].scopeSessionId).toBeUndefined();
+			await h.settled();
+			resolveLate({ sessions: [vanished, savedSession("late-obsolete-row")], total: 2 });
+			await expect(obsolete).resolves.toBe(false);
+			const rendered = stripAnsi(h.view.render(200).join("\n"));
+			expect(rendered).toContain("usable-saved-row");
+			expect(rendered).not.toContain("late-obsolete-row");
+			expect(h.persistent.scopeFrames).toHaveLength(0);
+			h.view.handleInput("\x1b[B");
+			h.view.handleInput("\x1b[A");
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe(other.id);
+			expect(h.request).toHaveBeenCalledTimes(4);
+		} finally {
+			resolveLate({ sessions: [], total: 0 });
+			await obsolete;
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: returns to the saved-only nearest parent after its entered child scope disappears", async () => {
+		setKeybindings(new KeybindingsManager());
+		const dir = await mkdtemp(join(tmpdir(), "agents-saved-parent-"));
+		const paths = Object.fromEntries(
+			["saved-parent-A", "vanishing-B", "usable-saved-child", "usable-B-child"].map((id) => [
+				id,
+				join(dir, `${id}.jsonl`),
+			]),
+		);
+		const writeSession = async (id: string, parent?: string) => {
+			const timestamp = "2026-01-01T00:00:00.000Z";
+			await writeFile(
+				paths[id]!,
+				`${[
+					{
+						type: "session",
+						version: 3,
+						id,
+						timestamp,
+						cwd: dir,
+						...(parent ? { rosterParentSession: paths[parent] } : {}),
+					},
+					{ type: "session_info", id: `${id}-name`, parentId: null, timestamp, name: id },
+					{
+						type: "message",
+						id: `${id}-message`,
+						parentId: `${id}-name`,
+						timestamp,
+						message: { role: "user", content: [{ type: "text", text: id }], timestamp: 0 },
+					},
+				]
+					.map((entry) => JSON.stringify(entry))
+					.join("\n")}\n`,
 			);
-			const obsolete = invoke("refreshSavedSessions", h.view) as Promise<boolean>;
-			try {
-				await invoke("refreshSavedSessions", h.view);
-				expect(h.persistent.scopeFrames).toEqual(frames);
-				expect(stripAnsi(h.view.render(200).join("\n"))).not.toContain("usable-saved-row");
-				h.view.handleInput("\x1b[B");
-				await h.settled();
-				expect(h.request).toHaveBeenCalledTimes(4);
-				expect(h.request.mock.calls[3]![0]).toMatchObject({ offset: 0, query: "usable" });
-				expect(h.request.mock.calls[3]![0].scopeSessionId).toBe(destination === "global" ? undefined : parent.id);
-				await h.settled();
-				resolveLate({ sessions: [vanished, savedSession("late-obsolete-row")], total: 2 });
-				await expect(obsolete).resolves.toBe(false);
-				const rendered = stripAnsi(h.view.render(200).join("\n"));
-				expect(rendered).toContain("usable-saved-row");
-				expect(rendered).not.toContain("late-obsolete-row");
-				expect(h.persistent.scopeFrames).toHaveLength(destination === "global" ? 0 : 1);
-				h.view.handleInput("\x1b[B");
-				h.view.handleInput("\x1b[A");
-				expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe(other.id);
-				expect(h.request).toHaveBeenCalledTimes(4);
-			} finally {
-				resolveLate({ sessions: [], total: 0 });
-				await obsolete;
-				invoke("finish", h.view, { type: "exit" });
-			}
-		},
-	);
+		};
+		const b = summary({
+			id: "B-active",
+			activeSessionId: "B-active",
+			sessionId: "vanishing-B",
+			sessionFile: paths["vanishing-B"],
+			sessionName: "vanishing-B",
+			cwd: dir,
+		});
+		const request = vi.fn(async (command: PageCommand) => ({
+			success: true,
+			data: savedSessionPage(await SessionManager.list(dir, dir), command),
+		}));
+		let mounts = 0;
+		const views: AgentsViewMode[] = [];
+		try {
+			await writeSession("saved-parent-A");
+			await writeSession("vanishing-B", "saved-parent-A");
+			await writeSession("usable-saved-child", "saved-parent-A");
+			await writeSession("usable-B-child", "vanishing-B");
+			modeMocks.clientRequest.mockResolvedValue({ success: true, data: b });
+			modeMocks.interactiveRun.mockResolvedValue({ type: "scoped_agents_view", source: b } as never);
+			vi.spyOn(AgentsViewMode.prototype, "run").mockImplementation(async function (this: AgentsViewMode) {
+				views.push(this);
+				mounts += 1;
+				Reflect.set(this, "client", { supportsServerCapability: () => true, request });
+				const refresh = vi.spyOn(
+					this as unknown as { refreshSavedSessionPage: () => Promise<boolean> },
+					"refreshSavedSessionPage",
+				);
+				await invoke("refreshSavedSessions", this);
+				invoke("applySessionList", this, [], true);
+				const persistent = Reflect.get(this, "persistentState") as AgentsViewPersistentState;
+				if (mounts === 1) {
+					expect(stripAnsi(this.render(200).join("\n"))).toContain("saved-parent-A › subagents");
+					const index = rows(this).findIndex((row) => row.summary.sessionId === b.sessionId);
+					expect(index).toBeGreaterThanOrEqual(0);
+					for (let i = 0; i < index; i++) this.handleInput("\x1b[B");
+					const opened = new Promise<Awaited<ReturnType<AgentsViewMode["run"]>>>((resolve) =>
+						Reflect.set(this, "resolveRun", resolve),
+					);
+					this.handleInput("\r");
+					return opened;
+				}
+				expect(mounts).toBe(2);
+				expect(persistent.scopeFrames?.map((frame) => frame.scope.sessionId)).toEqual([
+					"saved-parent-A",
+					"vanishing-B",
+				]);
+				this.handleInput("usable");
+				await refresh.mock.results.at(-1)!.value;
+				expect(stripAnsi(this.render(200).join("\n"))).toContain("vanishing-B › subagents");
+				expect(stripAnsi(this.render(200).join("\n"))).toContain("usable-B-child");
+				await rm(paths["vanishing-B"]!);
+				await rm(paths["usable-B-child"]!);
+				await invoke("refreshSavedSessions", this);
+				await refresh.mock.results.at(-1)!.value;
+				const rendered = stripAnsi(this.render(200).join("\n"));
+				expect(rendered).toContain("saved-parent-A › subagents");
+				expect(rendered).toContain("usable-saved-child");
+				expect(rendered).not.toContain("vanishing-B › subagents");
+				expect(rendered).not.toContain("usable-B-child");
+				expect(persistent.query).toBe("usable");
+				expect(persistent.scopeFrames?.map((frame) => frame.scope.sessionId)).toEqual(["saved-parent-A"]);
+				return { type: "exit" };
+			});
+			await runAgentsViewMode({
+				config: { cwd: dir, sessionDir: dir },
+				socketPath: join(dir, "daemon.sock"),
+				initialScopeKey: { sessionId: "saved-parent-A" },
+				uiServices: createUiServices(),
+			});
+			expect(mounts).toBe(2);
+		} finally {
+			for (const view of views) invoke("finish", view, { type: "exit" });
+			await rm(dir, { recursive: true, force: true });
+			stopThemeWatcher();
+		}
+	});
 
 	it("PAPI-31: uses canonical-file rollup aliases for live subagent child discovery without overriding live cost", async () => {
 		const saved = { ...savedSession("live-parent"), usage: { inputTokens: 0, outputTokens: 0, cost: 0 } };
