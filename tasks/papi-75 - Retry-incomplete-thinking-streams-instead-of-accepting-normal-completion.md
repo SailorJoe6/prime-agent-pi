@@ -1,9 +1,10 @@
 ---
 id: PAPI-75
 title: Retry incomplete thinking streams instead of accepting normal completion
-status: In Design
+status: In Progress
 assignee: []
 created_date: '2026-12-06T17:12:00Z'
+updated_date: '2026-12-06T17:38:00Z'
 labels: []
 dependencies: []
 references:
@@ -34,3 +35,13 @@ Implement minimum terminal-completion validation/error propagation preserving le
 - [ ] #2 Valid terminal empty/thinking/tool replies and normal EOF/error/cancel controls retain correct outcomes; incomplete tool calls cannot execute as successful completion, and usage/error precedence are preserved.
 - [ ] #3 Modified provider and session focused suites plus required checks pass on the exact isolated .0 candidate; held-open DONE and missing-terminal regressions remain distinct and share one coordinated provider writer.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Use the direct isolated exact 33fe25948315baf8b238be48d6886f73fc078844 source checkout and the same sole completions writer as PAPI-73. Preserve docs/product-contract.md and the parent review hold; primary .backlog remains the authoritative task context.
+2. Reproduce native reasoning_content plus null finish_reason followed by EOF in the existing provider and faux AgentSession retry suites. Prove RED at the actual provider-to-session boundary: no retry on the old false-success result, rather than a hand-authored error mock.
+3. Track request-local protocol completion: an explicit selected-choice finish_reason or a complete SSE DONE observed through the supported transport wrapper. On bare EOF with neither, emit the existing error/stream-failure shape with stream_drop diagnostic before normal terminal block publication. Preserve partial content and existing cancellation/provider-error precedence. Use the existing session retry policy unchanged, without a new retry framework.
+4. Prove GREEN: recovered second response through existing retry, bounded persistent-drop exhaustion, and no execution of incomplete tools. Cover valid empty/thinking/tool terminal replies, partial text/tool EOF, normal text, usage after finish, abort and explicit provider errors. Use offline port-0 HTTP/faux-provider fixtures, concrete event gates and finally cleanup; timers only bound failure.
+5. Run each modified provider/session suite directly and with multiple shuffle seeds, npm run check with full output and npm run check:test-policy. Add AI changelog coverage, preserve separate PAPI-73/PAPI-75 regression evidence, commit/push only owned source/tests/fragment paths on fix/pi-papi-73-75-stream-terminal, and stop for parent review without Done/merge/release/install/activation/restart.
+<!-- SECTION:PLAN:END -->
