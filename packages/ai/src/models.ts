@@ -1,6 +1,10 @@
 import { MODELS } from "./models.generated.js";
 import type { Api, KnownProvider, Model, ModelThinkingLevel, ServiceTier, Usage } from "./types.js";
 
+// Keep config provenance across model spreads without adding a serialized model field.
+/** @internal */
+export const configuredMaxTokens = Symbol("configuredMaxTokens");
+
 const modelRegistry: Map<string, Map<string, Model<Api>>> = new Map();
 
 for (const [provider, models] of Object.entries(MODELS)) {

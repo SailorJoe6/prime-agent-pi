@@ -8,6 +8,7 @@ import {
 	type Api,
 	type AssistantMessageEventStream,
 	type Context,
+	configuredMaxTokens,
 	getModels,
 	getProviders,
 	type KnownProvider,
@@ -344,7 +345,10 @@ function applyModelOverride(model: Model<Api>, override: ModelOverride): Model<A
 	}
 	if (override.input !== undefined) result.input = override.input as ("text" | "image")[];
 	if (override.contextWindow !== undefined) result.contextWindow = override.contextWindow;
-	if (override.maxTokens !== undefined) result.maxTokens = override.maxTokens;
+	if (override.maxTokens !== undefined) {
+		result.maxTokens = override.maxTokens;
+		if (model.api === "openai-completions") Object.assign(result, { [configuredMaxTokens]: true });
+	}
 
 	if (override.cost) {
 		result.cost = {
@@ -751,6 +755,9 @@ export class ModelRegistry {
 					cost: modelDef.cost ?? defaultCost,
 					contextWindow: modelDef.contextWindow ?? 128000,
 					maxTokens: modelDef.maxTokens ?? 16384,
+					...(api === "openai-completions" && modelDef.maxTokens !== undefined
+						? { [configuredMaxTokens]: true }
+						: {}),
 					headers: undefined,
 					compat,
 				} as Model<Api>);

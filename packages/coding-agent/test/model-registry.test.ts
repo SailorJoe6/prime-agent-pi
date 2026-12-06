@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Model, OpenAICompletionsCompat } from "@earendil-works/pi-ai";
-import { getApiProvider, getModels } from "@earendil-works/pi-ai";
+import { completeSimple, getApiProvider, getModels } from "@earendil-works/pi-ai";
 import { getOAuthProvider, registerOAuthProvider } from "@earendil-works/pi-ai/oauth";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
@@ -72,6 +72,66 @@ describe("ModelRegistry", () => {
 	function writeRawModelsJson(providers: Record<string, unknown>) {
 		writeFileSync(modelsJsonPath, JSON.stringify({ providers }));
 	}
+
+	test.each([
+		{ label: "explicit custom", id: "large", configured: 131072, expected: 131072 },
+		{ label: "explicit catalog override", id: "catalog", configured: 131072, expected: 131072 },
+		{ label: "catalog default ceiling", id: "catalog", expected: 32000 },
+		{ label: "omitted custom limit", id: "omitted", expected: 16384 },
+		{ label: "smaller explicit custom limit", id: "small", configured: 8000, expected: 8000 },
+		{ label: "request precedence", id: "large", configured: 131072, requested: 64000, expected: 64000 },
+	])("PAPI-77 sends the $label in the OpenAI Completions request", async ({ id, configured, requested, expected }) => {
+		const baseUrl = "https://offline.invalid/v1";
+		const apiKey = "offline-dummy";
+		const catalog = getBundledModels().find((model) => model.api === "openai-completions" && model.maxTokens > 32000);
+		if (!catalog) throw new Error("Expected a Completions catalog model with an output limit above 32000");
+		const isCatalog = id === "catalog";
+		const field = isCatalog ? "max_completion_tokens" : "max_tokens";
+		const otherField = isCatalog ? "max_tokens" : "max_completion_tokens";
+		writeRawModelsJson(
+			isCatalog
+				? {
+						[catalog.provider]: {
+							baseUrl,
+							compat: { maxTokensField: field },
+							modelOverrides: configured === undefined ? undefined : { [catalog.id]: { maxTokens: configured } },
+						},
+					}
+				: {
+						"offline-custom": {
+							baseUrl,
+							apiKey,
+							api: "openai-completions",
+							compat: { maxTokensField: field },
+							models: [{ id, contextWindow: 393216, maxTokens: configured }],
+						},
+					},
+		);
+		const sdkFetch = vi.fn(async (input: Parameters<typeof fetch>[0], _init?: RequestInit) => {
+			expect(String(input)).toBe(`${baseUrl}/chat/completions`);
+			return new Response(
+				'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+				{
+					headers: { "content-type": "text/event-stream" },
+				},
+			);
+		});
+		vi.stubGlobal("fetch", sdkFetch);
+		const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+		expect(registry.getError()).toBeUndefined();
+		const model = isCatalog ? registry.find(catalog.provider, catalog.id) : registry.find("offline-custom", id);
+		if (!model) throw new Error(`Expected model ${id}`);
+		const result = await completeSimple(
+			model,
+			{ messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+			{ apiKey, maxTokens: requested },
+		);
+		expect(result.stopReason, result.errorMessage).toBe("stop");
+		expect(sdkFetch).toHaveBeenCalledTimes(1);
+		const body: unknown = JSON.parse(String(sdkFetch.mock.calls[0]?.[1]?.body));
+		expect(body).toMatchObject({ model: model.id, [field]: expected });
+		expect(body).not.toHaveProperty(otherField);
+	});
 
 	describe("baseUrl override (no custom models)", () => {
 		test("overriding baseUrl keeps every built-in model and rewrites only that provider", () => {

@@ -1,0 +1,1 @@
+- Fixed OpenAI Completions requests capping explicitly configured output limits at 32,000 tokens.

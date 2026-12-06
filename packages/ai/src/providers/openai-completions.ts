@@ -12,7 +12,7 @@ import type {
 } from "openai/resources/chat/completions.js";
 import { getAnthropicCacheWriteCost, hasStandardAnthropicCachePricing } from "../cache-pricing.js";
 import { getEnvApiKey } from "../env-api-keys.js";
-import { calculateCost, clampThinkingLevel } from "../models.js";
+import { calculateCost, clampThinkingLevel, configuredMaxTokens } from "../models.js";
 import type {
 	AssistantMessage,
 	CacheRetention,
@@ -516,6 +516,9 @@ export const streamSimpleOpenAICompletions: StreamFunction<"openai-completions",
 	}
 
 	const base = buildBaseOptions(model, options, apiKey);
+	if (options?.maxTokens == null && configuredMaxTokens in model && model.maxTokens > 0) {
+		base.maxTokens = model.maxTokens;
+	}
 	const requestedReasoning = options?.reasoning;
 	const reasoningSpecified = requestedReasoning !== undefined;
 	const clampedReasoning = reasoningSpecified ? clampThinkingLevel(model, requestedReasoning) : undefined;
