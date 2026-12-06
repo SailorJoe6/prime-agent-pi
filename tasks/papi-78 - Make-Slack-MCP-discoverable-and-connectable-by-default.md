@@ -1,10 +1,10 @@
 ---
 id: PAPI-78
 title: Make Slack MCP discoverable and connectable by default
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T23:09:00Z'
+updated_date: '2026-12-06T23:13:00Z'
 labels: []
 milestone: m-1
 dependencies: []
