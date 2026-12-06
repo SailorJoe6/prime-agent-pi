@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:55:00Z'
+updated_date: '2026-12-06T22:56:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -28,6 +28,8 @@ modified_files:
   - packages/coding-agent/test/mcp-provider-identity.test.ts
   - packages/coding-agent/test/mcp-service-catalog.test.ts
   - packages/coding-agent/.changes/papi-78-slack-mcp.md
+  - packages/ai/src/mcp/local-catalog.ts
+  - packages/ai/test/local-catalog.test.ts
 type: feature
 ordinal: 78000
 ---
@@ -106,10 +108,12 @@ Disposition: findings are recorded for owning Conversation review, not self-auth
 Evidence in /tmp/papi-78-preservation/evidence.json and full per-suite logs: valid real-file canonical RED failed local-catalog 1/4, service-catalog 1/53, manager 3/41, provider-identity 1/11, reproducing rejected Slack, wrong default endpoint and duplicate inventory rows. GREEN all 109 passed; every suite passed shuffled seeds 17 and 83. Commands: npx tsx ../../node_modules/vitest/dist/cli.js --run test/<suite>.test.ts, from packages/ai for local-catalog, packages/coding-agent for mcp-service-catalog/mcp-manager/mcp-provider-identity; shuffle adds --sequence.shuffle --sequence.seed=<seed>. Real mcp.list_connections covers official/custom Slack and acme with matching primary grant/no primary record, distinct secondary account, user alias, dispatch endpoint and unchanged credential controls. Guarded Connect reads real local file through loader/resolver, verifies MCP handshake and persists the explicit endpoint without Slack public identity. That local Connect test supplies a synthetic login grant, not a full local OAuth exchange; existing default Slack test retains offline OAuth/refresh coverage.
 
 Parent broad rerun: AI catalog/OAuth/local-catalog 54 passed; coding manager/provider-identity/service-catalog/eligibility 118 passed. Existing explicit-Episode-tsconfig pinned-catalog probe rerun: 70 services, exactly one connectable Slack, Vercel unchanged against prior GREEN. Saved ai-controls.log, coding-controls.log, catalog-latest.json alongside evidence. npm run check is running; no passing final check claim yet. No live Slack or generic OAuth rewrite; fixture omission remains a coverage limit. Revised publication and independent rereview follow, lifecycle unchanged.
+
+Revised code candidate published 447974f67471174f707ace79ecd8c56b14e2f002 on origin/JLanders/prime-agent-papi-78-episode-4a816eec, direct ls-remote matched; clean code checkout. npm run check passed in full after all revision edits (Biome, test policy, types, installer, 31 push-guard cases, browser-smoke); explicit npm run check:test-policy also passed. Added per-package fragments. All offline evidence above applies to this exact revised candidate. Two prior preservation defects are repaired by test evidence; independent same-provider rereview pending. No live sign-in, lifecycle/status, merge, build, release or runtime action.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Published candidate 3a863b3a697f1f997b16d4f597a5f4511c979689 adds Slack default discovery and public desktop Connect wiring. Pinned catalog RED/GREEN, 163 focused tests, mutation checks and repository checks passed offline. Independent review identified local-catalog precedence and duplicate connection-inventory regressions for existing Slack configurations. Candidate needs owner disposition; no live Slack sign-in claimed. Task remains In Progress; no merge or lifecycle action taken.
+Published candidate 447974f67471174f707ace79ecd8c56b14e2f002 adds default Slack discovery/public desktop OAuth and repairs explicit local catalog precedence plus duplicate user-owned connection rows. 172 focused offline tests pass, including RED/GREEN regressions and shuffled controls; repository check/test-policy pass. Pinned default path still lists 70 services with exactly one eligible Slack and unchanged Vercel. Existing local Slack endpoint survives guarded Connect; distinct accounts and endpoint-bound credentials preserved. Independent rereview pending. No live Slack authorization proof; Claude consent branding/workspace approval and fixture coverage limits remain disclosed. Status remains In Progress.
 <!-- SECTION:FINAL_SUMMARY:END -->
