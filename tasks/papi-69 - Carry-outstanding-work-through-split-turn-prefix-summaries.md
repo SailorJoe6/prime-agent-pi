@@ -4,7 +4,7 @@ title: Carry outstanding work through split-turn prefix summaries
 status: In Progress
 assignee: []
 created_date: '2026-12-06T08:34:00Z'
-updated_date: '2026-12-06T08:47:00Z'
+updated_date: '2026-12-06T08:56:00Z'
 labels: []
 dependencies:
   - PAPI-16
@@ -13,6 +13,13 @@ references:
     https://github.com/PrimeIntellect-ai/prime-agent/blob/8aac8692456c00c01d4e53e60e6d3347a3506559/crates/pa-core/src/session_engine/compaction.rs#L459-L461
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/cef03ad2a17e6138f7373bd0aa0f7b7868e2d5ce/packages/coding-agent/src/core/compaction/compaction.ts#L768-L781
+documentation:
+  - packages/coding-agent/docs/compaction.md
+modified_files:
+  - packages/coding-agent/src/core/compaction/compaction.ts
+  - packages/coding-agent/test/compaction.test.ts
+  - packages/coding-agent/docs/compaction.md
+  - packages/coding-agent/.changes/papi-69-split-turn-outstanding-work.md
 type: bug
 ordinal: 69000
 ---
@@ -25,8 +32,8 @@ Released upstream v0.10.1 asks the dedicated split-turn prefix summary to captur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The actual split-turn prefix summary request asks for still-running subagents, background bash work, heartbeats, and the active goal started in the discarded prefix, or explicitly `(none)` when nothing qualifies.
-- [ ] #2 A deterministic provider-free captured-request regression reaches the default production split-turn path with no history-summary request and distinguishes the missing prompt section from the corrected request.
+- [x] #1 The actual split-turn prefix summary request asks for still-running subagents, background bash work, heartbeats, and the active goal started in the discarded prefix, or explicitly `(none)` when nothing qualifies.
+- [x] #2 A deterministic provider-free captured-request regression reaches the default production split-turn path with no history-summary request and distinguishes the missing prompt section from the corrected request.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -38,3 +45,15 @@ Released upstream v0.10.1 asks the dedicated split-turn prefix summary to captur
 
 3. Show the regression fails at the missing instruction on unchanged production text and passes with the section present. Run the focused compaction suite from `packages/coding-agent` and the repository’s `npm run check` and `npm run check:test-policy`. Add the normal coding-agent changelog fragment; record the exact offline evidence in PAPI-69 without claiming live model behavior, full parity, or changing PAPI-16.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Provider-free regression: from packages/coding-agent, `npx tsx ../../node_modules/vitest/dist/cli.js --run test/compaction.test.ts -t PAPI-69` failed on the unchanged prefix prompt at the missing Outstanding Work heading after proving one prefix-only request; the full compaction test file then passed (45 tests) with the prompt fixed. This validates the sent request, not live model behavior.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Split-turn prefix requests now ask for in-flight work started in the discarded prefix, even without a history request. History/update/branch prompts, routing, budget logic, and persistence are unchanged. The regression captures the default production request without using a live provider.
+<!-- SECTION:FINAL_SUMMARY:END -->
