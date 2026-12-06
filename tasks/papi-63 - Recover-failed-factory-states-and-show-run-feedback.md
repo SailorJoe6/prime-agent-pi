@@ -4,7 +4,7 @@ title: Recover failed factory states and show run feedback
 status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-06T08:08:00Z'
+updated_date: '2026-12-06T08:15:00Z'
 labels: []
 milestone: m-1
 dependencies:
@@ -24,6 +24,7 @@ modified_files:
   - packages/coding-agent/.changes/papi-63-factory-resume.md
   - prime-agent-runtime/src/rlm/factory_spec.py
   - prime-agent-runtime/test/test_factory_spec.py
+  - prime-agent-runtime/src/rlm/__init__.py
 type: feature
 ordinal: 63000
 ---
@@ -63,4 +64,8 @@ Resume review correction (#3631, upstream v0.10.1): retry only the failed foreac
 AC1/AC3 checkpoint: validated the existing live Factory-off guard before stored or library selection. Disabled run calls reach neither selection nor the host, create no run, and leave stored/library bytes unchanged; both sources run when enabled. Shared DAG/machine validation now rejects positive retries for resident states (matching released v0.10.1), retains explicit zero, and accepts positive task retries. The existing public task retry and foreach Resume regressions still pass. Concurrent runs use run-qualified child names, and the selected run exposes its ID, failed state and failure reason while the other stays running. Negative controls exposed the old resident validation gap and failed when the execution guard or failed-state detail was removed. 35 provider-free tests passed normally and with seeds 17, 42, and 63; npm run check and npm run check:test-policy passed. No live UAT.
 
 Dead-worker comparison (released v0.10.1 8aac8692; #3631 8d58e5b6f, #3632 d356a1c69): upstream relies on distinct child worker processes and a dead-worker delete route. Pi creates child AgentSession runtimes inside the same DaemonMode worker as the parent (daemon-mode.ts admitRlmSubagentRuntime); loss of that worker also removes the in-memory Factory executor. Pi delete already performs exact-child local cleanup without a child daemon handshake. No exact, independently dead worker signal exists on Pi collect. No automatic replacement was added or tested; ordinary task failures were not relabeled infrastructure failures. A child Python REPL exit is a distinct, potentially recoverable event, not proof of task death. AC1 remains open for review of applicability; terminal feedback/navigation was not started.
+
+AC3 review correction: Factory opt-in and the global PAPI-17 Harness refinements preference are separate. With Factory enabled, factory.run rereads live global settings and refuses on harnessRefinements=false before resolving harness state or selecting either a saved or MACHINE.md library definition. The regression fails on 98bf4a725 by reaching harness resolution; fixed tests show no run or child admission and unchanged files, then successful runs through both sources when only Harness refinements returns to on. Separate Factory-off test keeps refinements on. Resident validation, ordinary retries, concurrent identity and pause details, and foreach Resume regressions remain green. 36 provider-free tests passed in normal order and with shuffle seeds 17, 42, and 63; npm run check and npm run check:test-policy passed. No live UAT.
+
+AC1 source applicability (not a runtime recovery claim): released v0.10.1 (8aac8692456c) #3631 (8d58e5b6f) re-collects and replaces an independently reachable child worker at most once; #3632 (d356a1c69; crates/pa-daemon/src/supervisor/routing.rs:551,1039) checks process liveness and tombstones a dead worker without sending it a kill handshake. Pi admits child AgentSessions through the same DaemonMode as the parent (packages/coding-agent/src/modes/daemon/daemon-mode.ts:2856–2944); worker loss also removes the Factory executor. Exact parent/child delete records the local tombstone before disposal and sweeps jobs and artifacts (:2661–2727). Child REPL process exit (core/kernel/repl-manager.ts:635–647) and explicit session close are not evidence of unexpected child AgentSession death. No new death inference, process isolation or automatic replacement was implemented or tested; AC1 remains open for review.
 <!-- SECTION:NOTES:END -->
