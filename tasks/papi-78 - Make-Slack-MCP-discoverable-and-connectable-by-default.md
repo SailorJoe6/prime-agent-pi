@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:59:00Z'
+updated_date: '2026-12-06T23:03:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -116,6 +116,8 @@ Independent rereview completed by openai-codex/gpt-6.2-astra (high; max unsuppor
 Conclusion: both prior findings repaired; no remaining material defect found against PAPI-78. Real local Slack catalog endpoint wins through guarded Connect and persists without hosted client identity; Linear/Notion remain reserved. mcp.list_connections emits settings-owned nonreserved primary ID once, with distinct catalog account and user alias still visible and dispatched to correct respective endpoints; grants are not rewritten. Reviewer compared pinned probes: removing Slack from revised 70-row listing leaves original 69 rows in order; one eligible Slack result and Vercel unchanged.
 
 Reviewer inspected supplied 54 AI + 118 coding test results, not a fresh run. Local Connect uses synthetic grant for real handshake/stores; hosted-Slack test separately covers offline exchange, PKCE/state, exact fixed redirect and refresh. Neither fixture proves live authorization, workspace approval or scopes. All previously disclosed live/fixture coverage limits remain. Independent review is evidence for owner disposition, not merge/lifecycle authority. No live Slack, status change, merge, release, build or runtime activation.
+
+2026-12-06 — Owner accepted reviewed candidate 447974f67471174f707ace79ecd8c56b14e2f002 and final evidence 97d75b6f4572504af1a5c5ee692a4f6985bba097 for one readiness slice. Direct origin/main verified ace8a55cf3fa2e217edc5e5517d6070d8afbb283; Episode HEAD/upstream verified exact accepted candidate, clean. Ordinary-merge that exact main into this existing Episode branch only; stop on drift, conflict or unexpected validation result. Validate combined catalog/offline OAuth/fixed callback/config override/inventory controls, modified suites with distinct shuffles, pinned 70 minus Slack equals original 69/Vercel unchanged, npm run check and explicit test-policy. Publish combined candidate normally and obtain exact-HEAD same-provider independent review. No task status change, live Slack, main mutation, rebase/reset/force/replacement, packages/runtime/release or new scope. Brief ticket-only publication; no lock held through tests.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
