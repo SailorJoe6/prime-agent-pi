@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T23:05:00Z'
+updated_date: '2026-12-06T23:07:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -126,10 +126,16 @@ Combined-tree evidence /tmp/papi-78-readiness/evidence.json and full logs: packa
 Existing explicit-Episode-tsconfig normal-production catalog probe on pinned39386892056a676feb7cff071807abb72cbb4e96: 70 rows, removing Slack exactly equals original69 in order, one eligible Slack search result and Vercel unchanged. Prior source/generated digests retained. No generated asset commit. Reviewer will assess exact combined HEAD and published task evidence; independent review pending.
 
 Limits unchanged: offline only; local Connect synthetic grant exercises real handshake/stores, hosted Slack fixture separately covers OAuth exchange/refresh. Neither proves live Slack sign-in, workspace approval or granted scopes; possible Claude branding disclosed. Upstream fixture omissions remain coverage limits, no generic OAuth rewrite. No live calls, task status edit, product-main merge, build/package/release/runtime action. Ticket-only publication separate from code, no lock held during tests/review.
+
+Independent combined-tree review completed by openai-codex/gpt-6.2-astra (high; strongest supported level from prior max rejection) for exact published code e426e1619def66a6fa8911630d4ddeab2f338e2d against integration main ace8a55cf3fa2e217edc5e5517d6070d8afbb283. No material defect found. Reviewer verified parents are accepted 447974f67471174f707ace79ecd8c56b14e2f002 and exact target main; contribution against main matches accepted contribution against original base, including every changed blob/file mode, with no main-side change touching those files. Local-catalog precedence/settings-owned inventory repairs remain intact, preserving legacy reservations and distinct accounts/aliases.
+
+Reviewed exact regular PAPI-78 blobs in selected independent task repo at accepted 97d75b6f4572504af1a5c5ee692a4f6985bba097, focus 9d7a6d84b33e98516ea0cb85c69cf30ad2217190 and combined validation 96bcefccc107f26583fd6e78aad3bdc33a4d3242. Notes compatibly add integration focus/evidence; request and In Progress unchanged. Reviewer independently compared recorded production catalog output: one eligible Slack, removing Slack restores original69 ordered rows, Vercel unchanged. Inspected 172 passing tests normal and shuffle17/83 plus full check/explicit test-policy logs; did not rerun tests or call Slack.
+
+Coverage limits remain explicit: hosted fixture exercises public client/PKCE/state/exact3118callback on both legs/no secret or DCR/verification/refresh; local override uses synthetic grant then real handshake/stores. No live authorization, workspace approval or granted-scope proof. Upstream fixture omissions are not demonstrated live failures. Same-provider review found no material defect, not lifecycle/merge authorization. Readiness slice complete, reporting exact OIDs to owning Conversation and stopping idle. No task status edit, product-main merge, runtime activation/build/package/release, new scope or cleanup.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Published code 447974f67471174f707ace79ecd8c56b14e2f002 provides default Slack discovery/public desktop OAuth and preserves explicit local catalog endpoints and settings-owned connection rows. Offline RED/GREEN regressions, 172 focused tests, shuffled modified-suite runs, repository check/test-policy and pinned catalog controls passed. Same-provider independent Astra rereview confirms both prior findings repaired and no remaining material defect found. Live Slack authorization, workspace approval and scopes remain untested; fixture limitations and possible Claude branding disclosed. Task remains In Progress for owning Conversation disposition; no merge, release or runtime activation.
+Readiness candidate e426e1619def66a6fa8911630d4ddeab2f338e2d published on existing Episode branch, ordinary merge of accepted 447974f67471174f707ace79ecd8c56b14e2f002 with exact integration main ace8a55cf3fa2e217edc5e5517d6070d8afbb283. All 172 offline focused tests normal and shuffled17/83, catalog preservation controls, full check and explicit test-policy passed. Independent same-provider Astra exact-HEAD review found no material defect and confirmed contribution unchanged by integration. Live Slack sign-in/workspace approval/scopes remain unverified; local Connect synthetic grant and hosted/upstream fixture limits disclosed. Task remains In Progress for owner disposition; no product-main/lifecycle/runtime/release action.
 <!-- SECTION:FINAL_SUMMARY:END -->
