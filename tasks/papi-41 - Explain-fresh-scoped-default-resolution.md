@@ -1,10 +1,10 @@
 ---
 id: PAPI-41
 title: Explain fresh scoped default resolution
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-06T05:01:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -31,3 +31,12 @@ v0.10.1 waited for private defaults; fresh session create and opening status/his
 - [ ] #1 A delayed fixture grant for the configured in-scope private model lets the intended selection win.
 - [ ] #2 A definitively unavailable default produces a recorded fallback reason and respects the requested scope.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace fresh session creation from CLI/daemon and the runtime SDK into model selection. Keep the original `--models` / `enabledModels` patterns until readiness is resolved; an empty early match is not an unrestricted scope. Preserve explicit model precedence and the existing saved-model restore path. Compare Print restored defaults only under TASK-1; do not add a second selector for it.
+2. At the fresh selection boundary, use the existing bounded catalog/auth readiness mechanism when the configured private default could match the requested scope but is not yet available. Re-resolve eligibility after readiness using the active auth/team and ordinary scope matching. An authorized in-scope default wins before startup is finalized. If it cannot be selected, use the normal eligible in-scope alternative or the existing no-model outcome if there is none. Do not synthesize or select an ungranted private model, widen the scope, or silently switch auth routes.
+3. Carry the actual selection and, when the configured default cannot be used, the reason through opening status and session history. Reuse existing fallback presentation and an appropriate durable session entry; keep the explanation out of model context and machine stdout. Distinguish definitive unavailability from an unresolved readiness deadline. Do not record a fallback when a delayed grant succeeds.
+4. Test the supported fresh-create path with a disposable auth/catalog fixture: hold the private grant behind a deferred event, prove startup does not commit the fallback, then release it and check the opening selection and history. In the definitive-denial case include both an eligible in-scope fallback and an attractive out-of-scope decoy; assert the real selected model, opening reason and saved history readback. Cover empty eligible scope, explicit override and saved restore precedence. Show that disabling the wait or dropping the recorded reason breaks the corresponding public-path assertion. Run the affected package tests with multiple shuffle seeds, `npm run check`, and `npm run check:test-policy`; add a coding-agent changelog fragment for the user-visible behavior. No live provider required.
+<!-- SECTION:PLAN:END -->
