@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T23:03:00Z'
+updated_date: '2026-12-06T23:05:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -118,6 +118,14 @@ Conclusion: both prior findings repaired; no remaining material defect found aga
 Reviewer inspected supplied 54 AI + 118 coding test results, not a fresh run. Local Connect uses synthetic grant for real handshake/stores; hosted-Slack test separately covers offline exchange, PKCE/state, exact fixed redirect and refresh. Neither fixture proves live authorization, workspace approval or scopes. All previously disclosed live/fixture coverage limits remain. Independent review is evidence for owner disposition, not merge/lifecycle authority. No live Slack, status change, merge, release, build or runtime activation.
 
 2026-12-06 — Owner accepted reviewed candidate 447974f67471174f707ace79ecd8c56b14e2f002 and final evidence 97d75b6f4572504af1a5c5ee692a4f6985bba097 for one readiness slice. Direct origin/main verified ace8a55cf3fa2e217edc5e5517d6070d8afbb283; Episode HEAD/upstream verified exact accepted candidate, clean. Ordinary-merge that exact main into this existing Episode branch only; stop on drift, conflict or unexpected validation result. Validate combined catalog/offline OAuth/fixed callback/config override/inventory controls, modified suites with distinct shuffles, pinned 70 minus Slack equals original 69/Vercel unchanged, npm run check and explicit test-policy. Publish combined candidate normally and obtain exact-HEAD same-provider independent review. No task status change, live Slack, main mutation, rebase/reset/force/replacement, packages/runtime/release or new scope. Brief ticket-only publication; no lock held through tests.
+
+2026-12-06 — Readiness combined candidate published e426e1619def66a6fa8911630d4ddeab2f338e2d on existing origin/JLanders/prime-agent-papi-78-episode-4a816eec; direct ls-remote matched, clean checkout. Ordinary ort merge parents are accepted candidate 447974f67471174f707ace79ecd8c56b14e2f002 and exact authorized integration main ace8a55cf3fa2e217edc5e5517d6070d8afbb283, no conflicts. Direct origin/main verified exact target before merge and before candidate publication. No main mutation/rebase/reset/force/replacement.
+
+Combined-tree evidence /tmp/papi-78-readiness/evidence.json and full logs: packages/ai mcp-catalog3 + mcp-oauth47 + local-catalog4=54; packages/coding-agent manager41 + provider-identity11 + service-catalog53 + catalog-eligibility13=118. All 172 pass normal run and each distinct shuffle seed17/83; commands from respective package roots npx tsx ../../node_modules/vitest/dist/cli.js --run test/<named-suite>.test.ts (shuffle --sequence.shuffle --sequence.seed=<seed>). Covers offline OAuth request/body, PKCE/state, exact fixed callback/no alternate port/secret/DCR, local override Connect, settings-owned inventory deduplication and distinct accounts/aliases/endpoints. npm run check passed in full with no fixes; separate npm run check:test-policy passed, git diff --check clean.
+
+Existing explicit-Episode-tsconfig normal-production catalog probe on pinned39386892056a676feb7cff071807abb72cbb4e96: 70 rows, removing Slack exactly equals original69 in order, one eligible Slack search result and Vercel unchanged. Prior source/generated digests retained. No generated asset commit. Reviewer will assess exact combined HEAD and published task evidence; independent review pending.
+
+Limits unchanged: offline only; local Connect synthetic grant exercises real handshake/stores, hosted Slack fixture separately covers OAuth exchange/refresh. Neither proves live Slack sign-in, workspace approval or granted scopes; possible Claude branding disclosed. Upstream fixture omissions remain coverage limits, no generic OAuth rewrite. No live calls, task status edit, product-main merge, build/package/release/runtime action. Ticket-only publication separate from code, no lock held during tests/review.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
