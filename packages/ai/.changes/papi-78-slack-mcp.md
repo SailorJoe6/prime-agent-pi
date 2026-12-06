@@ -1,1 +1,2 @@
 - Added Slack to the default MCP catalog alongside existing integrations.
+- Fixed local Slack catalog entries being rejected as reserved built-ins.

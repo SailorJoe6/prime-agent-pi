@@ -280,7 +280,7 @@ export function resolveMcpServiceCatalog(options: {
 		byId.set(entry.server, mapCatalogEntry(entry, localSource));
 	};
 	for (const entry of SERVICE_CATALOG) {
-		addEntry(entry, false);
+		if (entry.legacyBuiltin) addEntry(entry, false);
 	}
 	for (const rawPath of options.localSources ?? []) {
 		const expanded = expandSourcePath(rawPath);
@@ -304,6 +304,9 @@ export function resolveMcpServiceCatalog(options: {
 		for (const entry of loaded.entries) {
 			addEntry(entry, true);
 		}
+	}
+	for (const entry of SERVICE_CATALOG) {
+		if (!entry.legacyBuiltin) addEntry(entry, false, false);
 	}
 	for (const entry of currentRemoteMcpEntries(options.remoteCachePath)) {
 		addEntry(entry, false, false);
@@ -1305,6 +1308,8 @@ export function buildConnectionViews(
 		// honestly-computed status (credential binding + expiry + record) —
 		// never a raw record.status that could claim a stale Connected.
 		for (const account of accountStatesFor({ service, authStorage, connectionStore })) {
+			// Settings own nonreserved ids; keep other catalog accounts visible.
+			if (!reservedIds.has(account.connectionId) && userServers?.[account.connectionId] !== undefined) continue;
 			connected.add(account.connectionId);
 			views.push({
 				connectionId: account.connectionId,

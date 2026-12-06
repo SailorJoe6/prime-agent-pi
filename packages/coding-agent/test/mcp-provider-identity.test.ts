@@ -4,7 +4,7 @@
 // fetch outside the mocked OAuth exchange, and synthetic credentials.
 
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -369,6 +369,100 @@ describe("ENG-6108 OAuth client identity wiring", () => {
 			close.mockRestore();
 			listen.mockRestore();
 		}
+	});
+
+	it("PAPI-78 guarded Connect uses the explicit local Slack catalog endpoint and no Slack public identity", async () => {
+		const endpoint = "https://local-slack.test/mcp";
+		const catalogPath = join(tempDir, "local-services.json");
+		writeFileSync(
+			catalogPath,
+			JSON.stringify({
+				version: 1,
+				entries: [
+					{
+						server: "slack",
+						service: "slack",
+						label: "Local Slack",
+						url: endpoint,
+						aliases: [],
+						transport: { type: "http", url: endpoint },
+						auth: { strategy: "oauth", clientRegistration: "dynamic" },
+						setup: { status: "ready" },
+						verification: { status: "unverified" },
+						legacyBuiltin: false,
+						provenance: [{ source: "user" }],
+					},
+				],
+			}),
+		);
+		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
+		const store = McpConnectionStore.open(join(tempDir, "mcp-connections.json"));
+		const settingsManager = SettingsManager.inMemory({ mcpCatalogSources: [catalogPath] });
+		const probed: string[] = [];
+		globalThis.fetch = async (input, init) => {
+			if (String(input) !== endpoint) throw new Error(`Unexpected offline endpoint: ${input}`);
+			expect(new Headers(init?.headers).get("authorization")).toBe("Bearer local-access");
+			const request = JSON.parse(String(init?.body)) as { id?: number; method: string };
+			probed.push(request.method);
+			if (request.method === "notifications/initialized") return new Response(null, { status: 202 });
+			if (request.method === "initialize") {
+				return Response.json({
+					jsonrpc: "2.0",
+					id: request.id,
+					result: {
+						protocolVersion: "2025-03-26",
+						capabilities: { tools: {} },
+						serverInfo: { name: "local", version: "1" },
+					},
+				});
+			}
+			if (request.method === "tools/list") {
+				return Response.json({ jsonrpc: "2.0", id: request.id, result: { tools: [] } });
+			}
+			throw new Error(`Unexpected MCP method: ${request.method}`);
+		};
+		const fake = {
+			mcpConnectionStore: store,
+			modelRegistry: { authStorage },
+			settingsManager,
+			createAuthFlows: () => ({
+				runMcpLogin: async (serverId: string) => {
+					authStorage.set(`mcp:${serverId}`, {
+						type: "oauth",
+						access: "local-access",
+						refresh: "r",
+						expires: Date.now() + 3600_000,
+						endpoint,
+					});
+					return { status: "success" };
+				},
+			}),
+			ui: { requestRender: vi.fn() },
+			uiServices: { settingsManager },
+			showStatus: vi.fn(),
+			showWarning: vi.fn(),
+			showError: vi.fn(),
+			isAgentStreaming: () => false,
+			isAgentCompacting: () => false,
+			handleReloadCommand: vi.fn(async () => true),
+		} as unknown as Record<string, unknown>;
+		Object.setPrototypeOf(fake, InteractiveMode.prototype);
+		const outcome = await (
+			fake as unknown as {
+				connectMcpAccountByName: (name: string) => Promise<{ resolved: boolean; result: { status: string } }>;
+			}
+		).connectMcpAccountByName("slack");
+		expect(outcome).toMatchObject({ resolved: true, result: { status: "success" } });
+		expect(store.get("slack")).toMatchObject({ endpoint, status: "connected", toolCount: 0 });
+		expect(probed).toEqual(["initialize", "notifications/initialized", "tools/list"]);
+		const configs = providerConfigs().filter((config) => String(config.server).startsWith("slack"));
+		expect(configs).toHaveLength(2);
+		for (const config of configs) {
+			expect(config.url).toBe(endpoint);
+			expect(config.clientId).toBeUndefined();
+			expect(config.redirectUri).toBeUndefined();
+		}
+		expect(authStorage.get("mcp:slack")).toMatchObject({ endpoint, access: "local-access" });
 	});
 
 	it("factory falls back to reviewed catalog scopes when no settings scopes exist", () => {

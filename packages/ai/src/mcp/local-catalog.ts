@@ -11,7 +11,7 @@
  * trusted: provenance may only claim the `user` source, `legacyBuiltin` and
  * `metadata-reviewed` review status cannot be self-asserted, audit-derived
  * `setup.readiness` evidence cannot be self-asserted, and ids colliding with
- * bundled catalog entries are refused
+ * reserved legacy built-ins are refused
  * (no silent override/rebind of built-ins). Errors are visible and bounded: they name the file, entry index
  * and problem category, and never echo raw input values (a malformed URL or
  * JSON may carry secrets). How local entries interact with `mcpServers`
@@ -27,7 +27,7 @@ export const MAX_LOCAL_CATALOG_BYTES = 256 * 1024;
 export const MAX_LOCAL_CATALOG_ENTRIES = 50;
 
 export interface LocalCatalogLoadResult {
-	/** Validated local entries, frozen, in file order (ids guaranteed unique and non-bundled). */
+	/** Validated local entries, frozen, in file order (ids guaranteed unique and nonreserved). */
 	entries: readonly McpServiceEntry[];
 	/** Path the entries were loaded from (empty when the file does not exist). */
 	path: string;
@@ -152,7 +152,7 @@ export function loadLocalServiceCatalog(filePath: string): LocalCatalogLoadResul
 		if (seenLocal.has(entry.server)) {
 			throw new Error(`${at}: duplicate local id "${entry.server}"`);
 		}
-		const bundled = SERVICE_CATALOG.find((candidate) => candidate.server === entry.server);
+		const bundled = SERVICE_CATALOG.find((candidate) => candidate.legacyBuiltin && candidate.server === entry.server);
 		if (bundled) {
 			throw new Error(
 				`${at}: id "${entry.server}" collides with the bundled catalog entry for "${bundled.label}"; local sources cannot shadow or rebind built-ins — pick another id`,

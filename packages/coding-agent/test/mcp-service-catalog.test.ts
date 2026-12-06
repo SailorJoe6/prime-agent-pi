@@ -964,6 +964,31 @@ describe("resolveMcpServiceCatalog", () => {
 		}
 	});
 
+	it("PAPI-78 keeps explicit local Slack ahead of compiled defaults but preserves legacy reservations", () => {
+		const localEndpoint = "https://local-slack.test/mcp";
+		const resolution = resolveMcpServiceCatalog({
+			localSources: ["/first.json", "/second.json"],
+			loadLocal: (path) => ({
+				path,
+				entries: ["slack", "linear", "notion"].map((server) =>
+					bundledEntry({ server, url: path === "/first.json" ? localEndpoint : "https://later.test/mcp" }),
+				),
+			}),
+		});
+		expect(resolution.descriptors.filter((service) => service.serviceId === "slack")).toEqual([
+			expect.objectContaining({ localSource: true, transport: { type: "http", url: localEndpoint } }),
+		]);
+		for (const server of ["linear", "notion"]) {
+			const compiled = SERVICE_CATALOG.find((entry) => entry.server === server);
+			if (!compiled) throw new Error(`Missing compiled legacy service ${server}`);
+			expect(resolution.descriptors.find((service) => service.serviceId === server)).toMatchObject({
+				legacyBuiltin: true,
+				transport: { type: "http", url: compiled.url },
+			});
+		}
+		expect(resolution.diagnostics.filter((line) => line.includes('"slack"'))).toHaveLength(1);
+	});
+
 	it("surfaces declared-but-missing sources and duplicate ids as visible diagnostics", () => {
 		const resolution = resolveMcpServiceCatalog({
 			localSources: ["/missing/services.json", "/dup/a.json", "/dup/b.json"],
