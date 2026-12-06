@@ -209,7 +209,8 @@ an individual state to override it:
 - `escalate` (default): pause the run without cancelling admitted siblings.
   Resume that run by ID to retry the failed entry, without replaying settled
   predecessor states or affecting other runs. If the entry fails again, the
-  run pauses again. A `foreach` entry resumes with a fresh set of item attempts.
+  run pauses again. In a `foreach` entry, only the failed item is retried.
+  Completed outputs, active children, and queued items are kept.
 - `continue`: keep processing eligible work without pausing or cancelling
   siblings. The run finishes with `state: "error"` if any entry failed.
 - `fail_fast`: end the run with `state: "error"`, without starting downstream

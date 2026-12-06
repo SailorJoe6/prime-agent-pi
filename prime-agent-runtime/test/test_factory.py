@@ -1260,6 +1260,81 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                         async with asyncio.timeout(3):
                             await asyncio.gather(*(rlm.factory.stop(run) for run in runs))
 
+    async def test_papi_63_foreach_resume_preserves_completed_live_and_pending_items(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        rlm.harness.save_factory("resume-index", {
+            "run": {"max_parallel": 2, "failure_policy": "escalate"},
+            "nodes": [
+                {"id": "list", "subagent": {"prompt": "List chapters"},
+                 "outputs": [{"name": "chapters", "type": "json"}]},
+                {"id": "index", "subagent": {"prompt": "Index {chapter}"},
+                 "inputs": [{"name": "chapter", "type": "json", "from": "list.chapters"}],
+                 "foreach": {"over": "chapter", "max": 4},
+                 "outputs": [{"name": "index", "type": "text"}]},
+                {"id": "publish", "subagent": {"prompt": "Publish {index}"},
+                 "inputs": [{"name": "index", "type": "text", "from": "index.index"}]},
+            ],
+        })
+        started = asyncio.Queue()
+        prompts = []
+        gates = {}
+
+        async def host(kind, data):
+            if kind == "rlm.run":
+                prompt = data["prompt"]
+                prompts.append(prompt)
+                child = f"chapter-{len(prompts)}"
+                gates[child] = asyncio.get_running_loop().create_future()
+                started.put_nowait((child, prompt))
+                return {"rlm_child_id": child, "name": data["kwargs"]["name"],
+                        "session_dir": str(self.directory), "model": "fake"}
+            if kind == "rlm.collect":
+                child, = data["targets"]
+                return {"results": [{"rlm_child_id": child, "settled": True, **await gates[child]}]}
+            self.assertEqual(kind, "rlm.delete_subagent")
+            return {"subagent": {"rlm_child_id": data["target"], "status": "running"}}
+
+        async def next_child(expected):
+            child, prompt = await started.get()
+            self.assertEqual(prompt, expected)
+            return child
+
+        def release(child, output="", *, status="done"):
+            gates[child].set_result({"status": status, "factory_answer_preview": output})
+
+        with patch("rlm.host_request", side_effect=host):
+            run = (await rlm.factory.run("resume-index"))["run_id"]
+            try:
+                async with asyncio.timeout(3):
+                    release(await next_child("List chapters"), '{"chapters":["preface","body","notes","appendix"]}')
+                    completed = await next_child("Index preface")
+                    failed = await next_child("Index body")
+                    release(completed, "Preface output")
+                    active = await next_child("Index notes")
+                    release(failed, status="error")
+                    paused = await rlm.factory.watch(run, timeout=2)
+                    self.assertEqual(paused["state"], "paused")
+                    self.assertEqual(paused["active_children"], {"index": [active]})
+
+                    await rlm.factory.resume(run)
+                    retried = await next_child("Index body")
+                    resumed = await rlm.factory.watch(run)
+                    self.assertEqual(resumed["active_children"], {"index": [active, retried]})
+                    self.assertEqual(resumed["queued"], {"index": 1})
+                    release(retried, "Body output")
+                    release(await next_child("Index appendix"), "Appendix output")
+                    release(active, "Original notes output")
+                    publish = await next_child("Publish Preface output\n\nBody output\n\nOriginal notes output\n\nAppendix output")
+                    release(publish)
+                    done = await rlm.factory.watch(run, timeout=2)
+                    self.assertEqual(done["state"], "done")
+                    self.assertEqual(len(prompts), 7)
+            finally:
+                for gate in gates.values():
+                    if not gate.done():
+                        gate.set_result({"status": "done"})
+                await rlm.factory.stop(run)
+
     async def test_papi_13_failed_foreach_admission_drops_pending_items_and_partial_outputs(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
         rlm.harness.save_factory("chapter-index", {
