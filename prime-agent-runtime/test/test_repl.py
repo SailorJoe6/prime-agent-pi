@@ -1185,7 +1185,8 @@ class ReplTest(unittest.TestCase):
     def test_papi_24_omitted_none_and_unwired_bounds_keep_final_result(self):
         for label, wiring, arguments in (("omitted", "1", ""), ("none", "1", ", yield_after=None"),
                                           ("unwired", "", ", yield_after=10"),
-                                          ("thread", "1", ", yield_after=10")):
+                                          ("thread", "1", ", yield_after=10"),
+                                          ("worker-loop", "1", ", yield_after=10")):
             with self.subTest(label=label):
                 listener, command = self._papi_24_command_gate()
                 self.repl.send({"type": "execute", "id": label, "code": "\n".join([
@@ -1199,7 +1200,11 @@ class ReplTest(unittest.TestCase):
                     "    return real_call_later(delay, callback, *args, context=context)",
                     "loop.call_later = reject_bound",
                     "try:",
-                    *([f"    handle = await asyncio.to_thread(bash, {command!r}{arguments})",
+                    *(["    async def worker_create():",
+                       f"        return bash({command!r}{arguments})",
+                       "    handle = await asyncio.to_thread(lambda: asyncio.run(worker_create()))",
+                       "    result = await handle"] if label == "worker-loop" else
+                      [f"    handle = await asyncio.to_thread(bash, {command!r}{arguments})",
                        "    result = await handle"] if label == "thread" else
                       [f"    result = await bash({command!r}{arguments})"]),
                     "finally:",

@@ -79,9 +79,11 @@ ends. Short commands return the unchanged `BashResult` without a second notice.
 Omitting `yield_after` (or passing `None`) always retains completion-waiting
 behavior. Standalone runtimes and hosts without the completion handler also
 wait for the final result, even with an explicit bound. The same fallback applies
-when a handle has no registered completion notifier, such as a handle created
-through `await asyncio.to_thread(bash, command, yield_after=10)`. No daemon
-protocol or session-record format changes are needed.
+when a handle has no completion notifier on its originating cell's event loop,
+such as a handle created through `await asyncio.to_thread(bash, command, yield_after=10)`
+or inside a worker's temporary `asyncio.run` loop. A temporary loop can cancel
+its notifier on shutdown, so registration there does not enable bounded waits.
+No daemon protocol or session-record format changes are needed.
 
 Before the bound, cancelling a first owned await still kills and confirms the
 process group; cancelling an await of a released background handle only stops

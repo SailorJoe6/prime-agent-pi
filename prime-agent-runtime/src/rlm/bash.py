@@ -260,7 +260,7 @@ class BashHandle:
         self._creating_cell_finished = completion_context[0] if completion_context else None
         self._creating_cell_task = completion_context[1] if completion_context else None
         self._awaited_by_creating_cell = False
-        self._completion_notice_registered = False
+        self._completion_notice_loop: asyncio.AbstractEventLoop | None = None
         self._buffer = _BoundedBuffer()
         self._done = threading.Event()
         self._eof = threading.Event()
@@ -722,7 +722,7 @@ class BashHandle:
             repl.emit({"application/vnd.prime-agent.bash-activity+json": {**activity, "active": False}})
             raise
         task.add_done_callback(_consume_notice_task)
-        self._completion_notice_registered = True
+        self._completion_notice_loop = loop
 
     async def _notify_background_completion(
         self, cell_finished: asyncio.Event, activity: dict[str, Any]
@@ -973,9 +973,11 @@ class BashHandle:
         self._released = True
         completed = False
         yielded = False
+        # A worker's temporary loop can cancel its notifier before the cell ends.
         bound = (
             self._yield_after
-            if self._completion_notice_registered
+            if self._creating_cell_task is not None
+            and self._completion_notice_loop is self._creating_cell_task.get_loop()
             and os.environ.get("PRIME_AGENT_BASH_COMPLETION_NOTICES") == "1"
             else None
         )
