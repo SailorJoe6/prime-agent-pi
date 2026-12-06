@@ -4,7 +4,7 @@ title: Page and search the saved-session roster
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T00:39:00Z'
+updated_date: '2026-12-06T00:41:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -41,3 +41,9 @@ v0.10.1 paged roster fixture, ba119a481. Agents view + saved catalog. Keep exist
 3. Use the current Agents view query matching and scope rules across the saved catalog, including rows from beyond the loaded pages. Show that search is still working rather than prematurely reporting no results. Clearing/changing the query or reconnecting must not let an old response override the current query or selected row.
 4. Adapt `saved-session-catalog.test.ts` and the existing Agents view tests. With >200 saved fixtures (e.g. 600), check exact initial membership/order and no eager older page delivery on the supported path, scroll across page boundaries with no gaps or duplicates, and find an oldest-only match before its page has been loaded. Include a live/saved overlap and detached-row and selection checks across paging/search/refresh. Keep existing saved actions and unpaged behavior covered. Run each modified test file from the package root, use seeded runs if async ordering changes, confirm the AC tests fail with the corresponding behavior disabled, and run `npm run check`. Add a coding-agent changelog fragment and record executed evidence against the three ACs; no runtime activation or release.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1: add local paging over legacy daemon catalog results in the Agents view: newest 200 saved rows initially, navigation reveals older rows, and search keeps the complete catalog available. Preserve full catalog reconciliation for ancestry/scope, live overlap, and selection. This is a partial implementation: list_saved_sessions still transfers the complete catalog; optional capability-gated daemon-side page delivery remains a later slice. No AC is claimed complete until focused tests and remaining delivery requirements are verified.
+<!-- SECTION:NOTES:END -->
