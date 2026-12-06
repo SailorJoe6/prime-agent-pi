@@ -1,10 +1,10 @@
 ---
 id: PAPI-57
 title: Show the selected running child’s progress note in the roster
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-12-06T07:17:00Z'
+updated_date: '2026-12-06T07:19:00Z'
 labels: []
 milestone: m-1
 dependencies: []
