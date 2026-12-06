@@ -1,9 +1,10 @@
 ---
 id: PAPI-74
 title: Reject saved session IDs that escape the artifact root
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-06T17:12:00Z'
+updated_date: '2026-12-06T17:24:00Z'
 labels: []
 dependencies: []
 references:
@@ -34,3 +35,13 @@ Fix the actual header/artifact trust boundary with the smallest justified ID/pat
 - [ ] #2 Valid saved-session IDs load and write artifacts at intended paths through supported sync/async/open/list routes; malformed IDs fail truthfully without silently rewriting identity or requiring a fresh state directory.
 - [ ] #3 Modified focused suites and required checks pass with preserved .9.8 session/state/integration behavior; exact failed-before/passing-after evidence and any protocol/format impacts are recorded.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. In the isolated Orca checkout based exactly on 33fe25948315baf8b238be48d6886f73fc078844, inspect saved-header parsing, synchronous/buffer/asynchronous (including streaming) loading, opening, listing, artifact-path construction and SemanticEdgeRecorder integration. Use disposable synthetic state only.
+2. Add regression coverage in existing suites showing ../outside and .. reach actual out-of-root recorder writes before the fix. Add valid UUID and safe historical-ID controls through supported load/open/list routes. Preserve evidence of the failing-before run.
+3. Apply the smallest shared validation at the saved-header/artifact trust boundaries. Reject malformed or escaping IDs with truthful failures before artifact writes; retain safe existing identities, transcripts and state paths without rewriting or migration. Do not introduce UUID-only validation or hypothetical symlink hardening.
+4. Run modified focused tests, relevant shuffled repeats, npm run check and npm run check:test-policy. Record passing-after evidence, compatibility limits and whether any daemon wire shape changed. Add the coding-agent changelog fragment.
+5. Commit and push only owned source/test/changelog paths on the worker branch. Record evidence in this task and leave final acceptance, Done, merge and release to the parent. Before source edits, coordinate publication of In Planning and then In Progress in the independent task store with the parent.
+<!-- SECTION:PLAN:END -->
