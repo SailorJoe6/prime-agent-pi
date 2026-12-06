@@ -139,6 +139,8 @@ export interface AgentConnectionSavedSessionInfo {
 	allMessagesText: string;
 	agentStatus?: AgentConnectionAgentStatus;
 	usage?: SessionUsageSummary;
+	/** Deleted descendant spend retained separately from this session's own usage. */
+	retainedDeletedChildCost?: number;
 	/** Last recorded provider/model selector; absent for sessions that never ran a model. */
 	model?: { provider: string; modelId: string };
 }

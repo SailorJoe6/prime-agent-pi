@@ -1385,6 +1385,63 @@ describe("ACP mode end to end", () => {
 		close();
 	});
 
+	it.each(["stop", "length"] as const)(
+		"PAPI-71 #3363: preserves final %s after cancellation crosses the response boundary",
+		async (stopReason) => {
+			const harness = await createHarness();
+			harness.setResponses([fauxAssistantMessage("answer", { stopReason })]);
+			const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
+			let entered!: () => void;
+			let release!: () => void;
+			let aborted!: () => void;
+			const enteredBoundary = new Promise<void>((resolve) => {
+				entered = resolve;
+			});
+			const releaseBoundary = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const abortStarted = new Promise<void>((resolve) => {
+				aborted = resolve;
+			});
+			const abortAndClearQueue = connection.abortAndClearQueue.bind(connection);
+			const abortSpy = vi.spyOn(connection, "abortAndClearQueue").mockImplementation(async () => {
+				aborted();
+				return abortAndClearQueue();
+			});
+			const { client, updates, close } = connectAcpClient(connection, {
+				beforeAcpUpdatePublish: async (update) => {
+					if (acpUpdatePhase(update) !== "responseBoundary") return;
+					entered();
+					await releaseBoundary;
+				},
+			});
+			try {
+				await client.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {} });
+				const session = await client.request("session/new", { cwd: harness.tempDir, mcpServers: [] });
+				const pending = client.request("session/prompt", {
+					sessionId: session.sessionId,
+					prompt: [{ type: "text", text: "gate boundary" }],
+				});
+				await enteredBoundary;
+				await client.notify("session/cancel", { sessionId: session.sessionId });
+				await abortStarted;
+				release();
+				const result = await pending;
+				expect(result.stopReason).toBe(stopReason === "length" ? "max_tokens" : "end_turn");
+				const metadata = updates.map((item) => item.update?._meta?.[PRIME_AGENT_META_NAMESPACE]).filter(Boolean);
+				expect(metadata.filter((item) => item.phase === "responseBoundary")).toEqual([
+					expect.objectContaining({ outcome: "result" }),
+				]);
+				expect(metadata.filter((item) => item.phase === "terminalQuiescence")).toEqual([]);
+			} finally {
+				release();
+				abortSpy.mockRestore();
+				close();
+				harness.cleanup();
+			}
+		},
+	);
+
 	it("does not invent terminal quiescence after cancellation crosses the response boundary", async () => {
 		let entered!: () => void;
 		let release!: () => void;

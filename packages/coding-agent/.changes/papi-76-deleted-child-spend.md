@@ -1,0 +1,1 @@
+- Fixed saved agents-view totals dropping deleted child spend while keeping deleted rows hidden.

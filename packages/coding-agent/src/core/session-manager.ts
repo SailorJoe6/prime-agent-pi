@@ -327,7 +327,20 @@ export function getSessionArtifactsRoot(sessionDir: string): string {
 	return join(dirname(sessionDir), "session-artifacts");
 }
 
+export function isSafeSessionId(value: unknown): value is string {
+	return typeof value === "string" && value.length > 0 && value !== "." && value !== ".." && !/[\\/\0]/.test(value);
+}
+
+function assertSafeSessionId(value: unknown): asserts value is string {
+	if (!isSafeSessionId(value)) {
+		throw new Error(
+			`Invalid session ID ${JSON.stringify(value)}: expected a non-empty filename without path separators, NUL, or dot segments`,
+		);
+	}
+}
+
 export function getSessionArtifactPath(sessionDir: string, sessionId: string): string {
+	assertSafeSessionId(sessionId);
 	return join(getSessionArtifactsRoot(sessionDir), sessionId);
 }
 
@@ -757,9 +770,10 @@ function parsesAsJson(line: Buffer): boolean {
 function finalizeLoadedEntries(entries: FileEntry[]): FileEntry[] {
 	if (entries.length === 0) return entries;
 	const header = entries[0];
-	if (header.type !== "session" || typeof (header as any).id !== "string") {
+	if (header.type !== "session") {
 		return [];
 	}
+	assertSafeSessionId(header.id);
 	applyChildUsageAttributions(entries);
 	return entries;
 }
@@ -1585,7 +1599,7 @@ function foldSessionScanLine(acc: SessionScanAccumulator, lineBuffer: Buffer): v
 		if (summarizationUsage) addAssistantUsage(acc.summarizationUsage, summarizationUsage);
 	}
 	if (!acc.header) {
-		if (entry.type !== "session") {
+		if (entry.type !== "session" || !isSafeSessionId(entry.id)) {
 			acc.invalid = true;
 			return;
 		}
@@ -1772,10 +1786,14 @@ export class SessionManager {
 	 * lets the async daemon path skip the synchronous re-read.
 	 */
 	setSessionFile(sessionFile: string, preloadedEntries?: FileEntry[]): void {
-		this.sessionFile = resolve(sessionFile);
-		if (existsSync(this.sessionFile)) {
-			if (this.persist && preloadedEntries === undefined) repairJsonlDamage(this.sessionFile);
-			this.fileEntries = preloadedEntries ?? loadEntriesFromFile(this.sessionFile);
+		const prospectiveFile = resolve(sessionFile);
+		if (existsSync(prospectiveFile)) {
+			if (this.persist && preloadedEntries === undefined) repairJsonlDamage(prospectiveFile);
+			const entries = preloadedEntries ?? loadEntriesFromFile(prospectiveFile);
+			const header = entries.find((e) => e.type === "session") as SessionHeader | undefined;
+			if (entries.length > 0) assertSafeSessionId(header?.id);
+			this.sessionFile = prospectiveFile;
+			this.fileEntries = entries;
 			this._refreshHasAssistantEntry();
 
 			// If file was empty or corrupted (no valid header), truncate and start fresh
@@ -1789,8 +1807,7 @@ export class SessionManager {
 				return;
 			}
 
-			const header = this.fileEntries.find((e) => e.type === "session") as SessionHeader | undefined;
-			this.sessionId = header?.id ?? createSessionId();
+			this.sessionId = header!.id;
 
 			let shouldRewrite = migrateToCurrentVersion(this.fileEntries);
 			if (header?.parentSession && !isValidRlmDepth(header.rlmDepth)) {
@@ -1804,14 +1821,14 @@ export class SessionManager {
 			this._buildIndex();
 			this.flushed = true;
 		} else {
-			const explicitPath = this.sessionFile;
 			this.newSession();
-			this.sessionFile = explicitPath; // preserve explicit path from --resume selector
+			this.sessionFile = prospectiveFile; // preserve explicit path from --resume selector
 		}
 	}
 
 	newSession(options?: NewSessionOptions): string | undefined {
 		let sessionId = options?.id ?? createSessionId();
+		assertSafeSessionId(sessionId);
 		let sessionFile: string | undefined;
 		const hasExplicitRlmDepth = options !== undefined && Object.hasOwn(options, "rlmDepth");
 		let parentHeader: Partial<SessionHeader> | undefined;

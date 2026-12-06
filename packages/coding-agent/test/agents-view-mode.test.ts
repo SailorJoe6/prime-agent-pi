@@ -1,8 +1,12 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setKeybindings } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
+import { readSessionInfo, SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
 import type { AgentConnectionSavedSessionInfo } from "../src/modes/agent-connection/types.js";
@@ -21,9 +25,13 @@ import {
 	type UnifiedSessionRecord,
 } from "../src/modes/agents-view/agents-view-state.js";
 import { DaemonSessionRecoveringError, DaemonUpdateRestartingError } from "../src/modes/daemon/daemon-errors.js";
+import type { DaemonResponse, DaemonSavedSessionInfo } from "../src/modes/daemon/daemon-protocol.js";
 import { DaemonControlPlaneTransportError } from "../src/modes/daemon/daemon-routed-client.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
+import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
+import { RlmSpawnLedger } from "../src/modes/daemon/rlm-ledger.js";
 import * as savedSessionCatalog from "../src/modes/daemon/saved-session-catalog.js";
+import { deserializeSavedSessionInfo } from "../src/modes/daemon/saved-session-info.js";
 import type { InteractiveModeUiServices } from "../src/modes/interactive/interactive-mode-services.js";
 import { initTheme, stopThemeWatcher } from "../src/modes/interactive/theme/theme.js";
 import { WORKING_ICON_INTERVAL_MS } from "../src/modes/interactive/theme/working-icon.js";
@@ -237,6 +245,287 @@ const settingsManager = {
 	getEditorPaddingX: () => 0,
 	getAutocompleteMaxVisible: () => 5,
 };
+
+describe("PAPI-76 saved agents-view spend", () => {
+	function paidSession(root: string, dir: string, name: string, cost: number, parent?: string, depth = 0) {
+		const manager = SessionManager.create(root, dir);
+		manager.newSession({ rlmDepth: depth, ...(parent ? { parentSession: parent } : {}) });
+		manager.appendSessionInfo(name);
+		manager.appendMessage({ role: "user", content: "synthetic saved accounting fixture", timestamp: 1 });
+		manager.appendMessage({
+			role: "assistant",
+			content: [{ type: "text", text: "fixture answer" }],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "fixture",
+			stopReason: "stop",
+			timestamp: 2,
+			usage: {
+				input: 1,
+				output: 1,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 2,
+				cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+			},
+		});
+		manager.flushNow();
+		const file = manager.getSessionFile();
+		if (!file) throw new Error("Missing fixture transcript");
+		return { manager, file };
+	}
+
+	async function savedCatalog(root: string, sessionsDir: string, discoveries: string[] = []) {
+		const supervisor = new DaemonSupervisor(join(root, "fixture.sock"), {
+			defaultSessionConfig: { agentDir: root, cwd: root, sessionDir: sessionsDir },
+			descriptorDir: join(root, "workers"),
+		}) as unknown as {
+			catalog: object;
+			handleCommand(client: object, command: object): Promise<DaemonResponse | undefined>;
+		};
+		// Real disk catalog and supervisor command, without starting IPC or workers.
+		Object.assign(supervisor.catalog, {
+			list: (cwd: string, dir: string, callbacks: Parameters<typeof SessionManager.list>[2]) =>
+				SessionManager.list(cwd, dir, callbacks),
+		});
+		const client = {
+			socket: {
+				destroyed: false,
+				write: (line: string) => {
+					const frame = JSON.parse(line) as { type: string; id: string; session?: DaemonSavedSessionInfo };
+					if (frame.type === "session_list_item") {
+						expect(frame.id).toBe("papi76-catalog");
+						if (!frame.session) throw new Error("Missing streamed session");
+						discoveries.push(frame.session.id);
+					}
+					return true;
+				},
+			},
+		};
+		const response = await supervisor.handleCommand(client, {
+			id: "papi76-catalog",
+			type: "list_saved_sessions",
+			cwd: root,
+			sessionDir: sessionsDir,
+			scope: "current",
+		});
+		if (!response?.success) throw new Error("Fixture saved catalog failed");
+		return (response.data as { sessions: DaemonSavedSessionInfo[] }).sessions.map(deserializeSavedSessionInfo);
+	}
+
+	function rendered(saved: AgentConnectionSavedSessionInfo[], live: SessionSummary[] = []) {
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			{
+				savedSessions: saved,
+				lastSuccessfulSavedSessions: saved,
+				savedCatalogLoaded: true,
+			},
+		);
+		Reflect.set(view, "lastListedSummaries", live);
+		invoke("reconcileCatalogs", view);
+		const expanded = Reflect.get(view, "expandedSubagentParents") as Set<string>;
+		for (const record of Reflect.get(view, "unifiedRecords") as UnifiedSessionRecord[]) expanded.add(record.identity);
+		invoke("rebuildRows", view);
+		return stripAnsi(view.render(160).join("\n"));
+	}
+
+	it("retains $0.30 in the actual rendered parent after durable deletion and reload without showing the child", async () => {
+		const root = mkdtempSync(join(tmpdir(), "papi76-render-"));
+		try {
+			setKeybindings(new KeybindingsManager());
+			const sessionsDir = join(root, "sessions");
+			const parent = paidSession(root, sessionsDir, "cost-parent", 0);
+			const control = paidSession(root, sessionsDir, "no-child-control", 0.2);
+			const child = paidSession(
+				root,
+				join(parent.manager.getSessionArtifactDir()!, "sub-11111111"),
+				"hidden-worker",
+				0.3,
+				parent.file,
+				1,
+			);
+			const ledger = new RlmSpawnLedger(root, sessionsDir);
+			await ledger.appendSpawn({
+				childId: "sub-11111111",
+				parent: parent.file,
+				child: child.file,
+				depth: 1,
+				name: "hidden-worker",
+			});
+			const initialCatalog = await savedCatalog(root, sessionsDir);
+			const before = rendered(initialCatalog);
+			expect(before.split("\n").find((line) => line.includes("cost-parent"))).toContain("$0.30");
+			expect(before.split("\n").find((line) => line.includes("hidden-worker"))).toContain("$0.30");
+			expect(before.split("\n").find((line) => line.includes("no-child-control"))).toContain("$0.20");
+			const liveParent = summary({
+				id: "live-parent",
+				activeSessionId: "live-parent",
+				sessionId: parent.manager.getSessionId(),
+				sessionFile: parent.file,
+				sessionName: "cost-parent",
+				rlmDepth: 0,
+				usage: { inputTokens: 1, outputTokens: 1, cost: 0.11 },
+			});
+			const liveChild = summary({
+				id: "live-child",
+				activeSessionId: "live-child",
+				sessionId: child.manager.getSessionId(),
+				sessionFile: child.file,
+				sessionName: "hidden-worker",
+				parentSessionPath: parent.file,
+				runtimeKind: "subagent",
+				rlmDepth: 1,
+				usage: { inputTokens: 1, outputTokens: 1, cost: 0.3 },
+			});
+			expect(
+				rendered(initialCatalog, [liveParent, liveChild])
+					.split("\n")
+					.find((line) => line.includes("cost-parent")),
+			).toContain("$0.41");
+			const transcript = readFileSync(child.file, "utf8");
+			await ledger.appendDelete({ childId: "sub-11111111", child: child.file, reason: "user" });
+			const freshLedger = new RlmSpawnLedger(root, sessionsDir);
+			expect(await freshLedger.edges()).toEqual([]);
+			expect(await freshLedger.edges(true)).toMatchObject([{ deleted: "user" }]);
+			expect(readFileSync(child.file, "utf8")).toBe(transcript);
+			const discoveries: string[] = [];
+			const reloaded = await savedCatalog(root, sessionsDir, discoveries);
+			expect(reloaded.map((row) => row.id).sort()).toEqual(
+				[parent.manager.getSessionId(), control.manager.getSessionId()].sort(),
+			);
+			const after = rendered(reloaded);
+			expect(after).not.toContain("hidden-worker");
+			expect(after.split("\n").find((line) => line.includes("no-child-control"))).toContain("$0.20");
+			expect(after.split("\n").find((line) => line.includes("cost-parent"))).toContain("$0.30");
+			expect(discoveries.sort()).toEqual(reloaded.map((row) => row.id).sort());
+			const reopened = SessionManager.open(parent.file);
+			expect(reopened.getSessionId()).toBe(parent.manager.getSessionId());
+			const live = summary({
+				id: "reopened",
+				activeSessionId: "reopened",
+				sessionId: reopened.getSessionId(),
+				sessionFile: parent.file,
+				sessionName: "cost-parent",
+				rlmDepth: 0,
+				usage: { inputTokens: 1, outputTokens: 1, cost: 0.11 },
+			});
+			expect(
+				rendered(reloaded, [live])
+					.split("\n")
+					.find((line) => line.includes("cost-parent")),
+			).toContain("$0.41");
+			expect((await readSessionInfo(child.file))?.usage?.cost).toBe(0.3);
+		} finally {
+			stopThemeWatcher();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+	it.each(["leaf-first", "middle-first"])(
+		"keeps nested spend and single discoveries through %s deletion and reload",
+		async (order) => {
+			const root = mkdtempSync(join(tmpdir(), "papi76-nested-"));
+			try {
+				setKeybindings(new KeybindingsManager());
+				const sessionsDir = join(root, "sessions");
+				const usage = (cost: number) => ({
+					input: 1,
+					output: 1,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 2,
+					cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+				});
+				const parent = paidSession(root, sessionsDir, "nested-parent", 0.1);
+				const child = paidSession(
+					root,
+					join(parent.manager.getSessionArtifactDir()!, "sub-11111111"),
+					"deleted-child",
+					0.2,
+					parent.file,
+					1,
+				);
+				const grandchild = paidSession(
+					root,
+					join(child.manager.getSessionArtifactDir()!, "sub-22222222"),
+					"deleted-grandchild",
+					0.3,
+					child.file,
+					2,
+				);
+				const sibling = paidSession(
+					root,
+					join(parent.manager.getSessionArtifactDir()!, "sub-33333333"),
+					"normal-sibling",
+					0.4,
+					parent.file,
+					1,
+				);
+				child.manager.appendChildUsageAttribution(child.manager.getLeafId()!, usage(0.3), usage(0.5));
+				child.manager.flushNow();
+				parent.manager.appendChildUsageAttribution(parent.manager.getLeafId()!, usage(0.5), usage(0.6));
+				parent.manager.flushNow();
+				const ledger = new RlmSpawnLedger(root, sessionsDir);
+				for (const [node, childId, ancestor, depth] of [
+					[child, "sub-11111111", parent, 1],
+					[grandchild, "sub-22222222", child, 2],
+					[sibling, "sub-33333333", parent, 1],
+				] as const)
+					await ledger.appendSpawn({
+						childId,
+						child: node.file,
+						parent: ancestor.file,
+						depth,
+						name: node.manager.getSessionName()!,
+					});
+				const before = rendered(await savedCatalog(root, sessionsDir));
+				expect(before.split("\n").find((line) => line.includes("nested-parent"))).toContain("$1.00");
+				expect(before.split("\n").find((line) => line.includes("normal-sibling"))).toContain("$0.40");
+				const leafFirst = order === "leaf-first";
+				await ledger.appendDelete({
+					childId: leafFirst ? "sub-22222222" : "sub-11111111",
+					child: leafFirst ? grandchild.file : child.file,
+					reason: "user",
+				});
+				const discoveries: string[] = [];
+				const intermediate = await savedCatalog(root, sessionsDir, discoveries);
+				const oneDeleted = rendered(intermediate);
+				expect(oneDeleted.split("\n").find((line) => line.includes("nested-parent"))).toContain("$1.00");
+				expect(
+					oneDeleted.split("\n").find((line) => line.includes(leafFirst ? "deleted-child" : "deleted-grandchild")),
+				).toContain(leafFirst ? "$0.50" : "$0.30");
+				expect(intermediate.map((row) => row.id)).not.toContain(
+					leafFirst ? grandchild.manager.getSessionId() : child.manager.getSessionId(),
+				);
+				expect((await readSessionInfo(grandchild.file))?.parentSessionPath).toBe(child.file);
+				expect(discoveries.sort()).toEqual(intermediate.map((row) => row.id).sort());
+				const intermediateReload = rendered(await savedCatalog(root, sessionsDir));
+				expect(intermediateReload.split("\n").find((line) => line.includes("nested-parent"))).toContain("$1.00");
+				await ledger.appendDelete({
+					childId: leafFirst ? "sub-11111111" : "sub-22222222",
+					child: leafFirst ? child.file : grandchild.file,
+					reason: "user",
+				});
+				for (const saved of [await savedCatalog(root, sessionsDir), await savedCatalog(root, sessionsDir)]) {
+					const display = rendered(saved);
+					expect(display.split("\n").find((line) => line.includes("nested-parent"))).toContain("$1.00");
+					expect(display.split("\n").find((line) => line.includes("normal-sibling"))).toContain("$0.40");
+					expect(display).not.toContain("deleted-child");
+					expect(display).not.toContain("deleted-grandchild");
+					expect(saved).toHaveLength(2);
+				}
+				expect((await readSessionInfo(parent.file))?.usage?.cost).toBeCloseTo(0.1);
+				expect((await readSessionInfo(child.file))?.usage?.cost).toBeCloseTo(0.2);
+				expect(
+					(await new RlmSpawnLedger(root, sessionsDir).edges(true)).filter((edge) => edge.deleted),
+				).toHaveLength(2);
+			} finally {
+				stopThemeWatcher();
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+});
 
 describe("AgentsViewMode", () => {
 	beforeAll(() => setKeybindings(new KeybindingsManager()));

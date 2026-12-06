@@ -1,0 +1,2 @@
+- Fixed OpenAI-compatible streaming completions hanging after `[DONE]` and preserved final usage.
+- Fixed premature stream EOF being accepted as success instead of triggering the existing retry path.

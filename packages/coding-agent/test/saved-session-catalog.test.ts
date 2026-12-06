@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { AgentConnectionSavedSessionInfo } from "../src/modes/agent-connection/types.js";
 import type { DaemonClient, DaemonClientRequestOptions } from "../src/modes/daemon/daemon-client.js";
-import type { DaemonCommand, DaemonResponse } from "../src/modes/daemon/daemon-protocol.js";
+import type { DaemonCommand, DaemonResponse, DaemonServerCapability } from "../src/modes/daemon/daemon-protocol.js";
 import {
 	deleteDaemonSavedSession,
 	listDaemonSavedSessions,
@@ -8,6 +9,15 @@ import {
 } from "../src/modes/daemon/saved-session-catalog.js";
 
 class FakeDaemonClient {
+	constructor(
+		readonly deletedCostSupported = false,
+		readonly retainedDeletedChildCost?: number,
+	) {}
+
+	supportsServerCapability(capability: DaemonServerCapability): boolean {
+		return capability === "saved_deleted_child_cost" && this.deletedCostSupported;
+	}
+
 	readonly commands: DaemonCommand[] = [];
 
 	async request(
@@ -32,6 +42,7 @@ class FakeDaemonClient {
 					cwd: "/tmp/project",
 					parentSessionPath: "/tmp/sessions/parent.jsonl",
 					rlmDepth: 1,
+					retainedDeletedChildCost: this.retainedDeletedChildCost,
 					created: "2026-01-01T00:00:00.000Z",
 					modified: "2026-01-02T00:00:00.000Z",
 					messageCount: 1,
@@ -56,6 +67,7 @@ class FakeDaemonClient {
 							cwd: "/tmp/project",
 							parentSessionPath: "/tmp/sessions/parent.jsonl",
 							rlmDepth: 1,
+							retainedDeletedChildCost: this.retainedDeletedChildCost,
 							created: "2026-01-01T00:00:00.000Z",
 							modified: "2026-01-02T00:00:00.000Z",
 							messageCount: 1,
@@ -88,6 +100,32 @@ function asDaemonClient(client: FakeDaemonClient): DaemonClient {
 }
 
 describe("saved session catalog", () => {
+	it.each([
+		[true, 4.5, 4.5],
+		[true, 0, 0],
+		[true, undefined, undefined],
+		[false, undefined, undefined],
+		[false, 4.5, undefined],
+		[undefined, 4.5, undefined],
+	] as const)(
+		"PAPI-76 gates saved deleted-child spend (capability=%s, wire=%s)",
+		async (supported, wireCost, expectedCost) => {
+			const client = new FakeDaemonClient(supported, wireCost);
+			if (supported === undefined) {
+				Object.defineProperty(client, "supportsServerCapability", { value: undefined });
+			}
+			const streamed: AgentConnectionSavedSessionInfo[] = [];
+			const sessions = await listDaemonSavedSessions(asDaemonClient(client), { cwd: "/tmp/project" }, "all", {
+				onSession: (session) => streamed.push(session),
+			});
+			expect(sessions).toHaveLength(1);
+			expect(streamed).toHaveLength(1);
+			expect(sessions[0].retainedDeletedChildCost).toBe(expectedCost);
+			expect(streamed[0].retainedDeletedChildCost).toBe(expectedCost);
+			expect(client.commands).toEqual([{ type: "list_saved_sessions", cwd: "/tmp/project", scope: "all" }]);
+		},
+	);
+
 	it("streams detached saved sessions through the daemon catalog", async () => {
 		const fakeClient = new FakeDaemonClient();
 		const progress: Array<[number, number]> = [];
