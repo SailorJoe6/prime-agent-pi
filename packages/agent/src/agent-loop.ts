@@ -741,13 +741,10 @@ type ImmediateToolCallOutcome = {
 type ExecutedToolCallOutcome = {
 	result: AgentToolResult<any>;
 	isError: boolean;
+	interrupted?: ToolResultMessage["interrupted"];
 };
 
-type FinalizedToolCallOutcome = {
-	toolCall: AgentToolCall;
-	result: AgentToolResult<any>;
-	isError: boolean;
-};
+type FinalizedToolCallOutcome = ExecutedToolCallOutcome & { toolCall: AgentToolCall };
 
 type FinalizedToolCallEntry = FinalizedToolCallOutcome | (() => Promise<FinalizedToolCallOutcome>);
 
@@ -830,12 +827,16 @@ async function executePreparedToolCall(
 	emit: AgentEventSink,
 	onProgress: AgentLoopConfig["onToolExecutionProgress"],
 ): Promise<ExecutedToolCallOutcome> {
-	const progressTimer = onProgress ? startToolProgress(prepared.toolCall, signal, onProgress) : undefined;
+	let started: number | undefined;
+	let progressTimer: ReturnType<typeof setInterval> | undefined;
+	let bodySettled = false;
 	const updateEvents: Promise<void>[] = [];
 	let acceptingUpdates = true;
 
 	try {
 		throwIfAborted(signal);
+		started = performance.now();
+		if (onProgress) progressTimer = startToolProgress(prepared.toolCall, signal, onProgress, started);
 		const result = await raceWithAbort(
 			prepared.tool.execute(prepared.toolCall.id, prepared.args as never, signal, (partialResult) => {
 				if (!acceptingUpdates || signal?.aborted) {
@@ -855,6 +856,7 @@ async function executePreparedToolCall(
 			}),
 			signal,
 		);
+		bodySettled = true;
 		clearInterval(progressTimer);
 		acceptingUpdates = false;
 		try {
@@ -869,6 +871,10 @@ async function executePreparedToolCall(
 		}
 		return { result, isError: false };
 	} catch (error) {
+		const interrupted =
+			!bodySettled && started !== undefined && signal?.aborted
+				? { elapsedMs: Math.floor(performance.now() - started) }
+				: undefined;
 		clearInterval(progressTimer);
 		acceptingUpdates = false;
 		await raceWithAbort(
@@ -880,6 +886,7 @@ async function executePreparedToolCall(
 				signal?.aborted ? "Tool execution aborted" : error instanceof Error ? error.message : String(error),
 			),
 			isError: true,
+			interrupted,
 		};
 	}
 }
@@ -888,8 +895,8 @@ function startToolProgress(
 	toolCall: AgentToolCall,
 	signal: AbortSignal | undefined,
 	onProgress: NonNullable<AgentLoopConfig["onToolExecutionProgress"]>,
+	started: number,
 ): ReturnType<typeof setInterval> {
-	const started = performance.now();
 	let reporting = false;
 	return setInterval(async () => {
 		if (reporting || signal?.aborted) {
@@ -951,6 +958,7 @@ async function finalizeExecutedToolCall(
 		toolCall: prepared.toolCall,
 		result,
 		isError,
+		interrupted: executed.interrupted,
 	};
 }
 
@@ -979,6 +987,7 @@ function createToolResultMessage(finalized: FinalizedToolCallOutcome): ToolResul
 		content: finalized.result.content,
 		details: finalized.result.details,
 		isError: finalized.isError,
+		...(finalized.interrupted ? { interrupted: finalized.interrupted } : {}),
 		timestamp: Date.now(),
 	};
 }

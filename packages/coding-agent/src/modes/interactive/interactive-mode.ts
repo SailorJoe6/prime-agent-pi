@@ -1324,6 +1324,7 @@ export class InteractiveMode {
 	private serviceTierChangeQueue: Promise<void> = Promise.resolve();
 
 	private pendingTools = new Map<string, ToolExecutionComponent>();
+	private settledToolsAwaitingResult = new Map<string, ToolExecutionComponent>();
 	private ipythonToolComponents = new Map<string, ToolExecutionComponent>();
 	private lateIpythonSentAgentMessages = new Map<string, KernelSentAgentMessage[]>();
 	private pendingToolCreations = new Set<string>();
@@ -3522,6 +3523,7 @@ export class InteractiveMode {
 	private resetPendingToolState(): void {
 		this.pendingToolGeneration++;
 		this.pendingTools.clear();
+		this.settledToolsAwaitingResult.clear();
 		this.pendingToolCreations.clear();
 		this.startedToolCalls.clear();
 	}
@@ -6236,6 +6238,13 @@ export class InteractiveMode {
 
 			case "message_end":
 				if (event.message.role === "user") break;
+				if (event.message.role === "toolResult") {
+					const component = this.settledToolsAwaitingResult.get(event.message.toolCallId);
+					this.settledToolsAwaitingResult.delete(event.message.toolCallId);
+					if (event.message.interrupted && this.agentConnection.supportsToolResultInterruption?.() !== false) {
+						component?.showInterruption(event.message.interrupted);
+					}
+				}
 				if (event.message.role === "assistant") {
 					this.streamingMessage = event.message;
 					let errorMessage: string | undefined;
@@ -6309,6 +6318,7 @@ export class InteractiveMode {
 				if (component) {
 					component.updateResult({ ...event.result, isError: event.isError });
 					this.pendingTools.delete(event.toolCallId);
+					this.settledToolsAwaitingResult.set(event.toolCallId, component);
 					this.startedToolCalls.delete(event.toolCallId);
 					this.ui.requestRender();
 				}
@@ -7326,6 +7336,9 @@ export class InteractiveMode {
 						// completed result reported as still pending.
 						renderedPendingTools.delete(message.toolCallId);
 						component.updateResult(message);
+						if (message.interrupted && this.agentConnection.supportsToolResultInterruption?.() !== false) {
+							component.showInterruption(message.interrupted);
+						}
 					}
 				} else {
 					// All other messages use standard rendering

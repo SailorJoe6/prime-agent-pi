@@ -1,0 +1,1 @@
+- Added optional elapsed time metadata to interrupted tool results.

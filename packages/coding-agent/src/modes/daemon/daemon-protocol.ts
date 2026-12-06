@@ -71,8 +71,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 31 adds capability-gated, attached-session factory run reads and actions.
 // Revision 32 adds capability-gated scoped session creation and optional roster-only parent metadata.
 // Revision 33 adds optional bounded saved-session pages with full-catalog search.
-export const DAEMON_SCHEMA_REVISION = 33;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-33-075c978dbdfe";
+// Revision 34 adds optional interruption timing to tool results in session events and snapshots.
+export const DAEMON_SCHEMA_REVISION = 34;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
@@ -121,7 +122,8 @@ export type DaemonServerCapability =
 	| "abort_and_send_queued"
 	| "factory_runs"
 	| "scoped_session_create"
-	| "saved_session_pages";
+	| "saved_session_pages"
+	| "tool_result_interruption";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -170,6 +172,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"factory_runs",
 	"scoped_session_create",
 	"saved_session_pages",
+	"tool_result_interruption",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -1257,6 +1260,11 @@ export type DaemonOutbound =
 	  };
 
 // Compile-time only: forces every DaemonOutbound type to declare its compatibility.
+// The enclosing events and attach responses are unchanged; only reliance on this field is gated.
+export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
+	"toolResult.interrupted": { minProtocol: 7, minSchemaRevision: 34, capability: "tool_result_interruption" },
+} as const satisfies Record<string, DaemonCommandCompatibility>;
+
 const _DAEMON_OUTBOUND_COMPATIBILITY = {
 	response: LEGACY_DAEMON_COMMAND,
 	session_list_progress: LEGACY_DAEMON_COMMAND,

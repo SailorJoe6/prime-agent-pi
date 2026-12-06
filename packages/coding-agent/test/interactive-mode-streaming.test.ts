@@ -1,8 +1,17 @@
-import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-import { Container, type MarkdownTheme, type TUI } from "@earendil-works/pi-tui";
+import { readFileSync, writeFileSync } from "node:fs";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { type AssistantMessage, fauxAssistantMessage, fauxToolCall, type Usage } from "@earendil-works/pi-ai";
+import { Container, getKeybindings, type MarkdownTheme, setKeybindings, type TUI } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
+import { Type } from "typebox";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { VirtualTerminal } from "../../tui/test/virtual-terminal.js";
+import { ENV_AGENT_DIR } from "../src/config.js";
+import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
 import type { ReadonlyFooterDataProvider } from "../src/core/footer-data-provider.js";
+import { KeybindingsManager } from "../src/core/keybindings.js";
+import type { FileEntry } from "../src/core/session-manager.js";
+import { InProcessAgentConnection } from "../src/modes/agent-connection/in-process-agent-connection.js";
 import type { AgentConnectionSessionEvent } from "../src/modes/agent-connection/index.js";
 import { AgentActivityTracker } from "../src/modes/interactive/agent-activity.js";
 import type { AssistantMessageComponent } from "../src/modes/interactive/components/assistant-message.js";
@@ -10,7 +19,11 @@ import type { FileChangeSummary } from "../src/modes/interactive/components/edit
 import { FooterComponent } from "../src/modes/interactive/components/footer.js";
 import type { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
-import { getMarkdownTheme, initTheme } from "../src/modes/interactive/theme/theme.js";
+import { createInteractiveModeUiServices } from "../src/modes/interactive/interactive-mode-services.js";
+import { getMarkdownTheme, initTheme, onThemeChange, stopThemeWatcher } from "../src/modes/interactive/theme/theme.js";
+
+import * as toolsManager from "../src/utils/tools-manager.js";
+import { createHarness, type Harness } from "./suite/harness.js";
 
 const EMPTY_USAGE: Usage = {
 	input: 0,
@@ -196,4 +209,124 @@ describe("InteractiveMode streaming events", () => {
 			expect(speedLine(footer)).toBe(expected);
 		});
 	});
+});
+
+test("PAPI-32 shows elapsed time for a quiet tool and preserves its abort time on disk reopen", async () => {
+	const previousKeys = getKeybindings();
+	const harnesses: Harness[] = [];
+	const active: { mode?: InteractiveMode } = {};
+	function stopInteractive() {
+		active.mode?.stop();
+		delete active.mode;
+	}
+	let turn: Promise<void> | undefined;
+	let releaseTool!: () => void;
+	const release = new Promise<void>((resolve) => {
+		releaseTool = resolve;
+	});
+	let signalStarted!: () => void;
+	const started = new Promise<void>((resolve) => {
+		signalStarted = resolve;
+	});
+	const tool: AgentTool = {
+		name: "quiet_fixture",
+		label: "Quiet fixture",
+		description: "Wait without emitting tool updates",
+		parameters: Type.Object({}),
+		execute: async () => {
+			signalStarted();
+			await release;
+			return { content: [], details: {} };
+		},
+	};
+	async function openInteractive(harness: Harness) {
+		// The runtime host only wires session replacement; the session and connection are real.
+		const runtime = { session: harness.session, setRebindSession() {} } as AgentSessionRuntime;
+		const connection = new InProcessAgentConnection(runtime);
+		const terminal = new VirtualTerminal(120, 40);
+		const mode = new InteractiveMode({
+			agentConnection: connection,
+			uiServices: createInteractiveModeUiServices(harness.session),
+		});
+		active.mode = mode;
+		Object.assign((mode as unknown as { ui: TUI }).ui, { terminal });
+		await mode.init();
+		return { connection, terminal };
+	}
+	const settings = { theme: "dark", quietStartup: true };
+	const toolRow = (terminal: VirtualTerminal) => terminal.getScrollBuffer().find((row) => row.includes(tool.label));
+	async function frame(terminal: VirtualTerminal, elapsed = 35) {
+		// Let the real TUI schedule and render a frame, then drain xterm's write queue.
+		await vi.advanceTimersByTimeAsync(elapsed);
+		const flush = terminal.flush();
+		await vi.advanceTimersByTimeAsync(1);
+		await flush;
+		return toolRow(terminal) ?? "";
+	}
+	try {
+		const harness = await createHarness({ persistSession: true, tools: [tool], settings });
+		harnesses.push(harness);
+		vi.stubEnv(ENV_AGENT_DIR, harness.tempDir);
+		initTheme("dark");
+		vi.spyOn(KeybindingsManager, "create").mockReturnValue(new KeybindingsManager());
+		vi.spyOn(toolsManager, "ensureTool").mockResolvedValue(undefined);
+		vi.spyOn(toolsManager, "ensureToolWithStatus").mockResolvedValue({ status: "available", path: "fixture-rg" });
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+		const { connection, terminal } = await openInteractive(harness);
+		harness.setResponses([
+			fauxAssistantMessage(fauxToolCall(tool.name, {}, { id: "quiet-call" }), { stopReason: "toolUse" }),
+		]);
+		turn = connection.promptAndWait("Start the quiet fixture");
+		await started;
+		expect(await frame(terminal)).toMatch(/\brunning\b.*\b0\.0s\b/);
+		expect(await frame(terminal, 1500)).toMatch(/\brunning\b.*\b1\.5s\b/);
+		expect(harness.eventsOfType("tool_execution_update")).toHaveLength(0);
+
+		await connection.abort();
+		await turn;
+		const aborted = /\baborted\b.*\b1\.5s\b/;
+		expect(await frame(terminal)).toMatch(aborted);
+		expect(await frame(terminal, 5_000)).toMatch(aborted);
+		stopInteractive();
+
+		const sessionFile = harness.sessionManager.getSessionFile();
+		if (!sessionFile) throw new Error("Expected fixture session to be persisted");
+		const saved = readFileSync(sessionFile, "utf8");
+		const reopened = await createHarness({ existingSessionFile: sessionFile, tools: [tool], settings });
+		harnesses.push(reopened);
+		const { terminal: reopenedTerminal } = await openInteractive(reopened);
+		expect(await frame(reopenedTerminal)).toMatch(aborted);
+		expect(await frame(reopenedTerminal, 5_000)).toMatch(aborted);
+		stopInteractive();
+		expect(readFileSync(sessionFile, "utf8")).toBe(saved);
+
+		// Mirror a pre-PAPI-32 transcript: the ordinary tool error without timing metadata.
+		const legacyFile = `${sessionFile}.legacy.jsonl`;
+		const legacy = saved
+			.trimEnd()
+			.split("\n")
+			.map((line) => {
+				const entry = JSON.parse(line) as FileEntry;
+				if (entry.type === "message" && entry.message.role === "toolResult") delete entry.message.interrupted;
+				return JSON.stringify(entry);
+			});
+		writeFileSync(legacyFile, `${legacy.join("\n")}\n`);
+		const legacyHarness = await createHarness({ existingSessionFile: legacyFile, tools: [tool], settings });
+		harnesses.push(legacyHarness);
+		const { terminal: legacyTerminal } = await openInteractive(legacyHarness);
+		const legacyRow = await frame(legacyTerminal);
+		expect(legacyRow).toMatch(/\berror\b/);
+		expect(legacyRow).not.toMatch(/\d+(?:\.\d+)?s\b/);
+	} finally {
+		releaseTool();
+		await turn?.catch(() => {});
+		stopInteractive();
+		stopThemeWatcher();
+		onThemeChange(() => {});
+		setKeybindings(previousKeys);
+		for (const harness of harnesses.reverse()) harness.cleanup();
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
+	}
 });

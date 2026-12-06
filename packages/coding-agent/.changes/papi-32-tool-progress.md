@@ -1,0 +1,1 @@
+- Added live elapsed time to interactive tool panels and showed the recorded duration of interrupted calls when reopening a session.

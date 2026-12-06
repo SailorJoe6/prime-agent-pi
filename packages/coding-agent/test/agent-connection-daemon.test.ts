@@ -17,6 +17,7 @@ import {
 	type DaemonTransportClient,
 } from "../src/modes/daemon/daemon-client.js";
 import {
+	DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	DAEMON_PROTOCOL_INFO,
 	DAEMON_SCHEMA_REVISION,
 	type DaemonAttachResult,
@@ -873,6 +874,70 @@ function emitSequencedQueueUpdate(client: FakeDaemonClient, activeSessionId: str
 }
 
 describe("DaemonAgentConnection", () => {
+	it.each([
+		["current daemon", true, true, false],
+		["old daemon", false, false, false],
+		["old schema even with the capability", false, true, false],
+		["current schema without the capability", true, false, false],
+		["current supervisor with an old direct worker", false, false, true],
+	] as const)(
+		"PAPI-32 negotiates interruption metadata without blocking attach: %s",
+		async (_, current, advertised, routed) => {
+			const endpoint = new FakeDaemonClient();
+			endpoint.hello = {
+				...endpoint.hello!,
+				schemaRevision: current ? DAEMON_SCHEMA_REVISION : 33,
+				serverCapabilities: advertised ? DAEMON_DEFAULT_SERVER_CAPABILITIES : [],
+			};
+			const supervisor = new FakeDaemonClient();
+			supervisor.hello = { ...supervisor.hello!, serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES };
+			const result: AgentMessage = {
+				role: "toolResult",
+				toolCallId: "quiet-call",
+				toolName: "quiet",
+				content: [{ type: "text", text: "Tool execution aborted" }],
+				isError: true,
+				timestamp: 1,
+				...(current || routed ? { interrupted: { elapsedMs: 1_025 } } : {}),
+			};
+			endpoint.attachResultFactory = (command) =>
+				createAttachResult(command.activeSessionId, command.clientId, command.capabilities, 12, {
+					messages: [result],
+				});
+			const client = routed
+				? new DaemonRoutedClient(asDaemonClient(supervisor), endpoint as unknown as DaemonWorkerClient)
+				: asDaemonClient(endpoint);
+			const connection = await DaemonAgentConnection.attach(client, "active-1");
+			try {
+				const present = (message: AgentMessage) =>
+					message.role === "toolResult" && connection.supportsToolResultInterruption()
+						? message.interrupted?.elapsedMs
+						: undefined;
+				const supported = current && advertised;
+				const snapshot = await connection.getInitialSnapshot();
+				expect(snapshot.messages).toEqual([result]);
+				expect(connection.supportsToolResultInterruption()).toBe(supported);
+				expect(present(snapshot.messages[0]!)).toBe(supported ? 1_025 : undefined);
+
+				const live: AgentMessage[] = [];
+				connection.subscribe((update) => {
+					if (update.type === "session_event" && update.event.type === "message_end")
+						live.push(update.event.message);
+				});
+				endpoint.emitMessage({
+					type: "session_event",
+					activeSessionId: "active-1",
+					event: { type: "message_end", message: result },
+				});
+				await connection.flushBufferedSessionEvents();
+				expect(live).toEqual([result]);
+				expect(present(live[0]!)).toBe(supported ? 1_025 : undefined);
+			} finally {
+				await connection.dispose();
+			}
+		},
+	);
+
 	it("PAPI-14: negotiates factory commands with the attached direct worker, not the supervisor", async () => {
 		const supervisor = new FakeDaemonClient();
 		supervisor.serverCapabilities.add("factory_runs");

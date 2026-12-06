@@ -11,5 +11,23 @@ cannot change a tool result. No new callbacks begin after the tool body settles
 or the call is aborted. A callback already in flight is not awaited or canceled
 at settlement. Partial results still arrive as `tool_execution_update` events.
 
-No timer runs by default. This hook does not change extension events, daemon
-messages, session transcripts, or the interactive display.
+No timer runs for this callback by default. It does not replace any existing
+tool events or change extension tool hooks.
+
+## Interactive tool panels
+
+Standard interactive tool panels show elapsed time from the moment the UI
+observes the call start. They refresh with the existing working animation,
+including when a tool emits no partial output. The live time stops updating
+when the tool ends.
+
+If cancellation interrupts a running tool body, the tool result records the
+body’s monotonic elapsed milliseconds. Reopening the session displays the
+recorded duration and aborted status without running the tool again. Old
+transcripts without this metadata retain their previous display. Timing is
+separate from tool output and does not change how tools are canceled.
+
+Daemon-backed clients use recovered timing only when the daemon advertises
+`tool_result_interruption`. Older clients and daemons continue to render the
+existing tool result without recovered timing; this metadata is not required
+to attach to a session.

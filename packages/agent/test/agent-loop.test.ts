@@ -186,10 +186,16 @@ describe("agentLoop with AgentMessage", () => {
 			else if (settlement === "abort") controller.abort();
 			else finishWork();
 			const messages = await run;
-			expect(messages.find((message) => message.role === "toolResult")).toMatchObject({
+			const toolResult = messages.find((message) => message.role === "toolResult");
+			expect(toolResult).toMatchObject({
 				toolCallId: "quiet_1",
 				isError: settlement !== "success",
 			});
+			if (settlement === "abort") {
+				expect(toolResult?.interrupted).toEqual({ elapsedMs: 2_000 });
+			} else {
+				expect(toolResult).not.toHaveProperty("interrupted");
+			}
 			await vi.advanceTimersByTimeAsync(5_000);
 			expect(events).toEqual(["tool_execution_start", "progress", "progress", "tool_execution_end"]);
 		} finally {

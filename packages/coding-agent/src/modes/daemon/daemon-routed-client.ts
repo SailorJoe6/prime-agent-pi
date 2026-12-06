@@ -90,6 +90,10 @@ export class DaemonRoutedClient implements DaemonTransportClient {
 		);
 	}
 
+	get attachedSessionHello(): DaemonHello | undefined {
+		return this.direct?.isConnected ? this.direct.hello : this.supervisor.hello;
+	}
+
 	/** Negotiate against the attached endpoint, without falling back to a different socket. */
 	supportsAttachedSessionCommand(command: DaemonCommandBody): boolean {
 		if (this.direct?.isConnected) return this.servesDirect(this.direct, command);

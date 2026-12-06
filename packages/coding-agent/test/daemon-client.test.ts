@@ -3,8 +3,10 @@ import type { DaemonHello } from "../src/modes/daemon/daemon-client.js";
 import { DaemonClient, getDaemonSocketCloseReason } from "../src/modes/daemon/daemon-client.js";
 import {
 	DAEMON_COMMAND_COMPATIBILITY,
+	DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	DAEMON_PROTOCOL_VERSION,
 	DAEMON_SCHEMA_REVISION,
+	type DaemonOutbound,
 } from "../src/modes/daemon/daemon-protocol.js";
 import { DaemonWorkerClient } from "../src/modes/daemon/daemon-worker-client.js";
 import { listDaemonHeartbeats } from "../src/modes/daemon/heartbeat-catalog.js";
@@ -202,6 +204,65 @@ describe("DaemonClient", () => {
 		await expect(client.waitForHello()).resolves.toMatchObject({ appVersion: "9.9.9" });
 
 		client.close();
+	});
+
+	it("PAPI-32 lets a protocol-7 client read its existing result fields from a newer daemon", async () => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connect = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connect;
+			emitHello(socket, DAEMON_PROTOCOL_VERSION, [...DAEMON_DEFAULT_SERVER_CAPABILITIES], DAEMON_SCHEMA_REVISION);
+			expect(client.hello?.protocol.version).toBe(7);
+			expect(client.hello?.schemaRevision).toBe(34);
+			expect(client.hello?.serverCapabilities).toContain("tool_result_interruption");
+
+			const result = {
+				role: "toolResult" as const,
+				toolCallId: "quiet-call",
+				toolName: "quiet",
+				content: [{ type: "text" as const, text: "Tool execution aborted" }],
+				isError: true,
+				timestamp: 1,
+				interrupted: { elapsedMs: 1_025 },
+			};
+			const attach = client.request({
+				type: "attach",
+				activeSessionId: "active-1",
+				capabilities: ["attach_snapshot"],
+			});
+			const { id, protocol, command } = JSON.parse(socket.writes[0]!);
+			expect(protocol.version).toBe(7);
+			expect(command.capabilities).toEqual(["attach_snapshot"]);
+			socket.emit(
+				"data",
+				`${JSON.stringify({ id, type: "response", command: "attach", success: true, data: { messages: [result] } })}\n`,
+			);
+			await expect(attach).resolves.toMatchObject({
+				success: true,
+				data: { messages: [{ toolCallId: "quiet-call", isError: true }] },
+			});
+
+			const live = vi.fn();
+			client.onMessage(live);
+			const event: DaemonOutbound = {
+				type: "session_event",
+				activeSessionId: "active-1",
+				event: { type: "message_end", message: result },
+			};
+			socket.emit("data", `${JSON.stringify(event)}\n`);
+			expect(live).toHaveBeenCalledWith({
+				type: "session_event",
+				activeSessionId: "active-1",
+				event: {
+					type: "message_end",
+					message: expect.objectContaining({ toolCallId: "quiet-call", isError: true }),
+				},
+			});
+		} finally {
+			client.close();
+		}
 	});
 
 	it("rejects unsupported optional commands without writing them to an older daemon", async () => {
