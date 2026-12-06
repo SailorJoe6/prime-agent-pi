@@ -1,10 +1,10 @@
 ---
 id: PAPI-54
 title: Select supported thinking levels for Gemini models
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-06T23:56:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -31,3 +31,11 @@ Use model-family level metadata on Google and Vertex while preserving budget con
 - [ ] #1 A captured request for a newer fixture alias uses its supported level rather than an unconditional budget.
 - [ ] #2 Unsupported off selects the lowest supported level. A legacy budget model keeps its valid budget request.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace reasoning selection in `streamSimpleGoogle` and `streamSimpleGoogleVertex` through SDK serialization. Compare the linked upstream change with the current duplicated family checks. Use one shared family-capability mapping for both adapters so known newer aliases get the levels their family supports. Keep the existing provider/model selection, authentication, and public stream options unchanged.
+2. For a level-based family, map requested effort to a supported `thinkingLevel` and omit `thinkingBudget`. When off is unsupported, send the lowest supported level without requesting thought output. Keep established legacy budget defaults and overrides, including valid zero-budget behavior where supported; do not emit both request fields.
+3. Capture offline outbound request JSON through both adapters. Cover a newer fixture alias with an enabled level and explicit off, asserting the exact supported and lowest values and absence of a budget. Use a legacy budget fixture on both adapters to verify the expected budget and absence of a level. Prove the alias regression fails without the fix, run the affected AI tests and required repository checks, and add the AI changelog fragment for the user-visible correction.
+<!-- SECTION:PLAN:END -->
