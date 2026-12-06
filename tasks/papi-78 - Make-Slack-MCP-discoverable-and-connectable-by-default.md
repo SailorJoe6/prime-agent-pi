@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:43:00Z'
+updated_date: '2026-12-06T22:46:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -89,4 +89,19 @@ Focused validation: packages/ai mcp-catalog + mcp-oauth 50/50; coding-agent mcp-
 Coverage limits: no live Slack sign-in/MCP calls, workspace-admin approval, tenant access or provider endorsement claimed. Public desktop app may show Claude branding; docs disclose it. No new app, copied secrets, credentials/user settings writes, packages/builds/releases, generated snapshot commits or unrelated changes. npm ci --ignore-scripts installed the existing lockfile locally for validation; npm reported 30 pre-existing dependency vulnerabilities (10 moderate, 16 high, 4 critical), no dependency or lockfile edits. Candidate code publication and independent exact-candidate review follow; task status remains In Progress and AC checks remain pending review.
 
 Candidate published: code 3a863b3a697f1f997b16d4f597a5f4511c979689 on origin/JLanders/prime-agent-papi-78-episode-4a816eec, direct ls-remote matched; clean worktree. Final npm run check after all file edits passed (including type/test-policy/installer/push-guard/browser-smoke), and explicit npm run check:test-policy passed. Code and task history remain separate. Independent review admitted for this exact candidate and published task evidence 9cbd0b5621aca400645859c6916a542d743f0bc0, model openai-codex/gpt-6.2-astra at high (launch rejected max as unsupported; strongest advertised level high used). Review has not completed. No merge, lifecycle/status or runtime action taken.
+
+Independent review of code 3a863b3a697f1f997b16d4f597a5f4511c979689 by openai-codex/gpt-6.2-astra (high), task evidence 9cbd0b5621aca400645859c6916a542d743f0bc0 versus accepted plan 1cea15a5d0e3593454a31a0c4117bf7142ae5333 and integration main ace8a55cf3fa2e217edc5e5517d6070d8afbb283. Review completed; two material existing-configuration regressions remain, not default-discovery failures:
+
+1. A settings-declared local catalog entry named slack loses its endpoint on fresh Connect. Reviewer supplied a local slack descriptor for https://workspace.example.test/mcp to resolveMcpServiceCatalog; candidate returned https://mcp.slack.com/mcp and a duplicate-ID diagnostic. Before the change no compiled or pinned-catalog Slack row displaced it. service-catalog.ts inserts all compiled rows before local sources; legacyBuiltin:false does not change order. Impact: a workspace-directed Slack connector is displaced. Suggested proportionate direction: default fills absent ID rather than displacing explicit local entry; preserve legacy reservations.
+2. A user-declared HTTP slack server can appear twice with conflicting status in mcp.list_connections. Reviewer called real manager handler with a settings server at the example endpoint, matching in-memory OAuth credential, no record. Result: catalog slack error (cross-endpoint credential) plus user slack pending verification. buildPluginViews suppresses a nonreserved catalog row when user owns the ID; buildConnectionViews emits both. Suggested direction: honor same primary inventory ownership while retaining distinct account IDs. No credential mutation observed.
+
+Review confirms pinned default catalog RED/GREEN 69->70 with one connectable Slack and unchanged Vercel; guarded Connect test covers public identity through exchange, saved connection and refresh. Coverage qualification: guarded mock includes response_types_supported and token_type; upstream stable 8aac8692 login.rs fixture omits both, whereas Pi SDK schemas require them. Neither fixture establishes live Slack response. Offline result is not live success or exact upstream wire-fixture replay; no separate-app prerequisite indicated.
+
+Disposition: findings are recorded for owning Conversation review, not self-authorized repairs. Code remains published unchanged at 3a863b3a697f1f997b16d4f597a5f4511c979689. All AC remain unchecked because preservation defects require disposition. No new slice, merge, status or ownership change, live calls, build or release action. The next step is owner disposition of these concrete in-scope findings.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Published candidate 3a863b3a697f1f997b16d4f597a5f4511c979689 adds Slack default discovery and public desktop Connect wiring. Pinned catalog RED/GREEN, 163 focused tests, mutation checks and repository checks passed offline. Independent review identified local-catalog precedence and duplicate connection-inventory regressions for existing Slack configurations. Candidate needs owner disposition; no live Slack sign-in claimed. Task remains In Progress; no merge or lifecycle action taken.
+<!-- SECTION:FINAL_SUMMARY:END -->
