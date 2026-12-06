@@ -1,10 +1,10 @@
 ---
 id: PAPI-69
 title: Carry outstanding work through split-turn prefix summaries
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-06T08:34:00Z'
-updated_date: '2026-12-06T08:40:00Z'
+updated_date: '2026-12-06T08:47:00Z'
 labels: []
 dependencies:
   - PAPI-16
