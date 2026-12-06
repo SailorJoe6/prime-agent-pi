@@ -4,7 +4,7 @@ title: Yield from long shell waits and deliver completion
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T17:03:00Z'
+updated_date: '2026-12-06T17:10:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -18,6 +18,15 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+modified_files:
+  - prime-agent-runtime/src/rlm/bash.py
+  - prime-agent-runtime/src/rlm/__init__.py
+  - prime-agent-runtime/test/test_repl.py
+  - packages/coding-agent/src/core/kernel/repl-manager.ts
+  - packages/coding-agent/src/core/prompts/rlm.ts
+  - packages/coding-agent/test/repl-kernel-startup.test.ts
+  - packages/coding-agent/docs/rlm.md
+  - packages/coding-agent/.changes/papi-24-bounded-shell-waits.md
 type: feature
 ordinal: 24000
 ---
@@ -30,9 +39,9 @@ Released upstream v0.10.1 bounded ordinary shell waits and owner-session complet
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Short command yields final output.
-- [ ] #2 On the explicit completion-aware bounded path, a still-running ordinary command yields a running snapshot with output so far and the same live handle after the configured bound; the command continues and delivers one owner-session completion, with the final result still obtainable.
-- [ ] #3 Existing completion-waiting caller receives its old result through a compatible path.
+- [x] #1 Short command yields final output.
+- [x] #2 On the explicit completion-aware bounded path, a still-running ordinary command yields a running snapshot with output so far and the same live handle after the configured bound; the command continues and delivers one owner-session completion, with the final result still obtainable.
+- [x] #3 Existing completion-waiting caller receives its old result through a compatible path.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -49,4 +58,19 @@ Deferred v0.10.3 follow-up: upstream #3828 (`98bf740b001b04e26c15540066bd633f785
 
 <!-- SECTION:NOTES:BEGIN -->
 Execution checkpoint (2026-12-06): selected the explicit ordinary bash(cmd, yield_after=10) path. Omitted arguments keep legacy completion-waiting BashResult. Positive finite bounds cap at 300 seconds; persistent=True does not opt in. BashSnapshot is a separate result with output-so-far, exit_code=None, running=True and the same handle. The existing bash.completed/bash.consumed routes remain unchanged; the host passes local completion-handler availability to the kernel via environment, not a daemon wire change. Implementing event-controlled process tests and existing host completion coverage in this isolated checkout. No release, activation or restart.
+
+Candidate validation (2026-12-06, macOS arm64, checkout-local uv Python 3.11.11 and npm):
+- Added six process-boundary PAPI-24 tests in test_repl.py. Socket gates control command completion; intercepted asyncio deadlines control expiry without readiness sleeps. Verified output-so-far and same live handle, full final output/exit 7, exactly one bash.completed and one consumed withdrawal, short final/no notice, omitted/None/unwired fallback, 600-to-300 cap, invalid no-spawn, owned cancellation vs released wait.
+- All six pass in normal focused runs and shuffled seeds 24 and 2401. Negative control disabled only the production availability predicate: snapshot regression fails (missing deadline/TimeoutError). Exact production bytes restored. Host availability regression also fails when env injection is removed, then passes restored.
+- packages/coding-agent: repl-kernel-startup.test.ts passes 8/8 normal and --sequence.shuffle --sequence.seed=24 / 2401. Existing test/suite/agent-session-queue.test.ts -t "#2068" passes 2/2 and test/suite/regressions/2053-background-bash-passivation.test.ts passes 9/9 with both seeds. These use existing faux-provider harness and checkout-local runtime; no paid providers. Catalog fixture generated for these tests only, not release validation.
+- npm run check passes after all edits (full Biome, test-policy, typecheck, installer, push guard, browser smoke); standalone npm run check:test-policy also passes.
+- Broader runtime evidence is NOT all green: test_bash.py 59/60 pass; unchanged eager-import assertion errors. Final test_repl.py run: 128 total, 125 pass, 1 failure + 2 errors. Failures are test_import_rlm_defers_the_event_loop_stack, test_sigint_during_the_deferred_boot_stays_fatal, and PAPI-14 factory_actions expecting rlm.run but receiving factory.progress. All three reproduce in an untouched HEAD archive (567135496a9d2e57febb94a04e86f26dfbe104b5), including the factory ordering failure with PRIME_AGENT_FACTORY_SETTINGS_PATH unset. No unrelated factory fixes or tests were changed.
+- Run Python suites from prime-agent-runtime using uv run --locked python -m unittest test.test_repl (or discover -s test -p test_bash.py). Clear inherited PRIME_AGENT_BASH_SHELL, PRIME_AGENT_KERNEL_OWNER_PID, PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL and PRIME_AGENT_FACTORY_SETTINGS_PATH for standalone validation. Shuffled focused runner selects test_papi_24* and uses random.Random(seed).shuffle on unittest cases. Outputs and runner retained at /tmp/papi-24-evidence/ on this host (not release artifacts).
+- Independent read-only code review found no concrete compatibility/cancellation/notice blocker. No daemon wire changes or protocol bump: only a local subprocess environment signal derived from registered host handlers. Public v0.9.8 BashResult fields/identity and default await behavior retained. Session records, cancellation and persistent shell behavior otherwise unchanged. v0.10.3 one-second/repeat-await refinement remains deferred. No release, activation, restart, merge or lifecycle status change.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented explicit ordinary bash(..., yield_after=10) bounded awaits. Long waits on completion-wired hosts return exported BashSnapshot with output-so-far and the same live handle; command completion follows the existing owner-session route. Default/None/unwired callers retain BashResult and completion-waiting behavior. Added configurable positive finite bounds capped at 300 seconds, preserved owned/background cancellation, documented opt-in/fallback in RLM docs and agent prompt, and added changelog. Focused process and host tests pass with two shuffle seeds and mutation controls; repository checks pass. Broader Python suite has three independently reproduced baseline startup/factory failures recorded in notes. Candidate is for Conversation review; status remains In Progress.
+<!-- SECTION:FINAL_SUMMARY:END -->
