@@ -3122,7 +3122,10 @@ export class AgentsViewMode implements Component, Focusable {
 		const selected = this.rows[this.selectedIndex];
 		const selectedIdentity = selected?.identity;
 		const note =
-			selected?.selectable && selected.section === "running" && isSubagentSummary(selected.summary)
+			selected?.selectable &&
+			(selected.kind === "agent" || selected.kind === "subagent") &&
+			selected.section === "running" &&
+			isSubagentSummary(selected.summary)
 				? selected.summary.progressNote
 				: undefined;
 		const availableRows = maxRows - headerRows;

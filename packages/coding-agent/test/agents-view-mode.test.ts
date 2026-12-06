@@ -672,6 +672,59 @@ afterEach(() => {
 });
 
 describe("AgentsViewMode selected child progress", () => {
+	it("PAPI-57: hides a running child's note when arrow navigation selects its subagents expander", () => {
+		initTheme("dark");
+		const root = summary();
+		const progressNote = "Scoped child progress";
+		const child = summary({
+			id: "child",
+			activeSessionId: "child",
+			sessionId: "child",
+			sessionFile: "/tmp/child.jsonl",
+			sessionName: "Scoped child",
+			parentActiveSessionId: root.activeSessionId,
+			runtimeKind: "subagent",
+			rlmChildId: "child",
+			rosterStatus: "running",
+			progressNote,
+		});
+		const grandchild = summary({
+			id: "grandchild",
+			activeSessionId: "grandchild",
+			sessionId: "grandchild",
+			sessionFile: "/tmp/grandchild.jsonl",
+			parentActiveSessionId: child.activeSessionId,
+			runtimeKind: "subagent",
+			rlmChildId: "grandchild",
+			rosterStatus: "running",
+		});
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			createInitialAgentsViewPersistentState({
+				initialScopeKey: { sessionId: root.sessionId, activeSessionId: root.activeSessionId },
+				initialSession: root,
+			}),
+		);
+		const request = vi.fn();
+		Reflect.set(view, "client", { request });
+		Reflect.set(view, "savedCatalogReady", true);
+		Object.defineProperty(Reflect.get(view, "ui").terminal, "rows", { get: () => 24 });
+		const render = () => view.render(80).map(stripAnsi).join("\n");
+		try {
+			invoke("applySessionList", view, [root, child, grandchild], true);
+			expect(render()).toContain(progressNote);
+			view.handleInput("\x1b[B");
+			const expanderSelected = render();
+			view.handleInput("\x1b[A");
+			expect(render()).toContain(progressNote);
+			expect(request).not.toHaveBeenCalled();
+			expect(expanderSelected).not.toContain(progressNote);
+		} finally {
+			invoke("finish", view, { type: "exit" });
+			stopThemeWatcher();
+		}
+	});
+
 	it("PAPI-57: wraps only the selected running child's latest note without sending work", () => {
 		initTheme("dark");
 		const root = summary();

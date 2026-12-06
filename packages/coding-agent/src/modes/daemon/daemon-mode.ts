@@ -7321,6 +7321,21 @@ export class AgentDaemon {
 				this.observeRosterChildUpdate(state, message.event.child);
 				return;
 			}
+			// A bound child emits its own notes. Its parent's run snapshot can still
+			// say "done" during a follow-up and retain notes from previous work.
+			if (state.runtime.metadata.kind === "subagent") {
+				const event = message.event;
+				if (event.type === "rlm_progress_note") {
+					state.rlmProgressNote =
+						state.runtime.session.isSessionActive && event.message.trim() ? event.message : undefined;
+				} else if (event.type === "agent_start" || event.type === "agent_end") {
+					delete state.rlmProgressNote;
+				}
+				if (event.type === "rlm_progress_note" || event.type === "agent_start" || event.type === "agent_end") {
+					this.scheduleRosterFlush(state);
+					return;
+				}
+			}
 			if (!ROSTER_SESSION_EVENT_TRIGGERS.has(message.event.type)) return;
 		} else if (
 			message.type !== "session_status" &&
@@ -7336,10 +7351,6 @@ export class AgentDaemon {
 	private observeRosterChildUpdate(state: ActiveSessionState, child: AgentConnectionRlmChildAgentSnapshot): void {
 		const childState = this.sessionForRlmChild(state, child.id);
 		const progressNote = child.status === "running" && child.progressNote?.trim() ? child.progressNote : undefined;
-		if (childState && childState.rlmProgressNote !== progressNote) {
-			childState.rlmProgressNote = progressNote;
-			this.scheduleRosterFlush(childState);
-		}
 		const bound = child.activeSessionId !== undefined || childState !== undefined;
 		const entry = this.queuedChildRosterEntry(state, child, progressNote);
 		if (!bound && (child.status === "queued" || child.status === "running")) {
