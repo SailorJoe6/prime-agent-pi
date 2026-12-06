@@ -4,7 +4,7 @@ title: Recover elapsed time for an interrupted tool call
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T03:23:00Z'
+updated_date: '2026-12-06T03:42:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -41,3 +41,9 @@ v0.10.1 records start, heartbeat and elapsed-on-abort. Tool lifecycle/history an
 3. Carry the final elapsed value and explicit aborted outcome through the existing durable Pi session record for the same call. Reopen via the normal reader and show the stored values without re-executing the tool or inferring duration from the current clock. Transcripts without timing retain their current behavior; no migration or history rewrite.
 4. Add focused regressions in the existing agent-loop and coding-agent session/consumer suites, using a quiet gated fixture, deterministic time, and the public event and normal save/reopen paths. For AC1 assert start and increasing elapsed progress without tool output; for AC2 abort after measurable elapsed time and reopen from disk in a fresh session reader to assert the same call's aborted state and fixed elapsed time; for AC3 advance past settlement on success, failure, and abort and assert no later timing ticks. Also cover a legacy transcript and existing extension handlers/real partial updates. Prove the regressions fail with the relevant behavior removed, run modified suites from their package roots with multiple shuffle seeds for timer/ordering coverage, and run `npm run check` and `npm run check:test-policy`. Record the precise evidence and update applicable session/event docs and changelog fragments; no release or wider parity claim.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1: expose monotonic elapsed progress for active tool bodies from the local agent loop, separate from partial output. Test quiet execution and tick cleanup on success, failure, and abort. Session persistence and interactive display remain follow-up work.
+<!-- SECTION:NOTES:END -->
