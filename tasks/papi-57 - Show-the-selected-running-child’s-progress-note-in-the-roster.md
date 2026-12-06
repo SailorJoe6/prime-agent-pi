@@ -1,10 +1,10 @@
 ---
 id: PAPI-57
 title: Show the selected running child’s progress note in the roster
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-06T06:42:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -33,3 +33,11 @@ Use the existing accepted progress note from the child snapshot (v0.10.1). This 
 - [ ] #1 Two running fixture children have different notes. Moving selection shows only the selected child’s latest accepted note, wrapped under its row.
 - [ ] #2 A blank note or a child that is no longer running shows no stale note. Selecting another row does not change either child’s work.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the latest accepted `progressNote` from `AgentSession`’s RLM child snapshot to the `/agents` row model. Reuse the existing snapshot update path and running-child state; retain the note as optional view data, not a new Python API, persistence, or history. Leave the Activity column and child controls unchanged.
+2. In `AgentsViewMode.renderSessionRows`, show the selected running child’s nonblank note directly beneath its row. Use existing terminal-width-aware wrapping and keep the selected row visible within the roster viewport. Recompute from current selection and snapshot so blank/missing notes, stopped children, and selection changes remove prior text. Note lines are not selectable and navigation does not mutate child work.
+3. Extend `packages/coding-agent/test/agents-view-mode.test.ts` using real roster render/input paths and deterministic snapshots: switch between two running children with different notes at narrow width, replace a note, clear blank/non-running states, and assert navigation sends no child work/control changes. Prove the regression fails when display behavior is disabled; run the modified suite and repository checks (`npm run check`, `npm run check:test-policy`). Add the coding-agent changelog fragment.
+<!-- SECTION:PLAN:END -->
