@@ -862,6 +862,165 @@ describe("AgentsViewMode persistent catalog state", () => {
 	});
 });
 
+describe("AgentsViewMode local saved paging", () => {
+	function fixtures(): AgentConnectionSavedSessionInfo[] {
+		return Array.from({ length: 600 }, (_, index) => ({
+			...savedSession(`paged-${String(index).padStart(3, "0")}`),
+			modified: new Date(1_000_000 - Math.floor(index / 3) * 1000),
+			allMessagesText: index === 599 ? "oldestonlyneedle" : "ordinary session",
+		})).reverse();
+	}
+	function rows(view: AgentsViewMode): AgentsViewRow[] {
+		return Reflect.get(view, "rows") as AgentsViewRow[];
+	}
+	function savedIds(view: AgentsViewMode): string[] {
+		return rows(view)
+			.filter((row) => row.kind === "agent" && !row.record?.daemon)
+			.map((row) => row.summary.sessionId);
+	}
+	function state(saved = fixtures()): AgentsViewPersistentState {
+		return { savedSessions: saved, lastSuccessfulSavedSessions: saved, savedCatalogLoaded: true };
+	}
+	function goToEnd(view: AgentsViewMode): void {
+		const remaining = rows(view).length - 1 - (Reflect.get(view, "selectedIndex") as number);
+		for (let index = 0; index < remaining; index++) view.handleInput("\x1b[B");
+	}
+
+	it("PAPI-31: exposes newest 200 with path ties and reveals the next 200 at the navigation boundary", () => {
+		const persistent = state();
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		try {
+			invoke("reconcileCatalogs", view);
+			const expected = Array.from({ length: 600 }, (_, index) => `paged-${String(index).padStart(3, "0")}`);
+			expect(savedIds(view)).toEqual(expected.slice(0, 200));
+			expect(Reflect.get(view, "unifiedRecords")).toHaveLength(600);
+			expect(stripAnsi(invoke("renderHints", view, 200) as string)).toContain("400 older saved");
+			goToEnd(view);
+			expect(savedIds(view)).toHaveLength(200);
+			view.handleInput("\x1b[B");
+			expect(savedIds(view)).toEqual(expected.slice(0, 400));
+			expect(rows(view)[Reflect.get(view, "selectedIndex") as number]?.summary.sessionId).toBe("paged-200");
+			goToEnd(view);
+			view.handleInput("\x1b[B");
+			expect(savedIds(view)).toEqual(expected);
+			expect(new Set(rows(view).map((row) => row.identity)).size).toBe(rows(view).length);
+			expect(stripAnsi(invoke("renderHints", view, 200) as string)).not.toContain("older saved");
+			const remount = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+			invoke("reconcileCatalogs", remount);
+			expect(savedIds(remount)).toEqual(expected);
+		} finally {
+			stopThemeWatcher();
+		}
+	});
+
+	it("PAPI-31: searches the oldest catalog entry and preserves its anchor, live overlap and detached rows on clear/refresh", () => {
+		const persistent = state();
+		const overlap = summary({
+			id: "overlap",
+			activeSessionId: "overlap",
+			sessionId: "paged-598",
+			sessionFile: "/tmp/paged-598.jsonl",
+		});
+		const detached = summary({
+			id: "detached",
+			activeSessionId: "detached",
+			sessionId: "detached",
+			sessionFile: undefined,
+		});
+		persistent.lastSuccessfulLiveSummaries = [overlap, detached];
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		try {
+			invoke("reconcileCatalogs", view);
+			expect(savedIds(view)).toHaveLength(200);
+			expect(rows(view).filter((row) => row.summary.sessionId === overlap.sessionId)).toHaveLength(1);
+			expect(rows(view).some((row) => row.summary.sessionId === detached.sessionId)).toBe(true);
+			invoke("setSearchQuery", view, "oldestonlyneedle");
+			expect(savedIds(view)).toEqual(["paged-599"]);
+			expect(persistent.selectedSessionKey?.sessionId).toBe("paged-599");
+			invoke("setSearchQuery", view, "");
+			expect(savedIds(view)).toHaveLength(201);
+			expect(rows(view)[Reflect.get(view, "selectedIndex") as number]?.summary.sessionId).toBe("paged-599");
+			Reflect.set(view, "savedSessions", [...persistent.savedSessions!].reverse());
+			invoke("applySessionList", view, [detached, overlap], true);
+			expect(rows(view)[Reflect.get(view, "selectedIndex") as number]?.summary.sessionId).toBe("paged-599");
+			expect(savedIds(view)).toHaveLength(201);
+			expect(rows(view).filter((row) => row.summary.sessionId === overlap.sessionId)).toHaveLength(1);
+			expect(rows(view).some((row) => row.summary.sessionId === detached.sessionId)).toBe(true);
+			const remount = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+			invoke("reconcileCatalogs", remount);
+			expect(rows(remount)[Reflect.get(remount, "selectedIndex") as number]?.summary.sessionId).toBe("paged-599");
+			remount.handleInput("\x1b[B");
+			expect(rows(remount)[Reflect.get(remount, "selectedIndex") as number]?.summary.sessionId).toBe("paged-200");
+		} finally {
+			stopThemeWatcher();
+		}
+	});
+
+	it("PAPI-31: keeps an old ancestor for a live child and resolves an old saved scope from the full catalog", () => {
+		const persistent = state();
+		persistent.lastSuccessfulLiveSummaries = [
+			summary({
+				id: "child",
+				activeSessionId: "child",
+				sessionId: "child",
+				sessionFile: "/tmp/child.jsonl",
+				runtimeKind: "subagent",
+				parentSessionPath: "/tmp/paged-599.jsonl",
+				rlmDepth: 1,
+			}),
+		];
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		try {
+			invoke("reconcileCatalogs", view);
+			const parent = rows(view).find((row) => row.summary.sessionId === "paged-599" && row.kind === "agent");
+			expect(parent).toMatchObject({ descendantCount: 1 });
+			invoke("toggleSubagentList", view, parent);
+			expect(rows(view).find((row) => row.summary.sessionId === "child")).toMatchObject({
+				kind: "subagent",
+				parentIdentity: parent!.identity,
+			});
+			persistent.scopeFrames = [{ scope: { sessionId: "paged-599" } }];
+			const scoped = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+			invoke("reconcileCatalogs", scoped);
+			expect(persistent.scopeFrames).toHaveLength(1);
+			expect(persistent.scopeRootSummary?.sessionId).toBe("paged-599");
+			expect(rows(scoped).some((row) => row.summary.sessionId === "child")).toBe(true);
+		} finally {
+			stopThemeWatcher();
+		}
+	});
+
+	it("PAPI-31: ranks unordered progressive batches and keeps searching until the catalog settles", async () => {
+		vi.useFakeTimers();
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, state([]));
+		Reflect.set(view, "client", {});
+		const catalog = deferredSavedCatalog();
+		const refresh = invoke("refreshSavedSessions", view) as Promise<boolean>;
+		try {
+			invoke("setSearchQuery", view, "oldestonlyneedle");
+			expect(stripAnsi((invoke("renderSessionRows", view, 160, 10) as string[]).join("\n"))).toContain("Searching");
+			const saved = fixtures();
+			for (const session of saved.slice(1)) catalog.emit(session);
+			await vi.advanceTimersByTimeAsync(75);
+			expect(rows(view)).toEqual([]);
+			invoke("setSearchQuery", view, "");
+			expect(savedIds(view)).toEqual(
+				Array.from({ length: 200 }, (_, index) => `paged-${String(index).padStart(3, "0")}`),
+			);
+			invoke("setSearchQuery", view, "oldestonlyneedle");
+			catalog.emit(saved[0]!);
+			catalog.resolve(saved);
+			await expect(refresh).resolves.toBe(true);
+			expect(savedIds(view)).toEqual(["paged-599"]);
+		} finally {
+			catalog.resolve(fixtures());
+			await refresh;
+			vi.useRealTimers();
+			stopThemeWatcher();
+		}
+	});
+});
+
 describe("AgentsViewMode catalog performance", () => {
 	beforeEach(() => vi.useFakeTimers());
 	afterEach(() => vi.useRealTimers());

@@ -1,0 +1,1 @@
+- Added local paging of saved sessions in the Agents view while keeping search across the full catalog.

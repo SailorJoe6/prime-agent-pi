@@ -50,6 +50,14 @@ In the picker you can:
 
 When available, Prime Agent uses the `trash` CLI for deletion instead of permanently removing files.
 
+## Saved Sessions in the Agents View
+
+The Agents view initially shows the newest 200 saved-only sessions in the current scope, ordered for page membership by last activity with a stable identity tie break. Live sessions, heartbeat sessions, required ancestors, and the selected session remain available, so the total row count can exceed 200. Existing status and hierarchy rules still control display order.
+
+Navigate past the end of the visible rows to reveal the next 200 saved sessions. The footer indicates when older saved sessions remain. Search covers the complete catalog, including sessions outside the visible pages. Clearing search keeps the selected session available.
+
+Paging currently limits visible roster membership only. The existing daemon catalog still reads and transfers all saved sessions; this does not reduce catalog loading time or memory use. Session files, IDs, and resume actions are unchanged.
+
 ## Naming Sessions
 
 Use `/name <name>` to set a human-readable session name:

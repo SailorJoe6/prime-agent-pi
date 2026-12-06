@@ -122,6 +122,7 @@ import { matchesSearchText } from "./session-view-search.js";
 
 const HEARTBEAT_POLL_INTERVAL_MS = 15000;
 const SAVED_CATALOG_RECONCILE_INTERVAL_MS = 75;
+const SAVED_SESSION_PAGE_SIZE = 200;
 const RECONNECT_TIMEOUT_MS = 120000;
 const RECONNECT_RETRY_MS = 1000;
 const EXIT_HINT_DURATION_MS = 2000;
@@ -194,6 +195,7 @@ export type AgentsViewPersistentState = {
 	savedSessions?: AgentConnectionSavedSessionInfo[];
 	lastSuccessfulSavedSessions?: AgentConnectionSavedSessionInfo[];
 	savedCatalogLoaded?: boolean;
+	savedSessionWindow?: number;
 	lastSuccessfulLiveSummaries?: SessionSummary[];
 	savedCatalogGeneration?: number;
 	heartbeats?: AgentConnectionHeartbeat[];
@@ -877,6 +879,7 @@ export class AgentsViewMode implements Component, Focusable {
 	private scopeKey: AgentsViewScopeKey | undefined;
 	private scopeRootSummary: SessionSummary | undefined;
 	private savedCatalogReady = false;
+	private hiddenSavedSessionCount = 0;
 	private savedCatalogGeneration = 0;
 	private heartbeatCatalogGeneration = 0;
 	private savedCatalogRefreshPending = false;
@@ -1473,14 +1476,30 @@ export class AgentsViewMode implements Component, Focusable {
 	}
 
 	private moveSelection(delta: number): void {
-		const selectableIndexes = this.getSelectableRowIndexes();
+		let selectableIndexes = this.getSelectableRowIndexes();
+		let revealedIndex: number | undefined;
+		if (
+			delta > 0 &&
+			this.hiddenSavedSessionCount > 0 &&
+			selectableIndexes.indexOf(this.selectedIndex) + delta >= selectableIndexes.length
+		) {
+			const previousIdentities = new Set(this.rows.map((row) => row.identity));
+			this.persistentState.savedSessionWindow =
+				(this.persistentState.savedSessionWindow ?? SAVED_SESSION_PAGE_SIZE) + SAVED_SESSION_PAGE_SIZE;
+			this.rebuildRows();
+			selectableIndexes = this.getSelectableRowIndexes();
+			revealedIndex = selectableIndexes.find((index) => !previousIdentities.has(this.rows[index]!.identity));
+		}
 		if (selectableIndexes.length === 0) {
 			return;
 		}
 		const currentPosition = selectableIndexes.includes(this.selectedIndex)
 			? selectableIndexes.indexOf(this.selectedIndex)
 			: 0;
-		const nextPosition = Math.max(0, Math.min(selectableIndexes.length - 1, currentPosition + delta));
+		const nextPosition =
+			revealedIndex !== undefined
+				? selectableIndexes.indexOf(revealedIndex)
+				: Math.max(0, Math.min(selectableIndexes.length - 1, currentPosition + delta));
 		this.selectedIndex = selectableIndexes[nextPosition] ?? 0;
 		this.syncSelectedRowState();
 		this.clearDeleteConfirmation({ render: false });
@@ -1557,9 +1576,36 @@ export class AgentsViewMode implements Component, Focusable {
 			...this.heartbeats.map((heartbeat) => heartbeat.job.sessionId),
 		]);
 		const records = filterEmptyAgentsViewSessions(this.scopedRecords, preservedSessionIds, this.unifiedIndex);
-		return query.trim()
-			? filterUnifiedSessions(records, (text) => matchesSearchText(text, query), this.unifiedIndex)
-			: records;
+		this.hiddenSavedSessionCount = 0;
+		if (query.trim()) {
+			return filterUnifiedSessions(records, (text) => matchesSearchText(text, query), this.unifiedIndex);
+		}
+		// Only project membership here: the complete catalog still owns scope,
+		// ancestry, recursive totals and search on legacy daemon connections.
+		const saved = records.filter((record) => record.saved && !record.daemon);
+		saved.sort((a, b) => {
+			const modified = b.saved!.modified.getTime() - a.saved!.modified.getTime();
+			return modified || (a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0);
+		});
+		const retained = new Set(saved.slice(0, this.persistentState.savedSessionWindow ?? SAVED_SESSION_PAGE_SIZE));
+		const selectedKey = this.selectedSessionKey ?? this.persistentState.selectedSessionKey;
+		const selected =
+			this.unifiedIndex.byKey.get(this.selectedRowIdentity ?? this.persistentState.selectedRowIdentity ?? "") ??
+			(selectedKey ? this.unifiedIndex.byKey.get(`session:${selectedKey.sessionId}`) : undefined);
+		if (selected) retained.add(selected);
+		const parents = new Map<UnifiedSessionRecord, UnifiedSessionRecord>();
+		for (const [parent, children] of this.unifiedIndex.childrenByParent) {
+			for (const child of children) parents.set(child, parent);
+		}
+		for (const record of records) {
+			if (record.daemon || record.heartbeat || record.saved?.id === this.scopeKey?.sessionId) retained.add(record);
+		}
+		for (const record of retained) {
+			const parent = parents.get(record);
+			if (parent) retained.add(parent);
+		}
+		this.hiddenSavedSessionCount = saved.filter((record) => !retained.has(record)).length;
+		return records.filter((record) => retained.has(record));
 	}
 
 	/** Rebuild rows from the last fetched summaries, keeping selection on the same row. */
@@ -2789,7 +2835,18 @@ export class AgentsViewMode implements Component, Focusable {
 		if (displayItems.length === 0) {
 			const query =
 				this.replyTarget || this.renameTarget ? (this.actionModeSearchQuery ?? "") : this.editor.getText();
-			return [theme.fg("dim", query.trim() ? "No sessions match your search." : "No sessions yet.")];
+			return [
+				theme.fg(
+					"dim",
+					this.savedCatalogRefreshPending
+						? query.trim()
+							? "Searching saved sessions…"
+							: "Loading saved sessions…"
+						: query.trim()
+							? "No sessions match your search."
+							: "No sessions yet.",
+				),
+			];
 		}
 		// Reserve the column header and its spacer, leaving at least one session row visible.
 		const headerRows = Math.min(2, maxRows - 1);
@@ -2957,6 +3014,9 @@ export class AgentsViewMode implements Component, Focusable {
 			`${keyText("tui.select.up")}/${keyText("tui.select.down")} navigate`,
 			`${keyText("tui.select.confirm")}/${keyText("app.agents.open")} ${rightAction}`,
 			this.scopeRootSummary ? `${keyText("app.agents.back")} parent` : undefined,
+			this.hiddenSavedSessionCount > 0
+				? `${this.hiddenSavedSessionCount} older saved · navigate to end for more`
+				: undefined,
 			`${keyText("app.agents.new")} new`,
 		]
 			.filter((hint): hint is string => hint !== undefined)
