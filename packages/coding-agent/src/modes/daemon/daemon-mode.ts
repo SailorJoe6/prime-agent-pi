@@ -7329,12 +7329,19 @@ export class AgentDaemon {
 		) {
 			return;
 		}
+		if (message.type === "session_replaced") delete state.rlmProgressNote;
 		this.scheduleRosterFlush(state);
 	}
 
 	private observeRosterChildUpdate(state: ActiveSessionState, child: AgentConnectionRlmChildAgentSnapshot): void {
-		const bound = child.activeSessionId !== undefined || this.hasSessionForRlmChild(state, child.id);
-		const entry = this.queuedChildRosterEntry(state, child);
+		const childState = this.sessionForRlmChild(state, child.id);
+		const progressNote = child.status === "running" && child.progressNote?.trim() ? child.progressNote : undefined;
+		if (childState && childState.rlmProgressNote !== progressNote) {
+			childState.rlmProgressNote = progressNote;
+			this.scheduleRosterFlush(childState);
+		}
+		const bound = child.activeSessionId !== undefined || childState !== undefined;
+		const entry = this.queuedChildRosterEntry(state, child, progressNote);
 		if (!bound && (child.status === "queued" || child.status === "running")) {
 			this.rosterReporter.queuedChildren.set(entry.agentId, entry);
 		} else {
@@ -7343,19 +7350,20 @@ export class AgentDaemon {
 		this.scheduleRosterFlush(state);
 	}
 
-	private hasSessionForRlmChild(parentState: ActiveSessionState, childId: string): boolean {
+	private sessionForRlmChild(parentState: ActiveSessionState, childId: string): ActiveSessionState | undefined {
 		for (const candidate of this.sessions.values()) {
 			const metadata = candidate.runtime.metadata;
 			if (metadata.rlmChildId === childId && metadata.parentActiveSessionId === parentState.activeSessionId) {
-				return true;
+				return candidate;
 			}
 		}
-		return false;
+		return undefined;
 	}
 
 	private queuedChildRosterEntry(
 		state: ActiveSessionState,
 		child: AgentConnectionRlmChildAgentSnapshot,
+		progressNote: string | undefined,
 	): WorkerRosterEntry {
 		const parentSession = state.runtime.session;
 		const summary: RosterSessionSummary = {
@@ -7377,6 +7385,7 @@ export class AgentDaemon {
 			parentSessionId: parentSession.sessionId,
 			parentSessionPath: parentSession.sessionFile,
 			rlmChildId: child.id,
+			...(progressNote !== undefined ? { progressNote } : {}),
 		};
 		return { agentId: rosterAgentIdForSummary(summary), queuedChild: true, summary };
 	}

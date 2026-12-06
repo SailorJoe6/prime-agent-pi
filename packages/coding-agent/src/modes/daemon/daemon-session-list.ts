@@ -74,6 +74,8 @@ export interface SessionSummary {
 	rosterParentSessionPath?: string;
 	rlmChildId?: string;
 	repliedSinceTask?: boolean;
+	/** Latest accepted progress note for a running RLM child. */
+	progressNote?: string;
 	rlmParentNodeId?: string;
 	/** Source of the Python cell that spawned this subagent, for display. */
 	spawnCode?: string;
@@ -266,6 +268,7 @@ interface SummaryComposeFingerprint {
 	summaryState: AgentStatus | undefined;
 	diagnostics: readonly AgentSessionRuntimeDiagnostic[];
 	repliedSinceTask: boolean | undefined;
+	progressNote: string | undefined;
 	sessionActions: SessionActionSnapshot;
 	// Identity and display inputs: the metadata getter returns a fresh copy on
 	// every read, so its summary-relevant fields compare by value.
@@ -350,6 +353,7 @@ export function summaryForActiveSession(
 		summaryState: activeSession.summaryState,
 		diagnostics: activeSession.runtime.diagnostics,
 		repliedSinceTask: metadata.kind === "subagent" ? session.repliedToParentSinceTask : undefined,
+		progressNote: metadata.kind === "subagent" && session.isSessionActive ? activeSession.rlmProgressNote : undefined,
 		sessionActions: session.getSessionActionSnapshot(),
 		metadataKind: metadata.kind,
 		metadataParentActiveSessionId: metadata.parentActiveSessionId,
@@ -416,6 +420,7 @@ export function summaryForActiveSession(
 		...(metadata.kind === "subagent" && session.repliedToParentSinceTask !== undefined
 			? { repliedSinceTask: session.repliedToParentSinceTask }
 			: {}),
+		...(fingerprint.progressNote !== undefined ? { progressNote: fingerprint.progressNote } : {}),
 		rlmParentNodeId: metadata.rlmParentNodeId,
 		// Cap the cell source so the summary stays small on the daemon wire; the
 		// agents view truncates further for display.

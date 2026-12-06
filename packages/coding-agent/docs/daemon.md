@@ -90,6 +90,8 @@ The public local socket is JSONL-framed. The current protocol provides:
 
 Protocol version and schema revision are independent. A compatible addition can be capability-gated or require a schema revision; an incompatible wire change requires a protocol bump.
 
+Schema revision 35 adds optional `SessionSummary.progressNote` to running RLM child summaries, including roster subscription snapshots and pushes. A client uses the field only if the daemon advertises `roster_child_progress_notes`; if unavailable, the roster still works without notes. Older clients ignore the optional field. The startup schema fingerprint and protocol version are unchanged.
+
 Protocol v1 is retained only for the one-release update handoff that prepares and stops an older daemon. A busy older daemon that cannot produce a recovery manifest is left running.
 
 JSON and RPC client modes do not expose daemon greetings, envelopes, snapshot records, lifecycle events, or connection metadata.

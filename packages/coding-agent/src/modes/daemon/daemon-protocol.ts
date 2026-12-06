@@ -72,7 +72,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 32 adds capability-gated scoped session creation and optional roster-only parent metadata.
 // Revision 33 adds optional bounded saved-session pages with full-catalog search.
 // Revision 34 adds optional interruption timing to tool results in session events and snapshots.
-export const DAEMON_SCHEMA_REVISION = 34;
+// Revision 35 adds a capability-gated progressNote to running RLM child summaries.
+export const DAEMON_SCHEMA_REVISION = 35;
+// Startup fingerprint is unchanged: revision 35 adds optional metadata only.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -123,7 +125,8 @@ export type DaemonServerCapability =
 	| "factory_runs"
 	| "scoped_session_create"
 	| "saved_session_pages"
-	| "tool_result_interruption";
+	| "tool_result_interruption"
+	| "roster_child_progress_notes";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -173,6 +176,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"scoped_session_create",
 	"saved_session_pages",
 	"tool_result_interruption",
+	"roster_child_progress_notes",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -1263,6 +1267,7 @@ export type DaemonOutbound =
 // The enclosing events and attach responses are unchanged; only reliance on this field is gated.
 export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
 	"toolResult.interrupted": { minProtocol: 7, minSchemaRevision: 34, capability: "tool_result_interruption" },
+	"sessionSummary.progressNote": { minProtocol: 7, minSchemaRevision: 35, capability: "roster_child_progress_notes" },
 } as const satisfies Record<string, DaemonCommandCompatibility>;
 
 const _DAEMON_OUTBOUND_COMPATIBILITY = {

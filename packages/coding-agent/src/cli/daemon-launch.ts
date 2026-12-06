@@ -11,7 +11,7 @@ import { appendRotatingLog, expandTildePath, getClientErrorLogPath, getDaemonLog
 import { ORPHAN_PROCESS_JOURNAL_ENV } from "../core/orphan-process-journal.js";
 import { getProcessStartId, SESSION_LEASE_OWNER_ID_ENV, SESSION_LEASES_ENABLED_ENV } from "../core/session-lease.js";
 import { DaemonClient, type DaemonHello } from "../modes/daemon/daemon-client.js";
-import { DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION } from "../modes/daemon/daemon-protocol.js";
+import { DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID } from "../modes/daemon/daemon-protocol.js";
 import { getDaemonRuntimeIdentity } from "../modes/daemon/daemon-runtime-identity.js";
 import { isSessionSummaryBusy, type SessionSummary } from "../modes/daemon/daemon-session-list.js";
 import { defaultDaemonSocketPath, normalizeSocketPath } from "../modes/daemon/daemon-socket.js";
@@ -73,7 +73,7 @@ type DaemonVersionProbe =
 	| { status: "stale"; hello: DaemonHello }
 	| { status: "unresponsive" };
 
-// Schema 34 only adds optional tool interruption timing. Keep the exact schema 33
+// Schemas 34 and 35 only add optional fields. Keep the exact schema 33
 // fingerprint eligible for reuse without changing feature negotiation.
 const PRE_INTERRUPTION_TIMING_SCHEMA_ID = "protocol-7-schema-33-075c978dbdfe";
 
@@ -82,9 +82,7 @@ function isStartupCompatibleDaemonHello(hello: DaemonHello): boolean {
 		hello.protocol.version === DAEMON_PROTOCOL_VERSION &&
 		hello.appVersion === VERSION &&
 		(hello.schemaId === DAEMON_SCHEMA_ID ||
-			(DAEMON_SCHEMA_REVISION === 34 &&
-				hello.schemaId === PRE_INTERRUPTION_TIMING_SCHEMA_ID &&
-				hello.schemaRevision === 33))
+			(hello.schemaId === PRE_INTERRUPTION_TIMING_SCHEMA_ID && hello.schemaRevision === 33))
 	);
 }
 

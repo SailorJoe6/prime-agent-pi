@@ -1,7 +1,11 @@
 import type { AgentRosterEntry } from "../daemon/agent-roster.js";
 import { sessionSummaryFromRosterEntry } from "../daemon/agent-roster.js";
 import type { DaemonHello, DaemonTransportClient } from "../daemon/daemon-client.js";
-import type { DaemonOutbound } from "../daemon/daemon-protocol.js";
+import {
+	DAEMON_MESSAGE_FIELD_COMPATIBILITY,
+	type DaemonOutbound,
+	meetsDaemonCommandCompatibility,
+} from "../daemon/daemon-protocol.js";
 import type { SessionSummary } from "../daemon/daemon-session-list.js";
 
 export const STALE_ROSTER_DAEMON_MESSAGE =
@@ -81,7 +85,15 @@ export class AgentsViewRosterStore {
 	}
 
 	summaries(): SessionSummary[] {
-		return [...this.entries.values()].map((entry) => sessionSummaryFromRosterEntry(entry));
+		const hello = this.subscribedHello;
+		const supportsProgressNote =
+			hello?.protocol !== undefined &&
+			meetsDaemonCommandCompatibility(hello, DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionSummary.progressNote"]);
+		return [...this.entries.values()].map((entry) => {
+			const summary = sessionSummaryFromRosterEntry(entry);
+			if (!supportsProgressNote) delete summary.progressNote;
+			return summary;
+		});
 	}
 
 	onUpdate(listener: () => void): () => void {

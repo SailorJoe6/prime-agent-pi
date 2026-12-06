@@ -145,6 +145,48 @@ function childUpdate(state: ActiveSessionState, child: Record<string, unknown>) 
 }
 
 describe("worker roster reporter", () => {
+	it("PAPI-57: publishes note-only child changes and clears blank or terminal notes", () => {
+		const { daemon, sentDeltas } = makeWorkerReporter();
+		const parent = makeState({ activeSessionId: "parent" });
+		const otherParent = makeState({ activeSessionId: "other-parent" });
+		const child = (parentActiveSessionId: string) =>
+			makeState({
+				activeSessionId: `${parentActiveSessionId}-child`,
+				kind: "subagent",
+				rlmChildId: "shared-id",
+				parentActiveSessionId,
+				isStreaming: true,
+			});
+		const target = child(parent.activeSessionId);
+		const other = child(otherParent.activeSessionId);
+		for (const state of [parent, otherParent, other, target]) daemon.sessions.set(state.activeSessionId, state);
+		daemon.flushRoster();
+		const report = (status: string, progressNote: string) => {
+			daemon.observeRosterEvent(
+				parent,
+				childUpdate(parent, { id: "shared-id", status, progressNote, activeSessionId: other.activeSessionId }),
+			);
+			daemon.flushRoster();
+			return sentDeltas.at(-1)?.entries;
+		};
+		// Child ids are parent-scoped; even a competing stamped id cannot redirect the note.
+		expect(report("running", "starting")).toEqual([
+			expect.objectContaining({
+				summary: expect.objectContaining({ activeSessionId: target.activeSessionId, progressNote: "starting" }),
+			}),
+		]);
+		expect(report("running", "now verifying")?.[0]?.summary.progressNote).toBe("now verifying");
+		for (const [status, progressNote] of [
+			["running", "   "],
+			["done", "old note"],
+		] as const) {
+			report("running", "old note");
+			const cleared = report(status, progressNote);
+			expect(cleared?.map((entry) => entry.summary.activeSessionId)).toEqual([target.activeSessionId]);
+			expect(cleared?.[0]?.summary).not.toHaveProperty("progressNote");
+		}
+	});
+
 	it("carries an admitted run from queued through bind, late updates, supersede, and terminal-unbound removal", () => {
 		const { daemon, sentDeltas } = makeWorkerReporter();
 		const parent = makeState({ activeSessionId: "parent-active" });

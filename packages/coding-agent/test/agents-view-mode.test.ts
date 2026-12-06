@@ -671,6 +671,83 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+describe("AgentsViewMode selected child progress", () => {
+	it("PAPI-57: wraps only the selected running child's latest note without sending work", () => {
+		initTheme("dark");
+		const root = summary();
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			createInitialAgentsViewPersistentState({
+				initialScopeKey: { sessionId: root.sessionId, activeSessionId: root.activeSessionId },
+				initialSession: root,
+			}),
+		);
+		const request = vi.fn();
+		Reflect.set(view, "client", { request });
+		Reflect.set(view, "savedCatalogReady", true);
+		let terminalRows = 24;
+		Object.defineProperty(Reflect.get(view, "ui").terminal, "rows", { get: () => terminalRows });
+		const child = (id: string, progressNote: string) => ({
+			...summary({
+				id,
+				activeSessionId: id,
+				sessionId: id,
+				sessionFile: `/tmp/${id}.jsonl`,
+				sessionName: id,
+				parentActiveSessionId: root.activeSessionId,
+				runtimeKind: "subagent",
+				rlmChildId: id,
+				rosterStatus: "running",
+			}),
+			progressNote,
+		});
+		const alpha = child("alpha", "Alpha-start checking source files with wide 字字 characters Alpha-end");
+		const bravo = child("bravo", "Bravo-original");
+		const apply = (children: SessionSummary[]) => invoke("applySessionList", view, [root, ...children], true);
+		const render = () => view.render(36).map((line) => stripAnsi(line).trimEnd());
+		try {
+			apply([alpha, bravo]);
+			const first = render();
+			const alphaIndex = first.findIndex((line) => line.includes("alpha"));
+			expect(alphaIndex).toBeGreaterThanOrEqual(0);
+			expect(first[alphaIndex + 1]).toContain("Alpha-start");
+			expect(first[alphaIndex + 2]).toContain("字字");
+			expect(first.join("\n")).toContain("Alpha-end");
+			expect(first.join("\n")).not.toContain("Bravo-original");
+
+			view.handleInput("\x1b[B");
+			const second = render();
+			const bravoIndex = second.findIndex((line) => line.includes("bravo"));
+			expect(bravoIndex).toBeGreaterThanOrEqual(0);
+			expect(second[bravoIndex + 1]).toContain("Bravo-original");
+			expect(second.join("\n")).not.toContain("Alpha-start");
+
+			apply([alpha, { ...bravo, progressNote: "Bravo-updated" }]);
+			expect(render().join("\n")).toContain("Bravo-updated");
+			expect(render().join("\n")).not.toContain("Bravo-original");
+			apply([alpha, { ...bravo, progressNote: " \t\n " }]);
+			expect(render().join("\n")).not.toMatch(/Bravo-(original|updated)/);
+			apply([alpha, { ...bravo, rosterStatus: "idle" }]);
+			expect(render().join("\n")).not.toContain("Bravo-original");
+			view.handleInput("\x1b[A");
+			expect(render().join("\n")).toContain("Alpha-start");
+
+			terminalRows = 16;
+			apply([{ ...alpha, progressNote: `Alpha-start ${"still running ".repeat(80)}Alpha-end` }, bravo]);
+			const short = render();
+			const selected = short.findIndex((line) => line.includes("alpha"));
+			expect(selected).toBeGreaterThanOrEqual(0);
+			expect(short[selected + 1]).toContain("Alpha-start");
+			expect(short.join("\n")).not.toContain("Alpha-end");
+
+			expect(request).not.toHaveBeenCalled();
+		} finally {
+			invoke("finish", view, { type: "exit" });
+			stopThemeWatcher();
+		}
+	});
+});
+
 describe("AgentsViewMode persistent catalog state", () => {
 	it("applies an initial handoff scope from the first pushed roster refresh", async () => {
 		const root = summary();

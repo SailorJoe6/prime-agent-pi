@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
 	type AutocompleteProvider,
 	CombinedAutocompleteProvider,
@@ -97,6 +98,7 @@ import {
 	getAgentsViewSummaryIdentity as getSummaryIdentity,
 	getUnifiedSessionAncestorSessionIds,
 	hasUnifiedSessionChildren,
+	isSubagentSummary,
 	migrateAgentsViewIdentitySet,
 	reconcileUnifiedSessions,
 	resolveAgentsViewLeftResult,
@@ -3117,8 +3119,22 @@ export class AgentsViewMode implements Component, Focusable {
 		}
 		// Reserve the column header and its spacer, leaving at least one session row visible.
 		const headerRows = Math.min(2, maxRows - 1);
-		const visibleRows = maxRows - headerRows;
-		const selectedIdentity = this.rows[this.selectedIndex]?.identity;
+		const selected = this.rows[this.selectedIndex];
+		const selectedIdentity = selected?.identity;
+		const note =
+			selected?.selectable && selected.section === "running" && isSubagentSummary(selected.summary)
+				? selected.summary.progressNote
+				: undefined;
+		const availableRows = maxRows - headerRows;
+		const indent = " ".repeat(Math.min(width - 1, 2 * ((selected?.depth ?? 0) + 1)));
+		const text =
+			note &&
+			stripVTControlCharacters(note)
+				.replace(/[\p{Cc}\s]+/gu, " ")
+				.trim();
+		const noteLines =
+			text && availableRows > 1 ? wrapTextWithAnsi(text, width - indent.length).slice(0, availableRows - 1) : [];
+		const visibleRows = availableRows - noteLines.length;
 		const selectedDisplayIndex = displayItems.findIndex(
 			(item) => item.type === "row" && item.row.identity === selectedIdentity,
 		);
@@ -3130,13 +3146,20 @@ export class AgentsViewMode implements Component, Focusable {
 		const showTrailingEllipsis = start + visibleRows < displayItems.length && visibleRows > 2;
 		const contentRows = visibleRows - Number(showLeadingEllipsis) - Number(showTrailingEllipsis);
 		const sliceStart = selectedDisplayIndex >= start + contentRows ? selectedDisplayIndex - contentRows + 1 : start;
-		const lines = displayItems.slice(sliceStart, sliceStart + contentRows).map((item) => {
-			if (item.type === "spacer") return "";
-			if (item.type === "heading") {
-				return theme.fg("muted", truncateToWidth(`${sectionTitle(item.section)} (${counts[item.section]})`, width));
+		const lines: string[] = [];
+		for (const item of displayItems.slice(sliceStart, sliceStart + contentRows)) {
+			if (item.type === "spacer") lines.push("");
+			else if (item.type === "heading") {
+				lines.push(
+					theme.fg("muted", truncateToWidth(`${sectionTitle(item.section)} (${counts[item.section]})`, width)),
+				);
+			} else {
+				lines.push(this.renderRow(item.row, width, layout));
+				if (item.row.identity === selectedIdentity) {
+					for (const line of noteLines) lines.push(theme.fg("dim", indent + line));
+				}
 			}
-			return this.renderRow(item.row, width, layout);
-		});
+		}
 		if (showLeadingEllipsis) lines.unshift(theme.fg("dim", "  ..."));
 		if (showTrailingEllipsis) lines.push(theme.fg("dim", "  ..."));
 		if (headerRows > 1) lines.unshift("");
