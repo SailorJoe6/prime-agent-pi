@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:56:00Z'
+updated_date: '2026-12-06T22:59:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -110,10 +110,16 @@ Evidence in /tmp/papi-78-preservation/evidence.json and full per-suite logs: val
 Parent broad rerun: AI catalog/OAuth/local-catalog 54 passed; coding manager/provider-identity/service-catalog/eligibility 118 passed. Existing explicit-Episode-tsconfig pinned-catalog probe rerun: 70 services, exactly one connectable Slack, Vercel unchanged against prior GREEN. Saved ai-controls.log, coding-controls.log, catalog-latest.json alongside evidence. npm run check is running; no passing final check claim yet. No live Slack or generic OAuth rewrite; fixture omission remains a coverage limit. Revised publication and independent rereview follow, lifecycle unchanged.
 
 Revised code candidate published 447974f67471174f707ace79ecd8c56b14e2f002 on origin/JLanders/prime-agent-papi-78-episode-4a816eec, direct ls-remote matched; clean code checkout. npm run check passed in full after all revision edits (Biome, test policy, types, installer, 31 push-guard cases, browser-smoke); explicit npm run check:test-policy also passed. Added per-package fragments. All offline evidence above applies to this exact revised candidate. Two prior preservation defects are repaired by test evidence; independent same-provider rereview pending. No live sign-in, lifecycle/status, merge, build, release or runtime action.
+
+Independent rereview completed by openai-codex/gpt-6.2-astra (high; max unsupported) of exact revised code 447974f67471174f707ace79ecd8c56b14e2f002, full contribution against integration main ace8a55cf3fa2e217edc5e5517d6070d8afbb283 plus revision since 3a863b3a697f1f997b16d4f597a5f4511c979689. Reviewed exact published independent task blobs at 68fa345b384483e29a084db26d519c5004294a88 and 1f2b05b5bba34e67b4b49c5f2b7ea4935e9fa5a9: Description, AC and In Progress unchanged; notes/file list/summary are compatible in-scope evidence.
+
+Conclusion: both prior findings repaired; no remaining material defect found against PAPI-78. Real local Slack catalog endpoint wins through guarded Connect and persists without hosted client identity; Linear/Notion remain reserved. mcp.list_connections emits settings-owned nonreserved primary ID once, with distinct catalog account and user alias still visible and dispatched to correct respective endpoints; grants are not rewritten. Reviewer compared pinned probes: removing Slack from revised 70-row listing leaves original 69 rows in order; one eligible Slack result and Vercel unchanged.
+
+Reviewer inspected supplied 54 AI + 118 coding test results, not a fresh run. Local Connect uses synthetic grant for real handshake/stores; hosted-Slack test separately covers offline exchange, PKCE/state, exact fixed redirect and refresh. Neither fixture proves live authorization, workspace approval or scopes. All previously disclosed live/fixture coverage limits remain. Independent review is evidence for owner disposition, not merge/lifecycle authority. No live Slack, status change, merge, release, build or runtime activation.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Published candidate 447974f67471174f707ace79ecd8c56b14e2f002 adds default Slack discovery/public desktop OAuth and repairs explicit local catalog precedence plus duplicate user-owned connection rows. 172 focused offline tests pass, including RED/GREEN regressions and shuffled controls; repository check/test-policy pass. Pinned default path still lists 70 services with exactly one eligible Slack and unchanged Vercel. Existing local Slack endpoint survives guarded Connect; distinct accounts and endpoint-bound credentials preserved. Independent rereview pending. No live Slack authorization proof; Claude consent branding/workspace approval and fixture coverage limits remain disclosed. Status remains In Progress.
+Published code 447974f67471174f707ace79ecd8c56b14e2f002 provides default Slack discovery/public desktop OAuth and preserves explicit local catalog endpoints and settings-owned connection rows. Offline RED/GREEN regressions, 172 focused tests, shuffled modified-suite runs, repository check/test-policy and pinned catalog controls passed. Same-provider independent Astra rereview confirms both prior findings repaired and no remaining material defect found. Live Slack authorization, workspace approval and scopes remain untested; fixture limitations and possible Claude branding disclosed. Task remains In Progress for owning Conversation disposition; no merge, release or runtime activation.
 <!-- SECTION:FINAL_SUMMARY:END -->
