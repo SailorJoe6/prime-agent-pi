@@ -1,10 +1,10 @@
 ---
 id: PAPI-70
 title: Prevent file truncation when restoring saved Python handles
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-06T16:57:00Z'
-updated_date: '2026-12-06T17:02:00Z'
+updated_date: '2026-12-06T17:08:00Z'
 labels: []
 dependencies: []
 references:
