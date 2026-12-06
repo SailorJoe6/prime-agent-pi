@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from . import rlm
-from .bash import _kill_live_handles
+from .bash import BashHandle, _kill_live_handles
 
 PROTOCOL_VERSION = 3
 
@@ -731,6 +731,11 @@ def _snapshot_state(
         return {"error": f"dill unavailable: {err}"}
     dill.settings["recurse"] = True
 
+    def check_resource(value):
+        if isinstance(value, BashHandle):
+            raise ValueError("cannot snapshot bash process handle; save its result instead")
+        return None
+
     saved: list[str] = []
     skipped: list[dict[str, str]] = []
     oversized: list[str] = []
@@ -792,7 +797,9 @@ def _snapshot_state(
                     limit = max_variable_bytes if prune_oversized else min(max_variable_bytes, budget)
                     buffer = io.BytesIO()
                     try:
-                        dill.dump(value, _CappedWriter(buffer, limit))
+                        pickler = dill.Pickler(_CappedWriter(buffer, limit))
+                        pickler.persistent_id = check_resource
+                        pickler.dump(value)
                         blob = buffer.getvalue()
                     except _SnapshotSizeLimitExceeded:
                         if not prune_oversized and budget < max_variable_bytes:
@@ -979,12 +986,18 @@ def _restore_state(
     class SnapshotUnpickler(dill.Unpickler):
         def find_class(self, module, name):
             original = super().find_class(module, name)
+            if original is BashHandle:
+                raise ValueError("cannot restore bash process handle; save its result instead")
             if module == "dill._dill" and name == "_create_filehandle":
                 def restore_file(filename, mode, position, closed, opener, strictio, fmode, fdata):
                     # Even closed handles are opened before dill closes them. FILE_FMODE
                     # also writes saved contents, regardless of the requested read mode.
+                    if not isinstance(filename, (str, bytes)):
+                        raise ValueError("cannot restore raw file descriptor; reopen the resource explicitly")
                     if any(flag in mode for flag in "wax+") or fmode == dill.FILE_FMODE:
                         raise ValueError("cannot restore writable file handle; reopen the file explicitly")
+                    if not os.path.isfile(filename):
+                        raise ValueError("cannot restore non-regular file handle; reopen the file explicitly")
                     return original(filename, mode, position, closed, opener, strictio, fmode, fdata)
                 return restore_file
             return original
