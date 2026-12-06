@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:33:00Z'
+updated_date: '2026-12-06T22:38:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -59,4 +59,6 @@ Unblock condition: the owning Conversation obtains registration-owner confirmati
 Outcome/limits: default discovery and connectability are still unimplemented and unverified; all acceptance criteria remain unchecked. No generated catalog snapshots, production files, tests, packages, user settings, credentials, or live services were changed. No tests/checks/builds were run because this slice only investigated and recorded the external prerequisite. Task lifecycle remains In Progress; the owning Conversation decides any Blocked status and next action.
 
 The earlier requirement for a separate Pi-owned app or registration-owner approval as a prerequisite is retracted. Upstream stable `8aac8692456c00c01d4e53e60e6d3347a3506559` ships Slack’s documented public desktop client and fixed callback, using PKCE and state without a client secret. Slack’s harness guide publishes that ID for its Claude plugin; the consent page may show Claude. No concrete provider requirement for separate registration was found. The owning Conversation accepted the upstream path for this bounded parity work. Workspace-admin approval, scopes, and provider limits still apply. This decision does not claim a live sign-in or provider endorsement. Resume the existing Episode; no app or credentials should be created.
+
+2026-12-06 — Accepted revised plan 1cea15a5d0e3593454a31a0c4117bf7142ae5333; implementing one default discovery/Connect slice. The separate-app prerequisite is retracted, not a current blocker. Fetched exact public catalog 39386892056a676feb7cff071807abb72cbb4e96: plugins/catalog.v2.json SHA-256 522afc14718342083874517e0040c38f9b7a131ebfcd84c3ad9e78879605737c; models/catalog.v1.json SHA-256 7849be3a586fad0b5671de5b674da2e914745528f8520e9240f87a180befb11d. Normal catalog:assets --catalog-dir generation succeeded (1369 models, 42 transport tuples, 69 MCP services; no fixture flags). Adding the compiled Slack row (not a reserved legacy id), exact-endpoint desktop identity defaults, docs and existing-suite regressions. Initial test launch found no worktree node_modules; installing lockfile dependencies locally without changing dependency versions. Initial ad hoc probe resolved primary workspace imports, so it is not accepted as candidate RED/GREEN proof; rerun against the explicit Episode toolchain. No live Slack OAuth/MCP, app/credential changes, build/package/release actions or user-state writes.
 <!-- SECTION:NOTES:END -->
