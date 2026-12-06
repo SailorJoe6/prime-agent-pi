@@ -1,10 +1,10 @@
 ---
 id: PAPI-68
 title: Qualify and publish Prime Agent Pi 0.10.0.2
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-05T18:48:00Z'
-updated_date: '2026-12-05T19:31:00Z'
+updated_date: '2026-12-06T21:22:00Z'
 labels: []
 dependencies: []
 documentation:
@@ -17,16 +17,16 @@ ordinal: 68000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Qualify and publish Prime Agent Pi stable 0.10.0.2 (npm encoding 0.10.0+pi.2) after Joe’s source dogfood confirmation and explicit release direction. Starting approved source is merged 169f689b6e147b66cd84ddc911907d4c29b3ccf3; PAPI-67 is Done and its Episode was finalized. Preserve that upstream v0.10.0 plus two Pi-only fixes release basis; do not incorporate ongoing m-1/v0.10.1 parity. Any packaging-only source revision must be separately reviewed/merged before stable publication. Reuse PAPI-61/PAPI-67 evidence as context, not qualification of different artifact bytes.
+Qualify and publish Prime Agent Pi stable 0.10.0.3 (npm encoding 0.10.0+pi.3), the operator-approved superseding target for this retained task whose historical title/path names 0.10.0.2. The final reviewed package/tag source is fcb3bb7f88e31be8b42d33d1f26136e80c9993e2. Preserve the accepted upstream v0.10.0 baseline and selected corrective fixes; do not incorporate ongoing v0.10.1 parity into these packages. The separately reviewed actual main integration is ace8a55cf3fa2e217edc5e5517d6070d8afbb283; it preserves newer main work but is not the package/tag source. PAPI-67 remains Done. Reuse earlier evidence only as context, never qualification of different bytes.
 
 Own the finite remaining five stable checks under docs/product-contract.md: required repository tests; TypeScript extensibility, Python-first, Orca and Prime Claw compatibility; exact-bundle Docker install/update/offline rollback with preserved state; bounded upstream v0.10.0 parity evidence; exact version/release notes/checksums/provenance. Obtain all eight native targets from one exact-source/pinned-catalog validation run and retain tested bytes unchanged for publication. Confirm explicit merged stable bump evidence and live release/tag collision before authorized GitHub Release publication. No npm registry release or inherited upstream/legacy publisher. Joe’s dogfood hold is lifted; this task grants no new compatibility break or local runtime restart. DGX Spark actual distribution testing follows with Joe, not unattended installation.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 All five stable checks identify the exact pinned source and tested artifacts, with environment and coverage limits recorded.
-- [ ] #2 All eight native archives, installer, notes, manifest and checksums consistently identify public 0.10.0.2 and encoded npm 0.10.0+pi.2.
-- [ ] #3 Stable publication uses the exact tested bytes after explicit merged-bump and collision verification; published assets and Pi discovery are verified without live install/restart.
+- [x] #1 All five stable checks identify the exact pinned source and tested artifacts, with environment and coverage limits recorded.
+- [x] #2 All eight native archives, installer, notes, manifest and checksums consistently identify public 0.10.0.3 and encoded npm 0.10.0+pi.3.
+- [x] #3 Stable publication uses the exact tested bytes after explicit merged-bump and collision verification; published assets and Pi discovery are verified without live install/restart.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -52,4 +52,22 @@ Actual local macOS ARM64/Python3.11.11 results: runtime bash/repl/factory207pass
 Independent same-provider Astra high exact-candidate review PASS: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/pi-0.10.0.2-release/expert-source-review-d33d044.md. Reviewer independently executed three real boot regressions plus public scoped factory watch/stop4/4. Owner read actual patch/report and retained failure evidence. This is source review, not packaged stable qualification or merge authority. Ordinary required CI47558335991 admitted exact d33d0444e at https://github.com/SailorJoe6/prime-agent-pi/actions/runs/47558335991 (in progress, not passing evidence yet); no Pi artifact/version inputs. Version recommendation to overseer is0.10.0.3/npm0.10.0+pi.3 for one additional independent product fix; fixture corrections do not count. Decision and Joe merge boundary pending, no version change/publication. Old169f .2 archives never qualify repaired bytes; new final source/artifact checks required.
 
 Ordinary repaired-source CI47558335991 COMPLETED SUCCESS at exact d33d0444e5889310ce6119f0073adee593af265e: https://github.com/SailorJoe6/prime-agent-pi/actions/runs/47558335991. All required test jobs/Build-check and legacy standalone jobs passed, including final Intel no-JS-runtime smoke. Together with exact Astra source-review PASS and local direct/shuffled/negative proof, narrow source repair is ready for Joe source-merge decision. No merge/version edit is authorized by CI/review. Recommend public0.10.0.3/npm0.10.0+pi.3 for the one additional independent boot fix; fixture corrections not counted, v0.10.0 parity portion unchanged. Source remains on isolated repair branch; main/release.2 still169f689b. No new Pi artifacts were built by this ordinary dispatch. Final approved versioned source needs fresh exact-source/pinned-catalog eight-target artifacts and full stable compatibility/Docker/notes/checksum qualification. Task not Done; no publication/runtime activation/Spark installation.
+
+Approved final publication and truthful closeout (supersedes historical .2 target; title/path retained): public0.10.0.3/internal0.10.0+pi.3, catalog01f4d46dd5157ec73f8faf440214088237c81d59. Exact package/tag sourcefcb3bb7f88e31be8b42d33d1f26136e80c9993e2/tree40e494133e02eecd1eefbc20f1593e364e7bb439. Actual main ordinary FF4bd5f3d11a0576ee06aff0c1ea7d7e120d6bb651 to reviewed two-parent merge ace8a55cf3fa2e217edc5e5517d6070d8afbb283/tree3452f30949c04fad890c844ab9df62b77ed049aa is recorded separately; newer-main mixed tree was NOT packaged. Annotated tag pi-v0.10.0.3 object39d85e90f84c2893ffde03b622111d1fbc9feffa directly peels to exactfcb; stable-bump ancestry and fresh tag/release collisions verified. Normal hooks/push only, no fake main event or fixture acceptance.
+
+All five agreed bounded checks accepted by pi-parity-overseer under Joe standing authority. Required exactfcb CI47693331608 all28 jobs PASS; actual eight native archives/executables/embedded version/catalog identity independently verified. Final exactfcb Docker compatibility and packaged install/update/offline rollback PASS within documented LinuxARM64 musl/glibc coverage;139 evidence hashes root verified. Exactfcb semantic owner attests corrective revision of accepted v0.10.0 baseline/selected PAPI71–77, not a new milestone/exhaustive latest-stable claim. PAPI76 covers RLM tombstones with retained transcripts, NOT permanent saved-session unlink or billing retention. Manifestd8dd88fa1026f1c5a197c8d2f39aae29009d1810dba73e576205caa1482dcdcf; subject8749423807762a32931c0ba04a0797f220ae528a8c2cb1c3fb193f28300b10a1. Full five-check limits: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/pi-0.10.0.3-release/final-fcb-five-checks-record.json; frozen handoff: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/pi-0.10.0.3-release/final-fcb-qualification-handoff.json.
+
+Main integration independent same-provider Astra/high found no material composition defect: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/sub-d55d4357/papi-68-main-integration-ace8a55c-review.md. Actual candidate fullcheck/normalhook925files/no fixes PASS; coding16 default727PASS plus complementary3kernel-tagged PASS, AI98/Python134PASS, focused391 direct/seed76/7600. Schema36/protocol7/mainfingerprint/capability/command floors preserved; public packages remain schema33 exactfcb. All failed attempts/negative controls retained; production mutations exactly restored.
+
+Actual PUBLIC stable release https://github.com/SailorJoe6/prime-agent-pi/releases/tag/pi-v0.10.0.3, ID471525771, published2026-12-06T20:57:52Z. One draft/one upload/one publication;12 assets:8archives+installer+manifest+SHA256SUMS+release-notes. ALL12 actual authenticated draft downloads hashed to approved bytes before publication. After publication, unauthenticated public tagged metadata, source target, unchanged12 immutable asset IDs and all12 GitHub SHA256 digests match approved frozen record; public installer/manifest/notes/checksums and wholelinux-x64 archive independently downloaded/fullhashPASS. Public metadata/manifest form the expected complete stable Pi discovery inventory; no live installation/update/restart. Exact public identity evidence: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/pi-0.10.0.3-release/truthful-publication-closeout-evidence.json; full publication record: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/pi-0.10.0.3-release/actual-publication-record.json.
+
+Explicit postpublication transport limits: remaining7 full archive transfers were NOT yet reverified after promotion when closeout was accepted. Their received public prefixes match approved bytes; a4KiB HTTP206 range beyond10MiB matches exact requested Content-Range and frozen bytes. Preserved hostPython3.15 CA-key-usage TLS failure, nativecurl parallelHTTP2 timeouts/partial10MiB transfers and nativegh peer ENHANCE_YOUR_CALM error are network/verification evidence, not archive-corruption proof. No TLS bypass, timeout inflation, unchanged retry or repeat publication. Finite serialHTTP1.1 bounded4MiB suffix verification is supplementary and may be recorded separately when actual; it is not a new stable gate. Root explicitly accepted truthful closeout based on prepublication ALL12 fullhash proof plus public same IDs/digests and qualified public-transfer evidence: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/pi-0.10.0.3-release/truthful-closeout-owner-approval.txt.
+
+No compatibility-break approval, host install/runtime activation/restart, Spark install, npm registry/legacy publisher, PAPI78 modification, v0.10.1 parity completion, PAPI70 implementation or corpus expansion is claimed. Historical failures and superseded .2/.3 candidates remain retained, not final evidence. Published source and legacy rollback releases remain intact.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Published and verified Prime Agent Pi stable0.10.0.3 at https://github.com/SailorJoe6/prime-agent-pi/releases/tag/pi-v0.10.0.3 (release471525771). Exact package/tag sourcefcb3bb7f88e31be8b42d33d1f26136e80c9993e2; actual main mergeace8a55cf3fa2e217edc5e5517d6070d8afbb283 separately recorded. All five agreed bounded checks accepted;12 actual draft download hashes and all12 postpublication same-ID/GitHub digests verified. Seven full postpublication archive retransfers remain explicitly qualified network evidence, not a new stable gate. No host activation/restart or v0.10.1 completion.
+<!-- SECTION:FINAL_SUMMARY:END -->
