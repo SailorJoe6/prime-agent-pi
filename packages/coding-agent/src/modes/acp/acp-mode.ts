@@ -497,12 +497,6 @@ async function turnAssistantMessage(
 	return undefined;
 }
 
-async function turnFailure(connection: AgentConnection, boundary: TurnBoundary): Promise<string | undefined> {
-	const assistant = await turnAssistantMessage(connection, boundary);
-	if (assistant?.stopReason !== "error") return undefined;
-	return assistant.errorMessage || "the model request failed";
-}
-
 export async function runAcpMode(runtimeHost: AgentSessionRuntime): Promise<never> {
 	const connection = new InProcessAgentConnection(runtimeHost);
 	return runAcpModeWithConnection(connection, {
@@ -1022,7 +1016,9 @@ export async function runAcpModeWithConnection(
 					await entry.producer.drain();
 					return { stopReason: "cancelled" satisfies AcpStopReason };
 				}
-				const failure = await turnFailure(connection, priorMessages);
+				const assistant = await turnAssistantMessage(connection, priorMessages);
+				const failure =
+					assistant?.stopReason === "error" ? assistant.errorMessage || "the model request failed" : undefined;
 				if (abort.signal.aborted) {
 					await entry.producer.drain();
 					return { stopReason: "cancelled" satisfies AcpStopReason };
@@ -1035,7 +1031,7 @@ export async function runAcpModeWithConnection(
 				}
 				const outcome = failure ? "error" : "result";
 				let terminalStatus = status;
-				let assistantStopReason: StopReason | undefined;
+				let assistantStopReason = assistant?.stopReason;
 				const observedQuiescence = quiescenceMeta(status, liveChildren);
 				// The roster is telemetry at the response cut, not proof of terminality:
 				// a child can publish a terminal status before its result reaches the parent.
