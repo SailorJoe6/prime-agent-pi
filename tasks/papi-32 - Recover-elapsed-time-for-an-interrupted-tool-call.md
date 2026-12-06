@@ -4,7 +4,7 @@ title: Recover elapsed time for an interrupted tool call
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T04:00:00Z'
+updated_date: '2026-12-06T04:11:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -20,6 +20,8 @@ documentation:
     https://github.com/SailorJoe6/prime-agent-pi/blob/56b8c2460bfff9a2974eda0983e014dca5a2b8f7/docs/tool-execution-progress.md
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/55f7879bf3d22febe89deb5456aa334d20b17eaf/docs/tool-execution-progress.md
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/blob/4ffe29a24e3357a42b74835bf65d259a08aede22/docs/tool-execution-progress.md
 modified_files:
   - packages/agent/src/agent-loop.ts
   - packages/agent/src/types.ts
@@ -38,6 +40,9 @@ modified_files:
   - packages/coding-agent/test/interactive-mode-streaming.test.ts
   - packages/ai/.changes/papi-32-tool-progress.md
   - packages/coding-agent/.changes/papi-32-tool-progress.md
+  - packages/coding-agent/src/cli/daemon-launch.ts
+  - packages/coding-agent/src/modes/interactive/components/ipython-cell.ts
+  - packages/coding-agent/test/daemon-launch.test.ts
 type: feature
 ordinal: 32000
 ---
@@ -72,4 +77,17 @@ Slice 1: expose monotonic elapsed progress for active tool bodies from the local
 Slice 1 pushed as 56b8c2460bfff9a2974eda0983e014dca5a2b8f7. The opt-in local agent-loop callback reports monotonic elapsed time without fabricating partial tool output. Quiet fixture observes start and 1000/2000 ms progress across a wall-clock change (AC1, local API), with no new reports after success, tool failure, or abort (AC3, local API). The agent-loop suite passed 38/38 on shuffle seeds 32 and 73 using npx tsx ../../node_modules/vitest/dist/cli.js --run test/agent-loop.test.ts --sequence.shuffle --sequence.seed=<seed> from packages/agent. Removing callback delivery failed all 3 new cases. npm run check and npm run check:test-policy passed. AC2 and product-level live/reopen display remain open; no daemon/schema change.
 
 Slice 2 review candidate: 55f7879bf3d22febe89deb5456aa334d20b17eaf. Standard interactive tool panels show increasing elapsed time for a quiet tool. An interrupted tool result records the same call’s outcome and monotonic elapsed time, and reopening from disk renders that fixed duration without running the tool again. The in-process VirtualTerminal journey checks quiet start at 0.0s, increase to 1.5s without partial output, abort at 1.5s, no further progress, fresh disk-backed reopen, unchanged original JSONL, and legacy error display without timing. Isolated negative controls for running elapsed, live abort display, and restored abort display each failed at the expected assertion. The agent-loop suite covers settle on success, failure and abort, including an existing real partial update and abort during update flush. Existing tool event and extension hook envelopes are unchanged. Daemon protocol 7/schema 34 negotiates optional tool_result_interruption; fake transport tests cover both mixed-version directions and expected failures with the capability gate or live event dispatch broken. No live or previous daemon binary was started. From packages/agent run `npx tsx ../../node_modules/vitest/dist/cli.js --run test/agent-loop.test.ts --sequence.shuffle --sequence.seed=<32|73>` (38/38 each). From packages/coding-agent use the same runner and seeds with `test/interactive-mode-streaming.test.ts` (9/9 each), or with `test/agent-connection-daemon.test.ts test/daemon-client.test.ts` (155/155 each). `npm run check`, `npm run check:test-policy`, and `git diff --check` passed. Evidence is for review; status is unchanged.
+
+Bounded revision candidate: 4ffe29a24e3357a42b74835bf65d259a08aede22 (parent 55f7879bf3d22febe89deb5456aa334d20b17eaf).
+
+1. The default self-rendered IPython cell bypassed the generic panel timer. The default renderer now shows quiet live elapsed time and the same recorded abort duration after fresh disk reopen. The public InteractiveMode/VirtualTerminal regression with a deferred fixture executor and real session JSONL was RED on the original cell row (no 0.0s running status). GREEN proves 0.0s to 1.5s with no partial updates, one abort signal and one execution, fixed aborted 1.5s live and after reopen even after advancing five seconds, unchanged JSONL, and untimed legacy error. The generic panel test stays in place; custom renderer and tool event/cancellation paths are unchanged.
+2. The exact-schema startup check rejected schema 33 despite matching app and protocol. Schema 34 startup and the stale replacement recheck now also accept the exact schema 33 fingerprint with revision 33 when app and protocol match. Existing timing capability negotiation is unchanged, so the absent capability does not prevent reuse and recovered timing degrades. The production ensureInteractiveDaemonRunning regression with a disposable socket peer was RED with StaleDaemonError; GREEN reuses the peer without any list/shutdown command. Mismatched app, protocol, fingerprint, or numeric revision still reject busy peers without shutdown. No broader or reverse startup compatibility is claimed.
+
+Validation: `npm run check`, `npm run check:test-policy`, `git diff --check` passed. In packages/coding-agent use `npx tsx ../../node_modules/vitest/dist/cli.js --run --sequence.shuffle --sequence.seed=<32|73>` with `test/interactive-mode-streaming.test.ts test/interactive-mode-status.test.ts test/ipython-cell-preview.test.ts test/event-row-hierarchy.test.ts test/conversation-click-regions.test.ts test/daemon-launch.test.ts test/daemon-client.test.ts test/daemon-routed-client.test.ts test/agent-connection-daemon.test.ts test/daemon-supervisor-launch.test.ts` (285/285 each). In packages/agent use the same runner and seeds with `test/agent-loop.test.ts` (38/38 each). No actual Python kernel, provider, installed runtime, live daemon restart, or older daemon binary was tested. This is review evidence; lifecycle unchanged.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The default IPython cell and standard tool panels show quiet elapsed time and recover the same fixed abort duration on disk reopen, without replaying the call. The schema 34 client reuses the exact schema 33 daemon when app and protocol match and degrades recovered timing when unsupported. Public-path regressions and affected checks passed for the review candidate; no live runtime or old binary was exercised.
+<!-- SECTION:FINAL_SUMMARY:END -->
