@@ -4,7 +4,7 @@ title: Show the selected running child’s progress note in the roster
 status: In Progress
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-12-06T07:01:00Z'
+updated_date: '2026-12-06T07:04:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -18,6 +18,22 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/977e7a68c68068e159efa2d8a8e77b25841c8aed/docs/upstream-feature-inventory.md#commands-installation-and-terminal-controls
+  - docs/agents-roster.md
+modified_files:
+  - docs/agents-roster.md
+  - packages/coding-agent/.changes/papi-57-child-roster-progress.md
+  - packages/coding-agent/docs/daemon.md
+  - packages/coding-agent/src/cli/daemon-launch.ts
+  - packages/coding-agent/src/modes/agents-view/agents-view-mode.ts
+  - packages/coding-agent/src/modes/agents-view/roster-store.ts
+  - packages/coding-agent/src/modes/daemon/active-session-state.ts
+  - packages/coding-agent/src/modes/daemon/agent-roster.ts
+  - packages/coding-agent/src/modes/daemon/daemon-mode.ts
+  - packages/coding-agent/src/modes/daemon/daemon-protocol.ts
+  - packages/coding-agent/src/modes/daemon/daemon-session-list.ts
+  - packages/coding-agent/test/agents-view-mode.test.ts
+  - packages/coding-agent/test/agents-view-roster.test.ts
+  - packages/coding-agent/test/daemon-agent-roster.test.ts
 type: feature
 ordinal: 57000
 ---
@@ -30,8 +46,8 @@ Use the existing accepted progress note from the child snapshot (v0.10.1). This 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Two running fixture children have different notes. Moving selection shows only the selected child’s latest accepted note, wrapped under its row.
-- [ ] #2 A blank note or a child that is no longer running shows no stale note. Selecting another row does not change either child’s work.
+- [x] #1 Two running fixture children have different notes. Moving selection shows only the selected child’s latest accepted note, wrapped under its row.
+- [x] #2 A blank note or a child that is no longer running shows no stale note. Selecting another row does not change either child’s work.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,4 +62,12 @@ Use the existing accepted progress note from the child snapshot (v0.10.1). This 
 
 <!-- SECTION:NOTES:BEGIN -->
 Execute trace: accepted progress already arrives in `rlm_child_update`, but the bound child row does not get a roster update on a note-only change. Extend the existing roster push with capability-gated optional note metadata; no new command or Python API. The `/agents` regression failed before the renderer change at the assertion that the note appears directly below alpha.
+
+Candidate evidence: 167 tests passed across agents-view-mode, agents-view-roster, daemon-agent-roster and daemon-launch via npx tsx ../../node_modules/vitest/dist/cli.js --run from packages/coding-agent. Four focused renderer/transport/socket tests passed with shuffle seeds 57 and 1057. Targeted regression proofs failed with renderer absent, bound-child invalidation disabled, and roster capability filtering bypassed. npm run check, npm run check:test-policy and git diff --check passed. An earlier unrelated ledger unreadable failure in the existing saved-session deletion test reproduced at pristine base 26c54ff4c; the final four-suite run passed.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The selected running child in /agents shows its latest accepted, terminal-width-wrapped progress note beneath the row. The note updates live and clears when missing, blank, deselected or no longer running. Navigation, Activity, and child controls are unchanged; old daemons show the roster without notes.
+<!-- SECTION:FINAL_SUMMARY:END -->
