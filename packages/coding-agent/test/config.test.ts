@@ -313,7 +313,11 @@ describe("PAPI-67 runtime release identity", () => {
 			const feedPath = join(root, "feed.json");
 			mkdirSync(agentDir);
 			mkdirSync(packageDir);
-			const current = `${packageVersion === undefined ? "0.10.0.3" : "0.10.0.2"}${previewSequence === undefined ? "" : `-preview.${previewSequence}`}`;
+			const publicVersion: string =
+				packageVersion === undefined
+					? JSON.parse(readFileSync(resolve(__dirname, "../package.json"), "utf8")).piRelease.publicVersion
+					: "0.10.0.2";
+			const current = `${publicVersion}${previewSequence === undefined ? "" : `-preview.${previewSequence}`}`;
 			if (packageVersion !== undefined) {
 				writeFileSync(
 					join(packageDir, "package.json"),
@@ -372,10 +376,13 @@ globalThis.fetch = async (input) => {
 			};
 			expect(run(["--version"])).toBe(current);
 			expect(existsSync(requestsPath)).toBe(false);
+			const [major, minor, patch, revision = "0"] = publicVersion.split(".");
 			const versions =
-				previewSequence === undefined
-					? ["0.10.0.1", current, "0.10.0.10"]
-					: ["0.10.0.2-preview.2", current, "0.10.0.2-preview.10"];
+				packageVersion === undefined
+					? ["0.10.0.3", current, `${major}.${minor}.${patch}.${Number(revision) + 1}`]
+					: previewSequence === undefined
+						? ["0.10.0.1", current, "0.10.0.10"]
+						: ["0.10.0.2-preview.2", current, "0.10.0.2-preview.10"];
 			const expectedRequests: string[] = [];
 			for (const [index, version] of versions.entries()) {
 				const release = taggedRelease(version);
