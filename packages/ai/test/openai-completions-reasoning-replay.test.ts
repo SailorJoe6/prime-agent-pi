@@ -199,6 +199,7 @@ function packet(delta: Record<string, unknown>, finish: string | null = null): s
 async function withSse(
 	write: (response: ServerResponse) => void,
 	run: (model: Model<"openai-completions">, closed: Promise<void>) => Promise<void>,
+	contentType: string | null = "text/event-stream",
 ): Promise<void> {
 	let closeResponse = () => {};
 	const closed = new Promise<void>((resolve) => {
@@ -207,7 +208,7 @@ async function withSse(
 	const server = createServer((request, response) => {
 		request.resume();
 		response.on("close", closeResponse);
-		response.writeHead(200, { "Content-Type": "text/event-stream" });
+		response.writeHead(200, contentType === null ? {} : { "Content-Type": contentType });
 		write(response);
 	});
 	try {
@@ -240,6 +241,49 @@ async function bounded<T>(promise: Promise<T>): Promise<T> {
 const requestContext: Context = { messages: [{ role: "user", content: "test", timestamp: 1 }] };
 
 describe("openai-completions terminal transport", () => {
+	it.each(
+		[
+			{ name: "missing MIME", mime: null, prefix: "", marker: "[DONE]" },
+			{ name: "plain MIME", mime: "text/plain", prefix: "", marker: "[DONE]" },
+			{ name: "BOM empty DONE", mime: "text/event-stream", prefix: "\ufeff", marker: "[DONE]" },
+			{ name: "trailing-space DONE", mime: "text/event-stream", prefix: "", marker: "[DONE] " },
+			{ name: "SDK marker prefix", mime: "text/event-stream", prefix: "", marker: "[DONE]suffix" },
+		].flatMap((test) => [false, true].map((heldOpen) => ({ ...test, heldOpen }))),
+	)("PAPI-73 preserves SDK $name over HTTP (heldOpen=$heldOpen)", async ({ name, mime, prefix, marker, heldOpen }) => {
+		await withSse(
+			(response) => {
+				const body = `${prefix}${name === "BOM empty DONE" ? "" : packet({ content: "answer" })}data: ${marker}\n\n`;
+				if (heldOpen) response.write(body);
+				else response.end(body);
+			},
+			async (model, closed) => {
+				const result = await bounded(
+					streamOpenAICompletions(model, requestContext, { apiKey: "offline" }).result(),
+				);
+				expect(result.stopReason).toBe("stop");
+				expect(result.content).toEqual(name === "BOM empty DONE" ? [] : [{ type: "text", text: "answer" }]);
+				await bounded(closed);
+			},
+			mime,
+		);
+	});
+
+	it("PAPI-75 preserves explicit provider-error block end before terminal error", async () => {
+		await withSse(
+			(response) => response.end(packet({ content: "partial" }, "network_error")),
+			async (model) => {
+				const stream = streamOpenAICompletions(model, requestContext, { apiKey: "offline" });
+				const events: string[] = [];
+				for await (const event of stream) events.push(event.type);
+				expect(events).toEqual(["start", "text_start", "text_delta", "text_end", "error"]);
+				const result = await stream.result();
+				expect(result.stopReason).toBe("error");
+				expect(result.errorMessage).toBe("Provider finish_reason: network_error");
+				expect(result.content).toEqual([{ type: "text", text: "partial" }]);
+			},
+		);
+	});
+
 	it.each(["\n", "\r\n", "\r"])(
 		"PAPI-73 handles bytewise %j framing and UTF8 without accepting comments or literal markers",
 		async (newline) => {

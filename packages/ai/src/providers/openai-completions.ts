@@ -474,6 +474,9 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				applyServiceTierPricing(output.usage, responseServiceTier, model.id);
 			}
 
+			if (terminalFinish || terminalMarker) {
+				for (const block of blocks) finishBlock(block);
+			}
 			if (options?.signal?.aborted) {
 				throw new Error("Request was aborted");
 			}
@@ -491,7 +494,6 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 					providerErrorType: "stream_drop",
 				});
 			}
-			for (const block of blocks) finishBlock(block);
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (error) {
@@ -603,15 +605,11 @@ function createClient(
 
 // Observe only SSE framing; leave JSON decoding and provider errors to the SDK.
 function closeAtCompletionMarker(response: Response, onTerminalMarker?: () => void): Response {
-	if (
-		!response.ok ||
-		!response.body ||
-		response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "text/event-stream"
-	)
-		return response;
+	if (!response.ok || !response.body) return response;
 	const reader = response.body.getReader();
-	let line = "";
-	let longLine = false;
+	const decoder = new TextDecoder();
+	const linePrefix = new Uint8Array(3 + "data: [DONE]".length);
+	let lineLength = 0;
 	let skipLf = false;
 	let data: "none" | "marker" | "other" = "none";
 	let cleanup: Promise<void> | undefined;
@@ -631,21 +629,18 @@ function closeAtCompletionMarker(response: Response, onTerminalMarker?: () => vo
 			}
 			if (byte === 13 || byte === 10) {
 				skipLf = byte === 13;
-				if (!longLine && line === "") {
+				// Like the SDK, decode each line with BOM removal and match the data prefix.
+				const line = decoder.decode(linePrefix.subarray(0, lineLength));
+				if (line === "") {
 					if (data === "marker") return i + 1;
 					data = "none";
-				} else if (line.startsWith("data:") || line === "data") {
-					data =
-						data === "none" && !longLine && (line === "data: [DONE]" || line === "data:[DONE]")
-							? "marker"
-							: "other";
+				} else if (data === "none" && (line.startsWith("data:") || line === "data")) {
+					const value = line.slice(5).replace(/^ /, "");
+					data = value.startsWith("[DONE]") ? "marker" : "other";
 				}
-				line = "";
-				longLine = false;
-			} else if (line.length < 12) {
-				line += String.fromCharCode(byte);
-			} else {
-				longLine = true;
+				lineLength = 0;
+			} else if (lineLength < linePrefix.length) {
+				linePrefix[lineLength++] = byte;
 			}
 		}
 		return -1;
