@@ -4,7 +4,7 @@ title: Honor a registered fixed callback for a configured MCP connector
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-06T06:14:00Z'
+updated_date: '2026-12-06T06:26:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -40,3 +40,9 @@ v0.10.1 Slack catalog entry/c3f4ac87b; MCP registration inputs and OAuth request
 2. In fixed mode attempt only the registered port and report a clear port conflict if occupied. Use the same exact redirect in authorization and code exchange. Preserve loopback-only listening, state and PKCE checks, cleanup, and the existing dynamic-port and registration behavior when no fixed redirect is configured.
 3. Add deterministic regressions in the existing MCP suites. Drive a Slack-shaped configured fixture through the supported mapping and OAuth request path; assert the exact decoded redirect in both requests. Simulate an occupied fixed port and assert a conflict with no alternate attempt. Run the ordinary dynamic path as a control, including its existing next-port behavior. Stub transport and bind; no live callback bind, credentials, or login. Confirm the regressions fail when the fixed redirect or fixed-port restriction is removed. Run affected suites and repository checks, and document the supported configuration and its limits.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented exact OAuth redirect forwarding and one-port loopback listening for pre-registered clients. Offline engine suite passed (47 tests); fixed success and busy conflict use simulated binds, and the dynamic registration control advances to the next port. Host-level proof and repository checks are in progress.
+<!-- SECTION:NOTES:END -->
