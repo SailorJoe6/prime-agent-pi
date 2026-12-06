@@ -1,9 +1,10 @@
 ---
 id: PAPI-72
 title: Reject unsafe resource handles during Python snapshot restore
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-06T17:03:00Z'
+updated_date: '2026-12-06T17:13:00Z'
 labels: []
 dependencies: []
 references:
@@ -36,3 +37,13 @@ Use one existing repl.py implementor coordinated with PAPI-70 to avoid overlappi
 - [ ] #2 Off-cell completed bash process handles, including nested handles, are not falsely saved/restored as safe bindings; unsupported handles have truthful actionable reporting, without inferring a restore outcome from snapshot-only evidence.
 - [ ] #3 Ordinary safe bindings and supported handle behavior stay correct; named-file data-loss protection is covered distinctly under PAPI-70, modified tests and required checks pass, and combined exact-source review records both evidence sets.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Use the existing exact-base isolated PAPI-70 checkout and its single repl.py writer. Inspect snapshot serialization and both record-format and legacy restore entry paths; keep PAPI-70 named-file evidence distinct.
+2. Add disposable-child regressions in the existing test_repl.py suite for a raw-fd reconstructor targeting only the child kernel self-pipe, truthful rejection and next-cell execution. Add off-cell completed bash-handle direct/nested snapshot cases with explicit thread/process completion and finally cleanup. Retain first red evidence against unchanged behavior; snapshot-only evidence makes no restore claim.
+3. Apply the smallest justified snapshot/restore resource guard, covering nested bindings and existing saved payloads. Reject unsafe descriptor/process-handle reconstruction before effects with actionable per-binding failure/skip reporting; preserve ordinary bindings and supported named-file behavior. A restore-local unpickler and snapshot-local serializer guard are candidate techniques, not requirements.
+4. Run modified runtime tests directly, relevant regression checks, npm run check and npm run check:test-policy, retaining first failures and green evidence. Add the coding-agent changelog fragment and record compatibility limits.
+5. Publish exact-source evidence for both tasks and parent independent review/integration. Do not mark Done, merge, change release identity, activate, install or restart.
+<!-- SECTION:PLAN:END -->
