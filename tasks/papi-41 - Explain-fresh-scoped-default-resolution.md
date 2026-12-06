@@ -4,7 +4,7 @@ title: Explain fresh scoped default resolution
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-06T05:07:00Z'
+updated_date: '2026-12-06T05:17:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -40,3 +40,9 @@ v0.10.1 waited for private defaults; fresh session create and opening status/his
 3. Carry the actual selection and, when the configured default cannot be used, the reason through opening status and session history. Reuse existing fallback presentation and an appropriate durable session entry; keep the explanation out of model context and machine stdout. Distinguish definitive unavailability from an unresolved readiness deadline. Do not record a fallback when a delayed grant succeeds.
 4. Test the supported fresh-create path with a disposable auth/catalog fixture: hold the private grant behind a deferred event, prove startup does not commit the fallback, then release it and check the opening selection and history. In the definitive-denial case include both an eligible in-scope fallback and an attractive out-of-scope decoy; assert the real selected model, opening reason and saved history readback. Cover empty eligible scope, explicit override and saved restore precedence. Show that disabling the wait or dropping the recorded reason breaks the corresponding public-path assertion. Run the affected package tests with multiple shuffle seeds, `npm run check`, and `npm run check:test-policy`; add a coding-agent changelog fragment for the user-visible behavior. No live provider required.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First execution slice: prove fresh scoped selection through createAgentSession with configured enabledModels and a controlled private grant. SDK currently ignores configured scope at initial selection; CLI/daemon builds a separate early scope snapshot. Opening reason persistence and CLI/daemon wiring remain separate follow-up work.
+<!-- SECTION:NOTES:END -->
