@@ -1,0 +1,1 @@
+- Fixed Python snapshots to skip shell process handles and reject saved raw descriptors or process handles without damaging the restored kernel.

@@ -2247,20 +2247,20 @@ class RestoreApplyShieldTest(unittest.TestCase):
 
         from rlm.repl import _restore_state
 
-        real_loads = dill.loads
+        real_load = dill.Unpickler.load
         calls = {"n": 0}
 
-        def loads_then_sigint(blob):
+        def load_then_sigint(unpickler):
             calls["n"] += 1
             if calls["n"] == 2:
                 # Synchronous SIGINT mid-deserialize: nothing may have touched ns yet.
                 signal.raise_signal(signal.SIGINT)
-            return real_loads(blob)
+            return real_load(unpickler)
 
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write_snapshot(tmp, {"a": 1, "b": 2})
             ns = {"a": "old", "unrelated": "keep"}
-            with mock.patch.object(dill, "loads", loads_then_sigint):
+            with mock.patch.object(dill.Unpickler, "load", load_then_sigint):
                 with self.assertRaises(KeyboardInterrupt):
                     _restore_state(ns, path)
         # The old namespace is byte-identical: no partial old/new mixture.
@@ -2364,6 +2364,155 @@ class RestoreApplyShieldTest(unittest.TestCase):
             signal.raise_signal(signal.SIGINT)
 
 
+class SnapshotResourceHandleTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, SRC)
+        self.addCleanup(sys.path.remove, SRC)
+
+    def test_papi_72_raw_descriptor_restore_reports_failure_and_keeps_child_live(self):
+        import dill
+        from rlm.repl import _snapshot_state
+
+        for legacy in (False, True):
+            for nested in (False, True):
+                with self.subTest(legacy=legacy, nested=nested), tempfile.TemporaryDirectory() as tmp:
+                    child = ReplProcess()
+                    try:
+                        self.assertEqual(child.ready()[0]["event"], "ready")
+                        events = child.execute("fd", "import asyncio\nasyncio.get_running_loop()._ssock.fileno()")
+                        fd = int(one(events, "result")["text"])
+
+                        class RawHandle:
+                            def __reduce__(self):
+                                return (dill._dill._create_filehandle, (fd, "rb", 0, True, open, False, 0, b""))
+
+                        unsafe = {"inner": [RawHandle()]} if nested else RawHandle()
+                        path = os.path.join(tmp, "state.dill")
+                        values = {"unsafe": unsafe, "keep": 7}
+                        if legacy:
+                            with open(path, "wb") as fh:
+                                dill.dump({name: dill.dumps(value) for name, value in values.items()}, fh)
+                        else:
+                            result = _snapshot_state(values, path, os.path.join(tmp, "manifest.json"),
+                                                     1 << 20, 1 << 20, False)
+                            self.assertEqual(result["saved"], ["keep", "unsafe"])
+                        child.send({"type": "restore", "id": "restore", "path": path})
+                        restored = one(child.until_done("restore"), "done")
+                        child.send({"type": "execute", "id": "live", "code": "keep + 1"})
+                        events = []
+                        try:
+                            while True:
+                                event = child.read_event(timeout=2)
+                                events.append(event)
+                                if event.get("event") == "done" and event.get("id") == "live":
+                                    break
+                        except TimeoutError:
+                            self.fail(f"child stopped responding after restore: {restored}; events={events}")
+                        self.assertEqual(one(events, "result")["text"], "8")
+                        self.assertEqual(one(events, "done")["status"], "ok")
+                        self.assertEqual(restored["restored"], ["keep"])
+                        self.assertEqual([f["name"] for f in restored["failed"]], ["unsafe"])
+                        self.assertIn("raw file descriptor", restored["failed"][0]["reason"])
+                        self.assertIn("reopen", restored["failed"][0]["reason"])
+                    finally:
+                        child.close()
+
+    def test_papi_72_completed_off_cell_bash_handles_are_skipped_including_nested(self):
+        child = ReplProcess()
+        try:
+            self.assertEqual(child.ready()[0]["event"], "ready")
+            code = "\n".join([
+                "import asyncio, threading",
+                "from rlm import bash",
+                "async def _work():",
+                "    global h1, hs, keep",
+                "    h1 = bash('printf done-h1')",
+                "    try:",
+                "        result = await h1",
+                "        await h1._wait_reaped()",
+                "        assert result.exit_code == 0 and result.output == 'done-h1'",
+                "        hs = {'inner': [h1]}",
+                "        keep = 7",
+                "    finally:",
+                "        h1.kill()",
+                "def _thread_work():",
+                "    try:",
+                "        asyncio.run(_work())",
+                "    except BaseException as exc:",
+                "        globals()['_worker_error'] = repr(exc)",
+                "_worker = threading.Thread(target=_thread_work)",
+                "_worker.start()",
+                "_worker.join(timeout=5)",
+                "assert not _worker.is_alive(), 'worker did not finish'",
+                "assert '_worker_error' not in globals(), globals().get('_worker_error')",
+                "assert h1._reaped",
+            ])
+            events = child.execute("setup", code)
+            self.assertEqual(one(events, "done")["status"], "ok", events)
+            with tempfile.TemporaryDirectory() as tmp:
+                child.send({"type": "snapshot", "id": "save", "path": os.path.join(tmp, "state.dill"),
+                            "manifest_path": os.path.join(tmp, "manifest.json")})
+                saved = one(child.until_done("save"), "done")
+                self.assertEqual(saved["status"], "ok")
+                self.assertNotIn("h1", saved["saved"])
+                self.assertNotIn("hs", saved["saved"])
+                skipped = {item["name"]: item["reason"] for item in saved["skipped"]}
+                for name in ("h1", "hs"):
+                    self.assertIn("bash process handle", skipped[name])
+                    self.assertIn("result", skipped[name])
+                self.assertIn("keep", saved["saved"])
+                with open(os.path.join(tmp, "manifest.json")) as fh:
+                    manifest = json.load(fh)
+                self.assertEqual(manifest["savedNames"], saved["saved"])
+                self.assertEqual(manifest["skipped"], saved["skipped"])
+                # Build an old payload explicitly: the snapshot guard must not be
+                # the only protection when a previously saved handle is loaded.
+                legacy_path = os.path.join(tmp, "legacy.dill")
+                events = child.execute("legacy", "import dill\n"
+                    "with open(" + repr(legacy_path) + ", 'wb') as _fh:\n"
+                    "    dill.dump({'direct': dill.dumps(h1), 'nested': dill.dumps(hs), 'keep': dill.dumps(7)}, _fh)")
+                self.assertEqual(one(events, "done")["status"], "ok", events)
+                child.send({"type": "restore", "id": "legacy-restore", "path": legacy_path})
+                restored = one(child.until_done("legacy-restore"), "done")
+                self.assertEqual(restored["restored"], ["keep"])
+                self.assertEqual({item["name"] for item in restored["failed"]}, {"direct", "nested"})
+                for item in restored["failed"]:
+                    self.assertIn("bash process handle", item["reason"])
+                events = child.execute("after-legacy", "keep + 1")
+                self.assertEqual(one(events, "result")["text"], "8")
+        finally:
+            child.close()
+
+    def test_papi_72_safe_named_read_handles_and_ordinary_bindings_roundtrip(self):
+        from rlm.repl import _restore_state, _snapshot_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "notes")
+            with open(target, "w") as fh:
+                fh.write("unchanged")
+            for closed in (False, True):
+                with self.subTest(closed=closed), open(target) as handle:
+                    if closed:
+                        handle.close()
+                    path = os.path.join(tmp, "state.dill")
+                    snapshot = _snapshot_state({"nested": [handle], "keep": {"n": 7}}, path,
+                                               os.path.join(tmp, "manifest.json"), 1 << 20, 1 << 20, False)
+                    self.assertEqual(snapshot["saved"], ["keep", "nested"])
+                    ns = {}
+                    result = _restore_state(ns, path)
+                    try:
+                        self.assertEqual(result, {"restored": ["keep", "nested"], "failed": []})
+                        self.assertEqual(ns["keep"], {"n": 7})
+                        restored = ns["nested"][0]
+                        self.assertEqual(restored.closed, closed)
+                        self.assertEqual(restored.name, target)
+                        if not closed:
+                            self.assertEqual(restored.read(), "unchanged")
+                    finally:
+                        if "nested" in ns:
+                            ns["nested"][0].close()
+
+
 class SnapshotTempCleanupTest(unittest.TestCase):
     def test_keyboard_interrupt_during_payload_write_removes_temp_file(self):
         from unittest import mock as unittest_mock
@@ -2377,14 +2526,12 @@ class SnapshotTempCleanupTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "kernel-state.dill")
 
-            real_dump = dill.dump
-
-            def interrupted_dump(value, fh):
+            def interrupted_dump(pickler, value):
                 # Interrupt mid-dump, after partial bytes landed in the staged temp.
-                fh.write(b"partial")
+                pickler._file.write(b"partial")
                 raise KeyboardInterrupt
 
-            with unittest_mock.patch.object(dill, "dump", interrupted_dump):
+            with unittest_mock.patch.object(dill.Pickler, "dump", interrupted_dump):
                 with self.assertRaises(KeyboardInterrupt):
                     _snapshot_state(
                         {"x": 1},
@@ -2679,14 +2826,14 @@ class SnapshotPairConsistencyTest(unittest.TestCase):
 
         from rlm.repl import _SNAPSHOT_MAGIC
 
-        real_dump = dill.dump
+        real_dump = dill.Pickler.dump
         dumped: list[object] = []
 
-        def counting_dump(value, writer):
+        def counting_dump(pickler, value):
             dumped.append(value)
-            return real_dump(value, writer)
+            return real_dump(pickler, value)
 
-        with mock.patch.object(dill, "dump", counting_dump):
+        with mock.patch.object(dill.Pickler, "dump", counting_dump):
             result = self._snap({"a": 1, "b": 2, "c": 3})
         self.assertEqual(result["saved"], ["a", "b", "c"])
         self.assertEqual(dumped, [1, 2, 3])
