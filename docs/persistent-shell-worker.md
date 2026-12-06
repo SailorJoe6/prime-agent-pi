@@ -1,7 +1,7 @@
 # Saved-session persistent shells (PAPI-25)
 
 On POSIX, saved sessions can explicitly keep a local shell job outside the
-Python kernel lifetime:
+Python kernel and daemon lifetime:
 
 ```python
 h = bash(command, persistent=True)
@@ -99,11 +99,18 @@ the completed result. Use a foreground toy/job for this checkpoint. Disk output
 is currently unbounded; displayed output uses the existing bounded head/tail
 buffer. Host/power failure and worker-crash recovery are not claimed.
 
-The disposable kernel restart test proves original-ID recovery, output before
-and after kernel shutdown, exact exit and one execution. It does **not** prove
-daemon restart. Separate disposable daemon restart, transient cleanup and
-broader stale-record/platform cases remain before full PAPI-25 acceptance.
-No live runtime restart, activation, release or completed acceptance is implied.
+Separate disposable kernel and daemon stop/start tests prove original-ID
+recovery, output on both sides of shutdown, exact exit and one execution. The
+daemon cases reopen the same saved session after both the original daemon and
+Python kernel exit. They cover a still-running job and a job that completes
+while the daemon is stopped. An ordinary transient job loses its connection
+during shutdown, while the opted-in job remains recoverable. A saved Python
+value also survives reopening; no session migration is introduced.
+
+This is graceful isolated shutdown/start evidence, not daemon crash or power
+failure recovery, cross-version runtime execution, or untested platform coverage.
+No live runtime restart, activation, release or completed task acceptance is
+implied.
 
 ## Validation
 
@@ -122,7 +129,7 @@ still works and rejects persistent opt-in. A separate unrelated endpoint test
 proves stale live recovery refuses an invalid worker proof without sending a
 wait/control request or starting the recorded command.
 
-Current validation: 11 focused tests passed, including the 8-test worker suite,
+Slice-3 validation: 11 focused tests passed, including the 8-test worker suite,
 two new real-kernel cases and the ordinary Bash await case. The full host
 `agent-session-recursion.test.ts` passed 99/99 with `RLM_DEPTH=0`; the initial
 subagent run had an existing depth expectation failure under inherited depth 1,
@@ -145,6 +152,124 @@ values), recovery stubbed to fail in a disposable source copy, worker HMAC
 verification bypassed, and worker pre-release gate bypassed. The latter two used
 only disposable fixtures and source copies. The original-ID assertions and
 recorded-command inputs were unchanged for the production-recovery mutant.
+
+### Isolated daemon stop/start evidence
+
+The new daemon cases carry the `kernel-heavy` tag and run in the existing
+serial `test:kernel` CI lane. The existing `test:process` (CI process-smoke),
+`test:process-stress` (nightly) and regular Vitest entries can also collect and
+run this file without caller-supplied Python paths. Collection alone does not
+bootstrap or reject missing pins. Before resident-worker tests run, their suite
+hook installs the three checkout-local paths in the actual Vitest worker, then
+awaits the supported bootstrap CLI in a separate child. Only that preparation
+child clears the Python override; its venv and source remain explicitly local.
+A missing checkout source or failed preparation fails the suite before any
+daemon launch. The interpreter pin remains set in the test worker throughout.
+The suite restores its inherited environment after testing.
+
+The project-local `prime-agent-runtime/.kernel-venv` stays separate from the
+locked `uv` development `.venv`. The shared supervisor helper rejects missing,
+mismatched or unavailable runner paths immediately before launch, clears
+inherited internal worker/session bindings, and pins all three paths after
+caller overrides. Old cases, new cases and replacement supervisors therefore
+use the same local environment without shared fallback. The `test:kernel`
+script also explicitly pins its preparation and Vitest commands. `test:ci`
+excludes this file; it is not daemon-file entry coverage. These corrections do
+not retroactively isolate earlier runs.
+
+Run the modified daemon file from `packages/coding-agent` (the suite prepares
+its local venv if needed):
+
+```sh
+npx tsx ../../node_modules/vitest/dist/cli.js --run --tagsFilter='kernel-heavy || !kernel-heavy' test/daemon-supervisor-process.test.ts
+```
+
+The all-case tag expression above includes every case, including existing
+process stress coverage. Use `--tagsFilter=kernel-heavy -t PAPI-25` for the two restart
+cases only, adding `--sequence.shuffle --sequence.seed=N` for a recorded seed.
+The CI lanes retain their existing separate stress selector.
+
+The `PAPI-25` table in
+`packages/coding-agent/test/daemon-supervisor-process.test.ts` starts real
+source daemons under a temporary agent directory and socket. A local faux
+provider emits real `ipython` calls; it uses no external provider or credentials.
+It starts a persistent event-gated foreground toy and an ordinary transient toy,
+then requests shutdown and observes the owned daemon exit, original kernel
+absence, and transient socket closure. A second daemon reopens the exact saved
+session. Recovery uses the original shell ID and returns both output lines,
+exit `7`, and a launch count of exactly one. The second table case releases the
+toy and observes its atomic result publication before starting the new daemon.
+Readiness uses socket, process and filesystem events, not readiness sleeps or
+polling. Numeric process IDs are observed read-only, never used as recovered
+signal authority.
+
+Historical validation before the runner correction passed 15 selected
+daemon-file cases and both restart cases with serial shuffle seeds `17`, `43`,
+`91`; eight existing process-stress cases were excluded. The launcher only
+removed ambient internal/RLM/owner keys. It did not globally pin Python, venv
+or source, and manifest assignments applied only to bootstrap preparation, not
+Vitest. Only the new cases pinned their own interpreter/source. These passes
+are not proof of whole-run isolation. A disposable-source recovery-only negative
+control failed both new cases at the public Python error; restoring that change
+passed both. Historical worker passes, protocol passes and repository checks
+remain separately qualified evidence, not fresh runner-isolation proof.
+
+After the correction, a native pre-test probe verified the local executable,
+`sys.prefix` and checkout `rlm` source origin. The fresh full-file run passed all
+23 cases with an all-case tag expression, including all eight stress cases.
+Both restart cases then passed serial shuffle seeds `17`, `43`, `91`. The
+fresh worker file passed all eight tests, including public malformed/foreign/
+truncated-record rejection with byte invariance and the unrelated invalid-proof
+endpoint with no control request. At that checkpoint, removing the runner's
+venv pin caused the module guard to reject collection before any test ran.
+Owner review then found that this unconditional guard also broke existing
+entries which did not pass those pins. It was replaced by suite-local
+preparation and a pre-launch guard as described above. Exact commands,
+environment, preflight and outputs are retained separately from historical
+runs. Repository `npm run check` passed without formatting changes, including
+required test-policy, types, installer, push-guard and browser-smoke checks.
+An initial empty tag-filter command failed CLI expression parsing before any
+tests ran; the corrected all-case expression is shown above.
+
+After the supported-entry correction, default collection succeeded without any
+caller pins and started no bootstrap or daemon. The exact `test:process` entry
+passed its 13 default-selected cases; the exact nightly `test:process-stress`
+entry passed its eight selected cases. The actual `test:kernel -- -t PAPI-25`
+command passed both restart cases. Together these entry runs exercised all 23
+daemon-file cases; they are not a full multi-file kernel-lane pass. The remaining
+kernel tests were filtered by the focused name selector. Both restart cases
+also passed serial shuffle seeds `17`, `43`, `91` through `test:process`, with
+caller pins unset. These filters are validation selections, not disabled tests.
+Process-boundary tracing recorded checkout-local pins on initial and replacement
+daemons, and local venv/source paths on bootstrap preparation. A separate native
+preflight confirmed the executable, `sys.prefix` and checkout runtime origin.
+The existing prepared local bootstrap venv was used; a new empty-venv install
+and untested-platform behavior are not claimed.
+
+A disposable copy with the old module guard restored failed collection; removing
+that guard in the same copy restored collection. A separate copy with a missing
+bootstrap entry failed its suite hook before any daemon or Python child launched.
+An initial copied-layout attempt lacked `tsconfig.base.json` and failed transform
+before reaching the guard; that inconclusive attempt is retained separately.
+No production behavior was stubbed for these entry checks. Repository
+`npm run check` passed again after the entry correction, including required
+test-policy, without formatting fixes.
+
+Earlier development attempts had environment and fixture failures, including an
+inherited worker binding, missing Python defaults, and a deadline spanning both
+daemon starts. Those results are not the final validation. The pre-isolation
+launches were not globally isolated from the operator's shared kernel bootstrap.
+Read-only inspection found shared runtime files modified during that test window;
+the owner independently corroborated rebuild evidence. No before snapshot or
+retained bootstrap log establishes the exact earlier state or all effects. No
+rollback was attempted. The corrected runner and project-local fixture do not
+establish that those earlier attempts were isolated.
+
+The unavailable-record table now also exercises public `recover_shell()` for
+malformed, foreign and truncated completed records. It verifies rejection and
+unchanged record bytes, then verifies the valid completed result and rejection
+from a different saved-session binding. The unrelated endpoint case remains a
+benign invalid-proof listener; recovery sends no wait/control request.
 
 The earlier private worker suite also covers exclusive execution, absent stdout,
 closed notification pipes, original completed-result reading and invalid paths

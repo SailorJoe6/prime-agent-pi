@@ -193,19 +193,32 @@ class PersistentShellTest(unittest.IsolatedAsyncioTestCase):
                 {**result, "duration": float("nan")}, {**result, "duration": -1},
                 {**result, "outputBytes": 4}, {**result, "outputBytes": -1},
             ]
-            for invalid in variants:
-                with self.subTest(invalid=invalid):
-                    (record.directory / "result.json").write_text(json.dumps(invalid))
-                    self.assertIsNone(load_completed(record))
-            (record.directory / "result.json").write_text("{truncated")
-            self.assertIsNone(load_completed(record))
-            (record.directory / "result.json").write_text(json.dumps(result))
-            foreign = ShellRecord(record.directory, "different-session", record.shell_id)
-            self.assertIsNone(load_completed(foreign))
-            self.assertEqual(load_completed(record).output, "abc")
-            (record.directory / "output").unlink()
-            self.assertIsNone(load_completed(record))
-            self.assertFalse((record.directory / "claimed").exists())
+            with mock.patch.dict(os.environ, {
+                "PRIME_AGENT_PERSISTENT_SHELL_ROOT": tmp,
+                "PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID": "session",
+            }):
+                # Exercise the public recovery boundary, not just its private reader.
+                # Invalid completion with no verifiable worker must not expose a handle.
+                for invalid in [*(json.dumps(value) for value in variants), "{truncated"]:
+                    with self.subTest(invalid=invalid):
+                        (record.directory / "result.json").write_text(invalid)
+                        before = {p.name: p.read_bytes() for p in record.directory.iterdir()}
+                        self.assertIsNone(load_completed(record))
+                        with self.assertRaisesRegex(RuntimeError, "identity is unavailable"):
+                            recover_shell(record.shell_id)
+                        self.assertEqual({p.name: p.read_bytes() for p in record.directory.iterdir()}, before)
+                (record.directory / "result.json").write_text(json.dumps(result))
+                self.assertEqual(recover_shell(record.shell_id).poll().output, "abc")
+                with mock.patch.dict(os.environ, {"PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID": "different-session"}):
+                    with self.assertRaisesRegex(RuntimeError, "identity is unavailable"):
+                        recover_shell(record.shell_id)
+                foreign = ShellRecord(record.directory, "different-session", record.shell_id)
+                self.assertIsNone(load_completed(foreign))
+                (record.directory / "output").unlink()
+                with self.assertRaisesRegex(RuntimeError, "identity is unavailable"):
+                    recover_shell(record.shell_id)
+                self.assertIsNone(load_completed(record))
+                self.assertFalse((record.directory / "claimed").exists())
 
     async def test_papi_25_unreleased_launch_gate_never_executes_command(self):
         with tempfile.TemporaryDirectory() as tmp:
