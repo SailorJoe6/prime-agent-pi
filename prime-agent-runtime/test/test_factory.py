@@ -97,7 +97,17 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
             host.assert_not_called()
 
     async def test_papi_63_disabled_run_never_looks_up_stored_or_library_definitions(self):
-        self.settings.write_text('{"factory":{"enabled":true}}')
+        await self.assert_factory_run_preflight_refusal(
+            {"factory": {"enabled": False}, "harnessRefinements": True}, "factory is disabled",
+        )
+
+    async def test_papi_63_live_harness_refinements_off_refuses_stored_and_library_runs(self):
+        await self.assert_factory_run_preflight_refusal(
+            {"factory": {"enabled": True}, "harnessRefinements": False}, "Harness refinements are disabled",
+        )
+
+    async def assert_factory_run_preflight_refusal(self, disabled_settings, error):
+        self.settings.write_text('{"factory":{"enabled":true},"harnessRefinements":true}')
         self.enterContext(patch.dict(os.environ, {"PRIME_AGENT_MACHINES_DIR": str(self.directory / "machines")}))
         spec = {"nodes": [{"id": "draft", "subagent": {"prompt": "Read draft"}}]}
         rlm.harness.save_factory("stored-draft", spec)
@@ -110,15 +120,18 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
             return {file: file.read_bytes() for file in self.directory.rglob("*")
                     if file.is_file() and file != self.settings}
 
-        self.settings.write_text('{"factory":{"enabled":false}}')
+        self.settings.write_text(json.dumps(disabled_settings))
+        settings_before = self.settings.read_bytes()
         before = stored_bytes()
-        with (patch("rlm.factory.select_factory", side_effect=AssertionError("looked up definition")),
+        with (patch.object(type(rlm.harness), "_resolve", side_effect=AssertionError("resolved harness")),
+              patch("rlm.factory.select_factory", side_effect=AssertionError("looked up definition")),
               patch("rlm.host_request") as host):
             for name in ("stored-draft", "library-draft"):
-                with self.assertRaisesRegex(ValueError, "factory is disabled"):
+                with self.assertRaisesRegex(ValueError, error):
                     await rlm.factory.run(name)
             host.assert_not_called()
         self.assertEqual(stored_bytes(), before)
+        self.assertEqual(self.settings.read_bytes(), settings_before)
 
         async def host(kind, data):
             if kind == "rlm.run":
@@ -128,7 +141,7 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
             child, = data["targets"]
             return {"results": [{"rlm_child_id": child, "settled": True, "status": "done"}]}
 
-        self.settings.write_text('{"factory":{"enabled":true}}')
+        self.settings.write_text('{"factory":{"enabled":true},"harnessRefinements":true}')
         self.assertEqual(await rlm.factory.graph(), {"runs": []})
         with patch("rlm.host_request", side_effect=host):
             for name in ("stored-draft", "library-draft"):

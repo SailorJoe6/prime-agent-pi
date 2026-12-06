@@ -561,7 +561,7 @@ class _RLMFactoryNamespace:
     _runs = FactoryRuns()
 
     async def run(self, spec_id: str, *, name: str | None = None) -> dict[str, Any]:
-        require_factory_enabled()
+        require_factory_enabled(for_run=True)
         return self._runs.start(
             _harness_state._resolve(), spec_id, name, spawn=spawn, collect=_collect, delete=delete_subagent,
         )

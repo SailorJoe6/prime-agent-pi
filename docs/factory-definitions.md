@@ -142,10 +142,13 @@ Pass a run ID to inspect that run, even if it has aged out of the list.
 
 ## Run a named machine from Python
 
-With `factory.enabled` set to `true`, `run` first checks the harness and then
-looks in the machine library. Disabling Factory blocks `run` before either
-lookup. `run` does not edit either definition. This run path
-accepts one-shot DAGs and explicit task machines with text and JSON ports.
+To start a run, enable Factory (`factory.enabled: true`) and leave the separate
+global **Harness refinements** setting on (the default). `run` checks both live
+settings before resolving the harness or looking up a stored or library
+definition. Turning either setting off blocks new runs without starting children
+or changing files. The Harness refinements switch does not stop existing runs
+or block inspecting or stopping them. `run` does not edit either definition.
+It accepts one-shot DAGs and explicit task machines with text and JSON ports.
 Independent task entries can run together. `run.max_parallel` bounds active
 children per run (default `8`; set `1` to run serially). Both DAGs and explicit
 machines pause before exceeding `max_children`. Only successful admissions count,

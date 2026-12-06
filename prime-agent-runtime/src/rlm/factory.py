@@ -60,6 +60,7 @@ Opt in by adding {"factory": {"enabled": true}} to your agent settings.json.
 Use await rlm.factory.graph(name) to inspect a saved definition without
 starting children. Call graph() without a reference to list live runs and
 recent terminal runs. Library files can be validated with rlm.machine_library.
+Starting a run also requires the global Harness refinements setting to be on.
 Run a machine or DAG with await rlm.factory.run(name) and inspect its
 returned run_id with await rlm.factory.status(run_id). Use
 await rlm.factory.watch(run_id, timeout=5) to wait for its graph to change,
@@ -69,7 +70,7 @@ outlive graph completion; stop the run to retire them.
 """
 
 
-def require_factory_enabled() -> None:
+def require_factory_enabled(*, for_run: bool = False) -> None:
     settings_path = os.environ.get("PRIME_AGENT_FACTORY_SETTINGS_PATH")
     path = Path(settings_path) if settings_path else _agent_dir() / "settings.json"
     try:
@@ -79,6 +80,8 @@ def require_factory_enabled() -> None:
     factory = document.get("factory") if isinstance(document, dict) else None
     if not isinstance(factory, dict) or factory.get("enabled") is not True:
         raise ValueError(FACTORY_DISABLED_MESSAGE)
+    if for_run and document.get("harnessRefinements") is False:
+        raise ValueError("Harness refinements are disabled. Enable Harness refinements in /settings to run a factory.")
 
 
 def definition_graph(harness: HarnessState, ref: str | None) -> dict[str, Any]:
