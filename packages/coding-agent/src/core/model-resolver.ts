@@ -405,13 +405,17 @@ export async function resolveFreshScopedModel(options: {
 	return {
 		selected,
 		scopedModels,
-		fallbackMessage: `Configured model ${defaultProvider}/${defaultModelId} ${settled ? "was not available in the requested scope at startup" : "was still pending when startup stopped waiting"}.${selected ? ` Using ${selected.model.provider}/${selected.model.id}.` : ""}`,
+		fallbackMessage: `Configured model ${defaultProvider}/${defaultModelId} ${settled ? "was not available in the requested scope at startup" : "was not available in the requested scope when startup stopped waiting"}.${selected ? ` Using ${selected.model.provider}/${selected.model.id}.` : ""}`,
 	};
 }
 
-export async function resolveModelScope(patterns: string[], modelRegistry: ModelRegistry): Promise<ScopedModel[]> {
+export async function resolveModelScope(
+	patterns: string[],
+	modelRegistry: ModelRegistry,
+	warn = true,
+): Promise<ScopedModel[]> {
 	const availableModels = await modelRegistry.refreshAvailableModels();
-	return resolveModelScopeFromModels(patterns, availableModels);
+	return resolveScope(patterns, availableModels, warn);
 }
 
 export interface ResolveCliModelResult {

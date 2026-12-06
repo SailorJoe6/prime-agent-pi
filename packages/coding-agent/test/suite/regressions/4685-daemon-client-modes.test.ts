@@ -76,11 +76,18 @@ interface CliResult {
 
 async function runCli(
 	args: string[],
-	options: { agentDir: string; stdin?: string; environment?: NodeJS.ProcessEnv },
+	options: {
+		agentDir: string;
+		cwd?: string;
+		stdin?: string;
+		baseEnvironment?: NodeJS.ProcessEnv;
+		environment?: NodeJS.ProcessEnv;
+	},
 ): Promise<CliResult> {
 	const child = spawn(process.execPath, [tsxPath, cliPath, ...args], {
+		cwd: options.cwd,
 		env: {
-			...process.env,
+			...(options.baseEnvironment ?? process.env),
 			TSX_TSCONFIG_PATH: repoTsconfigPath,
 			[ENV_AGENT_DIR]: options.agentDir,
 			PI_SKIP_VERSION_CHECK: "1",
@@ -335,6 +342,74 @@ describe("ENG-4685 daemon-backed client modes", () => {
 		}
 		expect(existsSync(socketPath)).toBe(true);
 	}, 90_000);
+
+	it("PAPI-41 keeps fresh headless JSON inside --models and reports fallback on stderr", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi41-")));
+		tempRoots.add(root);
+		const agentDir = join(root, "agent");
+		const socketPath = join(root, "daemon.sock");
+		daemonSockets.add(socketPath);
+		mkdirSync(agentDir);
+		const modelId = "internal/papi-41-unavailable";
+		const unavailable = `prime-inference/${modelId}`;
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "prime-inference", defaultModel: modelId }),
+		);
+		const args = [
+			"--offline",
+			"--mode",
+			"json",
+			"--no-session",
+			"--daemon-socket",
+			socketPath,
+			"--no-extensions",
+			"--extension",
+			fauxExtensionPath,
+			"--no-tools",
+			"--no-skills",
+			"--no-prompt-templates",
+			"--no-themes",
+			"--no-context-files",
+		];
+		const options = {
+			agentDir,
+			cwd: root,
+			baseEnvironment: {
+				PATH: process.env.PATH,
+				SystemRoot: process.env.SystemRoot,
+				HOME: root,
+				USERPROFILE: root,
+				PI_OFFLINE: "1",
+			},
+		};
+
+		// No prompt here: even if the scope is dropped, no real provider can receive a request.
+		const empty = await runCli([...args, "--models", unavailable], options);
+		expect(empty, empty.stderr).toMatchObject({ code: 1, signal: null, stdout: "" });
+		expect(empty.stderr).toContain(`Configured model ${unavailable}`);
+
+		const success = await runCli([...args, "--models", `${unavailable},faux/faux`, "scoped prompt"], options);
+		expect(success, success.stderr).toMatchObject({ code: 0, signal: null });
+		expect(success.stderr).toContain(`Configured model ${unavailable}`);
+		expect(success.stderr).toContain("Using faux/faux");
+		const events = success.stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as object);
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				type: "message_end",
+				message: expect.objectContaining({
+					role: "assistant",
+					provider: "faux",
+					model: "faux",
+					content: [{ type: "text", text: "upgrade response 1" }],
+				}),
+			}),
+		);
+		expect(events.at(-1)).toMatchObject({ type: "agent_end" });
+	});
 
 	it("PAPI-29 opens New in scope, restores Back, and keeps root New compatible", async () => {
 		const { root, agentDir, socketPath, config } = await startPapi29Daemon();

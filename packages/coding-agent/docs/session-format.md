@@ -266,7 +266,7 @@ Use `customType` to identify your extension's entries on reload.
 
 A fresh scoped startup that cannot select a configured private default records
 `startup-model-fallback` with a `data.reason` string. This records the opening
-outcome, including a readiness deadline when applicable, without adding it to
+availability at startup (or when startup stopped waiting), without adding the reason to
 the model context.
 
 ### ChildUsageAttributionEntry

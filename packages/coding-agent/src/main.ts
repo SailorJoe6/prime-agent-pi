@@ -751,8 +751,7 @@ export function createDefaultRuntimeFactory(
 			sessionManager,
 			extensionFactories,
 			sessionOptionsOverride: runtimeSessionOptions,
-			deferFreshModelScope:
-				!config.serializedRefine && (config.executionMode === undefined || config.executionMode === "interactive"),
+			deferFreshModelScope: true,
 		});
 		const { services, sessionOptions, diagnostics } = prepared;
 		const resolvedSessionOptions = resolveRuntimeSessionOptions(sessionOptions, runtimeSessionOptions);
@@ -780,6 +779,17 @@ export function createDefaultRuntimeFactory(
 			created.session.setThinkingLevel(created.session.thinkingLevel);
 		}
 
+		if (
+			config.executionMode &&
+			config.executionMode !== "interactive" &&
+			prepared.freshModelScope &&
+			created.modelFallbackMessage
+		) {
+			diagnostics.push({
+				type: created.session.scopedModels.length > 0 ? "warning" : "error",
+				message: created.modelFallbackMessage,
+			});
+		}
 		return {
 			...created,
 			services,
@@ -847,14 +857,17 @@ async function prepareRuntimeServices(options: {
 		options.deferFreshModelScope &&
 		!hasExistingSession &&
 		!config.model &&
-		!config.apiKey &&
 		!options.sessionOptionsOverride?.model &&
 		options.sessionOptionsOverride?.scopedModels === undefined &&
 		modelPatterns?.length
 			? modelPatterns
 			: undefined;
+	// With a CLI key, the early pick only identifies the provider that owns
+	// the key. It must not settle the fresh session's model or cycling scope.
 	const scopedModels =
-		!freshModelScope && modelPatterns?.length ? await resolveModelScope(modelPatterns, modelRegistry) : [];
+		modelPatterns?.length && (!freshModelScope || config.apiKey)
+			? await resolveModelScope(modelPatterns, modelRegistry, !freshModelScope)
+			: [];
 	const {
 		options: sessionOptions,
 		cliThinkingFromModel,
@@ -874,9 +887,14 @@ async function prepareRuntimeServices(options: {
 		}
 	}
 
+	if (freshModelScope) {
+		delete sessionOptions.model;
+		delete sessionOptions.scopedModels;
+		sessionOptions.thinkingLevel = config.thinking;
+	}
 	return {
 		services,
-		scopedModels,
+		scopedModels: freshModelScope ? [] : scopedModels,
 		sessionOptions,
 		cliThinkingFromModel,
 		diagnostics,
@@ -1069,6 +1087,17 @@ async function createDaemonClientConnection(options: {
 				recoverDaemon: () => ensureInteractiveDaemonRunning(options.socketPath),
 				telemetryDisabled: options.config.telemetryDisabled,
 			});
+			// Roster-backed create responses omit diagnostics. Read the worker's
+			// full state when a headless opening reports a fallback.
+			if (options.config.executionMode !== "interactive" && !summary.diagnostics && summary.modelFallbackMessage) {
+				const result = await client.request({
+					type: "get_state",
+					activeSessionId: getDaemonSummaryActiveSessionId(summary),
+				});
+				if (result.success && isDaemonSessionSummary(result.data)) {
+					return { connection, summary: result.data };
+				}
+			}
 			return { connection, summary };
 		};
 
@@ -1402,11 +1431,14 @@ export async function main(args: string[], options?: MainOptions) {
 			agentDir,
 			sessionManager,
 			extensionFactories: options?.extensionFactories,
+			deferFreshModelScope: true,
 		});
-		const { services, scopedModels } = prepared;
+		const { services } = prepared;
 		const { settingsManager } = services;
 
-		const startupModel = await resolvePreparedStartupModel({ prepared, sessionManager });
+		const startupModel = prepared.freshModelScope
+			? undefined
+			: await resolvePreparedStartupModel({ prepared, sessionManager });
 
 		const stdinContent = await readPipedStdin();
 		time("readPipedStdin");
@@ -1429,16 +1461,6 @@ export async function main(args: string[], options?: MainOptions) {
 			process.exit(1);
 		}
 		time("prepareInteractiveServices");
-
-		if (scopedModels.length > 0 && (parsed.verbose || !settingsManager.getQuietStartup())) {
-			const modelList = scopedModels
-				.map((sm) => {
-					const thinkingStr = sm.thinkingLevel ? `:${sm.thinkingLevel}` : "";
-					return `${sm.model.id}${thinkingStr}`;
-				})
-				.join(", ");
-			console.log(chalk.dim(`Model scope: ${modelList} ${chalk.gray("(Alt+M to cycle)")}`));
-		}
 
 		const promptStashStore = new ClientPromptStashStore();
 		const daemonUiServices = createInteractiveModeUiServicesFromServices({
@@ -1471,7 +1493,7 @@ export async function main(args: string[], options?: MainOptions) {
 					});
 				},
 				migratedProviders,
-				modelFallbackMessage: startupModel.modelFallbackMessage,
+				modelFallbackMessage: startupModel?.modelFallbackMessage,
 				promptStashStore,
 				initialSession,
 				initialScopeKey,
@@ -1485,7 +1507,7 @@ export async function main(args: string[], options?: MainOptions) {
 				needsOnboarding: shouldRunOnboarding({
 					settingsManager,
 					modelRegistry: services.modelRegistry,
-					model: startupModel.model,
+					model: startupModel?.model,
 				}),
 				resume: parsed.resume,
 				continue: parsed.continue,
@@ -1525,7 +1547,16 @@ export async function main(args: string[], options?: MainOptions) {
 			throw error;
 		}
 		const agentConnection: AgentConnection = connection;
-		const attachModelFallbackMessage = resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
+		const attachModelFallbackMessage = resolveAttachModelFallbackMessage(summary, startupModel?.modelFallbackMessage);
+		if (parsed.verbose || !settingsManager.getQuietStartup()) {
+			const { state } = await connection.getInitialSnapshot();
+			if (state.scopedModels.length > 0) {
+				const modelList = state.scopedModels
+					.map(({ model, thinkingLevel }) => `${model.id}${thinkingLevel ? `:${thinkingLevel}` : ""}`)
+					.join(", ");
+				console.log(chalk.dim(`Model scope: ${modelList} ${chalk.gray("(Alt+M to cycle)")}`));
+			}
+		}
 
 		const interactiveMode = new InteractiveMode({
 			agentConnection,
@@ -1699,7 +1730,7 @@ export async function main(args: string[], options?: MainOptions) {
 	time("createAgentSession");
 
 	if (appMode !== "interactive" && appMode !== "daemon" && !session.model) {
-		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		console.error(chalk.red(modelFallbackMessage ?? formatNoModelsAvailableMessage()));
 		process.exit(1);
 	}
 

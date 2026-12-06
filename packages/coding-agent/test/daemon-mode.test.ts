@@ -141,7 +141,7 @@ describe("daemon startup and model admission", () => {
 			start: (model: string, noSession = true) =>
 				daemon.createRuntime({ type: "create", noSession, config: { provider, model } }),
 			setResponses: faux.setResponses,
-			command: (command: Extract<DaemonCommand, { type: "set_model" | "cycle_model" }>) =>
+			command: (command: Extract<DaemonCommand, { type: "set_model" | "cycle_model" | "get_connection_state" }>) =>
 				daemon.handleCommand(makeClient("papi7-client", command.activeSessionId), command),
 			control: (command: DaemonCommand) => daemon.handleCommand(makeClient("papi29-client", ""), command),
 			createSavedSession: () => SessionManager.create(tempDir, sessionDir),
@@ -149,9 +149,18 @@ describe("daemon startup and model admission", () => {
 		};
 	}
 
-	it.each(["grant", "denied", "deadline", "empty"] as const)(
-		"PAPI-41 reports and saves the scoped daemon startup outcome (%s)",
-		async (outcome) => {
+	it.each([
+		["interactive", "grant", undefined],
+		["interactive", "grant", "fixture-cli-key"],
+		["interactive", "denied", undefined],
+		["interactive", "deadline", undefined],
+		["interactive", "empty", undefined],
+		["json", "grant", undefined],
+		["json", "denied", undefined],
+		["json", "empty", undefined],
+	] as const)(
+		"PAPI-41 reports and saves the scoped daemon startup outcome (%s, %s, key=%s)",
+		async (executionMode, outcome, apiKey) => {
 			const fixture = setup();
 			const fallback = fixture.fixtureModels.find(({ id }) => id === first)!;
 			const decoy = fixture.fixtureModels.find(({ id }) => id === blocked)!;
@@ -178,9 +187,13 @@ describe("daemon startup and model admission", () => {
 				outcome === "empty"
 					? [`${preferred.provider}/internal/*`]
 					: [`${fixture.provider}/${first}`, `${preferred.provider}/internal/*`];
-			const opening = fixture.control({ type: "create", config: { models, executionMode: "interactive" } });
+			const bindKey = vi.spyOn(AuthStorage.prototype, "setRuntimeApiKey");
+			const opening = fixture.control({ type: "create", config: { models, executionMode, apiKey } });
 			try {
 				expect(await Promise.race([waiting.then(() => "waiting"), opening.then(() => "opened")])).toBe("waiting");
+				if (apiKey) {
+					expect(bindKey.mock.calls).toEqual([[fixture.provider, apiKey]]);
+				}
 				if (outcome === "grant") available = [...available, preferred];
 				finishWait(outcome !== "deadline");
 				const result = await opening;
@@ -193,8 +206,24 @@ describe("daemon startup and model admission", () => {
 				} else {
 					expect(summary.modelFallbackMessage).toContain(preferred.id);
 					expect(summary.modelFallbackMessage).not.toContain(decoy.id);
-					expect(summary.modelFallbackMessage).toMatch(outcome === "deadline" ? /pending/ : /not available/);
+					expect(summary.modelFallbackMessage).toMatch(/not available/);
+					if (outcome === "deadline") {
+						expect(summary.modelFallbackMessage).toMatch(/stopped waiting/);
+						expect(summary.modelFallbackMessage).not.toMatch(/pending/);
+					}
+					if (executionMode === "json" && expected) {
+						expect(summary.diagnostics).toContainEqual({
+							type: "warning",
+							message: summary.modelFallbackMessage,
+						});
+					}
 				}
+				const state = await fixture.command({ type: "get_connection_state", activeSessionId: summary.id });
+				const expectedScope = outcome === "empty" ? [] : outcome === "grant" ? [fallback, preferred] : [fallback];
+				expect(state).toMatchObject({
+					success: true,
+					data: { scopedModels: expectedScope.map(({ provider, id }) => ({ model: { provider, id } })) },
+				});
 				const saved = SessionManager.open(summary.sessionFile!);
 				expect(saved.buildSessionContext().model?.modelId).toBe(expected?.id);
 				const reasons = saved
@@ -212,6 +241,7 @@ describe("daemon startup and model admission", () => {
 			} finally {
 				finishWait(true);
 				await opening.catch(() => undefined);
+				bindKey.mockRestore();
 				wait.mockRestore();
 				read.mockRestore();
 				refresh.mockRestore();
