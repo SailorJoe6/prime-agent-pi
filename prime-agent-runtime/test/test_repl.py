@@ -2483,6 +2483,31 @@ class SnapshotResourceHandleTest(unittest.TestCase):
         finally:
             child.close()
 
+    def test_papi_72_ordinary_imported_method_reference_restores(self):
+        child = ReplProcess()
+        try:
+            child.ready()
+            events = child.execute("setup-method", "import textwrap, dill\n"
+                "wrap = textwrap.TextWrapper.wrap\n"
+                "assert dill.loads(dill.dumps(wrap)) is wrap")
+            self.assertEqual(one(events, "done")["status"], "ok", events)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "state.dill")
+                child.send({"type": "snapshot", "id": "method-save", "path": path,
+                            "manifest_path": os.path.join(tmp, "manifest.json")})
+                saved = one(child.until_done("method-save"), "done")
+                self.assertIn("wrap", saved["saved"])
+                child.execute("clear-method", "del wrap")
+                child.send({"type": "restore", "id": "method-restore", "path": path})
+                restored = one(child.until_done("method-restore"), "done")
+                self.assertIn("wrap", restored["restored"], restored)
+                self.assertEqual(restored["failed"], [])
+                events = child.execute("use-method", "(wrap is textwrap.TextWrapper.wrap, "
+                    "wrap(textwrap.TextWrapper(width=3), 'abc def'))")
+                self.assertEqual(one(events, "result")["text"], "(True, ['abc', 'def'])")
+        finally:
+            child.close()
+
     def test_papi_72_pathlike_read_handle_preserves_supported_offset(self):
         child = ReplProcess()
         try:

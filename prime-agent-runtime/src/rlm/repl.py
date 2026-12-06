@@ -1005,7 +1005,14 @@ def _restore_state(
             return value
 
         def find_class(self, module, name):
-            original = self._dill.find_class(module, name)
+            if (module, name) == ("__builtin__", "__main__"):
+                return self._dill._main.__dict__
+            if (module, name) == ("__builtin__", "NoneType"):
+                return type(None)
+            if module == "dill.dill":
+                module = "dill._dill"
+            # Use this reader's protocol for dotted globals, retaining dill's aliases.
+            original = super().find_class(module, name)
             if original is dill._dill._create_filehandle:
                 def restore_file(filename, mode, position, closed, opener, strictio, fmode, fdata):
                     try:
