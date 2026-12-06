@@ -1,10 +1,10 @@
 ---
 id: PAPI-48
 title: Honor a registered fixed callback for a configured MCP connector
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-06T06:08:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -32,3 +32,11 @@ v0.10.1 Slack catalog entry/c3f4ac87b; MCP registration inputs and OAuth request
 - [ ] #2 A simulated busy registered port reports a conflict rather than selecting another.
 - [ ] #3 An ordinary dynamic-port connector keeps its existing path.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the configured pre-registered MCP client through configuration parsing and the provider factory into OAuth login. Carry an optional registered loopback redirect through that supported path. Retain the configured URI verbatim for OAuth requests; use only its local port and route for callback handling. Reject unsupported fixed configurations rather than falling back silently. Do not change catalog contents or claim shipped Slack coverage.
+2. In fixed mode attempt only the registered port and report a clear port conflict if occupied. Use the same exact redirect in authorization and code exchange. Preserve loopback-only listening, state and PKCE checks, cleanup, and the existing dynamic-port and registration behavior when no fixed redirect is configured.
+3. Add deterministic regressions in the existing MCP suites. Drive a Slack-shaped configured fixture through the supported mapping and OAuth request path; assert the exact decoded redirect in both requests. Simulate an occupied fixed port and assert a conflict with no alternate attempt. Run the ordinary dynamic path as a control, including its existing next-port behavior. Stub transport and bind; no live callback bind, credentials, or login. Confirm the regressions fail when the fixed redirect or fixed-port restriction is removed. Run affected suites and repository checks, and document the supported configuration and its limits.
+<!-- SECTION:PLAN:END -->
