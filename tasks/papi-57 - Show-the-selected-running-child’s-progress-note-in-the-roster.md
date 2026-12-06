@@ -1,10 +1,10 @@
 ---
 id: PAPI-57
 title: Show the selected running child’s progress note in the roster
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-12-06T06:42:00Z'
+updated_date: '2026-12-06T06:49:00Z'
 labels: []
 milestone: m-1
 dependencies: []
