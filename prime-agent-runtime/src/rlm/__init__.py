@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .bash import BashHandle, BashResult, bash, recover_shell
+from .bash import BashHandle, BashResult, BashSnapshot, bash, recover_shell
 from .factory import FACTORY_HELP, FactoryRuns, definition_graph, require_factory_enabled
 from .harness import HarnessEntry, HarnessScope, HarnessState, RefinementEvent, get_harness_state
 
@@ -674,6 +674,7 @@ sys.modules[__name__].__class__ = _NotCallableModule
 __all__ = [
     "BashHandle",
     "BashResult",
+    "BashSnapshot",
     "HarnessEntry",
     "HarnessScope",
     "HarnessState",

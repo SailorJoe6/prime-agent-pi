@@ -453,6 +453,7 @@ export class ReplKernelManager {
 				...this.options.env,
 				...(process.platform === "win32" ? { PYTHONUTF8: "1" } : {}),
 				PRIME_AGENT_KERNEL_OWNER_PID: String(process.pid),
+				PRIME_AGENT_BASH_COMPLETION_NOTICES: this.options.hostHandlers?.["bash.completed"] ? "1" : "0",
 			},
 			stdio: ["pipe", "pipe", "pipe"],
 		});

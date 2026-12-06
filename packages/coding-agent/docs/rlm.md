@@ -57,6 +57,37 @@ checks.pid
 
 When an unawaited handle's process group finishes, Prime Agent sends a "Background command finished" notice with its PID and foreground exit code. A busy agent receives it as steering at the next safe turn boundary, without interrupting a running tool. An idle agent resumes to handle it. While the handle runs, timer-driven goal and autonomous continuations pause instead of re-prompting the waiting agent; the last handle settling is the wake-up — its completion notice, when one is owed, is delivered first, then the held continuation resumes behind it. `await handle` and `handle.poll()` still return the foreground result before shell background jobs finish. The kernel stays resident until the process group is reaped, including for handles awaited in their creating cell. The message asks the agent to inspect the saved handle with `poll()`, `output()`, or `tail()` and continue the task. `await bash(...)` stays synchronous from the agent's perspective and does not send a second notice.
 
+Ordinary commands can explicitly bound an await without changing legacy callers:
+
+```python
+from rlm import BashSnapshot
+
+result = await bash("npm run check", yield_after=10)
+if isinstance(result, BashSnapshot):
+    checks = result.handle
+    print(result.output)  # Output so far; result.exit_code is None.
+    # End the turn. On completion, inspect checks.poll() or await checks.
+else:
+    print(result.exit_code, result.output)
+```
+
+Use the released v0.10.1 baseline of 10 seconds for this opt-in. `yield_after`
+accepts positive finite seconds, capped at 300. On expiry, the snapshot has
+`running=True`, elapsed `duration`, and the same live handle; the command keeps
+running and sends its existing owner-session completion notice after the cell
+ends. Short commands return the unchanged `BashResult` without a second notice.
+Omitting `yield_after` (or passing `None`) always retains completion-waiting
+behavior. Standalone runtimes and hosts without the completion handler also
+wait for the final result, even with an explicit bound. No daemon protocol or
+session-record format changes are needed.
+
+Before the bound, cancelling a first owned await still kills and confirms the
+process group; cancelling an await of a released background handle only stops
+waiting. A yielded handle is background work. Each later await uses its same
+configured bound; use `poll()` to inspect a finished result without waiting.
+This option does not apply to `persistent=True` shells. The later upstream
+v0.10.3 one-second/repeat-await policy is not part of this adaptation.
+
 Reading the finished result withdraws the notice. Any read from a live cell counts -- `await handle`, `handle.poll()`, `handle.output()`, `handle.tail()` -- so a notice that is still queued is dropped and a notice that was not sent yet is never sent. Reads that no cell receives do not count: a detached watcher polling the handle between turns leaves the notice in place, because that notice is the only wake-up an idle session gets, and an `asyncio.as_completed` or `create_task` wrapper that resolves with no live cell waiting for it does not count either. A notice the agent already received is never retracted.
 
 Each `bash()` call is its own process, while Python state, `os.chdir(...)`, and `os.environ[...]` changes persist in the kernel and apply to later `bash()` calls. Prime Agent extensions may intentionally add custom tools, but the built-in RLM design does not require a separate model tool for every capability.

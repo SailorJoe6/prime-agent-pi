@@ -45,6 +45,31 @@ describe("ReplKernelManager startup", () => {
 		}
 	});
 
+	it.each([true, false])(
+		"PAPI-24: advertises bash completion availability as %s to the kernel process",
+		async (available) => {
+			const inherited = available ? "0" : "1";
+			vi.stubEnv("PRIME_AGENT_BASH_COMPLETION_NOTICES", inherited);
+			const python = fakeRuntime(
+				"#!/bin/sh",
+				'echo "completion-notices=$PRIME_AGENT_BASH_COMPLETION_NOTICES" >&2',
+				"exit 42",
+			);
+			const manager = new ReplKernelManager({
+				python,
+				cwd: tempDir,
+				env: { PRIME_AGENT_BASH_COMPLETION_NOTICES: inherited },
+				...(available ? { hostHandlers: { "bash.completed": async () => ({}) } } : {}),
+			});
+			try {
+				await expect(manager.start()).rejects.toThrow(`completion-notices=${available ? "1" : "0"}`);
+			} finally {
+				await manager.shutdown();
+				vi.unstubAllEnvs();
+			}
+		},
+	);
+
 	it("surfaces kernels that exit before ready with the stderr tail", async () => {
 		const python = fakeRuntime("#!/bin/sh", 'echo "fake runtime died before ready" >&2', "exit 42");
 		await withManager(python, async (manager) => {
