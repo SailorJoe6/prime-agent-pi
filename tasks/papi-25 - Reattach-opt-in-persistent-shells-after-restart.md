@@ -1,10 +1,10 @@
 ---
 id: PAPI-25
 title: Reattach opt-in persistent shells after restart
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T00:26:00Z'
+updated_date: '2026-12-06T00:28:00Z'
 labels: []
 milestone: m-1
 dependencies: []
