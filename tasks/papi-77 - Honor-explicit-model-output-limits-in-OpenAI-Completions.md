@@ -1,10 +1,10 @@
 ---
 id: PAPI-77
 title: Honor explicit model output limits in OpenAI Completions
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-06T18:22:00Z'
-updated_date: '2026-12-06T18:42:00Z'
+updated_date: '2026-12-06T18:52:00Z'
 labels: []
 milestone: m-0
 dependencies: []
