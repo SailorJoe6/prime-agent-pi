@@ -1,0 +1,1 @@
+- Fixed split-turn compaction not asking the prefix summary to capture work that is still in flight.

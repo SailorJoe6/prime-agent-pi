@@ -775,6 +775,9 @@ Summarize the prefix to provide context for the retained suffix:
 ## Early Progress
 - [Key decisions and work done in the prefix]
 
+## Outstanding Work
+- [List any subagents, background bash work, heartbeats, and the active goal that were started in the discarded prefix and are still in flight. Write "(none)" if nothing qualifies.]
+
 ## Context for Suffix
 - [Information needed to understand the retained recent work]
 

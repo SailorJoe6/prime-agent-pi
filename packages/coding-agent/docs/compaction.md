@@ -111,6 +111,8 @@ For split turns, Prime Agent generates two summaries and merges them:
 1. **History summary**: Previous context (if any)
 2. **Turn prefix summary**: The early part of the split turn
 
+The prefix summary asks for outstanding work started in the discarded prefix and still in flight: subagents, background bash work, heartbeats, or the active goal. It asks for `(none)` when nothing qualifies, even when there is no separate history summary.
+
 ### Cut Point Rules
 
 Valid cut points are:

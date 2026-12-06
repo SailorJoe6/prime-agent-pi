@@ -416,6 +416,42 @@ describe("prepareCompaction recency anchor", () => {
 	});
 });
 
+it("PAPI-69 requests outstanding work when only the split-turn prefix is summarized", async () => {
+	const discarded = "discarded turn request";
+	const retained = "retained assistant suffix";
+	const prefix = createMessageEntry(createUserMessage(discarded));
+	const suffix = createMessageEntry(createAssistantMessage(`${retained} ${"x".repeat(400)}`));
+	const preparation = prepareCompaction([prefix, suffix], {
+		...DEFAULT_COMPACTION_SETTINGS,
+		keepRecentTokens: 10,
+	});
+	expect(preparation).toMatchObject({ isSplitTurn: true, firstKeptEntryId: suffix.id, messagesToSummarize: [] });
+	expect(preparation!.turnPrefixMessages).toHaveLength(1);
+
+	completeSimpleMock.mockReset().mockResolvedValue(fauxAssistantMessage("prefix summary"));
+	await compact(preparation!, { provider: "faux", id: "faux-1" } as Model<string>, "test-key");
+	expect(completeSimpleMock.mock.calls).toHaveLength(1);
+	const { messages } = completeSimpleMock.mock.calls[0][1] as { messages: Message[] };
+	expect(messages).toHaveLength(1);
+	const wire = extractText(messages);
+	expect(wire).toContain(discarded);
+	expect(wire).not.toContain(retained);
+	const instructions = wire.split("</conversation>")[1] ?? "";
+	expect(instructions).toContain("## Outstanding Work");
+	const section = instructions.split("## Outstanding Work")[1].split("\n## ")[0];
+	for (const requirement of [
+		"subagents",
+		"background bash",
+		"heartbeats",
+		"active goal",
+		"discarded prefix",
+		"still in flight",
+		'"(none)"',
+	]) {
+		expect(section).toContain(requirement);
+	}
+});
+
 describe("PAPI-17 summary context policy", () => {
 	it.each([false, true])("filters disabled harness content in compaction wire requests (split=%s)", async (split) => {
 		const messages: AgentMessage[] = [
