@@ -4,7 +4,7 @@ title: Establish v0.9.x bug-fix intake and audit upstream releases
 status: In Planning
 assignee: []
 created_date: 2026-10-28 20:14
-updated_date: '2026-12-06T19:12:00Z'
+updated_date: '2026-12-06T22:30:00Z'
 labels: []
 dependencies: []
 references:
@@ -102,4 +102,16 @@ Upstream stable `8aac8692456c00c01d4e53e60e6d3347a3506559`; Pi `main` evidence p
 - **Related m-1 evidence:** PAPI-69 verifies the actual compaction request prompt, not live model compliance. PAPI-24 closes bounded opt-in shell yielding on its supported path with exact-pin focused proof; full REPL 125/128 with three documented unchanged failures. #3828 first shipped in v0.10.3 and is separate.
 
 Remaining bounded closeout: PAPI-78 actual source/generated catalog listing and legitimate supported registration/wiring proof; verify exact inclusion of accepted PAPI-71–77 v0.10.0 corrections when integrated into the v0.10.1 source, without duplicate implementations or waiting for v0.10.0 publication. Do not treat the screening ledger as signed-off dispositions or require Builder’s later archive qualification to adjudicate source parity.
+
+### v0.10.1 — bounded evidence closeout on published main
+
+Compared with upstream stable `8aac8692456c00c01d4e53e60e6d3347a3506559`. Published Pi `main` `ace8a55cf3fa2e217edc5e5517d6070d8afbb283` has parents `4bd5f3d11a0576ee06aff0c1ea7d7e120d6bb651` and `fcb3bb7f88e31be8b42d33d1f26136e80c9993e2`. Verified ancestry of the accepted v0.10.0 sources: PAPI-71 `c97dd4a3805f8dae034f4bc2e4016096fabbaac2`, PAPI-72 `7b575c68dc0fd6cb5cd0dd18b13a682bda8f526c`, PAPI-73/75 `b8956d072b5a7b30bcbdf4f52792b15ec63fae6c`, PAPI-74 `3948b6db260c8ca54045444b323fc5432891ed03`, PAPI-76 `e88d2afa370dc714a1221b48e492be68f743fa8e`, and PAPI-77 `c9c65703b93e644038ef96680008864a0249b8d1`. The accepted combined tree carries the ACP and registry test-only repairs. Inheritance is resolved; no repeat implementation. PAPI-76 evidence covers RLM deletions with retained transcripts, not permanent unlink.
+
+- #3526: addressed by ancestral PAPI-9; bounded head and rolling tail with omission marker. Existing regression evidence, not rerun here.
+- #3616: configured-client callback behavior addressed by PAPI-48 on the offline path described above; this is not a Slack registration or discovery fix. Workspace consent is separate (PAPI-49).
+- #3631/#3632 and #3713: PAPI-63 covers selected-item Resume with retained work and owner-only milestones/paused counts on the tested paths. Upstream's independent dead-worker replacement is not applicable to Pi's shared DaemonMode path: upstream can lose a per-session worker while the Factory executor stays alive to replace it; Pi runs the executor and these sessions in the shared daemon, so losing that process removes the executor too. This disposition concerns that topology only, not whole-daemon crash recovery, replacement behavior, live recovery or historical depth-1 S6.
+- PAPI-69 proves the compaction request carries outstanding work, not live model compliance. PAPI-24 closes the supported opt-in shell-yield path; its prior test limits stand. #3828 first shipped in v0.10.3, not v0.10.1.
+- #3660 / PAPI-78: confirmed Slack discovery gap at the original source/catalog pin above; scoped MCP source directories did not change through integrated main, but no current-pin probe was run. Default discovery and authorized desktop OAuth wiring remain unfinished. Exact PAPI-78 notes `84208e91c0c8189204d421909dfe15a68d12194d` record the external registration permission/configuration boundary; native status remains In Progress and the existing Episode is paused. No fixture stands in for permission or a live connection.
+
+Published Backlog before this note (`0f65f84fa8481e969aa5e1d855607913c6703d43`): m-1 has 13 Done and one In Progress (PAPI-78); PAPI-24 and PAPI-69 are separately Done. This closes the named disposition and inheritance evidence only. Slack is the only confirmed open implementation gap in this bounded set, not proof there are no others. The 128 retained screening inputs are historical research, not adjudicated fixes or a separate finite closeout requirement. Existing daily upstream intake will route any newly evidenced supported-path gap by its first stable version; no row-by-row replay. This is not a full parity or release qualification claim.
 <!-- SECTION:NOTES:END -->
