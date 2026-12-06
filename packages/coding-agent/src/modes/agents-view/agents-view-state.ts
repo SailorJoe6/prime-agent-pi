@@ -522,7 +522,42 @@ export interface AgentsViewRecursiveRollup {
 export function computeRecursiveRollups(
 	records: readonly UnifiedSessionRecord[],
 	index: UnifiedSessionIndex = buildUnifiedSessionIndex(records),
+	savedRollups?: Readonly<Record<string, AgentsViewRecursiveRollup>>,
 ): ReadonlyMap<UnifiedSessionRecord, AgentsViewRecursiveRollup> {
+	const hiddenOwnRollups = new Map<UnifiedSessionRecord, AgentsViewRecursiveRollup>();
+	if (savedRollups) {
+		const savedRecords = reconcileUnifiedSessions(
+			[],
+			records.flatMap((record) => (record.saved ? [record.saved] : [])),
+		);
+		const savedIndex = buildUnifiedSessionIndex(savedRecords);
+		const loadedRollups = computeRecursiveRollups(savedRecords, savedIndex);
+		const hiddenRollups = new Map<UnifiedSessionRecord, AgentsViewRecursiveRollup>();
+		for (const record of savedRecords) {
+			const complete = record.identityAliases.map((alias) => savedRollups[alias]).find(Boolean);
+			const loaded = loadedRollups.get(record);
+			if (complete && loaded) {
+				hiddenRollups.set(record, {
+					cost: complete.cost - loaded.cost,
+					descendantCount: complete.descendantCount - loaded.descendantCount,
+				});
+			}
+		}
+		for (const record of savedRecords) {
+			const hidden = hiddenRollups.get(record);
+			if (!hidden) continue;
+			const own = { ...hidden };
+			// A parent's hidden remainder already includes its loaded children's remainders.
+			for (const child of savedIndex.childrenByParent.get(record) ?? []) {
+				if (!isSubagentDescendantRecord(child, record)) continue;
+				const childHidden = hiddenRollups.get(child);
+				own.cost -= childHidden?.cost ?? 0;
+				own.descendantCount -= childHidden?.descendantCount ?? 0;
+			}
+			const unified = index.byKey.get(record.identity);
+			if (unified) hiddenOwnRollups.set(unified, own);
+		}
+	}
 	const order = records.filter((record) => {
 		const parent = findParentRecord(record, index.byKey);
 		return !parent || parent === record;
@@ -535,8 +570,9 @@ export function computeRecursiveRollups(
 	const rollups = new Map<UnifiedSessionRecord, AgentsViewRecursiveRollup>();
 	for (let position = order.length - 1; position >= 0; position--) {
 		const record = order[position]!;
-		let cost = record.daemon?.usage?.cost ?? record.saved?.usage?.cost ?? 0;
-		let descendantCount = 0;
+		const hidden = hiddenOwnRollups.get(record);
+		let cost = (record.daemon?.usage?.cost ?? record.saved?.usage?.cost ?? 0) + (hidden?.cost ?? 0);
+		let descendantCount = hidden?.descendantCount ?? 0;
 		for (const child of index.childrenByParent.get(record) ?? []) {
 			if (!isSubagentDescendantRecord(child, record)) continue;
 			const childRollup = rollups.get(child);

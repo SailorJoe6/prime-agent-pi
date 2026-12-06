@@ -1241,8 +1241,148 @@ describe("AgentsViewMode negotiated saved paging", () => {
 		},
 	);
 
+	it.each([
+		{ label: "live parent", parentLive: true, liveCost: 2, expected: 8 },
+		{ label: "archived parent with live child", parentLive: false, liveCost: 20, expected: 26 },
+	])("PAPI-31: renders additive hidden saved cost for $label", async ({ parentLive, liveCost, expected }) => {
+		const usage = (cost: number) => ({ inputTokens: 0, outputTokens: 0, cost });
+		const parent = { ...savedSession("cost-parent"), usage: usage(parentLive ? 1 : 0) };
+		const hidden = {
+			...savedSession("hidden-cost-child"),
+			parentSessionPath: parent.path,
+			rlmDepth: 1,
+			usage: usage(6),
+		};
+		const snapshot = {
+			...savedSession("cost-live-child"),
+			parentSessionPath: parent.path,
+			rlmDepth: 1,
+			usage: usage(1),
+		};
+		const live = summary({
+			id: "cost-runtime",
+			activeSessionId: "cost-runtime",
+			sessionId: parentLive ? parent.id : snapshot.id,
+			sessionFile: parentLive ? "/tmp/./cost-parent.jsonl" : "/tmp/./cost-live-child.jsonl",
+			sessionName: parentLive ? "cost-parent" : "cost-live-child",
+			runtimeKind: "subagent",
+			rlmChildId: "cost-child-runtime",
+			...(parentLive ? {} : { parentSessionPath: parent.path, rlmDepth: 1 }),
+			usage: usage(liveCost),
+		});
+		const saved = parentLive ? [parent, hidden] : [parent, snapshot, hidden];
+		const rollups = {
+			[`file:${parent.path}`]: {
+				descendantCount: parentLive ? 1 : 2,
+				cost: 7,
+				hasChildren: true,
+			},
+		};
+		const h = setup(
+			async (command) => ({
+				sessions: command.scopeSessionId ? saved : parentLive ? [parent] : [parent, snapshot],
+				total: saved.length,
+				rollups,
+			}),
+			{ lastSuccessfulLiveSummaries: [live] },
+		);
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		const renderedParent = () =>
+			stripAnsi(h.view.render(200).join("\n"))
+				.split("\n")
+				.find((line) => line.includes("cost-parent"));
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(renderedParent()).toContain(`$${expected.toFixed(2)}`);
+			expect(stripAnsi(h.view.render(200).join("\n"))).not.toContain("hidden-cost-child");
+			h.view.handleInput("\x1b[1;3C");
+			await subtree.mock.results[0]!.value;
+			expect(stripAnsi(h.view.render(200).join("\n"))).toContain("hidden-cost-child");
+			expect(renderedParent()).toContain(`$${expected.toFixed(2)}`);
+			expect(
+				rows(h.view).filter(
+					(row) => (row.kind === "agent" || row.kind === "subagent") && row.summary.sessionId === live.sessionId,
+				),
+			).toHaveLength(1);
+			invoke("applySessionList", h.view, [{ ...live, usage: usage(liveCost + 3) }], true);
+			expect(renderedParent()).toContain(`$${(expected + 3).toFixed(2)}`);
+			expect(h.request).toHaveBeenCalledTimes(2);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it.each(["global", "surviving parent"] as const)(
+		"PAPI-31: refetches the resolved %s once when an exhausted scope has truly vanished",
+		async (destination) => {
+			const vanished = savedSession("vanished-scope");
+			const parent = savedSession("surviving-parent");
+			const other = {
+				...savedSession("usable-saved-row"),
+				...(destination === "surviving parent" ? { rosterParentSessionPath: parent.path } : {}),
+			};
+			const frames = [
+				...(destination === "surviving parent" ? [{ scope: { sessionId: parent.id } }] : []),
+				{ scope: { sessionId: vanished.id } },
+			];
+			let resolveLate!: (page: DaemonSavedSessionPage) => void;
+			const late = new Promise<DaemonSavedSessionPage>((resolve) => {
+				resolveLate = resolve;
+			});
+			let calls = 0;
+			const h = setup(
+				async (command) => {
+					if (++calls === 1) return late;
+					if (command.scopeSessionId === vanished.id) {
+						return command.offset === 200
+							? { sessions: [], total: 200 }
+							: {
+									sessions:
+										destination === "global"
+											? [savedSession("unrelated-context")]
+											: [parent, savedSession("unrelated-context")],
+									total: 201,
+									nextOffset: 200,
+								};
+					}
+					return { sessions: destination === "global" ? [other] : [parent, other], total: 1 };
+				},
+				{ scopeFrames: frames, query: "usable" },
+			);
+			const obsolete = invoke("refreshSavedSessions", h.view) as Promise<boolean>;
+			try {
+				await invoke("refreshSavedSessions", h.view);
+				expect(h.persistent.scopeFrames).toEqual(frames);
+				expect(stripAnsi(h.view.render(200).join("\n"))).not.toContain("usable-saved-row");
+				h.view.handleInput("\x1b[B");
+				await h.settled();
+				expect(h.request).toHaveBeenCalledTimes(4);
+				expect(h.request.mock.calls[3]![0]).toMatchObject({ offset: 0, query: "usable" });
+				expect(h.request.mock.calls[3]![0].scopeSessionId).toBe(destination === "global" ? undefined : parent.id);
+				await h.settled();
+				resolveLate({ sessions: [vanished, savedSession("late-obsolete-row")], total: 2 });
+				await expect(obsolete).resolves.toBe(false);
+				const rendered = stripAnsi(h.view.render(200).join("\n"));
+				expect(rendered).toContain("usable-saved-row");
+				expect(rendered).not.toContain("late-obsolete-row");
+				expect(h.persistent.scopeFrames).toHaveLength(destination === "global" ? 0 : 1);
+				h.view.handleInput("\x1b[B");
+				h.view.handleInput("\x1b[A");
+				expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe(other.id);
+				expect(h.request).toHaveBeenCalledTimes(4);
+			} finally {
+				resolveLate({ sessions: [], total: 0 });
+				await obsolete;
+				invoke("finish", h.view, { type: "exit" });
+			}
+		},
+	);
+
 	it("PAPI-31: uses canonical-file rollup aliases for live subagent child discovery without overriding live cost", async () => {
-		const saved = savedSession("live-parent");
+		const saved = { ...savedSession("live-parent"), usage: { inputTokens: 0, outputTokens: 0, cost: 0 } };
 		const live = summary({
 			sessionId: saved.id,
 			sessionFile: saved.path,
@@ -1250,11 +1390,16 @@ describe("AgentsViewMode negotiated saved paging", () => {
 			rlmChildId: "parent-child",
 			usage: { inputTokens: 0, outputTokens: 0, cost: 20 },
 		});
-		const child = { ...savedSession("old-live-child"), parentSessionPath: saved.path, rlmDepth: 1 };
+		const child = {
+			...savedSession("old-live-child"),
+			parentSessionPath: saved.path,
+			rlmDepth: 1,
+			usage: { inputTokens: 0, outputTokens: 0, cost: 7 },
+		};
 		const h = setup(
 			async (command) => ({
 				sessions: command.scopeSessionId ? [saved, child] : [saved],
-				total: 1,
+				total: 2,
 				rollups: { [`file:${saved.path}`]: { descendantCount: 1, cost: 7, hasChildren: true } },
 			}),
 			{ lastSuccessfulLiveSummaries: [live] },
@@ -1269,7 +1414,7 @@ describe("AgentsViewMode negotiated saved paging", () => {
 		try {
 			await invoke("refreshSavedSessions", h.view);
 			expect(rows(h.view)[0]?.record?.identity).toMatch(/^agent:/);
-			expect(rows(h.view)[0]?.recursiveCost).toBe(20);
+			expect(rows(h.view)[0]?.recursiveCost).toBe(27);
 			h.view.handleInput("\r");
 			expect(finish).toHaveBeenCalledWith(expect.objectContaining({ hasChildren: true }));
 			h.view.handleInput("\x1b[1;3C");
@@ -1308,8 +1453,8 @@ describe("AgentsViewMode negotiated saved paging", () => {
 		}
 	});
 
-	it("PAPI-31: keeps current live-child cost above an inactive parent's saved rollup", async () => {
-		const parent = savedSession("inactive-parent");
+	it("PAPI-31: adds hidden saved-only cost to an inactive parent with a live-only child", async () => {
+		const parent = { ...savedSession("inactive-parent"), usage: { inputTokens: 0, outputTokens: 0, cost: 0 } };
 		const live = summary({
 			sessionId: "live-child",
 			sessionFile: "/tmp/live-child.jsonl",
@@ -1328,7 +1473,7 @@ describe("AgentsViewMode negotiated saved paging", () => {
 		);
 		try {
 			await invoke("refreshSavedSessions", h.view);
-			expect(rows(h.view)[0]).toMatchObject({ summary: { sessionId: parent.id }, recursiveCost: 20 });
+			expect(rows(h.view)[0]).toMatchObject({ summary: { sessionId: parent.id }, recursiveCost: 27 });
 		} finally {
 			invoke("finish", h.view, { type: "exit" });
 		}

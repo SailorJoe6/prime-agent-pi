@@ -2009,6 +2009,7 @@ describe("#502 agents view catalog refresh races", () => {
 			persistentState,
 			applySessionList: vi.fn(),
 			reconcileCatalogs: vi.fn(),
+			refreshSavedSessionPageAnchors: vi.fn(),
 			resolveMissingSelectionAnchor: vi.fn(),
 			setStatusMessage: vi.fn(),
 			startClientReconnect: vi.fn(),
@@ -2160,7 +2161,7 @@ describe("#502 agents view catalog refresh races", () => {
 			let heartbeatAttempts = 0;
 			const client = {
 				hello: { protocol: { version: 3 } },
-				supportsServerCapability: () => true,
+				supportsServerCapability: (capability: string) => capability !== "saved_session_pages",
 				reconnect: vi.fn(async () => {}),
 				request: vi.fn(async (command: { type: string }) => {
 					if (command.type === "list") return { success: true, data: { sessions: [live] } };
@@ -2227,7 +2228,7 @@ describe("#502 agents view catalog refresh races", () => {
 		const recoverDaemon = vi.fn(async () => undefined);
 		const client = {
 			hello: { protocol: { version: 3 } },
-			supportsServerCapability: () => true,
+			supportsServerCapability: (capability: string) => capability !== "saved_session_pages",
 			reconnect: vi.fn(async () => {}),
 		};
 		const harness = {

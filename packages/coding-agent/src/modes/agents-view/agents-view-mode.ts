@@ -1659,7 +1659,6 @@ export class AgentsViewMode implements Component, Focusable {
 			this.recursiveRollups,
 			this.anchorSessionId,
 		);
-		applySavedSessionPageRollups(this.rows, this.persistentState.savedSessionRollups);
 		const index =
 			selectedIdentity === undefined ? -1 : this.rows.findIndex((row) => row.identity === selectedIdentity);
 		if (index >= 0) {
@@ -2521,7 +2520,11 @@ export class AgentsViewMode implements Component, Focusable {
 		this.lastVisibleSummaries = this.withPendingDeleteSession(visibleSessions);
 		this.unifiedRecords = reconcileUnifiedSessions(this.lastVisibleSummaries, this.savedSessions, this.heartbeats);
 		this.unifiedIndex = buildUnifiedSessionIndex(this.unifiedRecords);
-		this.recursiveRollups = computeRecursiveRollups(this.unifiedRecords, this.unifiedIndex);
+		this.recursiveRollups = computeRecursiveRollups(
+			this.unifiedRecords,
+			this.unifiedIndex,
+			this.persistentState.savedSessionRollups,
+		);
 		migrateAgentsViewIdentitySet(this.expandedSubagentParents, this.unifiedIndex.byKey);
 		migrateAgentsViewIdentitySet(this.programShownParents, this.unifiedIndex.byKey);
 
@@ -2546,10 +2549,16 @@ export class AgentsViewMode implements Component, Focusable {
 			this.recursiveRollups,
 			this.anchorSessionId,
 		);
-		applySavedSessionPageRollups(this.rows, this.persistentState.savedSessionRollups);
 		this.applyPendingAncestorExpansion();
 		this.restoreSelection();
 		this.ui.requestRender();
+		if (
+			resolution.droppedFrames > 0 &&
+			this.savedCatalogReady &&
+			this.client?.supportsServerCapability?.("saved_session_pages")
+		) {
+			void this.refreshSavedSessions({ preserveStatusOnError: true });
+		}
 	}
 
 	private rearmSavedSearchFetch(): void {
@@ -2712,6 +2721,7 @@ export class AgentsViewMode implements Component, Focusable {
 			this.persistentState.savedCatalogLoaded = true;
 			this.savedCatalogReady = page.nextOffset === undefined;
 			this.reconcileCatalogs();
+			if (generation !== this.savedCatalogGeneration) return false;
 			if (!this.selectedSessionKey) this.syncSelectedRowState();
 			return true;
 		} catch (error) {
@@ -3325,19 +3335,6 @@ function getSavedSessionPageRollup(
 		if (rollups[key]) return rollups[key];
 	}
 	return undefined;
-}
-
-function applySavedSessionPageRollups(
-	rows: AgentsViewRow[],
-	rollups: AgentsViewPersistentState["savedSessionRollups"],
-): void {
-	for (const row of rows) {
-		if (!row.record?.saved || row.record.daemon || (row.kind !== "agent" && row.kind !== "subagent")) continue;
-		const rollup = getSavedSessionPageRollup(row.record, rollups);
-		if (!rollup) continue;
-		row.descendantCount = Math.max(row.descendantCount, rollup.descendantCount);
-		row.recursiveCost = Math.max(row.recursiveCost, rollup.cost);
-	}
 }
 
 function hasAgentsViewSessionChildren(
