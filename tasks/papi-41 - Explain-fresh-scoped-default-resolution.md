@@ -1,10 +1,10 @@
 ---
 id: PAPI-41
 title: Explain fresh scoped default resolution
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-06T05:54:00Z'
+updated_date: '2026-12-06T05:55:00Z'
 labels: []
 milestone: m-1
 dependencies: []
