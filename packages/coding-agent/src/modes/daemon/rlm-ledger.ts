@@ -946,12 +946,8 @@ export async function withPassiveRlmDescendantInfos(
 	}
 	const visibleByPath = new Map(sessions.map((info) => [cachedCanonicalSessionPath(info.path), info]));
 	const edgeByChild = new Map(allEdges.map((edge) => [cachedCanonicalSessionPath(edge.child), edge]));
-	const counted = new Set(visibleByPath.keys());
-	const updated = new Set<SavedRlmSessionInfo>();
-	for (const edge of allEdges) {
+	const nearestVisibleParent = (edge: RlmLedgerEdge): SavedRlmSessionInfo | undefined => {
 		const childPath = cachedCanonicalSessionPath(edge.child);
-		if (!edge.deleted || counted.has(childPath)) continue;
-		counted.add(childPath);
 		let parentPath = cachedCanonicalSessionPath(edge.parent);
 		const visited = new Set([childPath]);
 		while (!visibleByPath.has(parentPath) && !visited.has(parentPath)) {
@@ -960,7 +956,24 @@ export async function withPassiveRlmDescendantInfos(
 			if (!parentEdge) break;
 			parentPath = cachedCanonicalSessionPath(parentEdge.parent);
 		}
-		const parent = !visited.has(parentPath) ? visibleByPath.get(parentPath) : undefined;
+		return !visited.has(parentPath) ? visibleByPath.get(parentPath) : undefined;
+	};
+	for (const info of sessions) {
+		const edge = edgeByChild.get(cachedCanonicalSessionPath(info.path));
+		if (!edge) continue;
+		const parentPath = cachedCanonicalSessionPath(edge.parent);
+		if (visibleByPath.has(parentPath) || !edgeByChild.get(parentPath)?.deleted) continue;
+		const parent = nearestVisibleParent(edge);
+		// Bridge a hidden ancestor for display/rollup only; retain the immediate
+		// transcript parent and durable ledger edge unchanged.
+		if (parent) info.rosterParentSessionPath = parent.path;
+	}
+	const counted = new Set(visibleByPath.keys());
+	for (const edge of allEdges) {
+		const childPath = cachedCanonicalSessionPath(edge.child);
+		if (!edge.deleted || counted.has(childPath)) continue;
+		counted.add(childPath);
+		const parent = nearestVisibleParent(edge);
 		if (!parent) continue;
 		const info = await readSessionInfo(childPath).catch((error: unknown) => {
 			options.log?.(`Could not read deleted RLM descendant usage: ${String(error)}`);
@@ -971,9 +984,8 @@ export async function withPassiveRlmDescendantInfos(
 		// readSessionInfo already subtracts attributed child usage: each hidden transcript
 		// contributes only its own spend, even when several generations were deleted.
 		parent.retainedDeletedChildCost = (parent.retainedDeletedChildCost ?? 0) + cost;
-		updated.add(parent);
 	}
-	for (const parent of updated) options.onSession?.(parent);
+	// Discovery callbacks remain once per row; enriched accounting is in the final list.
 	return sessions;
 }
 
