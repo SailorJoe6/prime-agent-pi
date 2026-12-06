@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:50:00Z'
+updated_date: '2026-12-06T22:55:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -100,6 +100,12 @@ Review confirms pinned default catalog RED/GREEN 69->70 with one connectable Sla
 Disposition: findings are recorded for owning Conversation review, not self-authorized repairs. Code remains published unchanged at 3a863b3a697f1f997b16d4f597a5f4511c979689. All AC remain unchecked because preservation defects require disposition. No new slice, merge, status or ownership change, live calls, build or release action. The next step is owner disposition of these concrete in-scope findings.
 
 2026-12-06 — Owning Conversation accepted the two recorded existing-configuration preservation findings for this single revision slice. Starting from published code 3a863b3a697f1f997b16d4f597a5f4511c979689 and task 68fa345b384483e29a084db26d519c5004294a88: make nonreserved compiled Slack fill an absent local ID, preserving legacy reservations; suppress spurious primary connection-inventory catalog duplicate when a user server owns that nonreserved ID, retaining distinct accounts and endpoint-bound credentials. Add offline RED/GREEN catalog-resolution/Connect and real mcp.list_connections regressions; retain pinned default catalog, public OAuth and unaffected connector controls. No generic OAuth rewrite from fixture omissions, live Slack, separate app prerequisite, unrelated production changes, merge, runtime activation or release. Publish revised code/evidence and obtain same-provider independent re-review. Task lifecycle remains In Progress.
+
+2026-12-06 — Both accepted preservation repairs implemented, offline RED/GREEN confirmed. The real local loader also rejected every compiled ID before resolution; changed that reservation to legacyBuiltin only (Linear/Notion retained). Resolver now adds legacy compiled entries, explicit locals in order, nonreserved compiled defaults, then downloaded catalog. Connection inventory skips a catalog account only when its nonreserved connection ID is owned by settings; distinct secondary accounts and user aliases remain visible.
+
+Evidence in /tmp/papi-78-preservation/evidence.json and full per-suite logs: valid real-file canonical RED failed local-catalog 1/4, service-catalog 1/53, manager 3/41, provider-identity 1/11, reproducing rejected Slack, wrong default endpoint and duplicate inventory rows. GREEN all 109 passed; every suite passed shuffled seeds 17 and 83. Commands: npx tsx ../../node_modules/vitest/dist/cli.js --run test/<suite>.test.ts, from packages/ai for local-catalog, packages/coding-agent for mcp-service-catalog/mcp-manager/mcp-provider-identity; shuffle adds --sequence.shuffle --sequence.seed=<seed>. Real mcp.list_connections covers official/custom Slack and acme with matching primary grant/no primary record, distinct secondary account, user alias, dispatch endpoint and unchanged credential controls. Guarded Connect reads real local file through loader/resolver, verifies MCP handshake and persists the explicit endpoint without Slack public identity. That local Connect test supplies a synthetic login grant, not a full local OAuth exchange; existing default Slack test retains offline OAuth/refresh coverage.
+
+Parent broad rerun: AI catalog/OAuth/local-catalog 54 passed; coding manager/provider-identity/service-catalog/eligibility 118 passed. Existing explicit-Episode-tsconfig pinned-catalog probe rerun: 70 services, exactly one connectable Slack, Vercel unchanged against prior GREEN. Saved ai-controls.log, coding-controls.log, catalog-latest.json alongside evidence. npm run check is running; no passing final check claim yet. No live Slack or generic OAuth rewrite; fixture omission remains a coverage limit. Revised publication and independent rereview follow, lifecycle unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
