@@ -1,10 +1,10 @@
 ---
 id: PAPI-76
 title: Retain deleted-child spend in saved agents-view totals
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-06T17:16:00Z'
-updated_date: '2026-12-06T18:14:00Z'
+updated_date: '2026-12-06T18:15:00Z'
 labels: []
 dependencies: []
 references:
