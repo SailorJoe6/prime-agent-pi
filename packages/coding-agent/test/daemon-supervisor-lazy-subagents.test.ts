@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type AgentFamilyCatalogEntry,
@@ -10,9 +11,14 @@ import {
 import { readSessionInfo, SessionManager } from "../src/core/session-manager.js";
 import { DaemonCatalogClient } from "../src/modes/daemon/daemon-catalog-process.js";
 import { DaemonClient } from "../src/modes/daemon/daemon-client.js";
-import { success } from "../src/modes/daemon/daemon-protocol.js";
+import {
+	type DaemonRequestProgress,
+	type DaemonSavedSessionPage,
+	success,
+} from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
+import { listDaemonSavedSessionsPage } from "../src/modes/daemon/saved-session-catalog.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
 interface SupervisorInternals {
@@ -57,7 +63,12 @@ interface WorkerFixture {
 const tempDirs: string[] = [];
 
 afterEach(() => {
-	for (const directory of tempDirs.splice(0)) rmSync(directory, { recursive: true, force: true });
+	try {
+		for (const directory of tempDirs.splice(0)) rmSync(directory, { recursive: true, force: true });
+	} finally {
+		vi.unstubAllEnvs();
+		vi.restoreAllMocks();
+	}
 });
 
 function summary(overrides: Partial<SessionSummary> & Pick<SessionSummary, "id" | "sessionId">): SessionSummary {
@@ -326,6 +337,10 @@ describe("daemon supervisor passive subagent topology", () => {
 		const directory = mkdtempSync(join(tmpdir(), "prime-supervisor-named-create-race-"));
 		tempDirs.push(directory);
 		const sessionPath = join(directory, "session.jsonl");
+		let siblingsEntered!: () => void;
+		const siblingsStarted = new Promise<void>((resolve) => {
+			siblingsEntered = resolve;
+		});
 		let releaseSiblings!: () => void;
 		const siblingGate = new Promise<void>((resolve) => {
 			releaseSiblings = resolve;
@@ -339,16 +354,18 @@ describe("daemon supervisor passive subagent topology", () => {
 		Object.assign(supervisor, {
 			catalog: {
 				resolve: vi.fn(async () => sessionPath),
-				siblings: vi.fn(async () => {
-					await siblingGate;
-					return [];
-				}),
 				list: vi.fn(async () => []),
 			},
+			rlmLedgerSiblings: vi.fn(async () => {
+				siblingsEntered();
+				await siblingGate;
+				return [];
+			}),
 			launchWorker,
 		});
 
 		const first = supervisor.createOrReuseWorker("client", { type: "create", name: "named", sessionPath });
+		await siblingsStarted;
 		const starting = worker("starting");
 		starting.descriptor.lifecycle = "starting";
 		starting.descriptor.createCommand = { config: { cwd: "/tmp/project" }, sessionPath };
@@ -761,6 +778,121 @@ describe("daemon supervisor passive subagent topology", () => {
 		).rejects.toThrow("an agent of that name already exists at depth 1 under this parent");
 		releaseLaunch();
 		await expect(first).resolves.toBe(launched);
+	});
+
+	it("PAPI-31 bounds actual socket pages, searches the full roster, and preserves legacy listing", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "prime-supervisor-pages-"));
+		tempDirs.push(directory);
+		const sessionDir = join(directory, "sessions");
+		const runtimeRoot = fileURLToPath(new URL("../../../prime-agent-runtime/", import.meta.url));
+		const venv = join(runtimeRoot, ".kernel-venv");
+		vi.stubEnv(
+			"PRIME_AGENT_KERNEL_PYTHON",
+			process.platform === "win32" ? join(venv, "Scripts", "python.exe") : join(venv, "bin", "python"),
+		);
+		vi.stubEnv("PRIME_AGENT_KERNEL_VENV", venv);
+		vi.stubEnv("PYTHONPATH", join(runtimeRoot, "src"));
+		const paths: string[] = [];
+		mkdirSync(sessionDir);
+		for (let i = 0; i < 207; i++) {
+			const id = `page-${i}`;
+			const timestamp = new Date(1700000000000 + i).toISOString();
+			const path = join(sessionDir, `${id}.jsonl`);
+			writeFileSync(
+				path,
+				[
+					JSON.stringify({
+						type: "session",
+						version: 3,
+						id,
+						timestamp,
+						cwd: directory,
+						rlmDepth: i === 0 ? 1 : 0,
+						...(i === 0 ? { parentSession: join(sessionDir, "page-206.jsonl") } : {}),
+						...(i === 1 ? { rosterParentSession: join(sessionDir, "page-206.jsonl") } : {}),
+					}),
+					JSON.stringify({
+						type: "message",
+						id: "message",
+						parentId: null,
+						timestamp,
+						message: {
+							role: "user",
+							content: i === 0 ? "buried unique phrase" : `entry ${i}`,
+							timestamp: 1700000000000 + i,
+						},
+					}),
+					"",
+				].join("\n"),
+			);
+			paths.push(path);
+		}
+		const supervisor = new DaemonSupervisor(join(directory, "daemon.sock"), {
+			defaultSessionConfig: { agentDir: directory, cwd: directory, sessionDir },
+			descriptorDir: join(directory, "workers"),
+		}) as unknown as SupervisorInternals;
+		const client = new DaemonClient(join(directory, "daemon.sock"));
+		try {
+			await supervisor.start();
+			await client.connect();
+			await client.waitForHello();
+			const updates: DaemonRequestProgress[] = [];
+			const response = await client.request(
+				{ type: "list_saved_sessions_page", cwd: directory, sessionDir, scope: "all", limit: 1000 },
+				30000,
+				{ onProgress: (update) => updates.push(update) },
+			);
+			if (!response.success) throw new Error(response.error);
+			const page = response.data as DaemonSavedSessionPage;
+			expect(updates).toEqual([]);
+			expect(page.sessions.map((session) => session.path)).toEqual(paths.slice(7).reverse());
+			expect(page).toMatchObject({ total: 207, nextOffset: 200 });
+			const remainder = await listDaemonSavedSessionsPage(client, { cwd: directory, sessionDir }, "all", {
+				offset: page.nextOffset,
+			});
+			expect(remainder.sessions.map((session) => session.path)).toEqual(paths.slice(0, 7).reverse());
+			expect(remainder.nextOffset).toBeUndefined();
+			expect(remainder.sessions[0]!.created).toBeInstanceOf(Date);
+			const found = await listDaemonSavedSessionsPage(client, { cwd: directory, sessionDir }, "all", {
+				query: '"buried unique phrase"',
+			});
+			expect(found.sessions.map((session) => session.path)).toEqual([paths[206], paths[0]]);
+			expect(page.rollups?.[`file:${realpathSync(paths[206]!)}`]).toMatchObject({
+				descendantCount: 1,
+				cost: 0,
+				hasChildren: true,
+			});
+			expect(Object.keys(page.rollups!)).toHaveLength(200);
+			const subtree = await listDaemonSavedSessionsPage(client, { cwd: directory, sessionDir }, "all", {
+				scopeSessionId: "page-206",
+			});
+			expect(subtree.sessions.map((session) => session.path)).toEqual([paths[206], paths[1], paths[0]]);
+			const anchored = await listDaemonSavedSessionsPage(client, { cwd: directory, sessionDir }, "all", {
+				anchors: [paths[0]!],
+			});
+			expect(anchored.sessions).toHaveLength(200);
+			expect(anchored.sessions.slice(0, 2).map((session) => session.path)).toEqual([paths[206], paths[0]]);
+			expect(anchored.nextOffset).toBe(200);
+			// An old client still gets the original full response and progress protocol.
+			const legacy = await client.request(
+				{ type: "list_saved_sessions", cwd: directory, sessionDir, scope: "all" },
+				30000,
+				{ onProgress: (update) => updates.push(update) },
+			);
+			expect(legacy.success && (legacy.data as { sessions: unknown[] }).sessions).toHaveLength(207);
+			expect(updates.some((update) => update.type === "session_list_item")).toBe(true);
+			const invalid = await client.request({
+				type: "list_saved_sessions_page",
+				cwd: directory,
+				sessionDir,
+				scope: "all",
+				offset: -1,
+			});
+			expect(invalid.success).toBe(false);
+		} finally {
+			client.close();
+			await supervisor.cleanupSupervisorResources();
+		}
 	});
 
 	it("dispatches authenticated peer queries and excludes disconnected workers", async () => {

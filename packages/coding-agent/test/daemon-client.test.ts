@@ -266,6 +266,30 @@ describe("DaemonClient", () => {
 		},
 	);
 
+	it.each([
+		[32, []],
+		[32, ["saved_session_pages"]],
+		[33, []],
+	] as const)(
+		"PAPI-31 refuses paging before writing to schema %i with capabilities %j",
+		async (schema, capabilities) => {
+			const client = new DaemonClient("/tmp/prime-agent.sock");
+			try {
+				const connected = client.connect();
+				const socket = netMock.sockets[0]!;
+				socket.emit("connect");
+				await connected;
+				emitHello(socket, 7, [...capabilities], schema);
+				await expect(
+					client.request({ type: "list_saved_sessions_page", cwd: "/tmp", scope: "all" }),
+				).rejects.toThrow("saved_session_pages");
+				expect(socket.writes).toEqual([]);
+			} finally {
+				client.close();
+			}
+		},
+	);
+
 	it("does not send subagent deletion to an old daemon without the capability", async () => {
 		const client = new DaemonClient("/tmp/prime-agent.sock");
 		const connect = client.connect();

@@ -70,8 +70,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 30 adds structured update_restarting failure info for opens fenced by an update restart.
 // Revision 31 adds capability-gated, attached-session factory run reads and actions.
 // Revision 32 adds capability-gated scoped session creation and optional roster-only parent metadata.
-export const DAEMON_SCHEMA_REVISION = 32;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-32-d1df4a8f7f87";
+// Revision 33 adds optional bounded saved-session pages with full-catalog search.
+export const DAEMON_SCHEMA_REVISION = 33;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-33-075c978dbdfe";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
@@ -119,7 +120,8 @@ export type DaemonServerCapability =
 	| "direct_peer_transport"
 	| "abort_and_send_queued"
 	| "factory_runs"
-	| "scoped_session_create";
+	| "scoped_session_create"
+	| "saved_session_pages";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -167,6 +169,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"abort_and_send_queued",
 	"factory_runs",
 	"scoped_session_create",
+	"saved_session_pages",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -387,6 +390,35 @@ export type DaemonSavedSessionListCommand =
 			scope: AgentConnectionSavedSessionScope;
 	  };
 
+export interface DaemonSavedSessionPageOptions {
+	offset?: number;
+	limit?: number;
+	query?: string;
+	/** Session IDs, paths, or file:/session: identity aliases to prioritize, including ancestors. */
+	anchors?: string[];
+	scopeSessionId?: string;
+}
+
+export type DaemonSavedSessionPageCommand = (
+	| { id?: string; type: "list_saved_sessions_page"; activeSessionId: string; scope: AgentConnectionSavedSessionScope }
+	| {
+			id?: string;
+			type: "list_saved_sessions_page";
+			cwd: string;
+			sessionDir?: string;
+			scope: AgentConnectionSavedSessionScope;
+	  }
+) &
+	DaemonSavedSessionPageOptions;
+
+export interface DaemonSavedSessionPage {
+	sessions: DaemonSavedSessionInfo[];
+	/** Full saved-lineage totals, bounded to identities returned in this page. */
+	rollups?: Record<string, { descendantCount: number; cost: number; hasChildren: boolean }>;
+	total: number;
+	nextOffset?: number;
+}
+
 export type DaemonCommand =
 	| {
 			id?: string;
@@ -397,6 +429,7 @@ export type DaemonCommand =
 			includeClientOwned?: boolean;
 	  }
 	| DaemonSavedSessionListCommand
+	| DaemonSavedSessionPageCommand
 	| { id?: string; type: "list_agent_peers"; workerToken: string }
 	| { id?: string; type: "get_direct_worker_transport"; activeSessionId: string }
 	| { id?: string; type: "roster_subscribe" }
@@ -751,6 +784,7 @@ export const DAEMON_COMMAND_COMPATIBILITY = {
 	ack_result: LEGACY_DAEMON_COMMAND,
 	list: LEGACY_DAEMON_COMMAND,
 	list_saved_sessions: LEGACY_DAEMON_COMMAND,
+	list_saved_sessions_page: { minProtocol: 7, minSchemaRevision: 33, capability: "saved_session_pages" },
 	list_agent_peers: AGENT_PEER_LIST_COMMAND,
 	get_direct_worker_transport: DIRECT_PEER_TRANSPORT_COMMAND,
 	create: LEGACY_DAEMON_COMMAND,
@@ -890,6 +924,7 @@ export const DAEMON_COMMAND_PLANE = {
 	ack_result: "control",
 	list: "control",
 	list_saved_sessions: "control",
+	list_saved_sessions_page: "control",
 	list_agent_peers: "control",
 	get_direct_worker_transport: "control",
 	create: "control",
@@ -1328,6 +1363,7 @@ const READ_ONLY_DAEMON_COMMANDS: ReadonlySet<DaemonCommand["type"]> = new Set([
 	"ack_result",
 	"list",
 	"list_saved_sessions",
+	"list_saved_sessions_page",
 	"list_agent_peers",
 	"get_direct_worker_transport",
 	"attach",

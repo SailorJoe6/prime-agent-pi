@@ -188,6 +188,52 @@ describe("PAPI-7 daemon model admission", () => {
 		).toBeUndefined();
 	});
 
+	it("PAPI-31 standalone saved-session paging shares the bounded full-search contract", async () => {
+		const fixture = setup();
+		const paths: string[] = [];
+		const manager = fixture.createSavedSession();
+		const cwd = manager.getCwd();
+		const sessionDir = manager.getSessionDir();
+		for (let i = 0; i < 205; i++) {
+			const id = `page-${i}`;
+			const timestamp = new Date(1700000000000 + i).toISOString();
+			const path = join(sessionDir, `${id}.jsonl`);
+			writeFileSync(
+				path,
+				[
+					JSON.stringify({ type: "session", version: 3, id, timestamp, cwd, rlmDepth: 0 }),
+					JSON.stringify({
+						type: "message",
+						id: "message",
+						parentId: null,
+						timestamp,
+						message: {
+							role: "user",
+							content: i === 0 ? "buried standalone phrase" : `entry ${i}`,
+							timestamp: 1700000000000 + i,
+						},
+					}),
+					"",
+				].join("\n"),
+			);
+			paths.push(path);
+		}
+		const result = await fixture.control({ type: "list_saved_sessions_page", cwd, sessionDir, scope: "current" });
+		expect(result).toMatchObject({ success: true, data: { total: 205, nextOffset: 200 } });
+		if (!result?.success) throw new Error("Paging failed");
+		expect((result.data as { sessions: { path: string }[] }).sessions.map((row) => row.path)).toEqual(
+			paths.slice(5).reverse(),
+		);
+		const search = await fixture.control({
+			type: "list_saved_sessions_page",
+			cwd,
+			sessionDir,
+			scope: "all",
+			query: '"buried standalone phrase"',
+		});
+		expect(search).toMatchObject({ success: true, data: { total: 1, sessions: [{ path: paths[0] }] } });
+	});
+
 	it("admits a case-folded bare exact match on startup but refuses an explicit model outside the allowlist", async () => {
 		const fixture = setup();
 		fixture.writeSettings({ allowedModels: [first.toUpperCase()] });

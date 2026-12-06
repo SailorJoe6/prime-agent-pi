@@ -247,6 +247,7 @@ import {
 	writeRlmSubagentDisplayEntry,
 } from "./rlm-subagent-display.js";
 import { serializeSavedSessionInfo } from "./saved-session-info.js";
+import { savedSessionPage } from "./saved-session-page.js";
 import { resolveRosterCreateScope } from "./scoped-session-create.js";
 import {
 	createSnapshotTranscriptChunks,
@@ -4174,7 +4175,8 @@ export class AgentDaemon {
 				});
 			}
 
-			case "list_saved_sessions": {
+			case "list_saved_sessions":
+			case "list_saved_sessions_page": {
 				let activeSessionId: string | undefined;
 				let cwd: string;
 				let sessionDir: string | undefined;
@@ -4187,29 +4189,30 @@ export class AgentDaemon {
 					cwd = resolve(command.cwd);
 					sessionDir = command.sessionDir;
 				}
-				const callbacks = command.id
-					? {
-							onProgress: (loaded: number, total: number) => {
-								this.write(client, {
-									id: command.id,
-									type: "session_list_progress",
-									command: "list_saved_sessions",
-									...(activeSessionId ? { activeSessionId } : {}),
-									loaded,
-									total,
-								});
-							},
-							onSession: (session: SessionInfo) => {
-								this.write(client, {
-									id: command.id,
-									type: "session_list_item",
-									command: "list_saved_sessions",
-									...(activeSessionId ? { activeSessionId } : {}),
-									session: serializeSavedSessionInfo(session),
-								});
-							},
-						}
-					: undefined;
+				const callbacks =
+					command.type === "list_saved_sessions" && command.id
+						? {
+								onProgress: (loaded: number, total: number) => {
+									this.write(client, {
+										id: command.id,
+										type: "session_list_progress",
+										command: "list_saved_sessions",
+										...(activeSessionId ? { activeSessionId } : {}),
+										loaded,
+										total,
+									});
+								},
+								onSession: (session: SessionInfo) => {
+									this.write(client, {
+										id: command.id,
+										type: "session_list_item",
+										command: "list_saved_sessions",
+										...(activeSessionId ? { activeSessionId } : {}),
+										session: serializeSavedSessionInfo(session),
+									});
+								},
+							}
+						: undefined;
 				const savedSessions =
 					command.scope === "current"
 						? await SessionManager.list(cwd, sessionDir, callbacks)
@@ -4219,6 +4222,8 @@ export class AgentDaemon {
 					...(callbacks ? { onSession: callbacks.onSession } : {}),
 					log: (message) => this.log(message),
 				});
+				if (command.type === "list_saved_sessions_page")
+					return success(command.id, command.type, savedSessionPage(sessions, command));
 				return success(command.id, "list_saved_sessions", {
 					sessions: sessions.map(serializeSavedSessionInfo),
 				});

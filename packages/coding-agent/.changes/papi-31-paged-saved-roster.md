@@ -1,1 +1,1 @@
-- Added local paging of saved sessions in the Agents view while keeping search across the full catalog.
+- Added capability-gated saved-session paging in the Agents view with full-catalog search and a local paging fallback for older daemons.

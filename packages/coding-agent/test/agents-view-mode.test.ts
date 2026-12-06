@@ -21,8 +21,10 @@ import {
 	type UnifiedSessionRecord,
 } from "../src/modes/agents-view/agents-view-state.js";
 import { DaemonSessionRecoveringError, DaemonUpdateRestartingError } from "../src/modes/daemon/daemon-errors.js";
+import type { DaemonCommand } from "../src/modes/daemon/daemon-protocol.js";
 import { DaemonControlPlaneTransportError } from "../src/modes/daemon/daemon-routed-client.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
+import type { DaemonSavedSessionPage } from "../src/modes/daemon/saved-session-catalog.js";
 import * as savedSessionCatalog from "../src/modes/daemon/saved-session-catalog.js";
 import type { InteractiveModeUiServices } from "../src/modes/interactive/interactive-mode-services.js";
 import { initTheme, stopThemeWatcher } from "../src/modes/interactive/theme/theme.js";
@@ -1017,6 +1019,500 @@ describe("AgentsViewMode local saved paging", () => {
 			await refresh;
 			vi.useRealTimers();
 			stopThemeWatcher();
+		}
+	});
+});
+
+describe("AgentsViewMode negotiated saved paging", () => {
+	type PageCommand = Extract<DaemonCommand, { type: "list_saved_sessions_page" }>;
+	function setup(
+		handle: (command: PageCommand) => Promise<DaemonSavedSessionPage>,
+		persistent: AgentsViewPersistentState = {},
+	) {
+		const request = vi.fn(async (command: PageCommand) => {
+			const page = await handle(command);
+			return {
+				success: true,
+				data: {
+					...page,
+					sessions: page.sessions.map((session) => ({
+						...session,
+						created: session.created.toISOString(),
+						modified: session.modified.toISOString(),
+					})),
+				},
+			};
+		});
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		Reflect.set(view, "client", {
+			supportsServerCapability: (capability: string) => capability === "saved_session_pages",
+			request,
+		});
+		const refresh = vi.spyOn(
+			view as unknown as { refreshSavedSessionPage: () => Promise<boolean> },
+			"refreshSavedSessionPage",
+		);
+		return {
+			view,
+			request,
+			persistent,
+			settled: async () => {
+				await refresh.mock.results.at(-1)!.value;
+			},
+		};
+	}
+	function rows(view: AgentsViewMode): AgentsViewRow[] {
+		return Reflect.get(view, "rows") as AgentsViewRow[];
+	}
+	function ids(view: AgentsViewMode): string[] {
+		return rows(view)
+			.filter((row) => row.kind === "agent")
+			.map((row) => row.summary.sessionId);
+	}
+	function end(view: AgentsViewMode): void {
+		const remaining = rows(view).length - 1 - (Reflect.get(view, "selectedIndex") as number);
+		for (let index = 0; index < remaining; index++) view.handleInput("\x1b[B");
+	}
+
+	it("PAPI-31: requests only one bounded wire page until navigation crosses its end, with stable anchors", async () => {
+		const saved = Array.from({ length: 601 }, (_, index) => ({
+			...savedSession(`wire-${String(index).padStart(3, "0")}`),
+			modified: new Date(10000 - index),
+		}));
+		let fail = false;
+		const h = setup(async (command) => {
+			if (fail) throw new Error("page unavailable");
+			const offset = command.offset ?? 0;
+			return {
+				sessions: saved.slice(offset, offset + 200),
+				total: saved.length,
+				nextOffset: offset + 200 < saved.length ? offset + 200 : undefined,
+			};
+		});
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(ids(h.view)).toEqual(saved.slice(0, 200).map((session) => session.id));
+			expect(h.request).toHaveBeenCalledTimes(1);
+			expect(h.request.mock.calls[0]![0]).toMatchObject({ type: "list_saved_sessions_page", offset: 0, limit: 200 });
+			end(h.view);
+			expect(h.request).toHaveBeenCalledTimes(1);
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(ids(h.view)).toEqual(saved.slice(0, 400).map((session) => session.id));
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("wire-200");
+			expect(h.request.mock.calls[1]![0]).toMatchObject({
+				offset: 200,
+				anchors: h.request.mock.calls[0]![0].anchors,
+			});
+			end(h.view);
+			fail = true;
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(ids(h.view)).toHaveLength(400);
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("wire-399");
+			h.view.handleInput("\x1b[A");
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("wire-398");
+			h.view.handleInput("\x1b[B");
+			fail = false;
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(ids(h.view)).toHaveLength(600);
+			expect(h.request.mock.calls[3]![0].offset).toBe(400);
+			expect(new Set(ids(h.view)).size).toBe(600);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: searches the remote corpus and fences late query and refresh responses while preserving live and selected rows", async () => {
+		const oldest = { ...savedSession("oldest"), allMessagesText: "remoteonlyneedle" };
+		let resolveOld!: (value: { sessions: AgentConnectionSavedSessionInfo[]; total: number }) => void;
+		const oldRequest = new Promise<{ sessions: AgentConnectionSavedSessionInfo[]; total: number }>((resolve) => {
+			resolveOld = resolve;
+		});
+		const live = summary({ sessionId: "live", sessionFile: undefined });
+		const overlap = summary({
+			id: "overlap",
+			activeSessionId: "overlap",
+			sessionId: "recent",
+			sessionFile: "/tmp/recent.jsonl",
+		});
+		const h = setup(
+			async (command) => {
+				if (command.query === "obsolete") return oldRequest;
+				if (command.query === "remoteonlyneedle") return { sessions: [oldest], total: 1 };
+				return {
+					sessions: [savedSession("recent"), ...(command.anchors?.includes("oldest") ? [oldest] : [])],
+					total: 2,
+				};
+			},
+			{ lastSuccessfulLiveSummaries: [live, overlap] },
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			invoke("setSearchQuery", h.view, "obsolete");
+			const obsoleteRefresh = h.settled();
+			invoke("setSearchQuery", h.view, "remoteonlyneedle");
+			await h.settled();
+			expect(ids(h.view)).toEqual(["oldest"]);
+			expect(h.persistent.selectedSessionKey?.sessionId).toBe("oldest");
+			invoke("setSearchQuery", h.view, "");
+			await h.settled();
+			resolveOld({ sessions: [savedSession("stale")], total: 1 });
+			await obsoleteRefresh;
+			expect(ids(h.view).sort()).toEqual(["live", "oldest", "recent"]);
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("oldest");
+			expect(h.request.mock.calls.at(-1)![0].anchors).toContain("oldest");
+			expect(ids(h.view)).not.toContain("stale");
+		} finally {
+			resolveOld({ sessions: [], total: 0 });
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it.each([
+		{ relation: "RLM", descendantCount: 1, cost: 7, kind: "subagent" },
+		{ relation: "same-depth fork", descendantCount: 0, cost: 1, kind: "agent" },
+	] as const)(
+		"PAPI-31: discovers an old unloaded $relation child and fetches a bounded subtree on expand",
+		async ({ relation, descendantCount, cost, kind }) => {
+			const parent = {
+				...savedSession("newest-parent"),
+				modified: new Date(10000),
+				usage: { inputTokens: 0, outputTokens: 0, cost: 1 },
+			};
+			const child = {
+				...savedSession("old-child"),
+				...(relation === "RLM"
+					? { parentSessionPath: parent.path, rlmDepth: 1 }
+					: { rosterParentSessionPath: parent.path }),
+				usage: { inputTokens: 0, outputTokens: 0, cost: 6 },
+			};
+			const firstPage = [parent, ...Array.from({ length: 199 }, (_, index) => savedSession(`unrelated-${index}`))];
+			const rollups = { [`file:${parent.path}`]: { descendantCount, cost, hasChildren: true } };
+			const h = setup(async (command) =>
+				command.scopeSessionId === parent.id
+					? { sessions: [parent, child], total: 2, rollups }
+					: { sessions: firstPage, total: 201, nextOffset: 200, rollups },
+			);
+			const subtree = vi.spyOn(
+				h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+				"loadSavedSessionSubtree",
+			);
+			const finish = vi
+				.spyOn(h.view as unknown as { finish: (result: unknown) => void }, "finish")
+				.mockImplementation(() => undefined);
+			try {
+				await invoke("refreshSavedSessions", h.view);
+				const cursor = h.persistent.savedSessionPage;
+				expect(rows(h.view)[0]).toMatchObject({
+					summary: { sessionId: parent.id },
+					descendantCount,
+					recursiveCost: cost,
+				});
+				h.view.handleInput("\r");
+				expect(finish).toHaveBeenCalledWith(
+					expect.objectContaining({
+						type: "open",
+						summary: expect.objectContaining({ sessionId: parent.id }),
+						hasChildren: true,
+					}),
+				);
+				h.view.handleInput("\x1b[1;3C");
+				await subtree.mock.results[0]!.value;
+				expect(h.request).toHaveBeenCalledTimes(2);
+				expect(h.request.mock.calls[1]![0]).toMatchObject({
+					type: "list_saved_sessions_page",
+					scopeSessionId: parent.id,
+					offset: 0,
+					limit: 200,
+				});
+				expect(h.persistent.savedSessionPage).toBe(cursor);
+				expect(rows(h.view).find((row) => row.summary.sessionId === child.id)).toMatchObject({
+					kind,
+					...(relation === "RLM" ? { parentIdentity: `file:${parent.path}` } : {}),
+				});
+				expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe(parent.id);
+				expect(rows(h.view)[0]).toMatchObject({ descendantCount, recursiveCost: cost });
+			} finally {
+				finish.mockRestore();
+				invoke("finish", h.view, { type: "exit" });
+			}
+		},
+	);
+
+	it("PAPI-31: uses canonical-file rollup aliases for live subagent child discovery without overriding live cost", async () => {
+		const saved = savedSession("live-parent");
+		const live = summary({
+			sessionId: saved.id,
+			sessionFile: saved.path,
+			runtimeKind: "subagent",
+			rlmChildId: "parent-child",
+			usage: { inputTokens: 0, outputTokens: 0, cost: 20 },
+		});
+		const child = { ...savedSession("old-live-child"), parentSessionPath: saved.path, rlmDepth: 1 };
+		const h = setup(
+			async (command) => ({
+				sessions: command.scopeSessionId ? [saved, child] : [saved],
+				total: 1,
+				rollups: { [`file:${saved.path}`]: { descendantCount: 1, cost: 7, hasChildren: true } },
+			}),
+			{ lastSuccessfulLiveSummaries: [live] },
+		);
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		const finish = vi
+			.spyOn(h.view as unknown as { finish: (result: unknown) => void }, "finish")
+			.mockImplementation(() => undefined);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(rows(h.view)[0]?.record?.identity).toMatch(/^agent:/);
+			expect(rows(h.view)[0]?.recursiveCost).toBe(20);
+			h.view.handleInput("\r");
+			expect(finish).toHaveBeenCalledWith(expect.objectContaining({ hasChildren: true }));
+			h.view.handleInput("\x1b[1;3C");
+			await subtree.mock.results[0]!.value;
+			expect(rows(h.view).some((row) => row.summary.sessionId === child.id)).toBe(true);
+			expect(h.request.mock.calls[1]![0].scopeSessionId).toBe(saved.id);
+		} finally {
+			finish.mockRestore();
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: expands partially loaded same-depth forks with one bounded subtree request", async () => {
+		const parent = { ...savedSession("fork-parent"), modified: new Date(10000) };
+		const loaded = { ...savedSession("loaded-fork"), rosterParentSessionPath: parent.path };
+		const unloaded = { ...savedSession("old-fork"), rosterParentSessionPath: parent.path };
+		const rollups = { [`file:${parent.path}`]: { descendantCount: 0, cost: 1, hasChildren: true } };
+		const h = setup(async (command) => ({
+			sessions: command.scopeSessionId ? [parent, loaded, unloaded] : [parent, loaded],
+			total: 3,
+			rollups,
+		}));
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(rows(h.view)[0]).toMatchObject({ descendantCount: 0 });
+			h.view.handleInput("\x1b[1;3C");
+			await subtree.mock.results[0]!.value;
+			expect(h.request).toHaveBeenCalledTimes(2);
+			expect(rows(h.view).some((row) => row.summary.sessionId === unloaded.id)).toBe(true);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: keeps current live-child cost above an inactive parent's saved rollup", async () => {
+		const parent = savedSession("inactive-parent");
+		const live = summary({
+			sessionId: "live-child",
+			sessionFile: "/tmp/live-child.jsonl",
+			parentSessionPath: parent.path,
+			runtimeKind: "subagent",
+			rlmDepth: 1,
+			usage: { inputTokens: 0, outputTokens: 0, cost: 20 },
+		});
+		const h = setup(
+			async () => ({
+				sessions: [parent],
+				total: 1,
+				rollups: { [`file:${parent.path}`]: { descendantCount: 1, cost: 7, hasChildren: true } },
+			}),
+			{ lastSuccessfulLiveSummaries: [live] },
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(rows(h.view)[0]).toMatchObject({ summary: { sessionId: parent.id }, recursiveCost: 20 });
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: fences a late subtree and resets its rollups after a new query page", async () => {
+		const parent = savedSession("parent");
+		const child = { ...savedSession("child"), parentSessionPath: parent.path, rlmDepth: 1 };
+		const fresh = savedSession("fresh-query");
+		let resolve!: (page: DaemonSavedSessionPage) => void;
+		const pending = new Promise<DaemonSavedSessionPage>((res) => {
+			resolve = res;
+		});
+		const h = setup(async (command) =>
+			command.scopeSessionId
+				? pending
+				: command.query === "fresh-query"
+					? {
+							sessions: [fresh],
+							total: 1,
+							rollups: { [`file:${fresh.path}`]: { descendantCount: 0, cost: 2, hasChildren: false } },
+						}
+					: {
+							sessions: [parent],
+							total: 2,
+							nextOffset: 1,
+							rollups: { [`file:${parent.path}`]: { descendantCount: 1, cost: 7, hasChildren: true } },
+						},
+		);
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			h.view.handleInput("\x1b[1;3C");
+			const old = subtree.mock.results[0]!.value;
+			invoke("setSearchQuery", h.view, "fresh-query");
+			await h.settled();
+			resolve({
+				sessions: [parent, child],
+				total: 2,
+				rollups: { [`file:${parent.path}`]: { descendantCount: 1, cost: 999, hasChildren: true } },
+			});
+			await old;
+			expect(ids(h.view)).toEqual([fresh.id]);
+			expect(h.persistent.savedSessionRollups).toEqual({
+				[`file:${fresh.path}`]: { descendantCount: 0, cost: 2, hasChildren: false },
+			});
+		} finally {
+			resolve({ sessions: [], total: 0 });
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: fetches the legacy catalog when a paged cache meets an unsupported daemon", async () => {
+		const cached = savedSession("cached");
+		const request = vi.fn(async () => ({
+			success: true,
+			data: {
+				sessions: [cached, savedSession("legacy-only")].map((session) => ({
+					...session,
+					created: session.created.toISOString(),
+					modified: session.modified.toISOString(),
+				})),
+			},
+		}));
+		const persistent: AgentsViewPersistentState = {
+			savedSessions: [cached],
+			savedCatalogLoaded: true,
+			savedSessionPage: { query: "", total: 2, nextOffset: 1, anchors: [] },
+		};
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		Reflect.set(view, "client", { supportsServerCapability: () => false, request });
+		const refresh = vi.spyOn(
+			view as unknown as { refreshSavedSessions: () => Promise<boolean> },
+			"refreshSavedSessions",
+		);
+		try {
+			invoke("armSavedSearchFetch", view);
+			await refresh.mock.results[0]!.value;
+			expect(request).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "list_saved_sessions" }),
+				30000,
+				expect.anything(),
+			);
+			expect(persistent.savedSessionPage).toBeUndefined();
+			expect(ids(view).sort()).toEqual(["cached", "legacy-only"]);
+		} finally {
+			invoke("finish", view, { type: "exit" });
+		}
+	});
+
+	it.each(["success", "failure"] as const)("PAPI-31: fences a superseded page refresh's late %s", async (outcome) => {
+		let resolve!: (page: { sessions: AgentConnectionSavedSessionInfo[]; total: number }) => void;
+		let reject!: (error: Error) => void;
+		const pending = new Promise<{ sessions: AgentConnectionSavedSessionInfo[]; total: number }>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		let calls = 0;
+		const h = setup(async () => (++calls === 1 ? pending : { sessions: [savedSession("fresh")], total: 1 }));
+		const oldRefresh = invoke("refreshSavedSessions", h.view) as Promise<boolean>;
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			if (outcome === "success") resolve({ sessions: [savedSession("stale")], total: 1 });
+			else reject(new Error("stale failure"));
+			await expect(oldRefresh).resolves.toBe(false);
+			expect(ids(h.view)).toEqual(["fresh"]);
+			expect(Reflect.get(h.view, "savedCatalogRefreshPending")).toBe(false);
+			expect(Reflect.get(h.view, "statusMessage")).toBeUndefined();
+		} finally {
+			resolve({ sessions: [], total: 0 });
+			await oldRefresh;
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: defers missing-scope fallback while bounded context pages remain", async () => {
+		const root = savedSession("old-root");
+		const h = setup(
+			async (command) =>
+				command.offset === 200
+					? { sessions: [root], total: 201 }
+					: {
+							sessions: Array.from({ length: 200 }, (_, index) => savedSession(`context-${index}`)),
+							total: 201,
+							nextOffset: 200,
+						},
+			{ scopeFrames: [{ scope: { sessionId: root.id } }] },
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(h.persistent.scopeFrames).toHaveLength(1);
+			expect(ids(h.view)).toEqual([]);
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(h.persistent.scopeRootSummary?.sessionId).toBe(root.id);
+			expect(h.persistent.scopeFrames).toHaveLength(1);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: requests scoped pages with old roots, live-child ancestry and heartbeat anchors", async () => {
+		const root = savedSession("old-root");
+		const child = summary({
+			sessionId: "live-child",
+			runtimeKind: "subagent",
+			parentSessionPath: root.path,
+			rlmDepth: 1,
+		});
+		const h = setup(async () => ({ sessions: [root], total: 1 }), {
+			scopeFrames: [{ scope: { sessionId: root.id } }],
+			lastSuccessfulLiveSummaries: [child],
+			heartbeats: [
+				{
+					job: {
+						id: "armed-job",
+						status: "active",
+						activeSessionId: "heartbeat-runtime",
+						sessionId: "heartbeat-session",
+						sessionFile: "/tmp/heartbeat-session.jsonl",
+						cwd: "/tmp",
+						prompt: "work",
+						schedule: { kind: "interval", expression: "1m", intervalMs: 60000 },
+						createdAt: new Date(0).toISOString(),
+						updatedAt: new Date(0).toISOString(),
+						runCount: 0,
+					},
+				},
+			],
+		});
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(h.request.mock.calls[0]![0]).toMatchObject({
+				scopeSessionId: root.id,
+				anchors: expect.arrayContaining([root.id, child.sessionId, root.path, "heartbeat-session"]),
+			});
+			expect(h.persistent.scopeFrames).toHaveLength(1);
+			expect(h.persistent.scopeRootSummary?.sessionId).toBe(root.id);
+			expect(ids(h.view)).toEqual([child.sessionId]);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
 		}
 	});
 });

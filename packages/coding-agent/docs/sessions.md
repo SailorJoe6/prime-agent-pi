@@ -52,11 +52,11 @@ When available, Prime Agent uses the `trash` CLI for deletion instead of permane
 
 ## Saved Sessions in the Agents View
 
-The Agents view initially shows the newest 200 saved-only sessions in the current scope, ordered for page membership by last activity with a stable identity tie break. Live sessions, heartbeat sessions, required ancestors, and the selected session remain available, so the total row count can exceed 200. Existing status and hierarchy rules still control display order.
+The Agents view loads saved sessions in pages of at most 200 rows when the daemon advertises `saved_session_pages`. Page membership uses last activity with a stable canonical-identity tie break. Required ancestors and selection, scope, live-session, and heartbeat context share the page budget and can precede ordinary saved rows. Live rows remain independent. Returned saved rows include descendant counts and costs from the full saved catalog, so unloaded children remain discoverable. Expanding a saved parent requests a bounded subtree page; entering its scoped view supports further subtree paging. Existing status and hierarchy rules still control display order.
 
-Navigate past the end of the visible rows to reveal the next 200 saved sessions. The footer indicates when older saved sessions remain. Search covers the complete catalog, including sessions outside the visible pages. Clearing search keeps the selected session available.
+Navigate past the end of the loaded rows to request the next page. The footer indicates when older saved sessions remain. Search uses the same query language across the complete saved catalog, including sessions outside loaded pages. Query or scope changes restart paging; late responses do not replace newer results. A page failure leaves loaded rows usable.
 
-Paging currently limits visible roster membership only. The existing daemon catalog still reads and transfers all saved sessions; this does not reduce catalog loading time or memory use. Session files, IDs, and resume actions are unchanged.
+This capability bounds saved-row delivery per response, not the daemon's internal catalog scan or memory use. Older daemons keep the existing complete-catalog transfer and local 200-row membership window. Other unpaged callers, including ACP, keep their existing catalog contract. Session files, IDs, and resume actions are unchanged.
 
 ## Naming Sessions
 
