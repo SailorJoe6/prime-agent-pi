@@ -12,7 +12,7 @@ import type { ExtensionRunner, LoadExtensionsResult, SessionStartEvent, ToolDefi
 import { McpManager } from "./mcp/mcp-manager.js";
 import { convertToLlm } from "./messages.js";
 import { ModelRegistry } from "./model-registry.js";
-import { findInitialModel, findSessionModelWithReadinessWait } from "./model-resolver.js";
+import { findInitialModel, findSessionModelWithReadinessWait, resolveFreshScopedModel } from "./model-resolver.js";
 import {
 	instrumentConvertToLlm,
 	instrumentStreamFn,
@@ -86,7 +86,7 @@ export interface CreateAgentSessionResult {
 	session: AgentSession;
 	/** Extensions result (for UI context setup in interactive mode) */
 	extensionsResult: LoadExtensionsResult;
-	/** Warning if session was restored with a different model than saved */
+	/** Opening warning when the configured or restored model could not be used. */
 	modelFallbackMessage?: string;
 }
 
@@ -185,6 +185,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const hasServiceTierEntry = sessionManager.getBranch().some((entry) => entry.type === "service_tier_change");
 
 	let model = options.model;
+	let scopedModels = options.scopedModels;
+	let scopedThinkingLevel: ThinkingLevel | undefined;
 	let modelFallbackMessage: string | undefined;
 
 	if (!model && hasExistingSession && existingSession.model) {
@@ -205,7 +207,22 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 	}
 
-	if (!model) {
+	const configuredScope =
+		scopedModels === undefined && !hasExistingSession ? settingsManager.getEnabledModels() : undefined;
+	if (!model && configuredScope?.length) {
+		const result = await resolveFreshScopedModel({
+			patterns: configuredScope,
+			modelRegistry,
+			defaultProvider: settingsManager.getDefaultProvider(),
+			defaultModelId: settingsManager.getDefaultModel(),
+		});
+		model = result.selected?.model;
+		scopedThinkingLevel = result.selected?.thinkingLevel;
+		scopedModels = result.scopedModels;
+		modelFallbackMessage = model
+			? result.fallbackMessage
+			: [formatNoModelsAvailableMessage(), result.fallbackMessage].filter(Boolean).join("\n");
+	} else if (!model) {
 		const result = await findInitialModel({
 			scopedModels: [],
 			isContinuing: hasExistingSession,
@@ -225,7 +242,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const validateModel = options.validateBuiltInModel;
 	if (model) validateModel?.(settingsManager, model);
 
-	let thinkingLevel = options.thinkingLevel;
+	let thinkingLevel = options.thinkingLevel ?? scopedThinkingLevel;
 
 	if (thinkingLevel === undefined && hasExistingSession) {
 		thinkingLevel = hasThinkingEntry
@@ -369,7 +386,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		cwd,
 		// Only the explicit dir — the default may not match injected custom storage.
 		agentDir: options.agentDir,
-		scopedModels: options.scopedModels,
+		scopedModels,
 		resourceLoader,
 		customTools: options.customTools,
 		modelRegistry,

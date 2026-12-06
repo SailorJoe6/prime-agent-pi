@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthStorage } from "../src/core/auth-storage.js";
 import { createExtensionRuntime } from "../src/core/extensions/loader.js";
+import { ModelRegistry } from "../src/core/model-registry.js";
 import type { ResourceLoader } from "../src/core/resource-loader.js";
 import { createAgentSession } from "../src/core/sdk.js";
 import { SessionManager } from "../src/core/session-manager.js";
+import { SettingsManager } from "../src/core/settings-manager.js";
 import type { Skill } from "../src/core/skills.js";
 import { createSyntheticSourceInfo } from "../src/core/source-info.js";
 import { getCodingAgentFixtureModel } from "./fixture-models.js";
@@ -28,6 +31,102 @@ describe("createAgentSession session manager defaults", () => {
 			rmSync(tempDir, { recursive: true, force: true });
 		}
 	});
+
+	function deferred() {
+		let resolve!: () => void;
+		const promise = new Promise<void>((done) => {
+			resolve = done;
+		});
+		return { promise, resolve };
+	}
+
+	function scopedStartup(enabledModels = ["anthropic/claude-sonnet-4-5", "prime-inference/internal/*"]) {
+		const fallback = getCodingAgentFixtureModel("anthropic", "claude-sonnet-4-5");
+		const decoy = { ...fallback, provider: "openai", id: "gpt-5.4" };
+		const privateModel = { ...fallback, provider: "prime-inference", id: "internal/sdk-default" };
+		const authStorage = AuthStorage.inMemory();
+		const modelRegistry = ModelRegistry.inMemory(authStorage);
+		let available = [decoy, fallback];
+		const readiness = deferred();
+		const waiting = deferred();
+		vi.spyOn(modelRegistry, "refreshAvailableModels").mockImplementation(async () => available);
+		vi.spyOn(modelRegistry, "getAvailable").mockImplementation(() => available);
+		vi.spyOn(modelRegistry, "waitForPendingModelRefreshes").mockImplementation(async () => {
+			waiting.resolve();
+			await readiness.promise;
+		});
+		const sessionManager = SessionManager.create(cwd, join(agentDir, "sessions"));
+		const options = {
+			cwd,
+			agentDir,
+			sessionManager,
+			authStorage,
+			modelRegistry,
+			settingsManager: SettingsManager.inMemory({
+				enabledModels,
+				defaultProvider: privateModel.provider,
+				defaultModel: privateModel.id,
+			}),
+		};
+		return {
+			options,
+			sessionManager,
+			waiting,
+			readiness,
+			fallback,
+			decoy,
+			privateModel,
+			grant: () => {
+				available = [...available, privateModel];
+			},
+		};
+	}
+
+	it("PAPI-41 waits for an in-scope private grant before saving the fresh SDK selection", async () => {
+		const fixture = scopedStartup();
+		const opening = createAgentSession(fixture.options);
+		try {
+			const phase = await Promise.race([
+				fixture.waiting.promise.then(() => "waiting"),
+				opening.then(() => "created"),
+			]);
+			expect(phase).toBe("waiting");
+			expect(fixture.sessionManager.buildSessionContext().model).toBeFalsy();
+			fixture.grant();
+			fixture.readiness.resolve();
+			const result = await opening;
+			expect(result.session.model?.id).toBe(fixture.privateModel.id);
+			expect(result.modelFallbackMessage).toBeUndefined();
+			fixture.sessionManager.flushNow();
+			const readback = SessionManager.open(fixture.sessionManager.getSessionFile()!);
+			expect(readback.buildSessionContext().model).toEqual({
+				provider: fixture.privateModel.provider,
+				modelId: fixture.privateModel.id,
+			});
+		} finally {
+			fixture.readiness.resolve();
+			(await opening).session.dispose();
+		}
+	});
+
+	it.each([true, false])(
+		"PAPI-41 does not widen SDK scope on denial (eligible alternative: %s)",
+		async (hasFallback) => {
+			const fixture = scopedStartup(hasFallback ? undefined : ["prime-inference/internal/*"]);
+			fixture.readiness.resolve();
+			const result = await createAgentSession(fixture.options);
+			try {
+				expect(result.session.model?.id).toBe(hasFallback ? fixture.fallback.id : "unknown");
+				expect(fixture.sessionManager.buildSessionContext().model?.modelId).toBe(
+					hasFallback ? fixture.fallback.id : undefined,
+				);
+				expect(result.modelFallbackMessage).toContain(fixture.privateModel.id);
+				expect(result.modelFallbackMessage).not.toContain(fixture.decoy.id);
+			} finally {
+				result.session.dispose();
+			}
+		},
+	);
 
 	it("uses agentDir for the default persisted session path", async () => {
 		const model = getCodingAgentFixtureModel("anthropic", "claude-sonnet-4-5");

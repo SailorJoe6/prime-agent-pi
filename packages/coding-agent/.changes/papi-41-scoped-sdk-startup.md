@@ -1,0 +1,1 @@
+- Fixed fresh SDK sessions to wait for an in-scope private default model and explain when it could not be selected.

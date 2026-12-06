@@ -51,6 +51,13 @@ The SDK is included in the main package. No separate installation needed.
 
 The main factory function for a single `AgentSession`.
 
+When starting a fresh session with no explicit `model` or resolved `scopedModels`,
+`createAgentSession()` uses the `enabledModels` settings patterns as the initial
+selection scope. If the configured private Prime Inference default is in scope,
+the SDK gives pending authorization a bounded window to settle. If the default
+is still unavailable, startup stays within scope and returns an opening
+`modelFallbackMessage`. Explicit models and saved-session restore take precedence.
+
 `createAgentSession()` uses a `ResourceLoader` to supply extensions, skills, prompt templates, themes, and context files. If you do not provide one, it uses `DefaultResourceLoader` with standard discovery.
 
 ```typescript
