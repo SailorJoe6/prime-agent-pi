@@ -4,7 +4,7 @@ title: Show the selected running child’s progress note in the roster
 status: In Progress
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-12-06T06:49:00Z'
+updated_date: '2026-12-06T07:01:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -41,3 +41,9 @@ Use the existing accepted progress note from the child snapshot (v0.10.1). This 
 2. In `AgentsViewMode.renderSessionRows`, show the selected running child’s nonblank note directly beneath its row. Use existing terminal-width-aware wrapping and keep the selected row visible within the roster viewport. Recompute from current selection and snapshot so blank/missing notes, stopped children, and selection changes remove prior text. Note lines are not selectable and navigation does not mutate child work.
 3. Extend `packages/coding-agent/test/agents-view-mode.test.ts` using real roster render/input paths and deterministic snapshots: switch between two running children with different notes at narrow width, replace a note, clear blank/non-running states, and assert navigation sends no child work/control changes. Prove the regression fails when display behavior is disabled; run the modified suite and repository checks (`npm run check`, `npm run check:test-policy`). Add the coding-agent changelog fragment.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Execute trace: accepted progress already arrives in `rlm_child_update`, but the bound child row does not get a roster update on a note-only change. Extend the existing roster push with capability-gated optional note metadata; no new command or Python API. The `/agents` regression failed before the renderer change at the assertion that the note appears directly below alpha.
+<!-- SECTION:NOTES:END -->
