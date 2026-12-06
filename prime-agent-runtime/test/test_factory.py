@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from collections import deque
 from pathlib import Path
 from unittest.mock import patch
 
@@ -590,8 +591,12 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
         labels = {}
         spawns = {label: [] for label in scripts}
         answers = {}
+        notices = asyncio.Queue()
 
         async def host(kind, data):
+            if kind == "factory.progress":
+                notices.put_nowait((data["run_id"], data["kind"], data["detail"]))
+                return {}
             if kind == "rlm.run":
                 name = data["kwargs"]["name"]
                 _, run_id, _ = name.split("-")
@@ -634,6 +639,15 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                              ["review", "edit", "label", "review", "edit", "label"])
             self.assertEqual([len(spawns[label]) for label in scripts], [7, 3])
             self.assertFalse(answers)
+            async with asyncio.timeout(2):
+                delivered = [await notices.get() for _ in range(4)]
+            self.assertTrue(notices.empty())
+            self.assertCountEqual(delivered, [
+                (atlas, "paused", "max_transitions exceeded"),
+                (garden, "paused", "max_transitions exceeded"),
+                (atlas, "paused", "max_children exceeded"),
+                (atlas, "finished", "Run finished"),
+            ])
 
     async def test_papi_13_parallel_documents_settle_join_and_stop_exact_children(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
@@ -1137,6 +1151,55 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len({name for _, name in attempts}), 4)
             finally:
                 await rlm.factory.stop(run_id)
+
+    async def test_papi_63_run_milestones_do_not_require_polling(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        outcomes = {
+            "review": deque(["unavailable", "still unavailable", None]),
+            "catalog": deque(["catalog offline"]),
+        }
+        for label in outcomes:
+            rlm.harness.save_factory(label, {
+                "run": {"failure_policy": "escalate" if label == "review" else "fail_fast"},
+                "nodes": [{"id": "draft", "subagent": {"prompt": label}}],
+            })
+        notices = asyncio.Queue()
+        children = {}
+
+        async def host(kind, data):
+            if kind == "factory.progress":
+                notices.put_nowait(data)
+                return {}
+            if kind == "rlm.run":
+                self.assertIs(data.get("factory_child"), True)
+                child = f"child-{len(children)}"
+                children[child] = data["prompt"]
+                return {"rlm_child_id": child, "name": data["kwargs"]["name"],
+                        "session_dir": str(self.directory), "model": "fake"}
+            self.assertEqual(kind, "rlm.collect")
+            child, = data["targets"]
+            error = outcomes[children[child]].popleft()
+            return {"results": [{"rlm_child_id": child, "settled": True,
+                                 "status": "error" if error else "done", "error": error}]}
+
+        with patch("rlm.host_request", side_effect=host), self.subTest("detached feedback"):
+            async with asyncio.timeout(1):
+                review = (await rlm.factory.run("review"))["run_id"]
+                catalog = (await rlm.factory.run("catalog"))["run_id"]
+                first = [await notices.get(), await notices.get()]
+                self.assertCountEqual(first, [
+                    {"run_id": review, "kind": "paused", "detail": "draft: unavailable"},
+                    {"run_id": catalog, "kind": "failed", "detail": "draft: catalog offline"},
+                ])
+                await rlm.factory.resume(review)
+                self.assertEqual(await notices.get(),
+                                 {"run_id": review, "kind": "paused", "detail": "draft: still unavailable"})
+                await rlm.factory.resume(review)
+                done = await notices.get()
+                self.assertEqual((done["run_id"], done["kind"]), (review, "finished"))
+                self.assertTrue(notices.empty())
+                self.assertEqual((await rlm.factory.status(review))["state"], "done")
+                self.assertEqual((await rlm.factory.status(catalog))["state"], "error")
 
     async def test_papi_63_document_failure_policies_scope_resume_and_cancellation(self):
         self.settings.write_text('{"factory":{"enabled":true}}')

@@ -205,6 +205,7 @@ import {
 	convertToLlm,
 	createAsyncBashCompletionMessage,
 	createCompactionOutcomeMessage,
+	createFactoryProgressMessage,
 	createHarnessDigestMessage,
 	createHeartbeatPromptMessage,
 	createPythonRenameNotice,
@@ -214,6 +215,8 @@ import {
 	createRlmChildTerminalNoticeMessage,
 	createSessionSlashCommandMessage,
 	createSessionSlashCommandResultMessage,
+	FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE,
+	FACTORY_PROGRESS_PREVIEW_LABEL,
 	filterRefinementContext,
 	HARNESS_DIGEST_CUSTOM_TYPE,
 	type HarnessDigestDetails,
@@ -281,6 +284,7 @@ import {
 	createAsyncBashCompletionHostHandler,
 	createAsyncBashConsumedHostHandler,
 	createDefaultRlmSubagentSessionName,
+	createFactoryProgressHostHandler,
 	createRlmCollectHostHandler,
 	createRlmCreateSessionHostHandler,
 	createRlmDeleteSubagentHostHandler,
@@ -971,6 +975,8 @@ function injectedMessagePreviewLabel(message: CustomMessage): string | undefined
 			return HEARTBEAT_PROMPT_PREVIEW_LABEL;
 		case ASYNC_BASH_COMPLETION_CUSTOM_TYPE:
 			return ASYNC_BASH_COMPLETION_PREVIEW_LABEL;
+		case FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE:
+			return FACTORY_PROGRESS_PREVIEW_LABEL;
 		case GOAL_CONTEXT_CUSTOM_TYPE:
 			return GOAL_CONTEXT_PREVIEW_LABEL;
 		default:
@@ -11135,39 +11141,48 @@ export class AgentSession {
 		return skills;
 	}
 
+	private async _admitKernelNotice(message: CustomMessage & { content: string }): Promise<void> {
+		const disposeSignal = this._sessionActionCommitDisposeAbortController.signal;
+		while (true) {
+			let admissionCommitted = false;
+			try {
+				await this._promptInjectedMessage(message.content, message, {
+					streamingBehavior: "steer",
+					queueIfBusy: true,
+					resumeIfIdle: true,
+					returnAfterAccepted: true,
+					suppressAutonomousContinuation: true,
+					admissionCommitted: () => {
+						admissionCommitted = true;
+					},
+				});
+				return;
+			} catch (error) {
+				if (admissionCommitted || !(error instanceof SessionInputAdmissionPausedError)) throw error;
+				while (this._sessionInputAdmissionPauses.size > 0 && !disposeSignal.aborted) {
+					await this._waitForSessionActivityChange(disposeSignal);
+				}
+			}
+		}
+	}
+
 	private _createKernelHostHandlers(): HostRequestHandlers {
 		const handlers: HostRequestHandlers = {
-			"rlm.run": createRlmRunHostHandler(async ({ prompt, kwargs, cellSourceCode }) => ({
-				...(await this.runRlmChild(prompt, kwargs, cellSourceCode)),
+			"rlm.run": createRlmRunHostHandler(async ({ prompt, kwargs, cellSourceCode, factoryChild }) => ({
+				...(await (factoryChild
+					? this._startRlmChildRun(prompt, kwargs, cellSourceCode, true)
+					: this.runRlmChild(prompt, kwargs, cellSourceCode))),
 			})),
 			"rlm.create_session": createRlmCreateSessionHostHandler(async ({ prompt, kwargs }) => ({
 				...(await this.createRlmSession(prompt, kwargs)),
 			})),
-			"bash.completed": createAsyncBashCompletionHostHandler(async (details) => {
-				const message = createAsyncBashCompletionMessage(details);
-				const disposeSignal = this._sessionActionCommitDisposeAbortController.signal;
-				while (true) {
-					let admissionCommitted = false;
-					try {
-						await this._promptInjectedMessage(message.content, message, {
-							streamingBehavior: "steer",
-							queueIfBusy: true,
-							resumeIfIdle: true,
-							returnAfterAccepted: true,
-							suppressAutonomousContinuation: true,
-							admissionCommitted: () => {
-								admissionCommitted = true;
-							},
-						});
-						return;
-					} catch (error) {
-						if (admissionCommitted || !(error instanceof SessionInputAdmissionPausedError)) throw error;
-						while (this._sessionInputAdmissionPauses.size > 0 && !disposeSignal.aborted) {
-							await this._waitForSessionActivityChange(disposeSignal);
-						}
-					}
-				}
-			}),
+			"bash.completed": createAsyncBashCompletionHostHandler((details) =>
+				this._admitKernelNotice(createAsyncBashCompletionMessage(details)),
+			),
+			// This handler belongs to the requesting kernel's AgentSession. The run ID labels the notice, not its destination.
+			"factory.progress": createFactoryProgressHostHandler((details) =>
+				this._admitKernelNotice(createFactoryProgressMessage(details)),
+			),
 			"bash.consumed": createAsyncBashConsumedHostHandler((details) => {
 				this._withdrawAsyncBashCompletionNotice(details);
 			}),
@@ -12880,6 +12895,7 @@ export class AgentSession {
 		prompt: string,
 		kwargs: Record<string, unknown> = {},
 		spawnCode?: string,
+		factoryChild = false,
 	): Promise<RlmSpawnHandle> {
 		// Snapshot before any await: the spawning request is the turn whose tool call is
 		// executing now. A spawn arriving outside an active run (a detached kernel task
@@ -13024,6 +13040,8 @@ export class AgentSession {
 			status: "queued",
 			toolUseCount: 0,
 			progressNotes: [],
+			// Factory consumes child outcomes itself and emits run-level notices.
+			suppressTerminalNotice: factoryChild,
 			// Seed the staleness clock at admission: a child hung before its
 			// first tracked event still crosses the threshold once running.
 			lastActivityAt: startedAt,

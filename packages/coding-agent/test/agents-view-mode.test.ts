@@ -671,6 +671,52 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+describe("AgentsViewMode scoped roster", () => {
+	it("PAPI-63 renders real roster children from two Factory runs only under their owner", () => {
+		initTheme("dark");
+		const root = summary();
+		const other = summary({
+			id: "other",
+			activeSessionId: "other",
+			sessionId: "other",
+			sessionFile: "/tmp/other.jsonl",
+		});
+		const child = (id: string, name: string, parent: SessionSummary) =>
+			summary({
+				id,
+				activeSessionId: id,
+				sessionId: id,
+				sessionFile: `/tmp/${id}.jsonl`,
+				sessionName: name,
+				parentActiveSessionId: parent.activeSessionId,
+				runtimeKind: "subagent",
+				rlmChildId: id,
+				rosterStatus: "running",
+			});
+		const first = child("first-child", "draft-run_a-1", root);
+		const second = child("second-child", "factory-run_b-1", root);
+		const foreign = child("foreign-child", "review-run_c-1", other);
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			createInitialAgentsViewPersistentState({
+				initialScopeKey: { sessionId: root.sessionId, activeSessionId: root.activeSessionId },
+				initialSession: root,
+			}),
+		);
+		Object.defineProperty(Reflect.get(view, "ui").terminal, "rows", { get: () => 24 });
+		try {
+			invoke("applySessionList", view, [root, other, first, second, foreign], true);
+			const rendered = view.render(100).map(stripAnsi).join("\n");
+			expect(rendered).toContain("draft-run_a-1");
+			expect(rendered).toContain("factory-run_b-1");
+			expect(rendered).not.toContain("review-run_c-1");
+		} finally {
+			invoke("finish", view, { type: "exit" });
+			stopThemeWatcher();
+		}
+	});
+});
+
 describe("AgentsViewMode selected child progress", () => {
 	it("PAPI-57: hides a running child's note when arrow navigation selects its subagents expander", () => {
 		initTheme("dark");

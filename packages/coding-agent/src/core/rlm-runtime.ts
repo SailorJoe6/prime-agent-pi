@@ -3,6 +3,7 @@ import type { Api, Model, ServiceTier } from "@earendil-works/pi-ai";
 import type { AgentSession, RlmChildAgentStatus } from "./agent-session.js";
 import type { ToolDefinition } from "./extensions/index.js";
 import type { HostRequestHandler } from "./kernel/index.js";
+import type { FactoryProgressDetails } from "./messages.js";
 import { THINKING_LEVELS } from "./thinking-levels.js";
 
 /** Request emitted by `rlm.spawn`; cellSourceCode preserves the spawning cell for display. */
@@ -10,6 +11,7 @@ export interface RlmRunRequest {
 	prompt: string;
 	kwargs: Record<string, unknown>;
 	cellSourceCode?: string;
+	factoryChild?: boolean;
 }
 
 interface RlmCreateSessionRequest {
@@ -328,6 +330,7 @@ export function createRlmRunHostHandler(handler: RlmRunHandler): HostRequestHand
 			prompt: payload.prompt,
 			kwargs,
 			cellSourceCode,
+			...(payload.factory_child === true ? { factoryChild: true } : {}),
 		});
 		return result as unknown as Record<string, unknown>;
 	};
@@ -347,6 +350,27 @@ export function createAsyncBashCompletionHostHandler(handler: AsyncBashCompletio
 			throw new Error("bash.completed exitCode must be an integer");
 		}
 		await handler({ pid, command, exitCode });
+		return {};
+	};
+}
+
+/** Adapt a factory milestone from the session's own kernel. */
+export function createFactoryProgressHostHandler(
+	handler: (details: FactoryProgressDetails) => void | Promise<void>,
+): HostRequestHandler {
+	return async (payload) => {
+		const { run_id, kind, detail } = payload;
+		if ("target" in payload) throw new Error("factory.progress does not accept a target");
+		if (typeof run_id !== "string" || !run_id.trim()) {
+			throw new Error("factory.progress run_id must be a non-empty string");
+		}
+		if (kind !== "paused" && kind !== "failed" && kind !== "finished") {
+			throw new Error("factory.progress kind must be paused, failed or finished");
+		}
+		if (typeof detail !== "string" || !detail.trim()) {
+			throw new Error("factory.progress detail must be a non-empty string");
+		}
+		await handler({ runId: run_id, kind, detail });
 		return {};
 	};
 }

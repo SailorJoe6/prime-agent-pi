@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import types
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +174,12 @@ async def spawn(
     ``thinking`` sets the child reasoning level (e.g. 'off', 'low', 'medium', 'high');
     defaults to the parent level; levels invalid for the resolved model fail the spawn.
     """
+    return await _spawn_child(prompt, name=name, model=model, thinking=thinking)
+
+
+async def _spawn_child(
+    prompt: str, *, name: str, model: str | None, thinking: str | None, factory_child: bool = False,
+) -> RLMSpawnHandle:
     if not isinstance(prompt, str):
         raise TypeError(f"prompt must be str, got {type(prompt).__name__}")
     kwargs: dict[str, Any] = {"name": name}
@@ -181,7 +188,10 @@ async def spawn(
     if thinking is not None:
         kwargs["thinking"] = thinking
     # Wire type stays "rlm.run" so kernels and hosts of different versions stay compatible.
-    payload = await host_request("rlm.run", {"prompt": prompt, "kwargs": kwargs})
+    request: dict[str, Any] = {"prompt": prompt, "kwargs": kwargs}
+    if factory_child:
+        request["factory_child"] = True
+    payload = await host_request("rlm.run", request)
     return _spawn_handle_from_payload(payload)
 
 
@@ -563,7 +573,8 @@ class _RLMFactoryNamespace:
     async def run(self, spec_id: str, *, name: str | None = None) -> dict[str, Any]:
         require_factory_enabled(for_run=True)
         return self._runs.start(
-            _harness_state._resolve(), spec_id, name, spawn=spawn, collect=_collect, delete=delete_subagent,
+            _harness_state._resolve(), spec_id, name,
+            spawn=partial(_spawn_child, factory_child=True), collect=_collect, delete=delete_subagent,
         )
 
     async def status(self, run_id: str) -> dict[str, Any]:

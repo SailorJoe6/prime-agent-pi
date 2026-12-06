@@ -247,7 +247,7 @@ import { type FileChangeSummary, formatTotalChangeSummary, mergeTurnFileChanges 
 import { ExtensionEditorComponent } from "./components/extension-editor.js";
 import { ExtensionInputComponent } from "./components/extension-input.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
-import { FactoryPage } from "./components/factory-page.js";
+import { countFactoryRuns, FactoryPage } from "./components/factory-page.js";
 import { FooterComponent } from "./components/footer.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
@@ -1366,6 +1366,7 @@ export class InteractiveMode {
 	private heartbeatRefreshRequested = false;
 	private heartbeatManager: HeartbeatManagerComponent | undefined;
 	private factoryPage: { page: FactoryPage; handle: OverlayHandle } | undefined;
+	private stopFactoryActivity: (() => void) | undefined;
 	private heartbeatManagerHandle: OverlayHandle | undefined;
 	private heartbeatManagerRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 	private heartbeatManagerRefreshAt: number | undefined;
@@ -3412,6 +3413,7 @@ export class InteractiveMode {
 	}
 
 	private async rebindCurrentSession(): Promise<void> {
+		this.stopFactoryActivity?.();
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
 		// Sessions are independent: a rebind (new/resume/switch) restarts tok/sec stats
@@ -3454,6 +3456,7 @@ export class InteractiveMode {
 		this.updatePendingMessagesDisplay();
 		// Optional tray metadata must not delay opening or leaving a chat.
 		void this.refreshHeartbeatCatalog().catch(() => undefined);
+		this.startFactoryActivity();
 		await this.updateAvailableProviderCount();
 		this.updateEditorBorderColor();
 		this.updateTerminalTitle();
@@ -12119,6 +12122,7 @@ export class InteractiveMode {
 		try {
 			if (args === "on") {
 				await this.settingsManager.setFactoryEnabled(true);
+				this.startFactoryActivity();
 			} else if (args === "off" && this.settingsManager.getFactoryEnabled()) {
 				const connection = this.agentConnection;
 				const sessionId = this.connectionState?.sessionId;
@@ -12136,6 +12140,7 @@ export class InteractiveMode {
 					return;
 				}
 				await this.settingsManager.setFactoryEnabled(false);
+				this.stopFactoryActivity?.();
 				this.closeFactoryPage();
 			}
 			if (!this.settingsManager.getFactoryEnabled()) {
@@ -12148,6 +12153,41 @@ export class InteractiveMode {
 		} catch (error) {
 			this.showError(`Could not run /factory ${args}: ${error instanceof Error ? error.message : String(error)}`);
 		}
+	}
+
+	private startFactoryActivity(): void {
+		this.stopFactoryActivity?.();
+		const connection = this.agentConnection;
+		const sessionId = this.connectionState?.sessionId;
+		if (!sessionId || !this.settingsManager.getFactoryEnabled() || !connection.readFactoryRuns) return;
+
+		let stopped = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const isCurrent = () =>
+			!stopped &&
+			!this.isShuttingDown &&
+			!this.isReturningToAgentsView &&
+			this.agentConnection === connection &&
+			this.connectionState?.sessionId === sessionId;
+		this.stopFactoryActivity = () => {
+			stopped = true;
+			clearTimeout(timer);
+			this.stopFactoryActivity = undefined;
+			if (this.subagentSummaryLine.setFactoryCounts(undefined)) this.ui.requestRender();
+		};
+		const refresh = async () => {
+			if (!isCurrent()) return;
+			// An out-of-band read only; this never provisions a kernel or delivers milestones.
+			const result = await connection.readFactoryRuns?.().catch(() => undefined);
+			if (!isCurrent()) return;
+			const counts = result?.status === "ok" ? countFactoryRuns(result.runs) : undefined;
+			if (this.subagentSummaryLine.setFactoryCounts(counts)) this.ui.requestRender();
+			if (result?.status !== "unsupported") {
+				timer = setTimeout(() => void refresh(), 3_000);
+				timer.unref?.();
+			}
+		};
+		void refresh();
 	}
 
 	private showFactoryPage(): void {
@@ -12692,6 +12732,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.discardRefineLoader();
 		this.stopWorkingPulse();
 		this.stopGoalTrayTimer();
+		this.stopFactoryActivity?.();
 		this.closeFactoryPage();
 		this.closeHeartbeatManager();
 		this.clearExtensionTerminalInputListeners();

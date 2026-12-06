@@ -274,8 +274,14 @@ its state, and its diagram, with active states marked `*`. An unnamed run
 uses the factory spec ID as its label. The selection follows
 the run ID as runs update. With the default picker bindings, Up/Down changes the
 selection, Page Up/Page Down scrolls the diagram, Enter opens the run actions
-or confirms one, and Esc backs out of actions or returns to chat. The page
-shows the configured keys if you remapped them.
+or confirms one, and Esc backs out of actions or returns to chat. Right and
+Left also confirm and go back unless a configured binding already handles the
+key. The page shows the configured keys if you remapped them.
+
+Activity reports running and paused Factory runs separately. Agents shows the
+actual Factory child sessions under their owning session. The session that
+launched a run receives a quiet notice when it finishes, fails, or pauses
+(including a run limit or a new pause after Resume). No polling is required.
 
 Choose Stop to stop the selected live run, or Resume to continue the selected
 paused run. If the run changes before confirmation, Pi rechecks the selected

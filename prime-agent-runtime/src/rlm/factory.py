@@ -66,7 +66,8 @@ returned run_id with await rlm.factory.status(run_id). Use
 await rlm.factory.watch(run_id, timeout=5) to wait for its graph to change,
 await rlm.factory.resume(run_id) to continue a paused run, and
 await rlm.factory.stop(run_id) to stop it permanently. Resident children can
-outlive graph completion; stop the run to retire them.
+outlive graph completion; stop the run to retire them. The owning session
+receives quiet notices when the run pauses, fails, or finishes.
 """
 
 
@@ -392,6 +393,22 @@ def _prepare_machine(spec: dict[str, Any], harness: HarnessState) -> tuple[list[
 class FactoryRuns:
     def __init__(self) -> None:
         self._runs: dict[str, _Run] = {}
+        self._notices: set[asyncio.Task[None]] = set()
+
+    def _milestone(self, run: _Run, kind: str, detail: str) -> None:
+        async def deliver() -> None:
+            from . import host_request
+
+            try:
+                await host_request("factory.progress", {"run_id": run.run_id, "kind": kind, "detail": detail})
+            except Exception:
+                # Older or disconnected hosts cannot accept the notice. Run state remains available.
+                pass
+
+        # Notice admission must not gate execution, Resume, or Stop.
+        task = asyncio.create_task(deliver())
+        self._notices.add(task)
+        task.add_done_callback(self._notices.discard)
 
     def start(
         self, harness: HarnessState, spec_id: str, name: str | None, *,
@@ -549,6 +566,7 @@ class FactoryRuns:
         run.pause_released.clear()
         run.state = "paused"
         run.pause_reason = reason
+        self._milestone(run, "paused", reason)
         run.notify()
         await run.pause_released.wait()
 
@@ -831,9 +849,13 @@ class FactoryRuns:
             if polls:
                 await asyncio.gather(*polls.values(), return_exceptions=True)
 
-        if run.state == "stopping" or retire:
-            return await self._retire_children(run)
         if run.state == "running":
             run.state = "error" if run.error else "done"
+        if run.state == "error":
+            self._milestone(run, "failed", run.error or "Run failed")
+        elif run.state == "done":
+            self._milestone(run, "finished", "Run finished")
+        if run.state == "stopping" or retire:
+            return await self._retire_children(run)
         run.notify()
         return []
