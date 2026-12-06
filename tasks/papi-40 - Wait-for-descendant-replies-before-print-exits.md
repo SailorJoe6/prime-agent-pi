@@ -1,10 +1,10 @@
 ---
 id: PAPI-40
 title: Wait for descendant replies before print exits
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-06T04:25:00Z'
+updated_date: '2026-12-06T04:32:00Z'
 labels: []
 milestone: m-1
 dependencies: []
