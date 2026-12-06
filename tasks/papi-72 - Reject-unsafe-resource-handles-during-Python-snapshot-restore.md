@@ -1,10 +1,10 @@
 ---
 id: PAPI-72
 title: Reject unsafe resource handles during Python snapshot restore
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-06T17:03:00Z'
-updated_date: '2026-12-06T17:13:00Z'
+updated_date: '2026-12-06T17:17:00Z'
 labels: []
 dependencies: []
 references:
