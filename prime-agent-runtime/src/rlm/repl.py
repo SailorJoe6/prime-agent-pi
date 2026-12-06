@@ -976,6 +976,19 @@ def _restore_state(
         import dill
     except Exception as err:  # noqa: BLE001
         return {"error": f"dill unavailable: {err}"}
+    class SnapshotUnpickler(dill.Unpickler):
+        def find_class(self, module, name):
+            original = super().find_class(module, name)
+            if module == "dill._dill" and name == "_create_filehandle":
+                def restore_file(filename, mode, position, closed, opener, strictio, fmode, fdata):
+                    # Even closed handles are opened before dill closes them. FILE_FMODE
+                    # also writes saved contents, regardless of the requested read mode.
+                    if any(flag in mode for flag in "wax+") or fmode == dill.FILE_FMODE:
+                        raise ValueError("cannot restore writable file handle; reopen the file explicitly")
+                    return original(filename, mode, position, closed, opener, strictio, fmode, fdata)
+                return restore_file
+            return original
+
     try:
         with open(path, "rb") as fh:
             if fh.read(len(_SNAPSHOT_MAGIC)) == _SNAPSHOT_MAGIC:
@@ -983,7 +996,7 @@ def _restore_state(
             else:
                 # Legacy: one dill-pickled dict; old snapshot files must keep restoring.
                 fh.seek(0)
-                payload = dill.load(fh)
+                payload = SnapshotUnpickler(fh).load()
     except Exception as err:  # noqa: BLE001 - a corrupt snapshot yields an empty restore
         return {"error": f"load failed: {_safe_str(err)}"}
     if not isinstance(payload, dict):
@@ -995,7 +1008,7 @@ def _restore_state(
         if name in _RESTORE_SKIP:
             continue
         try:
-            staged[name] = dill.loads(blob)
+            staged[name] = SnapshotUnpickler(io.BytesIO(blob)).load()
         except Exception as err:  # noqa: BLE001 - revive every other name regardless
             failed.append({"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"})
     # Revive every staged name before parking: a failure must never abort the

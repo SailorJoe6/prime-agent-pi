@@ -1,0 +1,1 @@
+- Fixed Python snapshot restore to reject writable file handles before they can truncate or overwrite files, with per-binding diagnostics.

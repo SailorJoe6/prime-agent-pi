@@ -2247,20 +2247,20 @@ class RestoreApplyShieldTest(unittest.TestCase):
 
         from rlm.repl import _restore_state
 
-        real_loads = dill.loads
+        real_load = dill.Unpickler.load
         calls = {"n": 0}
 
-        def loads_then_sigint(blob):
+        def load_then_sigint(unpickler):
             calls["n"] += 1
             if calls["n"] == 2:
                 # Synchronous SIGINT mid-deserialize: nothing may have touched ns yet.
                 signal.raise_signal(signal.SIGINT)
-            return real_loads(blob)
+            return real_load(unpickler)
 
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write_snapshot(tmp, {"a": 1, "b": 2})
             ns = {"a": "old", "unrelated": "keep"}
-            with mock.patch.object(dill, "loads", loads_then_sigint):
+            with mock.patch.object(dill.Unpickler, "load", load_then_sigint):
                 with self.assertRaises(KeyboardInterrupt):
                     _restore_state(ns, path)
         # The old namespace is byte-identical: no partial old/new mixture.
@@ -2362,6 +2362,108 @@ class RestoreApplyShieldTest(unittest.TestCase):
         # Nothing parked bleeds into later work: a fresh SIGINT raises normally.
         with self.assertRaises(KeyboardInterrupt):
             signal.raise_signal(signal.SIGINT)
+
+
+class SnapshotFileHandleTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, SRC)
+        self.addCleanup(sys.path.remove, SRC)
+
+    def test_papi_70_writable_handles_fail_without_touching_files(self):
+        import dill
+        from rlm.repl import _restore_state, _snapshot_state
+
+        for mode in ("w", "wb", "w+", "a", "x"):
+            for legacy in (False, True):
+                with self.subTest(mode=mode, legacy=legacy), tempfile.TemporaryDirectory() as tmp:
+                    target = os.path.join(tmp, "notes")
+                    handle = open(target, mode)
+                    handle.close()
+                    original = b"precious user bytes\n"
+                    with open(target, "wb") as fh:
+                        fh.write(original)
+                    path = os.path.join(tmp, "state.dill")
+                    values = {"handle": handle, "nested": {"inner": [handle]}, "keep": 7}
+                    if legacy:
+                        with open(path, "wb") as fh:
+                            dill.dump({name: dill.dumps(value) for name, value in values.items()}, fh)
+                    else:
+                        snapshot = _snapshot_state(values, path, os.path.join(tmp, "manifest.json"),
+                                                   1 << 20, 1 << 20, False)
+                        self.assertEqual(snapshot["saved"], ["handle", "keep", "nested"])
+                    ns = {"handle": "existing"}
+                    result = _restore_state(ns, path)
+                    try:
+                        with open(target, "rb") as fh:
+                            self.assertEqual(fh.read(), original)
+                        self.assertEqual(result["restored"], ["keep"])
+                        self.assertEqual({f["name"] for f in result["failed"]}, {"handle", "nested"})
+                        for failure in result["failed"]:
+                            self.assertIn("writable file handle", failure["reason"])
+                            self.assertIn("reopen", failure["reason"])
+                        self.assertEqual(ns, {"handle": "existing", "keep": 7})
+                    finally:
+                        if hasattr(ns["handle"], "close"):
+                            ns["handle"].close()
+                        if "nested" in ns:
+                            ns["nested"]["inner"][0].close()
+
+    def test_papi_70_saved_contents_cannot_overwrite_a_readonly_named_file(self):
+        import dill
+        from rlm.repl import _restore_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "notes")
+            path = os.path.join(tmp, "state.dill")
+            with open(target, "w") as fh:
+                fh.write("old saved contents")
+            with open(target) as handle:
+                blob = dill.dumps([handle], fmode=dill.FILE_FMODE)
+            with open(path, "wb") as fh:
+                dill.dump({"nested": blob, "keep": dill.dumps(7)}, fh)
+            original = b"new precious contents"
+            with open(target, "wb") as fh:
+                fh.write(original)
+            ns = {}
+            result = _restore_state(ns, path)
+            try:
+                with open(target, "rb") as fh:
+                    self.assertEqual(fh.read(), original)
+                self.assertEqual(result["restored"], ["keep"])
+                self.assertEqual(result["failed"][0]["name"], "nested")
+                self.assertIn("reopen", result["failed"][0]["reason"])
+            finally:
+                if "nested" in ns:
+                    ns["nested"][0].close()
+
+    def test_papi_70_safe_named_read_handles_and_ordinary_bindings_roundtrip(self):
+        from rlm.repl import _restore_state, _snapshot_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "notes")
+            with open(target, "w") as fh:
+                fh.write("unchanged")
+            for closed in (False, True):
+                with self.subTest(closed=closed), open(target) as handle:
+                    if closed:
+                        handle.close()
+                    path = os.path.join(tmp, "state.dill")
+                    snapshot = _snapshot_state({"nested": [handle], "keep": {"n": 7}}, path,
+                                               os.path.join(tmp, "manifest.json"), 1 << 20, 1 << 20, False)
+                    self.assertEqual(snapshot["saved"], ["keep", "nested"])
+                    ns = {}
+                    result = _restore_state(ns, path)
+                    try:
+                        self.assertEqual(result, {"restored": ["keep", "nested"], "failed": []})
+                        self.assertEqual(ns["keep"], {"n": 7})
+                        restored = ns["nested"][0]
+                        self.assertEqual(restored.closed, closed)
+                        self.assertEqual(restored.name, target)
+                        if not closed:
+                            self.assertEqual(restored.read(), "unchanged")
+                    finally:
+                        if "nested" in ns:
+                            ns["nested"][0].close()
 
 
 class SnapshotTempCleanupTest(unittest.TestCase):
