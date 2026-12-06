@@ -96,6 +96,46 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                 await rlm.factory.run("unresolved")
             host.assert_not_called()
 
+    async def test_papi_63_disabled_run_never_looks_up_stored_or_library_definitions(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        self.enterContext(patch.dict(os.environ, {"PRIME_AGENT_MACHINES_DIR": str(self.directory / "machines")}))
+        spec = {"nodes": [{"id": "draft", "subagent": {"prompt": "Read draft"}}]}
+        rlm.harness.save_factory("stored-draft", spec)
+        machine = self.directory / "machines" / "library-draft" / "MACHINE.md"
+        machine.parent.mkdir(parents=True)
+        machine.write_text(f"---\nname: library-draft\ndescription: Fixture\n---\n"
+                           f"```machine-spec\n{json.dumps(spec)}\n```\n")
+
+        def stored_bytes():
+            return {file: file.read_bytes() for file in self.directory.rglob("*")
+                    if file.is_file() and file != self.settings}
+
+        self.settings.write_text('{"factory":{"enabled":false}}')
+        before = stored_bytes()
+        with (patch("rlm.factory.select_factory", side_effect=AssertionError("looked up definition")),
+              patch("rlm.host_request") as host):
+            for name in ("stored-draft", "library-draft"):
+                with self.assertRaisesRegex(ValueError, "factory is disabled"):
+                    await rlm.factory.run(name)
+            host.assert_not_called()
+        self.assertEqual(stored_bytes(), before)
+
+        async def host(kind, data):
+            if kind == "rlm.run":
+                return {"rlm_child_id": data["kwargs"]["name"], "name": data["kwargs"]["name"],
+                        "session_dir": str(self.directory), "model": "fake"}
+            self.assertEqual(kind, "rlm.collect")
+            child, = data["targets"]
+            return {"results": [{"rlm_child_id": child, "settled": True, "status": "done"}]}
+
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        self.assertEqual(await rlm.factory.graph(), {"runs": []})
+        with patch("rlm.host_request", side_effect=host):
+            for name in ("stored-draft", "library-draft"):
+                run = (await rlm.factory.run(name))["run_id"]
+                self.assertEqual((await rlm.factory.watch(run, timeout=2))["state"], "done")
+        self.assertEqual(stored_bytes(), before)
+
     async def test_overlapping_named_runs_pass_only_their_own_declared_text(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
         self.enterContext(patch.dict(os.environ, {"PRIME_AGENT_MACHINES_DIR": str(self.directory / "empty")}))
@@ -1196,7 +1236,12 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                                 if mode == "escalate":
                                     self.assertEqual(initial["state"], "paused")
                                     self.assertEqual(initial["active_nodes"], [])
+                                    self.assertEqual(initial["run_id"], a)
+                                    self.assertEqual(initial["pause_reason"].partition(":")[0], "draft")
                                     self.assertIn("draft unavailable", initial["pause_reason"])
+                                    other = await rlm.factory.status(b)
+                                    self.assertEqual((other["run_id"], other["state"], other["pause_reason"]),
+                                                     (b, "running", None))
                                     self.assertEqual(initial["last_fired"], [])
                                     self.assertEqual(deleted, [])
                                     self.assertTrue(started.empty())

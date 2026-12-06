@@ -1,1 +1,2 @@
 - Fixed Factory Resume to retry the failed state in the selected run without restarting completed predecessors or replaying other items in a `foreach` state.
+- Fixed Factory validation to reject retries on resident states while keeping task retries available.

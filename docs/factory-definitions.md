@@ -143,7 +143,8 @@ Pass a run ID to inspect that run, even if it has aged out of the list.
 ## Run a named machine from Python
 
 With `factory.enabled` set to `true`, `run` first checks the harness and then
-looks in the machine library. It does not edit either definition. This run path
+looks in the machine library. Disabling Factory blocks `run` before either
+lookup. `run` does not edit either definition. This run path
 accepts one-shot DAGs and explicit task machines with text and JSON ports.
 Independent task entries can run together. `run.max_parallel` bounds active
 children per run (default `8`; set `1` to run serially). Both DAGs and explicit
@@ -221,10 +222,10 @@ settlement under `continue`, but a required input from that failure
 fails the dependent before admission. Optional inputs use the usual missing
 value. Failed `foreach` entries do not admit more items or publish partial outputs.
 
-Set `retries` on a state to allow extra attempts after a child settles with
+Set `retries` on a task state to allow extra attempts after a child settles with
 an error or is cancelled. Each retry uses a fresh child and counts toward
 `run.max_children`, but it uses the same rendered prompt and graph entry.
-For `foreach`, only the failed item is retried. Input binding and admission
+Resident states cannot enable retries. For `foreach`, only the failed item is retried. Input binding and admission
 errors are not retried. Once attempts are exhausted, the entry’s failure
 policy applies.
 
