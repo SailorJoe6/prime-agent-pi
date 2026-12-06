@@ -1,9 +1,10 @@
 ---
 id: PAPI-76
 title: Retain deleted-child spend in saved agents-view totals
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-06T17:16:00Z'
+updated_date: '2026-12-06T18:14:00Z'
 labels: []
 dependencies: []
 references:
@@ -34,3 +35,13 @@ Implement the smallest saved-view/rollup accounting correction for this observab
 - [ ] #2 Normal/live/saved totals do not double count child spend, including relevant reopen and nested deletion controls; no unsupported claim about title, /usage or underlying accounting is substituted.
 - [ ] #3 Modified focused persistence/view suites, deterministic shuffle repetitions where relevant and required checks pass with exact source/provenance and explicit fixture/E2E coverage limits recorded.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. In the isolated exact-release checkout at 33fe25948315baf8b238be48d6886f73fc078844, extend the existing saved-catalog/view tests with synthetic root-depth-0 sessions containing user entries and explicit usage. Drive real supervisor list_saved_sessions, saved reconciliation and actual AgentsViewMode rendering. Prove the parent displays $0.30 before durable appendDelete, then fails to retain it after a fresh ledger/catalog read while the child row stays hidden. Preserve the red output and surviving transcript/tombstone checks.
+2. Correct the catalog-to-view accounting boundary, not transcript accounting. Proposed technique: derive deleted descendants’ own spend from existing ledger edges and retained transcripts, deduplicate canonical session paths, route each hidden contribution to the nearest visible ancestor, and carry a separate optional retained-cost value into the rollup. Add it once alongside authoritative live-or-saved own usage; do not count it as a child row or inflate descendant counts. Preserve durable ledger format and ordinary live/saved/reopened usage attribution. Keep this technique revisable if source/test evidence supports a smaller equivalent correction.
+3. Classify any added daemon response metadata as additive/capability-gated; update schema revision and relevant compatibility declarations, preserve the existing command and protocol version when compatible, and test new-client/old-daemon degradation and old-client/new-daemon tolerance. No startup requirement or public v0.9.8 API/state break. Avoid SessionManager edits owned by PAPI-74.
+4. Prove green through actual rendered saved totals after reload and reopened/live reconciliation, with no-child, ordinary nondeleted child, mixed siblings and multiple-generation deletion controls. Check hidden rows, tombstones, retained transcript bytes, zero double counting and unchanged nondeleted totals. Use existing suites, concrete fixture events and finally cleanup; isolate inherited depth/factory settings in launch environments only. This is durable appendDelete coverage, not full live UI/delete-command E2E.
+5. Run every modified test file directly from coding-agent package root, repeat ordering/persistence suites with deterministic shuffle seeds stopping on first failure, run npm run check with full output and check:test-policy, and add a coding-agent changelog fragment. Record exact candidate/provenance, red/green evidence and coverage limits in PAPI-76. Commit/push only owned files; parent reviews, integrates and releases. Leave acceptance/Done to parent; no installation, activation, restart or release publication.
+<!-- SECTION:PLAN:END -->
