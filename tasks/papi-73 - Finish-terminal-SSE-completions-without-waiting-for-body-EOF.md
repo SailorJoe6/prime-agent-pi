@@ -1,7 +1,7 @@
 ---
 id: PAPI-73
 title: Finish terminal SSE completions without waiting for body EOF
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-06T17:12:00Z'
 updated_date: '2026-12-06T17:38:00Z'
