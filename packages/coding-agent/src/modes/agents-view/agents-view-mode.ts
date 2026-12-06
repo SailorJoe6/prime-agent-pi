@@ -2714,6 +2714,14 @@ export class AgentsViewMode implements Component, Focusable {
 				if (resolveAgentsViewScopeFrames(records, [{ scope }]).root) break;
 				scope = frames[--frameIndex]?.scope;
 			}
+			if (frameIndex < frames.length - 1) {
+				this.persistentState.scopeFrames = frames.slice(0, frameIndex + 1);
+				this.scopeKey = scope;
+				this.scopeRootSummary = undefined;
+				this.persistentState.scopeRootSummary = undefined;
+				const destination = scope ? "the nearest available parent" : "the global view";
+				this.setStatusMessage(`Scope is no longer available; returned to ${destination}`, { render: false });
+			}
 			const sessions = new Map(
 				(options.append ? this.savedSessions : []).map((session) => [
 					resolvePath(canonicalizePath(session.path)),

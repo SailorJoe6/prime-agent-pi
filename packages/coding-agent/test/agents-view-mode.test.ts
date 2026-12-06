@@ -1369,120 +1369,179 @@ describe("AgentsViewMode negotiated saved paging", () => {
 		}
 	});
 
-	it("PAPI-31: returns to the saved-only nearest parent after its entered child scope disappears", async () => {
-		setKeybindings(new KeybindingsManager());
-		const dir = await mkdtemp(join(tmpdir(), "agents-saved-parent-"));
-		const paths = Object.fromEntries(
-			["saved-parent-A", "vanishing-B", "usable-saved-child", "usable-B-child"].map((id) => [
-				id,
-				join(dir, `${id}.jsonl`),
-			]),
-		);
-		const writeSession = async (id: string, parent?: string) => {
-			const timestamp = "2026-01-01T00:00:00.000Z";
-			await writeFile(
-				paths[id]!,
-				`${[
-					{
-						type: "session",
-						version: 3,
-						id,
-						timestamp,
-						cwd: dir,
-						...(parent ? { rosterParentSession: paths[parent] } : {}),
-					},
-					{ type: "session_info", id: `${id}-name`, parentId: null, timestamp, name: id },
-					{
-						type: "message",
-						id: `${id}-message`,
-						parentId: `${id}-name`,
-						timestamp,
-						message: { role: "user", content: [{ type: "text", text: id }], timestamp: 0 },
-					},
-				]
-					.map((entry) => JSON.stringify(entry))
-					.join("\n")}\n`,
-			);
-		};
-		const b = summary({
-			id: "B-active",
-			activeSessionId: "B-active",
-			sessionId: "vanishing-B",
-			sessionFile: paths["vanishing-B"],
-			sessionName: "vanishing-B",
-			cwd: dir,
-		});
-		const request = vi.fn(async (command: PageCommand) => ({
-			success: true,
-			data: savedSessionPage(await SessionManager.list(dir, dir), command),
-		}));
-		let mounts = 0;
-		const views: AgentsViewMode[] = [];
-		try {
-			await writeSession("saved-parent-A");
-			await writeSession("vanishing-B", "saved-parent-A");
-			await writeSession("usable-saved-child", "saved-parent-A");
-			await writeSession("usable-B-child", "vanishing-B");
-			modeMocks.clientRequest.mockResolvedValue({ success: true, data: b });
-			modeMocks.interactiveRun.mockResolvedValue({ type: "scoped_agents_view", source: b } as never);
-			vi.spyOn(AgentsViewMode.prototype, "run").mockImplementation(async function (this: AgentsViewMode) {
-				views.push(this);
-				mounts += 1;
-				Reflect.set(this, "client", { supportsServerCapability: () => true, request });
-				const refresh = vi.spyOn(
-					this as unknown as { refreshSavedSessionPage: () => Promise<boolean> },
-					"refreshSavedSessionPage",
-				);
-				await invoke("refreshSavedSessions", this);
-				invoke("applySessionList", this, [], true);
-				const persistent = Reflect.get(this, "persistentState") as AgentsViewPersistentState;
-				if (mounts === 1) {
-					expect(stripAnsi(this.render(200).join("\n"))).toContain("saved-parent-A › subagents");
-					const index = rows(this).findIndex((row) => row.summary.sessionId === b.sessionId);
-					expect(index).toBeGreaterThanOrEqual(0);
-					for (let i = 0; i < index; i++) this.handleInput("\x1b[B");
-					const opened = new Promise<Awaited<ReturnType<AgentsViewMode["run"]>>>((resolve) =>
-						Reflect.set(this, "resolveRun", resolve),
-					);
-					this.handleInput("\r");
-					return opened;
-				}
-				expect(mounts).toBe(2);
-				expect(persistent.scopeFrames?.map((frame) => frame.scope.sessionId)).toEqual([
+	it.each([
+		{ destination: "global", destinationCount: 205, hasParent: false },
+		{ destination: "saved-only parent", destinationCount: 205, hasParent: true },
+		{ destination: "saved-only parent", destinationCount: 1, hasParent: true },
+	])(
+		"PAPI-31: paginated fallback destination recovers $destination ($destinationCount rows) and continues keyboard paging",
+		async ({ destinationCount, hasParent }) => {
+			setKeybindings(new KeybindingsManager());
+			const dir = await mkdtemp(join(tmpdir(), "agents-saved-parent-"));
+			const paths = Object.fromEntries(
+				[
 					"saved-parent-A",
 					"vanishing-B",
-				]);
-				this.handleInput("usable");
-				await refresh.mock.results.at(-1)!.value;
-				expect(stripAnsi(this.render(200).join("\n"))).toContain("vanishing-B › subagents");
-				expect(stripAnsi(this.render(200).join("\n"))).toContain("usable-B-child");
-				await rm(paths["vanishing-B"]!);
-				await rm(paths["usable-B-child"]!);
-				await invoke("refreshSavedSessions", this);
-				await refresh.mock.results.at(-1)!.value;
-				const rendered = stripAnsi(this.render(200).join("\n"));
-				expect(rendered).toContain("saved-parent-A › subagents");
-				expect(rendered).toContain("usable-saved-child");
-				expect(rendered).not.toContain("vanishing-B › subagents");
-				expect(rendered).not.toContain("usable-B-child");
-				expect(persistent.query).toBe("usable");
-				expect(persistent.scopeFrames?.map((frame) => frame.scope.sessionId)).toEqual(["saved-parent-A"]);
-				return { type: "exit" };
+					"usable-B-child",
+					...Array.from(
+						{ length: destinationCount },
+						(_, index) => `usable-destination-${String(index).padStart(3, "0")}`,
+					),
+				].map((id) => [id, join(dir, `${id}.jsonl`)]),
+			);
+			const writeSession = async (id: string, parent?: string) => {
+				const timestamp = id === "vanishing-B" ? "2026-01-02T00:00:00.000Z" : "2026-01-01T00:00:00.000Z";
+				await writeFile(
+					paths[id]!,
+					`${[
+						{
+							type: "session",
+							version: 3,
+							id,
+							timestamp,
+							cwd: dir,
+							...(parent ? { rosterParentSession: paths[parent] } : {}),
+						},
+						{ type: "session_info", id: `${id}-name`, parentId: null, timestamp, name: id },
+						{
+							type: "message",
+							id: `${id}-message`,
+							parentId: `${id}-name`,
+							timestamp,
+							message: { role: "user", content: [{ type: "text", text: id }], timestamp: 0 },
+						},
+					]
+						.map((entry) => JSON.stringify(entry))
+						.join("\n")}\n`,
+				);
+			};
+			const b = summary({
+				id: "B-active",
+				activeSessionId: "B-active",
+				sessionId: "vanishing-B",
+				sessionFile: paths["vanishing-B"],
+				sessionName: "vanishing-B",
+				cwd: dir,
 			});
-			await runAgentsViewMode({
-				config: { cwd: dir, sessionDir: dir },
-				socketPath: join(dir, "daemon.sock"),
-				initialScopeKey: { sessionId: "saved-parent-A" },
-				uiServices: createUiServices(),
-			});
-			expect(mounts).toBe(2);
-		} finally {
-			for (const view of views) invoke("finish", view, { type: "exit" });
-			await rm(dir, { recursive: true, force: true });
-			stopThemeWatcher();
-		}
-	});
-
+			const request = vi.fn(async (command: PageCommand) => ({
+				success: true,
+				data: savedSessionPage(await SessionManager.list(dir, dir), command),
+			}));
+			let mounts = 0;
+			const views: AgentsViewMode[] = [];
+			try {
+				if (hasParent) await writeSession("saved-parent-A");
+				await writeSession("vanishing-B", hasParent ? "saved-parent-A" : undefined);
+				await Promise.all(
+					Object.keys(paths)
+						.filter((id) => id.startsWith("usable-destination-"))
+						.map((id) => writeSession(id, hasParent ? "saved-parent-A" : undefined)),
+				);
+				await writeSession("usable-B-child", "vanishing-B");
+				modeMocks.clientRequest.mockResolvedValue({ success: true, data: b });
+				modeMocks.interactiveRun.mockResolvedValue({ type: "scoped_agents_view", source: b } as never);
+				vi.spyOn(AgentsViewMode.prototype, "run").mockImplementation(async function (this: AgentsViewMode) {
+					views.push(this);
+					mounts += 1;
+					Reflect.set(this, "client", { supportsServerCapability: () => true, request });
+					const refresh = vi.spyOn(
+						this as unknown as { refreshSavedSessionPage: () => Promise<boolean> },
+						"refreshSavedSessionPage",
+					);
+					await invoke("refreshSavedSessions", this);
+					invoke("applySessionList", this, [], true);
+					const persistent = Reflect.get(this, "persistentState") as AgentsViewPersistentState;
+					if (mounts === 1) {
+						if (hasParent) expect(stripAnsi(this.render(200).join("\n"))).toContain("saved-parent-A › subagents");
+						const index = rows(this).findIndex((row) => row.summary.sessionId === b.sessionId);
+						expect(index).toBeGreaterThanOrEqual(0);
+						for (let i = 0; i < index; i++) this.handleInput("\x1b[B");
+						const opened = new Promise<Awaited<ReturnType<AgentsViewMode["run"]>>>((resolve) =>
+							Reflect.set(this, "resolveRun", resolve),
+						);
+						this.handleInput("\r");
+						return opened;
+					}
+					expect(mounts).toBe(2);
+					expect(persistent.scopeFrames?.map((frame) => frame.scope.sessionId)).toEqual(
+						hasParent ? ["saved-parent-A", "vanishing-B"] : ["vanishing-B"],
+					);
+					this.handleInput("usable");
+					await refresh.mock.results.at(-1)!.value;
+					expect(stripAnsi(this.render(200).join("\n"))).toContain("vanishing-B › subagents");
+					expect(stripAnsi(this.render(200).join("\n"))).toContain("usable-B-child");
+					await rm(paths["vanishing-B"]!);
+					await rm(paths["usable-B-child"]!);
+					await invoke("refreshSavedSessions", this);
+					await refresh.mock.results.at(-1)!.value;
+					const rendered = stripAnsi(this.render(200).join("\n"));
+					if (hasParent) expect(rendered).toContain("saved-parent-A › subagents");
+					expect(rendered).toContain("usable-destination-000");
+					expect(rendered).not.toContain("vanishing-B › subagents");
+					expect(rendered).not.toContain("usable-B-child");
+					const destinationScope = hasParent ? "saved-parent-A" : undefined;
+					const firstDestinationRequest = request.mock.calls.at(-1)![0];
+					expect(firstDestinationRequest).toMatchObject({ offset: 0, limit: 200, query: "usable" });
+					expect(firstDestinationRequest.scopeSessionId).toBe(destinationScope);
+					expect(persistent.savedSessionPage?.nextOffset).toBe(destinationCount > 200 ? 200 : undefined);
+					expect(persistent.scopeFrames?.map((frame) => frame.scope.sessionId)).toEqual(
+						hasParent ? ["saved-parent-A"] : [],
+					);
+					expect(persistent.query).toBe("usable");
+					const firstIds = ids(this);
+					expect(firstIds.filter((id) => id.startsWith("usable-destination-"))).toHaveLength(
+						Math.min(destinationCount, hasParent ? 199 : 200),
+					);
+					expect(new Set(firstIds).size).toBe(firstIds.length);
+					const callsBeforeNavigation = request.mock.calls.length;
+					end(this);
+					expect(request).toHaveBeenCalledTimes(callsBeforeNavigation);
+					if (destinationCount > 200) {
+						this.handleInput("\x1b[B");
+						await refresh.mock.results.at(-1)!.value;
+						expect(request).toHaveBeenCalledTimes(callsBeforeNavigation + 1);
+						expect(request.mock.calls.at(-1)![0]).toMatchObject({ offset: 200, query: "usable" });
+						expect(request.mock.calls.at(-1)![0].scopeSessionId).toBe(destinationScope);
+						expect(persistent.query).toBe("usable");
+					} else {
+						this.handleInput("\x1b[B");
+						expect(request).toHaveBeenCalledTimes(callsBeforeNavigation);
+					}
+					expect(persistent.query).toBe("usable");
+					expect(
+						ids(this)
+							.filter((id) => id.startsWith("usable-destination-"))
+							.sort(),
+					).toEqual(
+						Object.keys(paths)
+							.filter((id) => id.startsWith("usable-destination-"))
+							.sort(),
+					);
+					expect(new Set(ids(this)).size).toBe(ids(this).length);
+					expect(ids(this)).not.toContain("vanishing-B");
+					expect(ids(this)).not.toContain("usable-B-child");
+					const callsBeforeTerminalNavigation = request.mock.calls.length;
+					end(this);
+					expect(request).toHaveBeenCalledTimes(callsBeforeTerminalNavigation);
+					expect(stripAnsi(this.render(200).join("\n"))).toContain(
+						`usable-destination-${String(destinationCount - 1).padStart(3, "0")}`,
+					);
+					return { type: "exit" };
+				});
+				await runAgentsViewMode({
+					config: { cwd: dir, sessionDir: dir },
+					socketPath: join(dir, "daemon.sock"),
+					initialScopeKey: hasParent ? { sessionId: "saved-parent-A" } : undefined,
+					uiServices: createUiServices(),
+				});
+				expect(mounts).toBe(2);
+			} finally {
+				for (const view of views) invoke("finish", view, { type: "exit" });
+				await rm(dir, { recursive: true, force: true });
+				stopThemeWatcher();
+			}
+		},
+	);
 	it("PAPI-31: uses canonical-file rollup aliases for live subagent child discovery without overriding live cost", async () => {
 		const saved = { ...savedSession("live-parent"), usage: { inputTokens: 0, outputTokens: 0, cost: 0 } };
 		const live = summary({
