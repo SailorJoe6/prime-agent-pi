@@ -70,8 +70,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 30 adds structured update_restarting failure info for opens fenced by an update restart.
 // Revision 31 adds capability-gated, attached-session factory run reads and actions.
 // Revision 32 adds capability-gated scoped session creation and optional roster-only parent metadata.
-export const DAEMON_SCHEMA_REVISION = 32;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-32-d1df4a8f7f87";
+// Revision 33 adds capability-gated retained deleted-child spend on saved-session rows.
+export const DAEMON_SCHEMA_REVISION = 33;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-33-ca6360195293";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
@@ -119,7 +120,8 @@ export type DaemonServerCapability =
 	| "direct_peer_transport"
 	| "abort_and_send_queued"
 	| "factory_runs"
-	| "scoped_session_create";
+	| "scoped_session_create"
+	| "saved_deleted_child_cost";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -167,6 +169,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"abort_and_send_queued",
 	"factory_runs",
 	"scoped_session_create",
+	"saved_deleted_child_cost",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -750,6 +753,7 @@ const DIRECT_PEER_TRANSPORT_COMMAND = {
 export const DAEMON_COMMAND_COMPATIBILITY = {
 	ack_result: LEGACY_DAEMON_COMMAND,
 	list: LEGACY_DAEMON_COMMAND,
+	// Retained cost is optional saved_deleted_child_cost metadata; the legacy command stays supported.
 	list_saved_sessions: LEGACY_DAEMON_COMMAND,
 	list_agent_peers: AGENT_PEER_LIST_COMMAND,
 	get_direct_worker_transport: DIRECT_PEER_TRANSPORT_COMMAND,
@@ -1111,6 +1115,8 @@ export interface DaemonSavedSessionInfo {
 	allMessagesText: string;
 	agentStatus?: AgentConnectionAgentStatus;
 	usage?: SessionUsageSummary;
+	/** Deleted descendant spend retained separately from this session's own usage. */
+	retainedDeletedChildCost?: number;
 	/** Last recorded provider/model selector; absent for sessions that never ran a model. */
 	model?: { provider: string; modelId: string };
 }
@@ -1225,6 +1231,7 @@ export type DaemonOutbound =
 const _DAEMON_OUTBOUND_COMPATIBILITY = {
 	response: LEGACY_DAEMON_COMMAND,
 	session_list_progress: LEGACY_DAEMON_COMMAND,
+	// Retained cost is optional capability-gated metadata, not a new required event shape.
 	session_list_item: LEGACY_DAEMON_COMMAND,
 	daemon_hello: LEGACY_DAEMON_COMMAND,
 	daemon_closing: LEGACY_DAEMON_COMMAND,

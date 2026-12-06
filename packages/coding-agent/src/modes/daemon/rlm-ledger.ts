@@ -902,15 +902,25 @@ export class RlmSpawnLedger {
 // The catalog scan never visits session-artifacts, where RLM children persist:
 // without this merge a passivated descendant's row (and its spend) survives only
 // as long as some resident roster remembers it.
+export interface SavedRlmSessionInfo extends SessionInfo {
+	/** Own spend of hidden deleted descendants, excluding visible rows. */
+	retainedDeletedChildCost?: number;
+}
+
 export async function withPassiveRlmDescendantInfos(
-	savedSessions: SessionInfo[],
+	savedSessions: SavedRlmSessionInfo[],
 	ledger: RlmSpawnLedger,
 	options: { cwd?: string; onSession?: (info: SessionInfo) => void; log?: (message: string) => void } = {},
-): Promise<SessionInfo[]> {
-	const sessions = [...savedSessions];
-	const seen = new Set(savedSessions.map((info) => cachedCanonicalSessionPath(info.path)));
+): Promise<SavedRlmSessionInfo[]> {
+	// Recompute derived metadata on every listing, including when a caller reuses prior rows.
+	const sessions: SavedRlmSessionInfo[] = savedSessions.map(
+		({ retainedDeletedChildCost: _retained, ...info }) => info,
+	);
+	const seen = new Set(sessions.map((info) => cachedCanonicalSessionPath(info.path)));
 	let edges: RlmLedgerEdge[];
+	let allEdges: RlmLedgerEdge[];
 	try {
+		allEdges = await ledger.edges(true);
 		edges = await ledger.liveEdges();
 	} catch (error) {
 		// A broken ledger must not take the whole catalog down with it.
@@ -934,6 +944,36 @@ export async function withPassiveRlmDescendantInfos(
 		sessions.push(merged);
 		options.onSession?.(merged);
 	}
+	const visibleByPath = new Map(sessions.map((info) => [cachedCanonicalSessionPath(info.path), info]));
+	const edgeByChild = new Map(allEdges.map((edge) => [cachedCanonicalSessionPath(edge.child), edge]));
+	const counted = new Set(visibleByPath.keys());
+	const updated = new Set<SavedRlmSessionInfo>();
+	for (const edge of allEdges) {
+		const childPath = cachedCanonicalSessionPath(edge.child);
+		if (!edge.deleted || counted.has(childPath)) continue;
+		counted.add(childPath);
+		let parentPath = cachedCanonicalSessionPath(edge.parent);
+		const visited = new Set([childPath]);
+		while (!visibleByPath.has(parentPath) && !visited.has(parentPath)) {
+			visited.add(parentPath);
+			const parentEdge = edgeByChild.get(parentPath);
+			if (!parentEdge) break;
+			parentPath = cachedCanonicalSessionPath(parentEdge.parent);
+		}
+		const parent = !visited.has(parentPath) ? visibleByPath.get(parentPath) : undefined;
+		if (!parent) continue;
+		const info = await readSessionInfo(childPath).catch((error: unknown) => {
+			options.log?.(`Could not read deleted RLM descendant usage: ${String(error)}`);
+			return null;
+		});
+		const cost = info?.usage?.cost ?? 0;
+		if (!(cost > 0)) continue;
+		// readSessionInfo already subtracts attributed child usage: each hidden transcript
+		// contributes only its own spend, even when several generations were deleted.
+		parent.retainedDeletedChildCost = (parent.retainedDeletedChildCost ?? 0) + cost;
+		updated.add(parent);
+	}
+	for (const parent of updated) options.onSession?.(parent);
 	return sessions;
 }
 
