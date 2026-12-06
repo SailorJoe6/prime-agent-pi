@@ -4,7 +4,7 @@ title: Recover failed factory states and show run feedback
 status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-06T07:57:00Z'
+updated_date: '2026-12-06T08:03:00Z'
 labels: []
 milestone: m-1
 dependencies:
@@ -55,4 +55,6 @@ Use upstream v0.10.1 (8aac8692456c00c01d4e53e60e6d3347a3506559) as the behavior 
 
 <!-- SECTION:NOTES:BEGIN -->
 Resume slice: an escalated failure from the selected run now retries the same logical entry; a second failure pauses again, and success releases downstream work using the new output. Settled predecessors and other runs are untouched. Provider-free factory/definition suites: 32 passed normally and with shuffle seeds 17, 42, 63. Negative control: the old executor never re-admitted the failed draft after Resume. No live UAT. Dead-worker replacement, execution guards, and run feedback/navigation remain; no AC marked complete.
+
+Resume review correction (#3631, upstream v0.10.1): retry only the failed foreach item in the same entry; keep completed answers, original live children, and pending items. A provider-free run/resume/watch regression fails on 8929fd751 (Resume starts the completed preface instead of failed body) and passes with the fix. The original live child handle remains active and its output, the earlier completed output, the retried output, and the pending item output all reach the successor in order. 33 factory/definition tests passed normally and with shuffle seeds 17, 42, 63. No live UAT; no acceptance criteria changed.
 <!-- SECTION:NOTES:END -->
