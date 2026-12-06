@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from . import rlm
-from .bash import _kill_live_handles
+from .bash import BashHandle, _kill_live_handles
 
 PROTOCOL_VERSION = 3
 
@@ -731,6 +731,11 @@ def _snapshot_state(
         return {"error": f"dill unavailable: {err}"}
     dill.settings["recurse"] = True
 
+    def check_resource(value):
+        if isinstance(value, BashHandle):
+            raise ValueError("cannot snapshot bash process handle; save its result instead")
+        return None
+
     saved: list[str] = []
     skipped: list[dict[str, str]] = []
     oversized: list[str] = []
@@ -792,7 +797,9 @@ def _snapshot_state(
                     limit = max_variable_bytes if prune_oversized else min(max_variable_bytes, budget)
                     buffer = io.BytesIO()
                     try:
-                        dill.dump(value, _CappedWriter(buffer, limit))
+                        pickler = dill.Pickler(_CappedWriter(buffer, limit))
+                        pickler.persistent_id = check_resource
+                        pickler.dump(value)
                         blob = buffer.getvalue()
                     except _SnapshotSizeLimitExceeded:
                         if not prune_oversized and budget < max_variable_bytes:
@@ -976,6 +983,70 @@ def _restore_state(
         import dill
     except Exception as err:  # noqa: BLE001
         return {"error": f"dill unavailable: {err}"}
+    # The stdlib interpreter exposes per-unpickler construction hooks. Keep
+    # dill's lookup and main-module normalization without patching live classes.
+    import pickle
+
+    class SnapshotUnpickler(pickle._Unpickler):
+        dispatch = pickle._Unpickler.dispatch.copy()
+
+        def __init__(self, file):
+            self._dill = dill.Unpickler(file)
+            super().__init__(file)
+
+        def load(self):
+            value = super().load()
+            if type(value).__module__ == getattr(self._dill._main, "__name__", "__main__"):
+                if not self._dill._ignore:
+                    try:
+                        value.__class__ = getattr(self._dill._main, type(value).__name__)
+                    except (AttributeError, TypeError):
+                        pass
+            return value
+
+        def find_class(self, module, name):
+            if (module, name) == ("__builtin__", "__main__"):
+                return self._dill._main.__dict__
+            if (module, name) == ("__builtin__", "NoneType"):
+                return type(None)
+            if module == "dill.dill":
+                module = "dill._dill"
+            # Use this reader's protocol for dotted globals, retaining dill's aliases.
+            original = super().find_class(module, name)
+            if original is dill._dill._create_filehandle:
+                def restore_file(filename, mode, position, closed, opener, strictio, fmode, fdata):
+                    try:
+                        filename = os.fspath(filename)
+                    except TypeError:
+                        raise ValueError("cannot restore raw file descriptor; reopen the resource explicitly") from None
+                    return original(filename, mode, position, closed, opener, strictio, fmode, fdata)
+                return restore_file
+            return original
+
+        def _check_constructor(self, value):
+            if isinstance(value, type) and issubclass(value, BashHandle):
+                raise ValueError("cannot restore bash process handle; save its result instead")
+
+        def load_newobj(self):
+            self._check_constructor(self.stack[-2])
+            super().load_newobj()
+
+        def load_newobj_ex(self):
+            self._check_constructor(self.stack[-3])
+            super().load_newobj_ex()
+
+        def load_reduce(self):
+            self._check_constructor(self.stack[-2])
+            super().load_reduce()
+
+        def _instantiate(self, klass, args):
+            self._check_constructor(klass)
+            super()._instantiate(klass, args)
+
+        dispatch[pickle.NEWOBJ[0]] = load_newobj
+        dispatch[pickle.NEWOBJ_EX[0]] = load_newobj_ex
+        dispatch[pickle.REDUCE[0]] = load_reduce
+
     try:
         with open(path, "rb") as fh:
             if fh.read(len(_SNAPSHOT_MAGIC)) == _SNAPSHOT_MAGIC:
@@ -983,7 +1054,7 @@ def _restore_state(
             else:
                 # Legacy: one dill-pickled dict; old snapshot files must keep restoring.
                 fh.seek(0)
-                payload = dill.load(fh)
+                payload = SnapshotUnpickler(fh).load()
     except Exception as err:  # noqa: BLE001 - a corrupt snapshot yields an empty restore
         return {"error": f"load failed: {_safe_str(err)}"}
     if not isinstance(payload, dict):
@@ -995,7 +1066,7 @@ def _restore_state(
         if name in _RESTORE_SKIP:
             continue
         try:
-            staged[name] = dill.loads(blob)
+            staged[name] = SnapshotUnpickler(io.BytesIO(blob)).load()
         except Exception as err:  # noqa: BLE001 - revive every other name regardless
             failed.append({"name": name, "reason": f"{type(err).__name__}: {_safe_str(err)[:200]}"})
     # Revive every staged name before parking: a failure must never abort the

@@ -44,7 +44,7 @@ npx tsx ../../node_modules/vitest/dist/cli.js --run test/pi-release-version.test
 
 The Builder advances `piRelease.publicVersion` in
 `packages/coding-agent/package.json` when the approved Pi product version
-changes. Source currently identifies itself as `0.10.0.2`. This is separate
+changes. Source currently identifies itself as `0.10.0.3`. This is separate
 from the inherited lockstep workspace npm versions, which remain `0.9.8`.
 Do not put a raw four-component public version into npm workspace metadata or
 use npm precedence to compare repair revisions.

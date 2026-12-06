@@ -1,0 +1,1 @@
+- Fixed custom OpenAI Completions models and per-model overrides in `models.json` not honoring explicit output limits above 32,000 tokens.

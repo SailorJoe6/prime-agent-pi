@@ -571,7 +571,10 @@ export function computeRecursiveRollups(
 	for (let position = order.length - 1; position >= 0; position--) {
 		const record = order[position]!;
 		const hidden = hiddenOwnRollups.get(record);
-		let cost = (record.daemon?.usage?.cost ?? record.saved?.usage?.cost ?? 0) + (hidden?.cost ?? 0);
+		let cost =
+			(record.daemon?.usage?.cost ?? record.saved?.usage?.cost ?? 0) +
+			(record.saved?.retainedDeletedChildCost ?? 0) +
+			(hidden?.cost ?? 0);
 		let descendantCount = hidden?.descendantCount ?? 0;
 		for (const child of index.childrenByParent.get(record) ?? []) {
 			if (!isSubagentDescendantRecord(child, record)) continue;
@@ -973,7 +976,9 @@ export function buildAgentsViewRows(
 		}
 		row.runningSubagentCount = count;
 		const rollup = row.record ? recursiveRollups?.get(row.record) : undefined;
-		row.recursiveCost = rollup?.cost ?? (row.summary.usage?.cost ?? 0) + descendantsCost;
+		row.recursiveCost =
+			rollup?.cost ??
+			(row.summary.usage?.cost ?? 0) + (row.record?.saved?.retainedDeletedChildCost ?? 0) + descendantsCost;
 		row.descendantCount = rollup?.descendantCount ?? descendants;
 	}
 

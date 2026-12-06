@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AgentConnectionSavedSessionInfo } from "../src/modes/agent-connection/types.js";
 
 import {
 	createDaemonCommandEnvelope,
@@ -9,7 +10,9 @@ import {
 	DAEMON_COMMAND_TYPES,
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	DAEMON_PROTOCOL_INFO,
+	DAEMON_SCHEMA_REVISION,
 	type DaemonCommand,
+	type DaemonSavedSessionInfo,
 	getDaemonCommandCompatibilities,
 	isDaemonCommandEnvelope,
 	isSessionPlaneDaemonCommand,
@@ -22,7 +25,63 @@ import {
 	durableDaemonWorkerDescriptor,
 } from "../src/modes/daemon/daemon-worker-protocol.js";
 
+import { deserializeSavedSessionInfo, serializeSavedSessionInfo } from "../src/modes/daemon/saved-session-info.js";
+
+// Frozen schema-32 decoder: tests legacy field projection, not an old daemon/client process.
+function deserializeSchema32SavedSessionInfo(
+	session: Omit<DaemonSavedSessionInfo, "retainedDeletedChildCost">,
+): Omit<AgentConnectionSavedSessionInfo, "retainedDeletedChildCost"> {
+	return {
+		path: session.path,
+		id: session.id,
+		cwd: session.cwd,
+		name: session.name,
+		state: session.state,
+		parentSessionPath: session.parentSessionPath,
+		rosterParentSessionPath: session.rosterParentSessionPath,
+		rlmDepth: session.rlmDepth,
+		created: new Date(session.created),
+		modified: new Date(session.modified),
+		messageCount: session.messageCount,
+		firstMessage: session.firstMessage,
+		allMessagesText: session.allMessagesText,
+		agentStatus: session.agentStatus,
+		usage: session.usage,
+		model: session.model,
+	};
+}
+
 describe("daemon protocol helpers", () => {
+	it.each([undefined, 0, 4.5])("PAPI-76 retains optional deleted-child spend on the wire (%s)", (cost) => {
+		const ownUsage = { inputTokens: 12, outputTokens: 3, cost: 1.25 };
+		const session = {
+			path: "/sessions/root.jsonl",
+			id: "root",
+			cwd: "/repo",
+			rlmDepth: 0,
+			created: new Date("2026-01-01T00:00:00Z"),
+			modified: new Date("2026-01-02T00:00:00Z"),
+			messageCount: 1,
+			firstMessage: "hello",
+			allMessagesText: "hello",
+			usage: ownUsage,
+			retainedDeletedChildCost: cost,
+		};
+		const wire = JSON.parse(JSON.stringify(serializeSavedSessionInfo(session))) as DaemonSavedSessionInfo;
+		expect(wire.retainedDeletedChildCost).toBe(cost);
+		expect(wire.usage).toEqual(ownUsage);
+		expect(deserializeSavedSessionInfo(wire)).toEqual(session);
+		const { retainedDeletedChildCost: _retainedCost, ...legacySession } = session;
+		expect(deserializeSchema32SavedSessionInfo(wire)).toEqual(legacySession);
+		expect(DAEMON_COMMAND_COMPATIBILITY.list_saved_sessions).toEqual({ minProtocol: 7 });
+	});
+
+	it("PAPI-76 advertises optional saved metadata without changing the protocol floor", () => {
+		expect(DAEMON_PROTOCOL_INFO.version).toBe(7);
+		expect(DAEMON_SCHEMA_REVISION).toBe(36);
+		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("saved_deleted_child_cost");
+	});
+
 	// One table for the static command-compatibility gates: protocol floor, schema revision,
 	// capability name, and whether a default server advertises that capability.
 	it.each([

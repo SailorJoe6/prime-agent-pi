@@ -213,7 +213,7 @@ describe("DaemonClient", () => {
 			const socket = netMock.sockets[0]!;
 			socket.emit("connect");
 			await connect;
-			emitHello(socket, DAEMON_PROTOCOL_VERSION, [...DAEMON_DEFAULT_SERVER_CAPABILITIES], DAEMON_SCHEMA_REVISION);
+			emitHello(socket, DAEMON_PROTOCOL_VERSION, [...DAEMON_DEFAULT_SERVER_CAPABILITIES], 34);
 			expect(client.hello?.protocol.version).toBe(7);
 			expect(client.hello?.schemaRevision).toBe(34);
 			expect(client.hello?.serverCapabilities).toContain("tool_result_interruption");

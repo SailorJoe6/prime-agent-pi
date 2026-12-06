@@ -313,7 +313,7 @@ describe("PAPI-67 runtime release identity", () => {
 			const feedPath = join(root, "feed.json");
 			mkdirSync(agentDir);
 			mkdirSync(packageDir);
-			const current = `0.10.0.2${previewSequence === undefined ? "" : `-preview.${previewSequence}`}`;
+			const current = `${packageVersion === undefined ? "0.10.0.3" : "0.10.0.2"}${previewSequence === undefined ? "" : `-preview.${previewSequence}`}`;
 			if (packageVersion !== undefined) {
 				writeFileSync(
 					join(packageDir, "package.json"),

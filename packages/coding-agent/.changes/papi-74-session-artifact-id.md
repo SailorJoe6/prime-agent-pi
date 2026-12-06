@@ -1,0 +1,1 @@
+- Fixed unsafe saved-session IDs escaping the session artifact root while preserving valid existing session identities.
