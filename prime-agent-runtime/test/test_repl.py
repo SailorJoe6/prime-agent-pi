@@ -1749,6 +1749,7 @@ class ReplTest(unittest.TestCase):
                 settings.write('{"factory":{"enabled":true}}')
             repl = ReplProcess({
                 "PRIME_AGENT_CODING_AGENT_DIR": directory,
+                "PRIME_AGENT_FACTORY_SETTINGS_PATH": os.path.join(directory, "settings.json"),
                 "RLM_HARNESS_STATE_DIR": os.path.join(directory, "harness"),
             })
             try:
@@ -1788,6 +1789,7 @@ await host_request({"type": "test_barrier", "run_id": started["run_id"]})
                 settings.write('{"factory":{"enabled":true}}')
             repl = ReplProcess({
                 "PRIME_AGENT_CODING_AGENT_DIR": directory,
+                "PRIME_AGENT_FACTORY_SETTINGS_PATH": os.path.join(directory, "settings.json"),
                 "RLM_HARNESS_STATE_DIR": os.path.join(directory, "harness"),
                 "PRIME_AGENT_MACHINES_DIR": os.path.join(directory, "machines"),
             })
@@ -1800,7 +1802,7 @@ await host_request({"type": "test_barrier", "run_id": started["run_id"]})
 
             def rejected(rid, run_id, action, message):
                 send_action(rid, run_id, action)
-                error, done = repl.until_done(rid)
+                error, done = until_done(rid)
                 self.assertEqual((error["event"], error["id"]), ("error", rid))
                 self.assertIn(message, error["evalue"])
                 self.assertEqual(done["status"], "error")
@@ -1809,8 +1811,24 @@ await host_request({"type": "test_barrier", "run_id": started["run_id"]})
                 repl.send({"type": "host_reply", "id": request["id"],
                            "data": {"status": "ok", "result": result}})
 
+            def next_event():
+                deadline = time.monotonic() + 5
+                while True:
+                    event = repl.read_event(timeout=max(0, deadline - time.monotonic()))
+                    if event.get("event") != "host_request" or event.get("data", {}).get("type") != "factory.progress":
+                        return event
+                    reply(event, {})
+
+            def until_done(rid):
+                events = []
+                while True:
+                    event = next_event()
+                    events.append(event)
+                    if event.get("event") == "done" and event.get("id") == rid:
+                        return events
+
             def host_event(kind):
-                event = repl.read_event(timeout=5)
+                event = next_event()
                 self.assertEqual(event.get("event"), "host_request", event)
                 self.assertEqual(event["data"]["type"], kind)
                 return event
@@ -1850,7 +1868,7 @@ await host_request({"type": "test_barrier", "ids": [a, b]})
             rejected("not-an-id", "same name", "resume", "unknown factory run")
             rejected("almost-id", f" {a}", "resume", "unknown factory run")
             send_action("resume-a", a, "resume")
-            self.assertEqual(repl.read_event(timeout=5), {"event": "done", "id": "resume-a", "status": "ok"})
+            self.assertEqual(next_event(), {"event": "done", "id": "resume-a", "status": "ok"})
             child_name = spawn_child(host_event("rlm.run"), "a2")
             self.assertIn(a, child_name)
             collect = host_event("rlm.collect")
@@ -1860,7 +1878,7 @@ await host_request({"type": "test_barrier", "ids": [a, b]})
             send_action("stop-a", a, "stop")
             rejected("resume-stopping", a, "resume", "is 'stopping', not paused")
             repl.send({"type": "factory_runs", "id": "inspect-stopping"})
-            live = repl.until_done("inspect-stopping")[-1]["runs"]
+            live = until_done("inspect-stopping")[-1]["runs"]
             self.assertEqual({run["run_id"]: run["state"] for run in live}, {a: "stopping", b: "paused"})
             send_action("join-a", a, "stop")
             reply(collect, {"results": [{"rlm_child_id": "a2", "status": "running", "settled": False}]})
@@ -1868,18 +1886,18 @@ await host_request({"type": "test_barrier", "ids": [a, b]})
             self.assertEqual(delete["data"]["target"], "a2")
             reply(delete, {"subagent": {"rlm_child_id": "a2", "session_name": child_name,
                                          "session_dir": directory, "status": "running"}})
-            self.assertCountEqual([repl.read_event(timeout=5), repl.read_event(timeout=5)], [
+            self.assertCountEqual([next_event(), next_event()], [
                 {"event": "done", "id": "stop-a", "status": "ok"},
                 {"event": "done", "id": "join-a", "status": "ok"},
             ])
             rejected("stale-stop", a, "stop", "not live")
             repl.send({"type": "factory_runs", "id": "remaining"})
-            remaining, = repl.until_done("remaining")[-1]["runs"]
+            remaining, = until_done("remaining")[-1]["runs"]
             self.assertEqual((remaining["run_id"], remaining["state"]), (b, "paused"))
             send_action("stop-b", b, "stop")
-            self.assertEqual(repl.until_done("stop-b")[-1]["status"], "ok")
+            self.assertEqual(until_done("stop-b")[-1]["status"], "ok")
             reply_ok(repl, barrier)
-            self.assertEqual(repl.until_done("run")[-1]["status"], "ok")
+            self.assertEqual(until_done("run")[-1]["status"], "ok")
             self.assertEqual(repl.shutdown(), 0)
 
     def test_typed_host_request_unwraps_exact_handler_result(self):
@@ -2646,24 +2664,24 @@ class RestoreApplyShieldTest(unittest.TestCase):
                 signal.raise_signal(signal.SIGINT)
 
     def test_sigint_during_staging_leaves_namespace_unchanged(self):
-        import dill
+        import pickle
 
         from rlm.repl import _restore_state
 
-        real_loads = dill.loads
+        real_load = pickle._Unpickler.load
         calls = {"n": 0}
 
-        def loads_then_sigint(blob):
+        def load_then_sigint(unpickler):
             calls["n"] += 1
             if calls["n"] == 2:
                 # Synchronous SIGINT mid-deserialize: nothing may have touched ns yet.
                 signal.raise_signal(signal.SIGINT)
-            return real_loads(blob)
+            return real_load(unpickler)
 
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write_snapshot(tmp, {"a": 1, "b": 2})
             ns = {"a": "old", "unrelated": "keep"}
-            with mock.patch.object(dill, "loads", loads_then_sigint):
+            with mock.patch.object(pickle._Unpickler, "load", load_then_sigint):
                 with self.assertRaises(KeyboardInterrupt):
                     _restore_state(ns, path)
         # The old namespace is byte-identical: no partial old/new mixture.
@@ -2767,6 +2785,232 @@ class RestoreApplyShieldTest(unittest.TestCase):
             signal.raise_signal(signal.SIGINT)
 
 
+class SnapshotResourceHandleTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, SRC)
+        self.addCleanup(sys.path.remove, SRC)
+
+    def test_papi_72_raw_descriptor_restore_reports_failure_and_keeps_child_live(self):
+        import dill
+        from rlm.repl import _snapshot_state
+
+        for legacy in (False, True):
+            for nested in (False, True):
+                with self.subTest(legacy=legacy, nested=nested), tempfile.TemporaryDirectory() as tmp:
+                    child = ReplProcess()
+                    try:
+                        self.assertEqual(child.ready()[0]["event"], "ready")
+                        events = child.execute("fd", "import asyncio\nasyncio.get_running_loop()._ssock.fileno()")
+                        fd = int(one(events, "result")["text"])
+
+                        class RawHandle:
+                            def __reduce__(self):
+                                return (dill._dill._create_filehandle, (fd, "rb", 0, True, open, False, 0, b""))
+
+                        unsafe = {"inner": [RawHandle()]} if nested else RawHandle()
+                        path = os.path.join(tmp, "state.dill")
+                        values = {"unsafe": unsafe, "keep": 7}
+                        if legacy:
+                            with open(path, "wb") as fh:
+                                dill.dump({name: dill.dumps(value) for name, value in values.items()}, fh)
+                        else:
+                            result = _snapshot_state(values, path, os.path.join(tmp, "manifest.json"),
+                                                     1 << 20, 1 << 20, False)
+                            self.assertEqual(result["saved"], ["keep", "unsafe"])
+                        child.send({"type": "restore", "id": "restore", "path": path})
+                        restored = one(child.until_done("restore"), "done")
+                        child.send({"type": "execute", "id": "live", "code": "keep + 1"})
+                        events = []
+                        try:
+                            while True:
+                                event = child.read_event(timeout=2)
+                                events.append(event)
+                                if event.get("event") == "done" and event.get("id") == "live":
+                                    break
+                        except TimeoutError:
+                            self.fail(f"child stopped responding after restore: {restored}; events={events}")
+                        self.assertEqual(one(events, "result")["text"], "8")
+                        self.assertEqual(one(events, "done")["status"], "ok")
+                        self.assertEqual(restored["restored"], ["keep"])
+                        self.assertEqual([f["name"] for f in restored["failed"]], ["unsafe"])
+                        self.assertIn("raw file descriptor", restored["failed"][0]["reason"])
+                        self.assertIn("reopen", restored["failed"][0]["reason"])
+                    finally:
+                        child.close()
+
+    def test_papi_72_completed_off_cell_bash_handles_are_skipped_including_nested(self):
+        child = ReplProcess()
+        try:
+            self.assertEqual(child.ready()[0]["event"], "ready")
+            code = "\n".join([
+                "import asyncio, threading",
+                "from rlm import bash",
+                "async def _work():",
+                "    global h1, hs, keep",
+                "    h1 = bash('printf done-h1')",
+                "    try:",
+                "        result = await h1",
+                "        await h1._wait_reaped()",
+                "        assert result.exit_code == 0 and result.output == 'done-h1'",
+                "        hs = {'inner': [h1]}",
+                "        keep = 7",
+                "    finally:",
+                "        h1.kill()",
+                "def _thread_work():",
+                "    try:",
+                "        asyncio.run(_work())",
+                "    except BaseException as exc:",
+                "        globals()['_worker_error'] = repr(exc)",
+                "_worker = threading.Thread(target=_thread_work)",
+                "_worker.start()",
+                "_worker.join(timeout=5)",
+                "assert not _worker.is_alive(), 'worker did not finish'",
+                "assert '_worker_error' not in globals(), globals().get('_worker_error')",
+                "assert h1._reaped",
+            ])
+            events = child.execute("setup", code)
+            self.assertEqual(one(events, "done")["status"], "ok", events)
+            with tempfile.TemporaryDirectory() as tmp:
+                child.send({"type": "snapshot", "id": "save", "path": os.path.join(tmp, "state.dill"),
+                            "manifest_path": os.path.join(tmp, "manifest.json")})
+                saved = one(child.until_done("save"), "done")
+                self.assertEqual(saved["status"], "ok")
+                self.assertNotIn("h1", saved["saved"])
+                self.assertNotIn("hs", saved["saved"])
+                skipped = {item["name"]: item["reason"] for item in saved["skipped"]}
+                for name in ("h1", "hs"):
+                    self.assertIn("bash process handle", skipped[name])
+                    self.assertIn("result", skipped[name])
+                self.assertIn("keep", saved["saved"])
+                with open(os.path.join(tmp, "manifest.json")) as fh:
+                    manifest = json.load(fh)
+                self.assertEqual(manifest["savedNames"], saved["saved"])
+                self.assertEqual(manifest["skipped"], saved["skipped"])
+                # Build an old payload explicitly: the snapshot guard must not be
+                # the only protection when a previously saved handle is loaded.
+                legacy_path = os.path.join(tmp, "legacy.dill")
+                events = child.execute("legacy", "import dill\n"
+                    "with open(" + repr(legacy_path) + ", 'wb') as _fh:\n"
+                    "    dill.dump({'direct': dill.dumps(h1), 'nested': dill.dumps(hs), 'keep': dill.dumps(7)}, _fh)")
+                self.assertEqual(one(events, "done")["status"], "ok", events)
+                child.send({"type": "restore", "id": "legacy-restore", "path": legacy_path})
+                restored = one(child.until_done("legacy-restore"), "done")
+                self.assertEqual(restored["restored"], ["keep"])
+                self.assertEqual({item["name"] for item in restored["failed"]}, {"direct", "nested"})
+                for item in restored["failed"]:
+                    self.assertIn("bash process handle", item["reason"])
+                events = child.execute("after-legacy", "keep + 1")
+                self.assertEqual(one(events, "result")["text"], "8")
+        finally:
+            child.close()
+
+    def test_papi_72_ordinary_imported_method_reference_restores(self):
+        child = ReplProcess()
+        try:
+            child.ready()
+            events = child.execute("setup-method", "import textwrap, dill\n"
+                "wrap = textwrap.TextWrapper.wrap\n"
+                "assert dill.loads(dill.dumps(wrap)) is wrap")
+            self.assertEqual(one(events, "done")["status"], "ok", events)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "state.dill")
+                child.send({"type": "snapshot", "id": "method-save", "path": path,
+                            "manifest_path": os.path.join(tmp, "manifest.json")})
+                saved = one(child.until_done("method-save"), "done")
+                self.assertIn("wrap", saved["saved"])
+                child.execute("clear-method", "del wrap")
+                child.send({"type": "restore", "id": "method-restore", "path": path})
+                restored = one(child.until_done("method-restore"), "done")
+                self.assertIn("wrap", restored["restored"], restored)
+                self.assertEqual(restored["failed"], [])
+                events = child.execute("use-method", "(wrap is textwrap.TextWrapper.wrap, "
+                    "wrap(textwrap.TextWrapper(width=3), 'abc def'))")
+                self.assertEqual(one(events, "result")["text"], "(True, ['abc', 'def'])")
+        finally:
+            child.close()
+
+    def test_papi_72_pathlike_read_handle_preserves_supported_offset(self):
+        child = ReplProcess()
+        try:
+            child.ready()
+            with tempfile.TemporaryDirectory() as tmp:
+                target = os.path.join(tmp, "notes")
+                with open(target, "wb") as fh:
+                    fh.write(b"abcdef")
+                events = child.execute("setup-path", "import io, pathlib, dill\n"
+                    "dill.settings['fmode'] = dill.CONTENTS_FMODE\n"
+                    "handle = io.FileIO(pathlib.Path(" + repr(target) + "), 'rb')\n"
+                    "handle.seek(2)\nkeep = 7")
+                self.assertEqual(one(events, "done")["status"], "ok", events)
+                path = os.path.join(tmp, "state.dill")
+                child.send({"type": "snapshot", "id": "path-save", "path": path,
+                            "manifest_path": os.path.join(tmp, "manifest.json")})
+                saved = one(child.until_done("path-save"), "done")
+                self.assertIn("handle", saved["saved"])
+                child.execute("close-path", "handle.close()")
+                child.send({"type": "restore", "id": "path-restore", "path": path})
+                restored = one(child.until_done("path-restore"), "done")
+                self.assertIn("handle", restored["restored"], restored)
+                self.assertEqual(restored["failed"], [])
+                events = child.execute("read-path", "(handle.tell(), handle.read(), keep)")
+                self.assertEqual(one(events, "result")["text"], "(2, b'cdef', 7)")
+                child.execute("close-restored-path", "handle.close()")
+        finally:
+            child.close()
+
+    def test_papi_72_public_bash_handle_type_and_function_references_restore(self):
+        child = ReplProcess()
+        try:
+            child.ready()
+            events = child.execute("setup-types", "from rlm import BashHandle\n"
+                "def is_shell(x):\n    return isinstance(x, BashHandle)\nkeep = 7")
+            self.assertEqual(one(events, "done")["status"], "ok", events)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "state.dill")
+                child.send({"type": "snapshot", "id": "types-save", "path": path,
+                            "manifest_path": os.path.join(tmp, "manifest.json")})
+                saved = one(child.until_done("types-save"), "done")
+                self.assertTrue({"BashHandle", "is_shell", "keep"}.issubset(saved["saved"]))
+                child.execute("clear-types", "del BashHandle, is_shell, keep")
+                child.send({"type": "restore", "id": "types-restore", "path": path})
+                restored = one(child.until_done("types-restore"), "done")
+                self.assertEqual(restored["failed"], [])
+                self.assertEqual(restored["restored"], ["BashHandle", "is_shell", "keep"])
+                events = child.execute("use-types", "import rlm\n(BashHandle is rlm.BashHandle, is_shell(keep))")
+                self.assertEqual(one(events, "result")["text"], "(True, False)")
+        finally:
+            child.close()
+
+    def test_papi_72_safe_named_read_handles_and_ordinary_bindings_roundtrip(self):
+        from rlm.repl import _restore_state, _snapshot_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "notes")
+            with open(target, "w") as fh:
+                fh.write("unchanged")
+            for closed in (False, True):
+                with self.subTest(closed=closed), open(target) as handle:
+                    if closed:
+                        handle.close()
+                    path = os.path.join(tmp, "state.dill")
+                    snapshot = _snapshot_state({"nested": [handle], "keep": {"n": 7}}, path,
+                                               os.path.join(tmp, "manifest.json"), 1 << 20, 1 << 20, False)
+                    self.assertEqual(snapshot["saved"], ["keep", "nested"])
+                    ns = {}
+                    result = _restore_state(ns, path)
+                    try:
+                        self.assertEqual(result, {"restored": ["keep", "nested"], "failed": []})
+                        self.assertEqual(ns["keep"], {"n": 7})
+                        restored = ns["nested"][0]
+                        self.assertEqual(restored.closed, closed)
+                        self.assertEqual(restored.name, target)
+                        if not closed:
+                            self.assertEqual(restored.read(), "unchanged")
+                    finally:
+                        if "nested" in ns:
+                            ns["nested"][0].close()
+
+
 class SnapshotTempCleanupTest(unittest.TestCase):
     def test_keyboard_interrupt_during_payload_write_removes_temp_file(self):
         from unittest import mock as unittest_mock
@@ -2780,14 +3024,12 @@ class SnapshotTempCleanupTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "kernel-state.dill")
 
-            real_dump = dill.dump
-
-            def interrupted_dump(value, fh):
+            def interrupted_dump(pickler, value):
                 # Interrupt mid-dump, after partial bytes landed in the staged temp.
-                fh.write(b"partial")
+                pickler._file.write(b"partial")
                 raise KeyboardInterrupt
 
-            with unittest_mock.patch.object(dill, "dump", interrupted_dump):
+            with unittest_mock.patch.object(dill.Pickler, "dump", interrupted_dump):
                 with self.assertRaises(KeyboardInterrupt):
                     _snapshot_state(
                         {"x": 1},
@@ -3082,14 +3324,14 @@ class SnapshotPairConsistencyTest(unittest.TestCase):
 
         from rlm.repl import _SNAPSHOT_MAGIC
 
-        real_dump = dill.dump
+        real_dump = dill.Pickler.dump
         dumped: list[object] = []
 
-        def counting_dump(value, writer):
+        def counting_dump(pickler, value):
             dumped.append(value)
-            return real_dump(value, writer)
+            return real_dump(pickler, value)
 
-        with mock.patch.object(dill, "dump", counting_dump):
+        with mock.patch.object(dill.Pickler, "dump", counting_dump):
             result = self._snap({"a": 1, "b": 2, "c": 3})
         self.assertEqual(result["saved"], ["a", "b", "c"])
         self.assertEqual(dumped, [1, 2, 3])

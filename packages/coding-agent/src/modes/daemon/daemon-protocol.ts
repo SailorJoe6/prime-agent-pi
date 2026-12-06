@@ -71,10 +71,12 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 31 adds capability-gated, attached-session factory run reads and actions.
 // Revision 32 adds capability-gated scoped session creation and optional roster-only parent metadata.
 // Revision 33 adds optional bounded saved-session pages with full-catalog search.
+// The release branch also used revision 33 for optional retained deleted-child spend.
 // Revision 34 adds optional interruption timing to tool results in session events and snapshots.
 // Revision 35 adds a capability-gated progressNote to running RLM child summaries.
-export const DAEMON_SCHEMA_REVISION = 35;
-// Startup fingerprint is unchanged: revision 35 adds optional metadata only.
+// Revision 36 combines retained deleted-child spend with the newer optional features.
+export const DAEMON_SCHEMA_REVISION = 36;
+// Startup fingerprint is unchanged: revisions 35 and 36 add optional metadata only.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -126,7 +128,8 @@ export type DaemonServerCapability =
 	| "scoped_session_create"
 	| "saved_session_pages"
 	| "tool_result_interruption"
-	| "roster_child_progress_notes";
+	| "roster_child_progress_notes"
+	| "saved_deleted_child_cost";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -177,6 +180,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"saved_session_pages",
 	"tool_result_interruption",
 	"roster_child_progress_notes",
+	"saved_deleted_child_cost",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -790,6 +794,7 @@ const DIRECT_PEER_TRANSPORT_COMMAND = {
 export const DAEMON_COMMAND_COMPATIBILITY = {
 	ack_result: LEGACY_DAEMON_COMMAND,
 	list: LEGACY_DAEMON_COMMAND,
+	// Retained cost is optional saved_deleted_child_cost metadata; the legacy command stays supported.
 	list_saved_sessions: LEGACY_DAEMON_COMMAND,
 	list_saved_sessions_page: { minProtocol: 7, minSchemaRevision: 33, capability: "saved_session_pages" },
 	list_agent_peers: AGENT_PEER_LIST_COMMAND,
@@ -1153,6 +1158,8 @@ export interface DaemonSavedSessionInfo {
 	allMessagesText: string;
 	agentStatus?: AgentConnectionAgentStatus;
 	usage?: SessionUsageSummary;
+	/** Deleted descendant spend retained separately from this session's own usage. */
+	retainedDeletedChildCost?: number;
 	/** Last recorded provider/model selector; absent for sessions that never ran a model. */
 	model?: { provider: string; modelId: string };
 }
@@ -1273,6 +1280,7 @@ export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
 const _DAEMON_OUTBOUND_COMPATIBILITY = {
 	response: LEGACY_DAEMON_COMMAND,
 	session_list_progress: LEGACY_DAEMON_COMMAND,
+	// Retained cost is optional capability-gated metadata, not a new required event shape.
 	session_list_item: LEGACY_DAEMON_COMMAND,
 	daemon_hello: LEGACY_DAEMON_COMMAND,
 	daemon_closing: LEGACY_DAEMON_COMMAND,

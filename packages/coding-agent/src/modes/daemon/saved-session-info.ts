@@ -2,7 +2,9 @@ import type { SessionInfo } from "../../core/session-manager.js";
 import type { AgentConnectionSavedSessionInfo } from "../agent-connection/types.js";
 import type { DaemonSavedSessionInfo } from "./daemon-protocol.js";
 
-export function serializeSavedSessionInfo(session: SessionInfo): DaemonSavedSessionInfo {
+export function serializeSavedSessionInfo(
+	session: SessionInfo & { retainedDeletedChildCost?: number },
+): DaemonSavedSessionInfo {
 	return {
 		path: session.path,
 		id: session.id,
@@ -19,6 +21,7 @@ export function serializeSavedSessionInfo(session: SessionInfo): DaemonSavedSess
 		allMessagesText: session.allMessagesText,
 		agentStatus: session.agentStatus,
 		usage: session.usage,
+		retainedDeletedChildCost: session.retainedDeletedChildCost,
 		model: session.model,
 	};
 }
@@ -40,6 +43,7 @@ export function deserializeSavedSessionInfo(session: DaemonSavedSessionInfo): Ag
 		allMessagesText: session.allMessagesText,
 		agentStatus: session.agentStatus,
 		usage: session.usage,
+		retainedDeletedChildCost: session.retainedDeletedChildCost,
 		model: session.model,
 	};
 }

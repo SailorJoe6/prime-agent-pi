@@ -1,3 +1,4 @@
+import type { StopReason } from "@earendil-works/pi-ai";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
 import { autonomousLimitReason } from "../../core/autonomous.js";
 
@@ -15,15 +16,18 @@ export type AcpStopReason = "end_turn" | "max_tokens" | "max_turn_requests" | "r
  * turn only ends once the gate loop itself is finished. What the client sees is
  * why the loop stopped, not that a gate failed mid-flight.
  */
-export function acpStopReason(options: { cancelled: boolean; autonomous?: AgentAutonomousStatus }): AcpStopReason {
+export function acpStopReason(options: {
+	cancelled: boolean;
+	autonomous?: AgentAutonomousStatus;
+	assistantStopReason?: StopReason;
+}): AcpStopReason {
 	if (options.cancelled) return "cancelled";
 	const status = options.autonomous;
-	if (!status?.enabled) return "end_turn";
-	const limit = autonomousLimitReason(status);
+	const limit = status?.enabled ? autonomousLimitReason(status) : undefined;
 	// Token exhaustion is the one autonomous limit ACP expresses natively. Turn,
 	// continuation, and wall-clock limits all mean the agent was stopped before
 	// finishing, so none of them may report as a clean end_turn.
 	if (limit === "maxTokens") return "max_tokens";
 	if (limit) return "max_turn_requests";
-	return "end_turn";
+	return options.assistantStopReason === "length" ? "max_tokens" : "end_turn";
 }

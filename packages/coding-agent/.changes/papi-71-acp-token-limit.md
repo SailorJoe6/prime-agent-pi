@@ -1,0 +1,1 @@
+- Fixed ACP prompts reporting token-truncated final replies as normal completion.
