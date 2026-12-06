@@ -35,7 +35,7 @@ import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { headersToRecord } from "../utils/headers.js";
 import { parseStreamingJson } from "../utils/json-parse.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
-import { recordStreamFailure } from "../utils/stream-failure.js";
+import { recordStreamFailure, StreamFailureError } from "../utils/stream-failure.js";
 import { isCloudflareProvider, resolveCloudflareBaseUrl } from "./cloudflare.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 import { withOpenCodeHeaders } from "./opencode-headers.js";
@@ -175,6 +175,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 					? getAnthropicCacheWriteCost(model.cost.input, cacheControl.ttl === "1h" ? "1h" : "5m")
 					: undefined;
 			const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
+			let terminalMarker = false;
 			const client = createClient(
 				model,
 				context,
@@ -183,6 +184,9 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				cacheSessionId,
 				compat,
 				options?.sessionId,
+				() => {
+					terminalMarker = true;
+				},
 			);
 			let params = buildParams(model, context, options, compat, cacheRetention, cacheControl);
 			const nextParams = await options?.onPayload?.(params, model);
@@ -306,6 +310,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				return block;
 			};
 
+			let terminalFinish = false;
 			let responseServiceTier: ChatCompletionChunk["service_tier"] | undefined;
 			for await (const chunk of openaiStream) {
 				if (!chunk || typeof chunk !== "object") continue;
@@ -333,6 +338,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				}
 
 				if (choice.finish_reason) {
+					terminalFinish = true;
 					const finishReasonResult = mapStopReason(choice.finish_reason);
 					output.stopReason = finishReasonResult.stopReason;
 					if (finishReasonResult.errorMessage) {
@@ -468,9 +474,6 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				applyServiceTierPricing(output.usage, responseServiceTier, model.id);
 			}
 
-			for (const block of blocks) {
-				finishBlock(block);
-			}
 			if (options?.signal?.aborted) {
 				throw new Error("Request was aborted");
 			}
@@ -482,6 +485,13 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				throw new Error(output.errorMessage || "Provider returned an error stop reason");
 			}
 
+			if (!terminalFinish && !terminalMarker) {
+				throw new StreamFailureError("Provider response ended before a terminal completion signal", {
+					kind: "unknown",
+					providerErrorType: "stream_drop",
+				});
+			}
+			for (const block of blocks) finishBlock(block);
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (error) {
@@ -538,6 +548,7 @@ function createClient(
 	cacheSessionId?: string,
 	compat: ResolvedOpenAICompletionsCompat = getCompat(model),
 	conversationId?: string,
+	onTerminalMarker?: () => void,
 ) {
 	if (!apiKey) {
 		if (!process.env.OPENAI_API_KEY) {
@@ -583,7 +594,86 @@ function createClient(
 		dangerouslyAllowBrowser: true,
 		defaultHeaders: withOpenCodeHeaders(model.provider, conversationId, defaultHeaders),
 		maxRetries: 0,
+		fetch: async (input, init) => {
+			const response = await globalThis.fetch(input, init);
+			return closeAtCompletionMarker(response, onTerminalMarker);
+		},
 	});
+}
+
+// Observe only SSE framing; leave JSON decoding and provider errors to the SDK.
+function closeAtCompletionMarker(response: Response, onTerminalMarker?: () => void): Response {
+	if (
+		!response.ok ||
+		!response.body ||
+		response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "text/event-stream"
+	)
+		return response;
+	const reader = response.body.getReader();
+	let line = "";
+	let longLine = false;
+	let skipLf = false;
+	let data: "none" | "marker" | "other" = "none";
+	let cleanup: Promise<void> | undefined;
+	const cancel = (reason?: unknown): Promise<void> => {
+		cleanup ??= reader
+			.cancel(reason)
+			.catch(() => {})
+			.finally(() => reader.releaseLock());
+		return cleanup;
+	};
+	const terminalOffset = (bytes: Uint8Array): number => {
+		for (let i = 0; i < bytes.length; i++) {
+			const byte = bytes[i];
+			if (skipLf) {
+				skipLf = false;
+				if (byte === 10) continue;
+			}
+			if (byte === 13 || byte === 10) {
+				skipLf = byte === 13;
+				if (!longLine && line === "") {
+					if (data === "marker") return i + 1;
+					data = "none";
+				} else if (line.startsWith("data:") || line === "data") {
+					data =
+						data === "none" && !longLine && (line === "data: [DONE]" || line === "data:[DONE]")
+							? "marker"
+							: "other";
+				}
+				line = "";
+				longLine = false;
+			} else if (line.length < 12) {
+				line += String.fromCharCode(byte);
+			} else {
+				longLine = true;
+			}
+		}
+		return -1;
+	};
+	const body = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			try {
+				const { value, done } = await reader.read();
+				if (done) {
+					reader.releaseLock();
+					controller.close();
+					return;
+				}
+				const end = terminalOffset(value);
+				controller.enqueue(end < 0 ? value : value.subarray(0, end));
+				if (end >= 0) {
+					onTerminalMarker?.();
+					controller.close();
+					void cancel();
+				}
+			} catch (error) {
+				controller.error(error);
+				void cancel(error);
+			}
+		},
+		cancel,
+	});
+	return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
 function buildParams(

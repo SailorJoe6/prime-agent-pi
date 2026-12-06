@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { AgentContinueError, type AgentEvent, type AgentTool, type ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
@@ -14,6 +16,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { streamOpenAICompletions } from "../../../ai/src/providers/openai-completions.js";
 import { AgentCronJobStore } from "../../src/core/cron-jobs.js";
 import type { Settings } from "../../src/core/settings-manager.js";
 import { createHarness, getAssistantTexts, getUserTexts, type Harness } from "./harness.js";
@@ -1786,6 +1789,79 @@ describe("AgentSession retry and event characterization", () => {
 });
 
 describe("AgentSession retry regressions", () => {
+	it.each([
+		{ persistent: false, tool: false },
+		{ persistent: true, tool: false },
+		{ persistent: false, tool: true },
+	])(
+		"PAPI-75 retries native EOF without executing partial tools ($persistent/$tool)",
+		async ({ persistent, tool }) => {
+			const server = createServer((request, response) => {
+				request.resume();
+				response.writeHead(200, { "Content-Type": "text/event-stream" });
+				response.end(
+					`data: ${JSON.stringify({ id: "drop", choices: [{ index: 0, delta: { reasoning_content: "unfinished", ...(tool ? { tool_calls: [{ index: 0, id: "call", type: "function", function: { name: "echo", arguments: '{"text":' } }] } : {}) }, finish_reason: null }] })}\n\n`,
+				);
+			});
+			let harness: Harness | undefined;
+			let executions = 0;
+			const nativeResults: AssistantMessage[] = [];
+			try {
+				server.listen(0, "127.0.0.1");
+				await once(server, "listening");
+				const address = server.address();
+				if (!address || typeof address === "string") throw new Error("Missing fixture port");
+				harness = await createHarness({
+					tools: [
+						{
+							name: "echo",
+							label: "Echo",
+							description: "Echo",
+							parameters: Type.Object({ text: Type.String() }),
+							execute: async () => {
+								executions++;
+								return { content: [{ type: "text", text: "unexpected" }], details: {} };
+							},
+						},
+					],
+					settings: {
+						retry: {
+							enabled: true,
+							maxRetries: 1,
+							baseDelayMs: 1,
+							provider: { waitForUsage: { enabled: false } },
+						},
+					},
+				});
+				const model: Model<"openai-completions"> = {
+					...harness.getModel(),
+					api: "openai-completions",
+					provider: "fixture",
+					baseUrl: `http://127.0.0.1:${address.port}/v1`,
+				};
+				const dropped: FauxResponseFactory = async (context) => {
+					const result = await streamOpenAICompletions(model, context, { apiKey: "offline" }).result();
+					nativeResults.push(result);
+					return result;
+				};
+				harness.setResponses([dropped, persistent ? dropped : fauxAssistantMessage("recovered")]);
+				await harness.session.prompt("complete the task");
+				expect(harness.faux.state.callCount).toBe(2);
+				expect(executions).toBe(0);
+				expect(nativeResults[0].stopReason).toBe("error");
+				expect(nativeResults[0].content[0]).toMatchObject({ type: "thinking", thinking: "unfinished" });
+				expect(harness.eventsOfType("auto_retry_start")).toHaveLength(1);
+				expect(harness.eventsOfType("auto_retry_end").map((event) => event.success)).toEqual([!persistent]);
+				expect(harness.session.isRetrying).toBe(false);
+				if (!persistent) expect(getAssistantTexts(harness)).toContain("recovered");
+			} finally {
+				harness?.cleanup();
+				server.closeAllConnections();
+				await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+			}
+		},
+	);
+
 	const harnesses: Harness[] = [];
 
 	afterEach(() => {
