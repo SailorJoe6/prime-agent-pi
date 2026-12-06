@@ -1,9 +1,10 @@
 ---
 id: PAPI-78
 title: Make Slack MCP discoverable and connectable by default
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
+updated_date: '2026-12-06T19:13:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -29,3 +30,11 @@ Upstream stable v0.10.1 includes Slack as a discoverable built-in MCP connector 
 - [ ] #2 The Slack connection uses the supported Slack-hosted MCP endpoint and an authorized pre-registered client with its registered redirect; deterministic offline tests verify authorization and token exchange use the same redirect and do not fall back to dynamic registration or another port. No live secrets in source, catalog fixtures, or tests.
 - [ ] #3 Preserve existing catalog and OAuth behavior for other connectors. Record test and review evidence and any unresolved real-registration or live-service coverage limits explicitly.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Establish the supported Slack desktop OAuth registration before wiring the default connection. Use Slack documentation or registration-owner confirmation for the Slack-hosted MCP endpoint, permitted native-client authentication, and exact registered redirect. Confirm Pi is authorized to use the registration and that any required secret can be supplied through an approved runtime path without distributing it in source or catalog data. Do not copy another product’s credentials or contact live Slack. If access or authorization cannot be established, record the exact missing prerequisite and leave connectability unverified; fixture success is not registration proof.
+2. Add Slack once through the existing production catalog path, preferably a narrowly scoped built-in entry like upstream #3660. Use existing catalog identity and precedence rules so a generated row or refresh does not create a duplicate. Route the normal Slack Connect action through existing pre-registered OAuth wiring; reuse PAPI-48’s `oauthRedirectUri` on both legs and preserve fixed-port conflict behavior without dynamic registration or port fallback. Limit changes to Slack; preserve user configuration and other connector behavior. Add a short user-facing changelog fragment for the shipped behavior.
+3. Prove the change offline. With normal `npm run catalog:assets -- --catalog-dir <pinned catalog>` and isolated state, record Pi source, catalog revision and generated MCP digest. Against catalog `39386892056a676feb7cff071807abb72cbb4e96`, show RED on real `mcp.list_plugins` and `mcp.search_plugins` (Slack absent, Vercel present), then GREEN for exactly one eligible Slack entry with the control unchanged. In the existing MCP manager/OAuth suites, drive the real connection path with dummy values and intercepted exchanges: supported endpoint and pre-registered setup, identical redirect on authorization and token exchange, no dynamic registration or alternate port. Run changed suites directly plus `npm run check` and `npm run check:test-policy`. Independently review the exact candidate and record what is proven for discovery, registration authorization and offline wiring separately. Do not commit generated snapshots or build archives.
+<!-- SECTION:PLAN:END -->
