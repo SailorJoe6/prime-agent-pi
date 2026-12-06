@@ -1,9 +1,10 @@
 ---
 id: PAPI-63
 title: Recover failed factory states and show run feedback
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
+updated_date: '2026-12-06T07:38:00Z'
 labels: []
 milestone: m-1
 dependencies:
@@ -32,3 +33,15 @@ Track the v0.10.1 refinements to baseline named factory runs and terminal feedba
 - [ ] #2 Report run milestones and paused counts, surface factory children in the Agents view, and support the added navigation aliases alongside configured controls.
 - [ ] #3 Refinement-off blocks all factory execution, including library selection; resident states reject retries.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Use upstream v0.10.1 (8aac8692456c00c01d4e53e60e6d3347a3506559) as the behavior reference, not a port of its scheduler or Rust TUI. Build on Pi’s named selection and scoped executor (PAPI-12/13) and existing terminal page (PAPI-14). No restart persistence or later release features.
+
+1. Recovery and guards (AC 1, 3). In the existing Python executor, make Resume after escalation re-admit the selected failed entry without replaying settled predecessors or touching another run. Preserve the existing non-error pause/resume path. Match #3631/#3632 for a confirmed dead worker: retire the exact stale child through the supported cleanup path and replace it once; do not classify ordinary task failures as worker death or loop on replacement death. Preserve run-qualified child labels and expose actionable run/state pause details. Reuse the live refinements setting at execution entry before stored or library lookup/admission; refusal starts no children and writes no state. Reject unsupported resident retries during validation without disabling normal task retries. Use provider-free Python fixtures through supported run/resume/status/watch and definition paths: concurrent runs, fail/resume/re-pause, one replacement and no second replacement, stored/library refusal and enabled control, and resident retry rejection.
+
+2. Feedback and navigation (AC 2). Deliver paused/failed/finished and limit milestones quietly to the owning session without polling, following #3713 (later pauses after Resume notify again). Feed existing Activity/Agents surfaces with separate running and paused counts and actual factory child rows scoped to the owning run/session. Add Left/Right fallback behavior to the existing factory page’s back/confirm actions; a configured binding wins, and ordinary navigation and selected-run action scope remain unchanged. Use provider-free tests of actual owner notice routing and terminal input/render paths: distinct runs/owners, re-pause, running/paused counts and child visibility, default arrows plus rebound keys, and no action on a different run. Prefer existing host and roster seams; if daemon wire changes are needed, follow the repo’s negotiated compatibility/test rules and keep older clients usable.
+
+3. Update relevant factory help/docs and a changelog fragment for visible changes. Run every changed focused suite plus relevant baseline regressions; use deterministic failure/death fixtures and negative controls that show the new checks fail without the behavior. Run npm run check and npm run check:test-policy. Record what was proven and distinguish fixtures from live UAT.
+<!-- SECTION:PLAN:END -->
