@@ -321,55 +321,84 @@ describe("ACP mode end to end", () => {
 	it("queues a follow-up prompt behind injected work instead of rejecting it", async () => {
 		const harness = await createHarness();
 		let releaseInjected!: () => void;
+		let enteredInjected!: () => void;
+		let acceptedNext!: () => void;
+		const injectedEntered = new Promise<void>((resolve) => {
+			enteredInjected = resolve;
+		});
+		const nextAccepted = new Promise<void>((resolve) => {
+			acceptedNext = resolve;
+		});
 		const injectedHeld = new Promise<AssistantMessage>((resolve) => {
 			releaseInjected = () => resolve(fauxAssistantMessage("injected work done"));
 		});
 		harness.setResponses([
 			fauxAssistantMessage("turn one done"),
-			() => injectedHeld,
+			() => {
+				enteredInjected();
+				return injectedHeld;
+			},
 			fauxAssistantMessage("turn two done"),
 		]);
 		const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
-		const injected = injectWorkAfterHeadlessCompletion(connection, harness.session, "injected work");
-		const { client, updates } = connectAcpClient(connection);
-		await client.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {} });
-		const session = await client.request("session/new", { cwd: harness.tempDir, mcpServers: [] });
+		const { client, updates, close } = connectAcpClient(connection);
+		const promptUntilAccepted = harness.session.promptUntilAccepted.bind(harness.session);
+		const admission = vi.spyOn(harness.session, "promptUntilAccepted").mockImplementation(async (text, options) => {
+			await promptUntilAccepted(text, options);
+			if (text === "Second turn") acceptedNext();
+		});
+		let injected: Promise<void> | undefined;
+		let second: Promise<{ stopReason: string }> | undefined;
+		try {
+			await client.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {} });
+			const session = await client.request("session/new", { cwd: harness.tempDir, mcpServers: [] });
+			await expect(
+				client.request("session/prompt", {
+					sessionId: session.sessionId,
+					prompt: [{ type: "text", text: "First turn" }],
+				}),
+			).resolves.toMatchObject({ stopReason: "end_turn" });
 
-		let firstSettled = false;
-		const first = client
-			.request("session/prompt", {
-				sessionId: session.sessionId,
-				prompt: [{ type: "text", text: "First turn" }],
-			})
-			.finally(() => {
-				firstSettled = true;
-			});
-		await vi.waitFor(() => expect(injected()).toBe(true));
-		expect(firstSettled).toBe(false);
-		expect(harness.session.isStreaming).toBe(true);
+			injected = harness.session.prompt("injected work");
+			await injectedEntered;
+			expect(harness.session.isStreaming).toBe(true);
+			let secondSettled = false;
+			const pendingSecond: Promise<{ stopReason: string }> = client
+				.request("session/prompt", {
+					sessionId: session.sessionId,
+					prompt: [{ type: "text", text: "Second turn" }],
+				})
+				.finally(() => {
+					secondSettled = true;
+				});
+			second = pendingSecond;
+			await Promise.race([
+				nextAccepted,
+				pendingSecond.then(() => {
+					throw new Error("ACP prompt completed before the held injected work was released");
+				}),
+			]);
+			expect(secondSettled).toBe(false);
+			releaseInjected();
+			await injected;
+			await expect(pendingSecond).resolves.toMatchObject({ stopReason: "end_turn" });
 
-		let secondSettled = false;
-		const second = client
-			.request("session/prompt", {
-				sessionId: session.sessionId,
-				prompt: [{ type: "text", text: "Second turn" }],
-			})
-			.finally(() => {
-				secondSettled = true;
-			});
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(secondSettled).toBe(false);
-		releaseInjected();
-		await expect(first).resolves.toMatchObject({ stopReason: "end_turn" });
-		await expect(second).resolves.toMatchObject({ stopReason: "end_turn" });
-
-		const text = updates
-			.filter((update) => update.update?.sessionUpdate === "agent_message_chunk")
-			.map((update) => update.update.content.text)
-			.join("");
-		expect(text).toContain("turn two done");
-		harness.cleanup();
-	}, 5_000);
+			const text = updates
+				.filter((update) => update.update?.sessionUpdate === "agent_message_chunk")
+				.map((update) => update.update.content.text)
+				.join("");
+			expect(text).toContain("turn one done");
+			expect(text).toContain("injected work done");
+			expect(text).toContain("turn two done");
+			expect(text.indexOf("injected work done")).toBeLessThan(text.indexOf("turn two done"));
+		} finally {
+			releaseInjected();
+			await Promise.allSettled([injected, second]);
+			admission.mockRestore();
+			close();
+			harness.cleanup();
+		}
+	});
 
 	it("reports the prompt stop reason from its terminal autonomous status", async () => {
 		const harness = await createHarness({

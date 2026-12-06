@@ -1,8 +1,11 @@
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import type { Api, Model, OpenAICompletionsCompat } from "@earendil-works/pi-ai";
-import { getApiProvider, getModels } from "@earendil-works/pi-ai";
+import { completeSimple, getApiProvider, getModels } from "@earendil-works/pi-ai";
 import { getOAuthProvider, registerOAuthProvider } from "@earendil-works/pi-ai/oauth";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
@@ -72,6 +75,91 @@ describe("ModelRegistry", () => {
 	function writeRawModelsJson(providers: Record<string, unknown>) {
 		writeFileSync(modelsJsonPath, JSON.stringify({ providers }));
 	}
+
+	test.each([
+		{ label: "explicit custom", id: "large", configured: 131072, expected: 131072 },
+		{ label: "explicit catalog override", id: "catalog", configured: 131072, expected: 131072 },
+		{ label: "catalog default ceiling", id: "catalog", expected: 32000 },
+		{ label: "omitted custom limit", id: "omitted", expected: 16384 },
+		{ label: "smaller explicit custom limit", id: "small", configured: 8000, expected: 8000 },
+		{ label: "request precedence", id: "large", configured: 131072, requested: 64000, expected: 64000 },
+	])("PAPI-77 sends the $label in the OpenAI Completions request", async ({ id, configured, requested, expected }) => {
+		const requests: { method: string | undefined; path: string | undefined; body?: string }[] = [];
+		const server = createServer(async (request, response) => {
+			const received: (typeof requests)[number] = { method: request.method, path: request.url };
+			requests.push(received);
+			if (received.method !== "POST" || received.path !== "/v1/chat/completions" || requests.length !== 1) {
+				response.writeHead(400).end("Unexpected fixture request");
+				return;
+			}
+			try {
+				received.body = await text(request);
+			} catch {
+				response.writeHead(400).end("Could not read fixture request");
+				return;
+			}
+			response.writeHead(200, { "content-type": "text/event-stream" });
+			response.end(
+				'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+			);
+		});
+		try {
+			await once(server.listen(0, "127.0.0.1"), "listening");
+			const address = server.address();
+			if (!address || typeof address === "string") throw new Error("Expected a TCP fixture address");
+			const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+			const apiKey = "offline-dummy";
+			const catalog = getBundledModels().find(
+				(model) => model.api === "openai-completions" && model.maxTokens > 32000,
+			);
+			if (!catalog) throw new Error("Expected a Completions catalog model with an output limit above 32000");
+			const isCatalog = id === "catalog";
+			const field = isCatalog ? "max_completion_tokens" : "max_tokens";
+			const otherField = isCatalog ? "max_tokens" : "max_completion_tokens";
+			writeRawModelsJson(
+				isCatalog
+					? {
+							[catalog.provider]: {
+								baseUrl,
+								compat: { maxTokensField: field },
+								modelOverrides:
+									configured === undefined ? undefined : { [catalog.id]: { maxTokens: configured } },
+							},
+						}
+					: {
+							"offline-custom": {
+								baseUrl,
+								apiKey,
+								api: "openai-completions",
+								compat: { maxTokensField: field },
+								models: [{ id, contextWindow: 393216, maxTokens: configured }],
+							},
+						},
+			);
+			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+			expect(registry.getError()).toBeUndefined();
+			const model = isCatalog ? registry.find(catalog.provider, catalog.id) : registry.find("offline-custom", id);
+			if (!model) throw new Error(`Expected model ${id}`);
+			const result = await completeSimple(
+				model,
+				{ messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+				{ apiKey, maxTokens: requested },
+			);
+			expect(result.stopReason, result.errorMessage).toBe("stop");
+			expect(requests).toHaveLength(1);
+			expect(requests[0]).toMatchObject({ method: "POST", path: "/v1/chat/completions" });
+			const body: unknown = JSON.parse(requests[0]?.body ?? "");
+			expect(body).toMatchObject({ model: model.id, [field]: expected });
+			expect(body).not.toHaveProperty(otherField);
+		} finally {
+			if (server.listening) {
+				await new Promise<void>((resolve, reject) => {
+					server.close((error) => (error ? reject(error) : resolve()));
+					server.closeAllConnections();
+				});
+			}
+		}
+	});
 
 	describe("baseUrl override (no custom models)", () => {
 		test("overriding baseUrl keeps every built-in model and rewrites only that provider", () => {
