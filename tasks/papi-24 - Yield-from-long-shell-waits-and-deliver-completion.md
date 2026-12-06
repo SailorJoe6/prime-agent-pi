@@ -1,10 +1,10 @@
 ---
 id: PAPI-24
 title: Yield from long shell waits and deliver completion
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T17:32:00Z'
+updated_date: '2026-12-06T18:22:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -74,10 +74,14 @@ AC2 correction (2026-12-06): independent owner review of candidate 695489ef83a50
 - npm run check and standalone npm run check:test-policy pass after correction. Full modified file run uv run --locked python -m unittest test.test_repl: 128 total, 125 pass, 1 failure and 2 errors. Same three previously reproduced baseline failures remain: PAPI-14 factory.progress vs rlm.run ordering, eager asyncio import assertion, deferred-boot ready timeout. No unrelated fixes or skipped tests. Environment remains macOS arm64/Python3.11.11; no new Windows/live-provider evidence.
 - Evidence: /tmp/papi-24-evidence/notifier-red.txt, notifier-green.txt, notifier-seed24.txt, notifier-seed2401.txt, notifier-check.txt, notifier-test-policy.txt, notifier-full-repl.txt. Prior host/faux-provider seed evidence above remains from candidate 695489ef8; host code is unchanged in this correction. Documentation now states the per-handle/thread fallback explicitly.
 - Three correction files: prime-agent-runtime/src/rlm/bash.py, prime-agent-runtime/test/test_repl.py, packages/coding-agent/docs/rlm.md. Published evidence under the owner-coordinated expected-tip window; status and milestone unchanged. No merge, release, activation or restart.
+
+Final owner verification for code 4bd5f3d11a0576ee06aff0c1ea7d7e120d6bb651, based on 567135496a9d2e57febb94a04e86f26dfbe104b5: bounded waits require the completion notifier on the originating cell event loop. A real socket-gated worker asyncio.run case failed on 9e2aee8877e4c60d5ccbfeccfd97e0eb392891aa by scheduling a deadline, then passed with final BashResult and exit 7. All six focused process tests passed with seeds 24 and 2401, including a wired same-handle snapshot and one completion, short/default/unwired and worker fallback, and cancellation. Repository and test-policy checks passed. Full REPL: 125/128, with the same three documented unchanged baseline failures; host owner routing is composed from prior unchanged host coverage, not new live-provider or Windows proof. Independent Astra review of the exact code found no material issue; owner and overseer accepted the bounded v0.10.1 behavior. No v0.10.3 policy, code integration, or release in this publication.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Implemented opt-in ordinary bash bounded awaits with separate BashSnapshot, same live handle and existing owner-session completion route. Default/None/unwired callers retain BashResult and completion-waiting behavior. Corrected the reviewed missing-notifier gap: a handle created through asyncio.to_thread falls back to final BashResult because no notifier was actually registered; no new routing or protocol. Deterministic real-process RED/GREEN regression and all six focused tests pass both shuffle seeds; repository checks pass. Full REPL suite remains 125/128 with three documented baseline startup/factory failures. Prior candidate and review history retained. Candidate awaits Conversation review; status remains In Progress.
+
+Reviewed v0.10.1 bounded shell-wait candidate: 4bd5f3d11a0576ee06aff0c1ea7d7e120d6bb651. Worker handles without a notifier on the cell loop keep final-result waits. Focused regressions passed; three unchanged baseline REPL failures remain. Ready for integration review; not merged or released.
 <!-- SECTION:FINAL_SUMMARY:END -->
