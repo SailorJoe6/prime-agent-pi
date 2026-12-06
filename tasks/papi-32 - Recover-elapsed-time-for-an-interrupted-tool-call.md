@@ -1,10 +1,10 @@
 ---
 id: PAPI-32
 title: Recover elapsed time for an interrupted tool call
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T04:14:00Z'
+updated_date: '2026-12-06T04:15:00Z'
 labels: []
 milestone: m-1
 dependencies: []
