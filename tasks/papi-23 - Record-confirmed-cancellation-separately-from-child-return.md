@@ -1,10 +1,10 @@
 ---
 id: PAPI-23
 title: Record confirmed cancellation separately from child return
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-06T23:26:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -32,3 +32,12 @@ v0.10.2 records a cancellation edge (71beca9478f5), supervisor + parent semantic
 - [ ] #2 Refused abort leaves child live/retryable with no cancel edge.
 - [ ] #3 Natural completion records normal return only.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the existing explicit cancel, live-child deletion and parent termination paths through `agent-session.ts` and the daemon. Identify where each confirms cancellation versus where it merely requests an abort or performs cleanup. Use the existing durable session identities and the request associated with the child, not the parent’s latest unrelated request; preserve current cancellation, deletion and Python caller behavior.
+2. At the confirmed cancellation boundary (not merely an accepted delete or a truthy subtree result), record one request-anchored parent-to-child cancellation edge with the actual cause in the parent semantic ledger. Coordinate supervisor and parent paths so they do not double-record or record a clean return for the same canceled run. Leave refused aborts live and retryable without a cancellation edge; leave natural return on the existing return path. Do not infer cancellation from restart, update, or orphan settlement.
+3. Keep legacy ledger records and return readers usable without migration. Prefer leaving the daemon wire unchanged; if optional wire metadata is needed, negotiate it under the repository compatibility rules and verify fallback. Preserve public extensibility, Orca, Prime Claw and Python integration contracts.
+4. In existing offline daemon/session and semantic-ledger suites, drive confirmed cancel, delete-live and parent termination through their real supported entry points and inspect the persisted parent ledger: one edge per affected child, correct IDs/request/cause, no clean return. Exercise a refused abort that remains retryable and natural completion with only the existing return edge. Verify legacy read/return behavior and that restart/update alone do not record cancellation. Use deterministic completion signals and prove tests fail with the behavior removed. Run changed suites directly, focused ordering cases with multiple shuffle seeds, `npm run check` and `npm run check:test-policy`. Add a short reader-facing record description and changelog fragment if applicable; record exact results and limits on this ticket.
+<!-- SECTION:PLAN:END -->
