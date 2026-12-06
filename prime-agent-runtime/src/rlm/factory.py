@@ -664,24 +664,35 @@ class FactoryRuns:
                 ready.append(target)
                 run.notify()
 
-        async def fail(entry: _Entry, reason: str) -> None:
+        async def fail(entry: _Entry, reason: str) -> bool:
             nonlocal retire
             if entry.failed or run.state != "running":
-                return
+                return False
             entry.failed = True
             if latest[entry.key] == entry.sequence:
                 run.nodes[entry.key] = "error"
             detail = f"{entry.key}: {reason}"
-            run.error = run.error or detail
+            prior_error = run.error
+            run.error = prior_error or detail
             policy = by_id[entry.key].get("failure_policy", run.machine["run"]["failure_policy"])
             if policy == "fail_fast":
                 retire = True
                 run.state = "error"
-                return
+                return False
             if policy == "escalate":
                 await self._pause(run, detail)
-            if run.state == "running":
+                if run.state == "running":
+                    run.error = prior_error
+                    return True
+            elif run.state == "running":
                 await settle(entry)
+            return False
+
+        async def fail_admission(entry: _Entry, reason: str) -> None:
+            if await fail(entry, reason):
+                # Keep the logical entry, but isolate its retry from old in-flight items.
+                retry = _Entry(entry.sequence, entry.key, entry.prompts)
+                pending.extendleft((retry, item, 1) for item in reversed(range(len(retry.prompts))))
 
         try:
             while (ready or pending or run.active) and run.state == "running":
@@ -696,10 +707,15 @@ class FactoryRuns:
                         state = by_id[current]
                         sequence += 1
                         latest[current] = sequence
-                        try:
-                            entry = _Entry(sequence, current, _entry_prompts(state, outputs))
-                        except ValueError as exc:
-                            await fail(_Entry(sequence, current, []), str(exc))
+                        entry = None
+                        while run.state == "running":
+                            try:
+                                entry = _Entry(sequence, current, _entry_prompts(state, outputs))
+                                break
+                            except ValueError as exc:
+                                if not await fail(_Entry(sequence, current, []), str(exc)):
+                                    break
+                        if entry is None:
                             continue
                         if not entry.prompts:
                             run.children.pop(current, None)
@@ -726,7 +742,7 @@ class FactoryRuns:
                                              model=subagent.get("model"), thinking=subagent.get("thinking"))
                     except Exception as exc:
                         pending.popleft()
-                        await fail(entry, str(exc))
+                        await fail_admission(entry, str(exc))
                         continue
                     pending.popleft()
                     admitted += 1
@@ -785,12 +801,12 @@ class FactoryRuns:
                         # Retry this rendered item, not its graph entry or its siblings.
                         pending.appendleft((entry, item, attempt + 1))
                     else:
-                        await fail(entry, result.error or f"child settled with status {result.status!r}")
+                        await fail_admission(entry, result.error or f"child settled with status {result.status!r}")
                     continue
                 state_budget_ms = by_id[current].get("budget_ms")
                 elapsed_ms = (observed_at - admitted_at) * 1000
                 if state_budget_ms is not None and elapsed_ms > state_budget_ms:
-                    await fail(entry, f"state budget_ms {state_budget_ms} exceeded ({int(elapsed_ms)}ms)")
+                    await fail_admission(entry, f"state budget_ms {state_budget_ms} exceeded ({int(elapsed_ms)}ms)")
                     continue
                 entry.answers[item] = result.answer_preview or ""
                 entry.remaining -= 1

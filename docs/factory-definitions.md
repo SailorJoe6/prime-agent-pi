@@ -207,14 +207,16 @@ Set `run.failure_policy` to choose what happens, or set `failure_policy` on
 an individual state to override it:
 
 - `escalate` (default): pause the run without cancelling admitted siblings.
-  Resume that run by ID to process the failure and continue without replay.
+  Resume that run by ID to retry the failed entry, without replaying settled
+  predecessor states or affecting other runs. If the entry fails again, the
+  run pauses again. A `foreach` entry resumes with a fresh set of item attempts.
 - `continue`: keep processing eligible work without pausing or cancelling
   siblings. The run finishes with `state: "error"` if any entry failed.
 - `fail_fast`: end the run with `state: "error"`, without starting downstream
   work, and cancel only its remaining active children.
 
 A failed entry has no outputs. Unguarded transitions and joins can use its
-settlement after `continue` or resume, but a required input from that failure
+settlement under `continue`, but a required input from that failure
 fails the dependent before admission. Optional inputs use the usual missing
 value. Failed `foreach` entries do not admit more items or publish partial outputs.
 

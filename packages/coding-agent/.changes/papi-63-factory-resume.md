@@ -1,0 +1,1 @@
+- Fixed Factory Resume to retry the failed state in the selected run without restarting completed predecessors.
