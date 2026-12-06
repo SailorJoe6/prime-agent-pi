@@ -15,7 +15,12 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { EventLog } from "../../core/event-log.js";
 import { canonicalSessionPath } from "../../core/session-lease.js";
-import { getSessionArtifactPathForFile, readSessionInfo, type SessionInfo } from "../../core/session-manager.js";
+import {
+	getSessionArtifactPathForFile,
+	isSafeSessionId,
+	readSessionInfo,
+	type SessionInfo,
+} from "../../core/session-manager.js";
 import { readFirstLineSync, readLinesAsBuffers } from "../../utils/file-lines.js";
 
 /**
@@ -182,13 +187,13 @@ export function createRlmLedgerRegistrySeedSource(): RlmLedgerSeedSource {
 					const header = JSON.parse(firstLine) as { id?: unknown };
 					if (typeof header.id === "string") headerId = header.id;
 				}
+				if (!headerId) return [];
+				return readLegacyRlmSubagentRegistry(
+					join(getSessionArtifactPathForFile(sessionFile, headerId), "rlm-subagents.jsonl"),
+				);
 			} catch {
 				return [];
 			}
-			if (!headerId) return [];
-			return readLegacyRlmSubagentRegistry(
-				join(getSessionArtifactPathForFile(sessionFile, headerId), "rlm-subagents.jsonl"),
-			);
 		},
 	};
 }
@@ -461,7 +466,8 @@ export class RlmSpawnLedger {
 			if (!rows.some((row) => cachedCanonicalSessionPath(row.path) === target)) {
 				try {
 					if ((await stat(target)).isFile()) {
-						return [await this.sessionRow(target, 0, undefined, undefined)];
+						const row = await this.sessionRow(target, 0, undefined, undefined);
+						return row ? [row] : [];
 					}
 				} catch {
 					// fall through to the (possibly empty) sibling rows
@@ -481,7 +487,8 @@ export class RlmSpawnLedger {
 		} catch {
 			return [];
 		}
-		return [await this.sessionRow(target, 0, undefined, undefined)];
+		const row = await this.sessionRow(target, 0, undefined, undefined);
+		return row ? [row] : [];
 	}
 
 	private enqueue<T>(fn: () => Promise<T> | T): Promise<T> {
@@ -609,18 +616,18 @@ export class RlmSpawnLedger {
 		});
 		const rows: SessionInfo[] = [];
 		for (const rootPath of rootPaths) {
-			rows.push(await this.sessionRow(rootPath, 0, undefined, undefined, metadataArtifact));
+			const row = await this.sessionRow(rootPath, 0, undefined, undefined, metadataArtifact);
+			if (row) rows.push(row);
 		}
 		for (const edge of alive) {
-			rows.push(
-				await this.sessionRow(
-					cachedCanonicalSessionPath(edge.child),
-					edge.depth,
-					cachedCanonicalSessionPath(edge.parent),
-					edge.name,
-					metadataArtifact,
-				),
+			const row = await this.sessionRow(
+				cachedCanonicalSessionPath(edge.child),
+				edge.depth,
+				cachedCanonicalSessionPath(edge.parent),
+				edge.name,
+				metadataArtifact,
 			);
+			if (row) rows.push(row);
 		}
 		return rows;
 	}
@@ -631,10 +638,10 @@ export class RlmSpawnLedger {
 		parentPath: string | undefined,
 		name: string | undefined,
 		metadataArtifact?: string,
-	): Promise<SessionInfo> {
+	): Promise<SessionInfo | null> {
 		let id = basename(path, ".jsonl");
 		let loadMetadata = true;
-		if (metadataArtifact !== undefined) {
+		{
 			// Imported filenames need not match the session id. If the bounded header
 			// probe is inconclusive, keep the ordinary read so schedules are not hidden.
 			let bytesRead = 0;
@@ -650,17 +657,24 @@ export class RlmSpawnLedger {
 					} catch {
 						continue;
 					}
-					if (header?.type === "session" && typeof header.id === "string") id = header.id;
-					loadMetadata = await stat(join(getSessionArtifactPathForFile(path, id), metadataArtifact)).then(
-						() => true,
-						() => false,
-					);
+					if (header?.type === "session") {
+						if (!isSafeSessionId(header.id)) return null;
+						id = header.id;
+					}
+					if (metadataArtifact !== undefined) {
+						loadMetadata = await stat(join(getSessionArtifactPathForFile(path, id), metadataArtifact)).then(
+							() => true,
+							() => false,
+						);
+					}
 					break;
 				}
 			} catch {
 				// Unreadable probes use the ordinary best-effort metadata read.
 			}
 		}
+
+		if (!isSafeSessionId(id)) return null;
 
 		// Display-grade fields are best-effort from the ordinary session-info
 		// read; topology (path, depth, parent) comes EXCLUSIVELY from the

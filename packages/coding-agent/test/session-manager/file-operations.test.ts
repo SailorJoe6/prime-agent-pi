@@ -51,6 +51,27 @@ import {
 import { sessionUsageSummaryFrom } from "../../src/core/usage.js";
 
 describe("PAPI-74 saved-session artifact boundary", () => {
+	it("keeps the active transcript after a rejected session switch and subsequent real append", () => {
+		const root = mkdtempSync(join(tmpdir(), "papi74-switch-"));
+		try {
+			const manager = SessionManager.create(root, join(root, "sessions"));
+			manager.flushNow();
+			const originalFile = manager.getSessionFile();
+			if (!originalFile) throw new Error("Missing original file");
+			const originalId = manager.getSessionId();
+			const rejected = join(root, "rejected.jsonl");
+			const content = `${JSON.stringify({ type: "session", version: 3, id: "../outside", cwd: root })}\n`;
+			writeFileSync(rejected, content);
+			expect(() => manager.setSessionFile(rejected)).toThrow(/Invalid session ID/);
+			manager.appendSessionInfo("still original");
+			expect(manager.getSessionFile()).toBe(originalFile);
+			expect(manager.getSessionId()).toBe(originalId);
+			expect(SessionManager.open(originalFile).getSessionName()).toBe("still original");
+			expect(readFileSync(rejected, "utf8")).toBe(content);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
 	it.each(["", ".", "/abs/outside", "nested/session", "..\\outside", "nul\0id", null, 7, undefined])(
 		"rejects malformed ID %j without replacing its transcript",
 		async (id) => {

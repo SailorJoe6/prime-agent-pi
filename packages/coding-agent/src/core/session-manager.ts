@@ -327,7 +327,7 @@ export function getSessionArtifactsRoot(sessionDir: string): string {
 	return join(dirname(sessionDir), "session-artifacts");
 }
 
-function isSafeSessionId(value: unknown): value is string {
+export function isSafeSessionId(value: unknown): value is string {
 	return typeof value === "string" && value.length > 0 && value !== "." && value !== ".." && !/[\\/\0]/.test(value);
 }
 
@@ -1786,10 +1786,14 @@ export class SessionManager {
 	 * lets the async daemon path skip the synchronous re-read.
 	 */
 	setSessionFile(sessionFile: string, preloadedEntries?: FileEntry[]): void {
-		this.sessionFile = resolve(sessionFile);
-		if (existsSync(this.sessionFile)) {
-			if (this.persist && preloadedEntries === undefined) repairJsonlDamage(this.sessionFile);
-			this.fileEntries = preloadedEntries ?? loadEntriesFromFile(this.sessionFile);
+		const prospectiveFile = resolve(sessionFile);
+		if (existsSync(prospectiveFile)) {
+			if (this.persist && preloadedEntries === undefined) repairJsonlDamage(prospectiveFile);
+			const entries = preloadedEntries ?? loadEntriesFromFile(prospectiveFile);
+			const header = entries.find((e) => e.type === "session") as SessionHeader | undefined;
+			if (entries.length > 0) assertSafeSessionId(header?.id);
+			this.sessionFile = prospectiveFile;
+			this.fileEntries = entries;
 			this._refreshHasAssistantEntry();
 
 			// If file was empty or corrupted (no valid header), truncate and start fresh
@@ -1803,9 +1807,7 @@ export class SessionManager {
 				return;
 			}
 
-			const header = this.fileEntries.find((e) => e.type === "session") as SessionHeader | undefined;
-			assertSafeSessionId(header?.id);
-			this.sessionId = header.id;
+			this.sessionId = header!.id;
 
 			let shouldRewrite = migrateToCurrentVersion(this.fileEntries);
 			if (header?.parentSession && !isValidRlmDepth(header.rlmDepth)) {
@@ -1819,9 +1821,8 @@ export class SessionManager {
 			this._buildIndex();
 			this.flushed = true;
 		} else {
-			const explicitPath = this.sessionFile;
 			this.newSession();
-			this.sessionFile = explicitPath; // preserve explicit path from --resume selector
+			this.sessionFile = prospectiveFile; // preserve explicit path from --resume selector
 		}
 	}
 

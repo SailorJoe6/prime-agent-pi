@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lock } from "proper-lockfile";
@@ -465,6 +465,30 @@ describe("daemon supervisor heartbeat aggregation", () => {
 });
 
 describe("daemon supervisor passive scheduled-jobs snapshot", () => {
+	it("PAPI-74 lists valid passive jobs in a real mixed directory with an unsafe header", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "papi74-passive-"));
+		tempDirs.push(directory);
+		const supervisor = createSupervisorHarness(directory);
+		const sessionsDir = join(directory, "sessions");
+		const manager = SessionManager.create(directory, sessionsDir);
+		manager.flushNow();
+		const file = manager.getSessionFile();
+		const artifact = manager.getSessionArtifactDir();
+		if (!file || !artifact) throw new Error("Missing session paths");
+		writeFileSync(join(sessionsDir, "000-bad.jsonl"), `${JSON.stringify({ type: "session", id: "../outside" })}\n`);
+		const store = AgentCronJobStore.forSessionArtifacts();
+		store.registerSessionArtifact(manager.getSessionId(), artifact);
+		const job = await store.createHeartbeat({
+			activeSessionId: manager.getSessionId(),
+			sessionId: manager.getSessionId(),
+			sessionFile: file,
+			cwd: directory,
+			scheduleText: "every 1h",
+			prompt: "continue",
+		});
+		const response = await supervisor.handleCommand({} as DaemonSocketClient, { type: "heartbeats_list" });
+		expect(response).toMatchObject({ success: true, data: { heartbeats: [{ job: { id: job.id } }] } });
+	});
 	it("keeps the passive snapshot honest across residency gains without disk scans", async () => {
 		const supervisor = createSupervisorHarness();
 		const family = vi.spyOn(supervisor.rlmSpawnLedger(), "family");
