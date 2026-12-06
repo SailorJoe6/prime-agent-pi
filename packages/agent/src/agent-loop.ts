@@ -636,7 +636,7 @@ async function executeToolCallsSequential(
 				isError: preparation.isError,
 			};
 		} else {
-			const executed = await executePreparedToolCall(preparation, signal, emit);
+			const executed = await executePreparedToolCall(preparation, signal, emit, config.onToolExecutionProgress);
 			finalized = await finalizeExecutedToolCall(
 				currentContext,
 				assistantMessage,
@@ -695,7 +695,7 @@ async function executeToolCallsParallel(
 		}
 
 		finalizedCalls.push(async () => {
-			const executed = await executePreparedToolCall(preparation, signal, emit);
+			const executed = await executePreparedToolCall(preparation, signal, emit, config.onToolExecutionProgress);
 			const finalized = await finalizeExecutedToolCall(
 				currentContext,
 				assistantMessage,
@@ -828,7 +828,9 @@ async function executePreparedToolCall(
 	prepared: PreparedToolCall,
 	signal: AbortSignal | undefined,
 	emit: AgentEventSink,
+	onProgress: AgentLoopConfig["onToolExecutionProgress"],
 ): Promise<ExecutedToolCallOutcome> {
+	const progressTimer = onProgress ? startToolProgress(prepared.toolCall, signal, onProgress) : undefined;
 	const updateEvents: Promise<void>[] = [];
 	let acceptingUpdates = true;
 
@@ -853,6 +855,7 @@ async function executePreparedToolCall(
 			}),
 			signal,
 		);
+		clearInterval(progressTimer);
 		acceptingUpdates = false;
 		try {
 			await raceWithAbort(
@@ -866,6 +869,7 @@ async function executePreparedToolCall(
 		}
 		return { result, isError: false };
 	} catch (error) {
+		clearInterval(progressTimer);
 		acceptingUpdates = false;
 		await raceWithAbort(
 			Promise.all(updateEvents).then(() => undefined),
@@ -878,6 +882,28 @@ async function executePreparedToolCall(
 			isError: true,
 		};
 	}
+}
+
+function startToolProgress(
+	toolCall: AgentToolCall,
+	signal: AbortSignal | undefined,
+	onProgress: NonNullable<AgentLoopConfig["onToolExecutionProgress"]>,
+): ReturnType<typeof setInterval> {
+	const started = performance.now();
+	let reporting = false;
+	return setInterval(async () => {
+		if (reporting || signal?.aborted) {
+			return;
+		}
+		reporting = true;
+		try {
+			await onProgress({ toolCallId: toolCall.id, toolName: toolCall.name, elapsedMs: performance.now() - started });
+		} catch {
+			// Progress is observational and must not change the tool outcome.
+		} finally {
+			reporting = false;
+		}
+	}, 1_000);
 }
 
 async function finalizeExecutedToolCall(

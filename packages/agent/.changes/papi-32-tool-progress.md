@@ -1,0 +1,1 @@
+- Added opt-in elapsed progress for quiet tools in the local agent loop.

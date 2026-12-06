@@ -249,6 +249,13 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 */
 	toolExecution?: ToolExecutionMode;
 
+	/** Best-effort live elapsed time for active tool bodies, independent of partial results. */
+	onToolExecutionProgress?: (progress: {
+		toolCallId: string;
+		toolName: string;
+		elapsedMs: number;
+	}) => void | Promise<void>;
+
 	/**
 	 * Called before a tool is executed, after arguments have been validated.
 	 *

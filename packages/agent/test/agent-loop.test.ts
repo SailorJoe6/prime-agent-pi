@@ -109,6 +109,97 @@ function identityConverter(messages: AgentMessage[]): Message[] {
 }
 
 describe("agentLoop with AgentMessage", () => {
+	it.each([
+		{ settlement: "success", mode: "parallel" },
+		{ settlement: "failure", mode: "sequential" },
+		{ settlement: "abort", mode: "parallel" },
+	] as const)("PAPI-32: reports quiet tool progress until $settlement ($mode)", async ({ settlement, mode }) => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance", "Date"] });
+		const controller = new AbortController();
+		let signalEntered!: () => void;
+		let finishWork!: () => void;
+		let failWork!: (error: Error) => void;
+		const entered = new Promise<void>((resolve) => {
+			signalEntered = resolve;
+		});
+		const work = new Promise<void>((resolve, reject) => {
+			finishWork = resolve;
+			failWork = reject;
+		});
+		const params = Type.Object({});
+		const tool: AgentTool<typeof params> = {
+			name: "quiet",
+			label: "Quiet",
+			description: "Does not stream output",
+			parameters: params,
+			execute: async () => {
+				signalEntered();
+				await work;
+				return { content: [{ type: "text", text: "done" }], details: {} };
+			},
+		};
+		const events: string[] = [];
+		const progress = vi.fn<NonNullable<AgentLoopConfig["onToolExecutionProgress"]>>(() => {
+			events.push("progress");
+			if (settlement === "failure") throw new Error("observer failure");
+		});
+		let first = true;
+		const run = runAgentLoop(
+			[createUserMessage("Hello")],
+			{ systemPrompt: "", messages: [], tools: [tool] },
+			{
+				model: createModel(),
+				convertToLlm: identityConverter,
+				toolExecution: mode,
+				onToolExecutionProgress: progress,
+			},
+			(event) => {
+				if (event.type.startsWith("tool_execution_")) events.push(event.type);
+			},
+			controller.signal,
+			() => {
+				const stream = new MockAssistantStream();
+				const message = first
+					? createAssistantMessage([{ type: "toolCall", id: "quiet_1", name: "quiet", arguments: {} }], "toolUse")
+					: createAssistantMessage([{ type: "text", text: "done" }]);
+				first = false;
+				queueMicrotask(() => stream.push({ type: "done", reason: "stop", message }));
+				return stream;
+			},
+		);
+		try {
+			await Promise.race([
+				entered,
+				run.then(() => {
+					throw new Error("Run settled without starting the quiet tool");
+				}),
+			]);
+			expect(events).toEqual(["tool_execution_start"]);
+			await vi.advanceTimersByTimeAsync(1_000);
+			vi.setSystemTime(new Date("2000-01-01T00:00:00Z"));
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(progress.mock.calls).toEqual([
+				[{ toolCallId: "quiet_1", toolName: "quiet", elapsedMs: 1_000 }],
+				[{ toolCallId: "quiet_1", toolName: "quiet", elapsedMs: 2_000 }],
+			]);
+			if (settlement === "failure") failWork(new Error("tool failure"));
+			else if (settlement === "abort") controller.abort();
+			else finishWork();
+			const messages = await run;
+			expect(messages.find((message) => message.role === "toolResult")).toMatchObject({
+				toolCallId: "quiet_1",
+				isError: settlement !== "success",
+			});
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(events).toEqual(["tool_execution_start", "progress", "progress", "tool_execution_end"]);
+		} finally {
+			controller.abort();
+			finishWork();
+			await run.catch(() => undefined);
+			vi.useRealTimers();
+		}
+	});
+
 	it("should preserve a terminal response when abort fires after done", async () => {
 		const context: AgentContext = {
 			systemPrompt: "You are helpful.",
