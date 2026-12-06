@@ -4,7 +4,7 @@ title: Explain fresh scoped default resolution
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-06T05:37:00Z'
+updated_date: '2026-12-06T05:42:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -24,6 +24,13 @@ modified_files:
   - packages/coding-agent/src/core/model-registry.ts
   - packages/coding-agent/test/daemon-mode.test.ts
   - packages/coding-agent/docs/session-format.md
+  - packages/coding-agent/.changes/papi-41-scoped-sdk-startup.md
+  - packages/coding-agent/src/core/model-resolver.ts
+  - >-
+    packages/coding-agent/test/suite/regressions/4685-daemon-client-modes.test.ts
+  - packages/coding-agent/src/core/sdk.ts
+  - packages/coding-agent/test/sdk-session-manager.test.ts
+  - packages/coding-agent/docs/sdk.md
 type: feature
 ordinal: 41000
 ---
@@ -59,4 +66,12 @@ SDK slice at 2c9dac16d1ddf3cac4f8862c7b659ab828863747: fresh SDK create without 
 Interactive startup slice at d3abfb138b5eb443d1bb730c3eeac4a08b723157: runtime creation passes original --models/enabledModels patterns into shared fresh scoped selection. Daemon summary supplies the opening reason, and startup-model-fallback custom entries persist that reason outside model context. In-process daemon create tests with stubbed registry readiness prove delayed-grant selection/no fallback record, denial with scoped fallback, deadline wording, empty scope (no persisted model), and explicit/saved precedence. Five suites passed 233 tests per seed (41 and 3628); dropping the saved reason failed all three fallback cases while the grant control passed. npm run check and npm run check:test-policy passed. No actual provider refresh, CLI subprocess/socket, or TUI end-to-end proof in this checkpoint. Reviewed existing refresh fingerprint guard and added wait intent for ambiguous exact bare IDs without changing final scope resolution; same-auth/team behavior was not independently proven here. Both aggregate criteria remain open for review.
 
 Accepted bounded review revision of d3abfb138: keep original fresh headless and interactive --api-key --models scope until shared readiness, including an empty early match; preserve explicit and saved precedence and existing provider/key binding. Replace preliminary interactive output with the daemon opening outcome. Report observed availability only, not inferred pending private auth. Validate fixture-backed CLI output and persisted reason without a live provider; no change to Print restore.
+
+Bounded CLI/opening revision at ed285447b287acd8811b7a2fc3b0c6974f7fccf4. Fresh headless and interactive --api-key --models reach the same scoped readiness decision; the early key lookup binds only its existing provider and never becomes an explicit model. Ordinary interactive launch reads the attached daemon scope instead of presenting a preliminary list; unavailability at the readiness deadline no longer claims private auth was pending. Daemon create fixtures verify delayed interactive and JSON grant, preserved key binding, opening connection state, scoped fallback/empty scope, truthful deadline wording, reason readback, and explicit/saved precedence. Real offline JSON CLI subprocess + daemon test verifies no stdout on empty scope and machine JSON plus a faux-only fallback on success, with the reason on stderr. The empty-scope assertion fails on the pre-revision checkpoint (false success and a JSON header); prior negative controls cover removing the wait and reason persistence. Five focused suites passed 237 tests each with seeds 41 and 3628; all 22 daemon-client regressions passed with seed 41 and the new CLI regression also passed with 3628. npm run check and npm run check:test-policy passed. The interactive opening scope is verified at the daemon connection-state boundary, not via a rendered TUI or real private grant fetch. No live provider, Print restore change, release, activation or restart.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Fresh scoped startup uses one readiness-aware selection for SDK, interactive, and headless CLI. An eligible private default can win; otherwise the opening and saved history explain the scoped fallback. Offline CLI and daemon fixtures validate the candidate; rendered TUI and real grant fetch are not covered.
+<!-- SECTION:FINAL_SUMMARY:END -->
