@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:38:00Z'
+updated_date: '2026-12-06T22:42:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -14,6 +14,20 @@ references:
     https://github.com/PrimeIntellect-ai/prime-agent/commit/c3f4ac87bff4816ab9c7084a4e4ec122d6fb5f17
   - >-
     https://github.com/PrimeIntellect-ai/prime-agent-catalog/tree/39386892056a676feb7cff071807abb72cbb4e96
+documentation:
+  - docs/slack-mcp.md
+  - docs/mcp-fixed-oauth-callback.md
+modified_files:
+  - docs/mcp-fixed-oauth-callback.md
+  - docs/slack-mcp.md
+  - packages/ai/src/mcp/catalog.ts
+  - packages/ai/test/mcp-catalog.test.ts
+  - packages/ai/.changes/papi-78-slack-mcp.md
+  - packages/coding-agent/src/core/mcp/service-catalog.ts
+  - packages/coding-agent/test/mcp-manager.test.ts
+  - packages/coding-agent/test/mcp-provider-identity.test.ts
+  - packages/coding-agent/test/mcp-service-catalog.test.ts
+  - packages/coding-agent/.changes/papi-78-slack-mcp.md
 type: feature
 ordinal: 78000
 ---
@@ -61,4 +75,16 @@ Outcome/limits: default discovery and connectability are still unimplemented and
 The earlier requirement for a separate Pi-owned app or registration-owner approval as a prerequisite is retracted. Upstream stable `8aac8692456c00c01d4e53e60e6d3347a3506559` ships Slack’s documented public desktop client and fixed callback, using PKCE and state without a client secret. Slack’s harness guide publishes that ID for its Claude plugin; the consent page may show Claude. No concrete provider requirement for separate registration was found. The owning Conversation accepted the upstream path for this bounded parity work. Workspace-admin approval, scopes, and provider limits still apply. This decision does not claim a live sign-in or provider endorsement. Resume the existing Episode; no app or credentials should be created.
 
 2026-12-06 — Accepted revised plan 1cea15a5d0e3593454a31a0c4117bf7142ae5333; implementing one default discovery/Connect slice. The separate-app prerequisite is retracted, not a current blocker. Fetched exact public catalog 39386892056a676feb7cff071807abb72cbb4e96: plugins/catalog.v2.json SHA-256 522afc14718342083874517e0040c38f9b7a131ebfcd84c3ad9e78879605737c; models/catalog.v1.json SHA-256 7849be3a586fad0b5671de5b674da2e914745528f8520e9240f87a180befb11d. Normal catalog:assets --catalog-dir generation succeeded (1369 models, 42 transport tuples, 69 MCP services; no fixture flags). Adding the compiled Slack row (not a reserved legacy id), exact-endpoint desktop identity defaults, docs and existing-suite regressions. Initial test launch found no worktree node_modules; installing lockfile dependencies locally without changing dependency versions. Initial ad hoc probe resolved primary workspace imports, so it is not accepted as candidate RED/GREEN proof; rerun against the explicit Episode toolchain. No live Slack OAuth/MCP, app/credential changes, build/package/release actions or user-state writes.
+
+2026-12-06 — Bounded slice implemented; offline evidence ready for candidate review.
+
+Production change: compiled Slack metadata adds default discovery once without reserving the pre-existing user-server id. The shared host provider factory supplies the documented public desktop client and localhost:3118 redirect only at the exact Slack endpoint when no explicit client identity fields are configured. Explicit custom identities/settings and all other endpoints keep existing behavior. Normal staged Connect, finalized provider, verification and manager refresh use that shared path. No OAuth engine rewrite or catalog schema expansion.
+
+Pinned-catalog RED/GREEN: normal generated assets from 39386892056a676feb7cff071807abb72cbb4e96 retain MCP digest 522afc14718342083874517e0040c38f9b7a131ebfcd84c3ad9e78879605737c and models digest 7849be3a586fad0b5671de5b674da2e914745528f8520e9240f87a180befb11d. From the Episode with explicit Episode tsconfig and temporary empty auth/connection stores, real McpManager host handlers mcp.list_plugins(limit:200), mcp.search_plugins(query:slack), and mcp.search_plugins(query:vercel) show RED at 69 services/Slack absent with new production row removed, GREEN at 70/exactly one eligible not_connected Slack after restoration. Vercel response unchanged byte-for-byte as parsed native JSON. No getServiceCatalog or user override in the probe. Earlier primary-import probe is superseded by this exact Episode-source rerun. Reproduce with npx tsx --tsconfig <Episode>/tsconfig.json /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-78-evidence-flr39ggi/catalog-probe.ts; artifact directory /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-78-evidence-flr39ggi contains probe, provenance, native RED/GREEN JSON and test logs (local review artifacts, not shipped assets).
+
+Mutation proof: temporary production Slack row removal makes both PAPI-78 catalog and protocol discovery regressions fail their Slack presence assertions; restored in finally. Child implementation also changed the factory exact-endpoint predicate temporarily to an invalid URL; guarded Connect regression failed expected success vs failed, then production was restored. Initial module-not-found launch failures were not used as mutation evidence.
+
+Focused validation: packages/ai mcp-catalog + mcp-oauth 50/50; coding-agent mcp-manager + mcp-provider-identity + mcp-service-catalog + mcp-catalog-eligibility 113/113. Modified manager and provider-identity suites also pass shuffled seeds 78 and 3118. Identity integration intercepts every fetch, drives real guarded Connect, code exchange (matching redirect, PKCE verifier/challenge, state, no secret or DCR), SDK initialize/tools/list, durable connected state, and public-client refresh. Other URL variants cannot receive the Slack public client. The existing PAPI-48 engine regression proves busy fixed port refuses without another-port attempt. Two old snapshot assumptions were updated after real failures; final full focused runs pass. npm run check and explicit check:test-policy passed once; final check after last test edits is in progress.
+
+Coverage limits: no live Slack sign-in/MCP calls, workspace-admin approval, tenant access or provider endorsement claimed. Public desktop app may show Claude branding; docs disclose it. No new app, copied secrets, credentials/user settings writes, packages/builds/releases, generated snapshot commits or unrelated changes. npm ci --ignore-scripts installed the existing lockfile locally for validation; npm reported 30 pre-existing dependency vulnerabilities (10 moderate, 16 high, 4 critical), no dependency or lockfile edits. Candidate code publication and independent exact-candidate review follow; task status remains In Progress and AC checks remain pending review.
 <!-- SECTION:NOTES:END -->
