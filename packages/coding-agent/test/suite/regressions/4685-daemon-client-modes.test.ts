@@ -411,6 +411,106 @@ describe("ENG-4685 daemon-backed client modes", () => {
 		expect(events.at(-1)).toMatchObject({ type: "agent_end" });
 	});
 
+	const keyedModel = "papi41-duplicate";
+	const keyedScope = `faux-keyed/${keyedModel}`;
+	const mixedKeyScope = `${keyedScope},faux-other/${keyedModel}`;
+	it.each([
+		{ name: "bootstraps a single qualified provider", scope: keyedScope, provider: "faux-keyed" },
+		{ name: "rejects a duplicate unqualified ID", scope: keyedModel },
+		{ name: "rejects a mixed scope without preexisting auth", scope: mixedKeyScope },
+		{ name: "keeps the authenticated provider in a mixed scope", scope: mixedKeyScope, provider: "faux-other" },
+	])("PAPI-41 --api-key with fresh --models: $name", async ({ scope, provider }) => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi41-key-")));
+		tempRoots.add(root);
+		const agentDir = join(root, "agent");
+		const socketPath = join(root, "daemon.sock");
+		daemonSockets.add(socketPath);
+		const extensionPath = join(root, "providers.ts");
+		const aiSource = resolve(__dirname, "../../../../ai/src/index.ts");
+		const key = "papi41-test-key";
+		mkdirSync(agentDir);
+		writeFileSync(
+			extensionPath,
+			`import { fauxAssistantMessage, getApiProvider, registerFauxProvider } from ${JSON.stringify(aiSource)};
+export default function(pi) {
+	for (const provider of ["faux-keyed", "faux-other"]) {
+		const faux = registerFauxProvider({ provider, models: [{ id: ${JSON.stringify(keyedModel)} }] });
+		faux.setResponses([(_context, options) => fauxAssistantMessage(
+			options?.apiKey === ${JSON.stringify(key)} ? "used CLI key" : "did not use CLI key",
+		)]);
+		const unavailable = () => { throw new Error("Fixture has no OAuth credentials"); };
+		pi.registerProvider(provider, {
+			api: faux.api,
+			baseUrl: faux.getModel().baseUrl,
+			models: faux.models,
+			streamSimple: getApiProvider(faux.api).streamSimple,
+			oauth: { name: provider, login: unavailable, refreshToken: unavailable, getApiKey: unavailable },
+		});
+	}
+}`,
+		);
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "faux-keyed", defaultModel: keyedModel }),
+		);
+		const args = [
+			"--offline",
+			"--mode",
+			"json",
+			"--no-session",
+			"--daemon-socket",
+			socketPath,
+			"--no-extensions",
+			"--extension",
+			extensionPath,
+			"--no-tools",
+			"--no-skills",
+			"--no-prompt-templates",
+			"--no-themes",
+			"--no-context-files",
+		];
+		const options = {
+			agentDir,
+			cwd: root,
+			baseEnvironment: {
+				PATH: process.env.PATH,
+				SystemRoot: process.env.SystemRoot,
+				HOME: root,
+				USERPROFILE: root,
+				PI_OFFLINE: "1",
+			},
+		};
+		if (provider === "faux-other") {
+			writeFileSync(
+				join(agentDir, "auth.json"),
+				JSON.stringify({ "faux-other": { type: "api_key", key: "existing" } }),
+			);
+		}
+		const result = await runCli([...args, "--models", scope, "--api-key", key, "keyed prompt"], options);
+		if (!provider) {
+			expect(result, result.stderr).toMatchObject({ code: 1, signal: null, stdout: "" });
+			expect(result.stderr).toContain("--api-key requires a model");
+			return;
+		}
+		expect(result, result.stderr).toMatchObject({ code: 0, signal: null });
+		const events = result.stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as object);
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				type: "message_end",
+				message: expect.objectContaining({
+					role: "assistant",
+					provider,
+					model: keyedModel,
+					content: [{ type: "text", text: "used CLI key" }],
+				}),
+			}),
+		);
+		expect(events.at(-1)).toMatchObject({ type: "agent_end" });
+	});
+
 	it("PAPI-29 opens New in scope, restores Back, and keeps root New compatible", async () => {
 		const { root, agentDir, socketPath, config } = await startPapi29Daemon();
 		const scopeCwd = join(root, "scope");

@@ -15,12 +15,12 @@ import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { type Api, fauxAssistantMessage, type Model, registerFauxProvider } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ENV_AGENT_DIR } from "../src/config.js";
+import { CONFIG_DIR_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import { AGENT_FAMILY_REACH_ERROR, type AgentSessionMessageController } from "../src/core/agent-messages.js";
 import type { AgentObserveController } from "../src/core/agent-observe.js";
 import { type CreateAgentSessionRuntimeFactory, rlmSubagentRuntimeSpec } from "../src/core/agent-session-runtime.js";
@@ -242,6 +242,72 @@ describe("daemon startup and model admission", () => {
 				finishWait(true);
 				await opening.catch(() => undefined);
 				bindKey.mockRestore();
+				wait.mockRestore();
+				read.mockRestore();
+				refresh.mockRestore();
+			}
+		},
+	);
+
+	it.each(["delayed grant", "no grant"] as const)(
+		"PAPI-41 opening interactive state combines existing diagnostics with only final scope warnings (%s)",
+		async (outcome) => {
+			const fixture = setup();
+			const fallback = fixture.fixtureModels.find(({ id }) => id === first)!;
+			const preferred = { ...fallback, provider: "prime-inference", id: "internal/daemon-default" };
+			fixture.writeSettings({ defaultProvider: preferred.provider, defaultModel: preferred.id });
+			const projectConfig = join(dirname(fixture.settingsPath), CONFIG_DIR_NAME);
+			mkdirSync(projectConfig, { recursive: true });
+			writeFileSync(join(projectConfig, "settings.json"), "{");
+
+			const invalid = `${fixture.provider}/${first}:not-a-level`;
+			const unmatched = `${fixture.provider}/never-available-*`;
+			const pending = `${preferred.provider}/internal/*`;
+			let available: Model<Api>[] = [fallback];
+			let signalWaiting!: () => void;
+			const waiting = new Promise<void>((resolve) => {
+				signalWaiting = resolve;
+			});
+			let finishReadiness!: (settled: boolean) => void;
+			const readiness = new Promise<boolean>((resolve) => {
+				finishReadiness = resolve;
+			});
+			const refresh = vi
+				.spyOn(ModelRegistry.prototype, "refreshAvailableModels")
+				.mockImplementation(async () => available);
+			const read = vi.spyOn(ModelRegistry.prototype, "getAvailable").mockImplementation(() => available);
+			const wait = vi.spyOn(ModelRegistry.prototype, "waitForPendingModelRefreshes").mockImplementation(() => {
+				signalWaiting();
+				return readiness;
+			});
+			const opening = fixture.control({
+				type: "create",
+				config: { executionMode: "interactive", models: [invalid, unmatched, pending] },
+			});
+			try {
+				expect(await Promise.race([waiting.then(() => "waiting"), opening.then(() => "opened")])).toBe("waiting");
+				if (outcome === "delayed grant") available = [...available, preferred];
+				finishReadiness(true);
+
+				const created = await opening;
+				if (!created?.success) throw new Error(`Daemon create failed: ${JSON.stringify(created)}`);
+				const { id } = created.data as SessionSummary;
+				const state = await fixture.control({ type: "get_state", activeSessionId: id });
+				if (!state?.success) throw new Error(`Daemon get_state failed: ${JSON.stringify(state)}`);
+				const summary = state.data as SessionSummary;
+				expect(summary.model?.id).toBe(outcome === "delayed grant" ? preferred.id : fallback.id);
+				const warn = (fragment: string) => ({ type: "warning", message: expect.stringContaining(fragment) });
+				expect(summary.diagnostics).toContainEqual(warn("project settings"));
+				const scopeDiagnostics = summary.diagnostics?.filter(
+					({ message }) => !message.includes("project settings"),
+				);
+				const expected = [warn(invalid), warn(unmatched)];
+				if (outcome === "no grant") expected.push(warn(pending));
+				expect(scopeDiagnostics).toEqual(expect.arrayContaining(expected));
+				expect(scopeDiagnostics).toHaveLength(expected.length);
+			} finally {
+				finishReadiness(true);
+				await opening.catch(() => undefined);
 				wait.mockRestore();
 				read.mockRestore();
 				refresh.mockRestore();

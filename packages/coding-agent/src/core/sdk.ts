@@ -90,6 +90,8 @@ export interface CreateAgentSessionResult {
 	extensionsResult: LoadExtensionsResult;
 	/** Opening warning when the configured or restored model could not be used. */
 	modelFallbackMessage?: string;
+	/** Pattern diagnostics from the final authenticated fresh scope. */
+	modelScopeWarnings?: string[];
 }
 
 export type { AgentSessionRuntimeConfig } from "./agent-session-config.js";
@@ -190,6 +192,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	let scopedModels = options.scopedModels;
 	let scopedThinkingLevel: ThinkingLevel | undefined;
 	let scopedFallbackReason: string | undefined;
+	let modelScopeWarnings: string[] | undefined;
 	let modelFallbackMessage: string | undefined;
 
 	if (!model && hasExistingSession && existingSession.model) {
@@ -225,6 +228,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		scopedThinkingLevel = result.selected?.thinkingLevel;
 		scopedModels = result.scopedModels;
 		scopedFallbackReason = result.fallbackMessage;
+		modelScopeWarnings = result.warnings;
 		modelFallbackMessage = model
 			? result.fallbackMessage
 			: [formatNoModelsAvailableMessage(), result.fallbackMessage].filter(Boolean).join("\n");
@@ -430,5 +434,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		session,
 		extensionsResult,
 		modelFallbackMessage,
+		...(modelScopeWarnings?.length ? { modelScopeWarnings } : {}),
 	};
 }

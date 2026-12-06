@@ -7,7 +7,7 @@
 
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { type Api, type ImageContent, type Model, modelsAreEqual } from "@earendil-works/pi-ai";
+import { type Api, getProviders, type ImageContent, type Model, modelsAreEqual } from "@earendil-works/pi-ai";
 import { registerBuiltinMcpOAuthProviders } from "@earendil-works/pi-ai/mcp";
 import { ProcessTerminal, setKeybindings, TUI } from "@earendil-works/pi-tui";
 import chalk from "chalk";
@@ -774,6 +774,11 @@ export function createDefaultRuntimeFactory(
 			// Only seed initial goal for top-level sessions (rlmDepth 0).
 			initialGoal: (runtimeSessionOptions?.rlmDepth ?? 0) === 0 ? config.initialGoal : undefined,
 		});
+		if (config.executionMode === "interactive") {
+			for (const message of created.modelScopeWarnings ?? []) {
+				diagnostics.push({ type: "warning", message });
+			}
+		}
 		const cliThinkingOverride = config.thinking !== undefined || prepared.cliThinkingFromModel;
 		if (created.session.model && cliThinkingOverride) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
@@ -796,6 +801,19 @@ export function createDefaultRuntimeFactory(
 			diagnostics,
 		};
 	};
+}
+
+/** Bind an early-empty scope only if every pattern explicitly names the same known provider. */
+function getExplicitScopeProvider(patterns: string[], modelRegistry: ModelRegistry): string | undefined {
+	const prefixes = patterns.map((pattern) => /^([^/]+)\/.+/.exec(pattern)?.[1]?.toLowerCase());
+	const prefix = prefixes[0];
+	if (!prefix || prefixes.some((candidate) => candidate !== prefix)) return undefined;
+	const providers = new Set(
+		[...getProviders(), ...modelRegistry.getAll().map((model) => model.provider)].filter(
+			(provider) => provider.toLowerCase() === prefix,
+		),
+	);
+	return providers.size === 1 ? providers.values().next().value : undefined;
 }
 
 async function prepareRuntimeServices(options: {
@@ -877,13 +895,16 @@ async function prepareRuntimeServices(options: {
 
 	const effectiveSessionModel = options.sessionOptionsOverride?.model ?? sessionOptions.model;
 	if (config.apiKey) {
-		if (!effectiveSessionModel) {
+		const keyProvider =
+			effectiveSessionModel?.provider ??
+			(freshModelScope ? getExplicitScopeProvider(freshModelScope, modelRegistry) : undefined);
+		if (!keyProvider) {
 			diagnostics.push({
 				type: "error",
 				message: "--api-key requires a model to be specified via --model, --provider/--model, or --models",
 			});
 		} else {
-			authStorage.setRuntimeApiKey(effectiveSessionModel.provider, config.apiKey);
+			authStorage.setRuntimeApiKey(keyProvider, config.apiKey);
 		}
 	}
 
@@ -1069,13 +1090,14 @@ async function createDaemonClientConnection(options: {
 	noSession?: boolean;
 	supportsExtensionUi?: boolean;
 	tracksHeartbeats?: boolean;
+	readFreshScopeDiagnostics?: boolean;
 }): Promise<{ connection: DaemonAgentConnection; summary: SessionSummary }> {
 	// Caller must have awaited ensureInteractiveDaemonRunning for this socket.
 	const client = new DaemonClient(options.socketPath);
 	await client.connect();
 
 	try {
-		const attach = async (summary: SessionSummary) => {
+		const attach = async (summary: SessionSummary, created = false) => {
 			const connection = await DaemonAgentConnection.attach(client, getDaemonSummaryActiveSessionId(summary), {
 				closeClientOnDispose: true,
 				deferSessionEvents: options.config.executionMode === "interactive",
@@ -1088,14 +1110,20 @@ async function createDaemonClientConnection(options: {
 				telemetryDisabled: options.config.telemetryDisabled,
 			});
 			// Roster-backed create responses omit diagnostics. Read the worker's
-			// full state when a headless opening reports a fallback.
-			if (options.config.executionMode !== "interactive" && !summary.diagnostics && summary.modelFallbackMessage) {
-				const result = await client.request({
-					type: "get_state",
-					activeSessionId: getDaemonSummaryActiveSessionId(summary),
-				});
-				if (result.success && isDaemonSessionSummary(result.data)) {
-					return { connection, summary: result.data };
+			// full state for fresh interactive scope or headless startup diagnostics.
+			if (
+				!summary.diagnostics &&
+				((created && options.readFreshScopeDiagnostics) ||
+					(options.config.executionMode !== "interactive" &&
+						(summary.modelFallbackMessage || options.config.apiKey)))
+			) {
+				const command = { type: "get_state" as const, activeSessionId: getDaemonSummaryActiveSessionId(summary) };
+				const result =
+					options.config.executionMode === "interactive"
+						? await client.request(command, 3000).catch(() => undefined)
+						: await client.request(command);
+				if (result?.success && isDaemonSessionSummary(result.data)) {
+					return { connection, summary: { ...summary, diagnostics: result.data.diagnostics } };
 				}
 			}
 			return { connection, summary };
@@ -1139,7 +1167,7 @@ async function createDaemonClientConnection(options: {
 			throw new Error("Daemon returned an invalid create response");
 		}
 		const summary = response.data;
-		return await attach(summary);
+		return await attach(summary, true);
 	} catch (error) {
 		client.close();
 		throw error;
@@ -1538,6 +1566,7 @@ export async function main(args: string[], options?: MainOptions) {
 				clientOwned: parsed.noSession,
 				noSession: parsed.noSession,
 				supportsExtensionUi: true,
+				readFreshScopeDiagnostics: !!prepared.freshModelScope,
 			}));
 		} catch (error) {
 			if (error instanceof DaemonSessionCreateError) {
@@ -1545,6 +1574,19 @@ export async function main(args: string[], options?: MainOptions) {
 				process.exit(1);
 			}
 			throw error;
+		}
+		if (prepared.freshModelScope) {
+			const openingDiagnostics = (summary.diagnostics ?? []).filter(
+				(diagnostic) =>
+					!prepared.diagnostics.some(
+						({ type, message }) => type === diagnostic.type && message === diagnostic.message,
+					),
+			);
+			reportDiagnostics(openingDiagnostics);
+			if (openingDiagnostics.some(({ type }) => type === "error")) {
+				await connection.dispose();
+				process.exit(1);
+			}
 		}
 		const agentConnection: AgentConnection = connection;
 		const attachModelFallbackMessage = resolveAttachModelFallbackMessage(summary, startupModel?.modelFallbackMessage);
