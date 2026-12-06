@@ -1,10 +1,10 @@
 ---
 id: PAPI-31
 title: Page and search the saved-session roster
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T00:35:00Z'
+updated_date: '2026-12-06T00:39:00Z'
 labels: []
 milestone: m-1
 dependencies: []
