@@ -428,6 +428,8 @@ export class ToolExecutionComponent extends Container {
 					expanded: this.expanded,
 					editDiffsExpanded: this.editDiffsExpanded,
 					executionStarted: this.executionStartedAt !== undefined,
+					executionStartedAt: this.executionStartedAt,
+					interruptedElapsedMs: this.interrupted?.elapsedMs,
 					argsComplete: this.argsComplete,
 					showExpandHint: this.showExpandHint,
 					showImages: this.showImages,

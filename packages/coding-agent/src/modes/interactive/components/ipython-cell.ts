@@ -39,6 +39,8 @@ export interface IPythonCellState {
 	editDiffsExpanded?: boolean;
 	showExpandHint?: boolean;
 	executionStarted?: boolean;
+	executionStartedAt?: number;
+	interruptedElapsedMs?: number;
 	argsComplete?: boolean;
 	showImages?: boolean;
 	/** Session cwd — edit paths nested under it render relative, else absolute. */
@@ -366,6 +368,7 @@ export class IPythonCellComponent implements Component {
 	private readonly renderCache = new VersionedRenderCache();
 	private state: IPythonCellState;
 	private stateVersion = 0;
+	private cachedTimingStatus?: string;
 
 	constructor(state: IPythonCellState) {
 		this.state = state;
@@ -383,6 +386,12 @@ export class IPythonCellComponent implements Component {
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, width);
 		const details = readDetails(this.state.details);
+		const timingStatus = this.timingStatus(details);
+		// Elapsed time can change even when the pulse glyph wraps to the same frame.
+		if (timingStatus !== this.cachedTimingStatus) {
+			this.renderCache.invalidate();
+			this.cachedTimingStatus = timingStatus;
+		}
 		// Fold the animation frame into the cache key while running (offset within
 		// a stateVersion slot so it never collides with another version).
 		const frames = WORKING_ICON_FRAMES.length;
@@ -399,7 +408,7 @@ export class IPythonCellComponent implements Component {
 		// counts, duration, and expand hint — so toggling never shifts the layout
 		// or indentation; expanding only attaches code and output below it.
 		// Cached by state version so unrelated repaints don't re-render (flicker).
-		const lines = [truncateToWidth(` ${this.collapsedLine(details)}`, safeWidth, "")];
+		const lines = [truncateToWidth(` ${this.collapsedLine(details, timingStatus)}`, safeWidth, "")];
 
 		const hasCode = this.state.expanded ? this.renderCode(lines, safeWidth) : false;
 		if ((details.diffs?.length ?? 0) > 0) {
@@ -417,7 +426,18 @@ export class IPythonCellComponent implements Component {
 		return this.renderCache.set(safeWidth, cacheVersion, lines);
 	}
 
-	private collapsedLine(details: IpythonDetails): string {
+	private timingStatus(details: IpythonDetails): string | undefined {
+		if (this.state.interruptedElapsedMs !== undefined) {
+			return `aborted · ${(this.state.interruptedElapsedMs / 1000).toFixed(1)}s`;
+		}
+		const start = this.state.executionStartedAt;
+		if (start !== undefined && this.state.isPartial && this.statusKind(details) === "running") {
+			return `running · ${((performance.now() - start) / 1000).toFixed(1)}s`;
+		}
+		return undefined;
+	}
+
+	private collapsedLine(details: IpythonDetails, timingStatus: string | undefined): string {
 		const code = this.state.code.trimEnd();
 		const isBashCell = parseIpythonBashCell(code) !== undefined;
 		const bash = details.bashCommands;
@@ -429,6 +449,7 @@ export class IPythonCellComponent implements Component {
 				? `bash · ${preview.language}`
 				: preview.language;
 		const parts = [`${this.marker(details)} ${theme.fg("muted", languageLabel)}`];
+		if (timingStatus) parts.push(theme.fg("dim", timingStatus));
 
 		if (preview.text) {
 			// Collapsed preview stays plain and dim so the one-line summary reads as
@@ -446,7 +467,7 @@ export class IPythonCellComponent implements Component {
 		}
 
 		const duration = formatDuration(details.durationMs);
-		if (duration) {
+		if (!timingStatus && duration) {
 			parts.push(
 				theme.fg("dim", this.state.backgroundShell || this.state.shellCompletion ? `cell ${duration}` : duration),
 			);
@@ -507,6 +528,7 @@ export class IPythonCellComponent implements Component {
 	}
 
 	private statusKind(details: IpythonDetails): "error" | "aborted" | "running" | "queued" | "done" {
+		if (this.state.interruptedElapsedMs !== undefined) return "aborted";
 		const status = details.status;
 		if (this.state.shellCompletionAmbiguous) return "queued";
 		if ((this.state.backgroundShell || this.state.shellCompletion) && !this.state.isPartial) {

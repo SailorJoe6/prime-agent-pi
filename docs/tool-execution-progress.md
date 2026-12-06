@@ -16,8 +16,8 @@ tool events or change extension tool hooks.
 
 ## Interactive tool panels
 
-Standard interactive tool panels show elapsed time from the moment the UI
-observes the call start. They refresh with the existing working animation,
+Standard interactive tool panels and the default IPython cell show elapsed
+time from the moment the UI observes the call start. They refresh with the existing working animation,
 including when a tool emits no partial output. The live time stops updating
 when the tool ends.
 
@@ -30,4 +30,6 @@ separate from tool output and does not change how tools are canceled.
 Daemon-backed clients use recovered timing only when the daemon advertises
 `tool_result_interruption`. Older clients and daemons continue to render the
 existing tool result without recovered timing; this metadata is not required
-to attach to a session.
+to attach to a session. The schema 34 client can reuse the exact schema 33
+daemon at ordinary startup when the app and protocol versions match. This
+exception does not change feature negotiation or admit other stale schemas.

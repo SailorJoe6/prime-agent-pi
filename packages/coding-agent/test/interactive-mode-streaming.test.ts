@@ -211,122 +211,142 @@ describe("InteractiveMode streaming events", () => {
 	});
 });
 
-test("PAPI-32 shows elapsed time for a quiet tool and preserves its abort time on disk reopen", async () => {
-	const previousKeys = getKeybindings();
-	const harnesses: Harness[] = [];
-	const active: { mode?: InteractiveMode } = {};
-	function stopInteractive() {
-		active.mode?.stop();
-		delete active.mode;
-	}
-	let turn: Promise<void> | undefined;
-	let releaseTool!: () => void;
-	const release = new Promise<void>((resolve) => {
-		releaseTool = resolve;
-	});
-	let signalStarted!: () => void;
-	const started = new Promise<void>((resolve) => {
-		signalStarted = resolve;
-	});
-	const tool: AgentTool = {
-		name: "quiet_fixture",
-		label: "Quiet fixture",
-		description: "Wait without emitting tool updates",
-		parameters: Type.Object({}),
-		execute: async () => {
+test.each([
+	{ toolName: "quiet_fixture", rowText: "Quiet fixture", legacyStatus: /\berror\b/, args: {} },
+	{
+		toolName: "ipython",
+		rowText: "fixture_wait()",
+		legacyStatus: /^\s*✗\s+python\b/,
+		args: { code: "fixture_wait()" },
+	},
+])(
+	"PAPI-32 shows quiet $toolName elapsed time and preserves its abort time on disk reopen",
+	async ({ toolName, rowText, legacyStatus, args }) => {
+		const previousKeys = getKeybindings();
+		const harnesses: Harness[] = [];
+		const active: { mode?: InteractiveMode } = {};
+		function stopInteractive() {
+			active.mode?.stop();
+			delete active.mode;
+		}
+		let turn: Promise<void> | undefined;
+		let releaseTool!: () => void;
+		const release = new Promise<void>((resolve) => {
+			releaseTool = resolve;
+		});
+		let signalStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			signalStarted = resolve;
+		});
+		const onAbort = vi.fn();
+		// Substitute only the executor: `ipython` still selects the real default cell renderer.
+		const execute = vi.fn<AgentTool["execute"]>(async (_id, _args, signal) => {
+			signal?.addEventListener("abort", onAbort, { once: true });
 			signalStarted();
 			await release;
+			signal?.removeEventListener("abort", onAbort);
 			return { content: [], details: {} };
-		},
-	};
-	async function openInteractive(harness: Harness) {
-		// The runtime host only wires session replacement; the session and connection are real.
-		const runtime = { session: harness.session, setRebindSession() {} } as AgentSessionRuntime;
-		const connection = new InProcessAgentConnection(runtime);
-		const terminal = new VirtualTerminal(120, 40);
-		const mode = new InteractiveMode({
-			agentConnection: connection,
-			uiServices: createInteractiveModeUiServices(harness.session),
 		});
-		active.mode = mode;
-		Object.assign((mode as unknown as { ui: TUI }).ui, { terminal });
-		await mode.init();
-		return { connection, terminal };
-	}
-	const settings = { theme: "dark", quietStartup: true };
-	const toolRow = (terminal: VirtualTerminal) => terminal.getScrollBuffer().find((row) => row.includes(tool.label));
-	async function frame(terminal: VirtualTerminal, elapsed = 35) {
-		// Let the real TUI schedule and render a frame, then drain xterm's write queue.
-		await vi.advanceTimersByTimeAsync(elapsed);
-		const flush = terminal.flush();
-		await vi.advanceTimersByTimeAsync(1);
-		await flush;
-		return toolRow(terminal) ?? "";
-	}
-	try {
-		const harness = await createHarness({ persistSession: true, tools: [tool], settings });
-		harnesses.push(harness);
-		vi.stubEnv(ENV_AGENT_DIR, harness.tempDir);
-		initTheme("dark");
-		vi.spyOn(KeybindingsManager, "create").mockReturnValue(new KeybindingsManager());
-		vi.spyOn(toolsManager, "ensureTool").mockResolvedValue(undefined);
-		vi.spyOn(toolsManager, "ensureToolWithStatus").mockResolvedValue({ status: "available", path: "fixture-rg" });
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
-		const { connection, terminal } = await openInteractive(harness);
-		harness.setResponses([
-			fauxAssistantMessage(fauxToolCall(tool.name, {}, { id: "quiet-call" }), { stopReason: "toolUse" }),
-		]);
-		turn = connection.promptAndWait("Start the quiet fixture");
-		await started;
-		expect(await frame(terminal)).toMatch(/\brunning\b.*\b0\.0s\b/);
-		expect(await frame(terminal, 1500)).toMatch(/\brunning\b.*\b1\.5s\b/);
-		expect(harness.eventsOfType("tool_execution_update")).toHaveLength(0);
-
-		await connection.abort();
-		await turn;
-		const aborted = /\baborted\b.*\b1\.5s\b/;
-		expect(await frame(terminal)).toMatch(aborted);
-		expect(await frame(terminal, 5_000)).toMatch(aborted);
-		stopInteractive();
-
-		const sessionFile = harness.sessionManager.getSessionFile();
-		if (!sessionFile) throw new Error("Expected fixture session to be persisted");
-		const saved = readFileSync(sessionFile, "utf8");
-		const reopened = await createHarness({ existingSessionFile: sessionFile, tools: [tool], settings });
-		harnesses.push(reopened);
-		const { terminal: reopenedTerminal } = await openInteractive(reopened);
-		expect(await frame(reopenedTerminal)).toMatch(aborted);
-		expect(await frame(reopenedTerminal, 5_000)).toMatch(aborted);
-		stopInteractive();
-		expect(readFileSync(sessionFile, "utf8")).toBe(saved);
-
-		// Mirror a pre-PAPI-32 transcript: the ordinary tool error without timing metadata.
-		const legacyFile = `${sessionFile}.legacy.jsonl`;
-		const legacy = saved
-			.trimEnd()
-			.split("\n")
-			.map((line) => {
-				const entry = JSON.parse(line) as FileEntry;
-				if (entry.type === "message" && entry.message.role === "toolResult") delete entry.message.interrupted;
-				return JSON.stringify(entry);
+		const tool: AgentTool = {
+			name: toolName,
+			label: "Quiet fixture",
+			description: "Wait without emitting tool updates",
+			parameters: toolName === "ipython" ? Type.Object({ code: Type.String() }) : Type.Object({}),
+			execute,
+		};
+		async function openInteractive(harness: Harness) {
+			// The runtime host only wires session replacement; the session and connection are real.
+			const runtime = { session: harness.session, setRebindSession() {} } as AgentSessionRuntime;
+			const connection = new InProcessAgentConnection(runtime);
+			const terminal = new VirtualTerminal(120, 40);
+			const mode = new InteractiveMode({
+				agentConnection: connection,
+				uiServices: createInteractiveModeUiServices(harness.session),
 			});
-		writeFileSync(legacyFile, `${legacy.join("\n")}\n`);
-		const legacyHarness = await createHarness({ existingSessionFile: legacyFile, tools: [tool], settings });
-		harnesses.push(legacyHarness);
-		const { terminal: legacyTerminal } = await openInteractive(legacyHarness);
-		const legacyRow = await frame(legacyTerminal);
-		expect(legacyRow).toMatch(/\berror\b/);
-		expect(legacyRow).not.toMatch(/\d+(?:\.\d+)?s\b/);
-	} finally {
-		releaseTool();
-		await turn?.catch(() => {});
-		stopInteractive();
-		stopThemeWatcher();
-		onThemeChange(() => {});
-		setKeybindings(previousKeys);
-		for (const harness of harnesses.reverse()) harness.cleanup();
-		vi.useRealTimers();
-		vi.restoreAllMocks();
-		vi.unstubAllEnvs();
-	}
-});
+			active.mode = mode;
+			Object.assign((mode as unknown as { ui: TUI }).ui, { terminal });
+			await mode.init();
+			return { connection, terminal };
+		}
+		const settings = { theme: "dark", quietStartup: true };
+		const toolRow = (terminal: VirtualTerminal) => terminal.getScrollBuffer().find((row) => row.includes(rowText));
+		async function frame(terminal: VirtualTerminal, elapsed = 35) {
+			// Let the real TUI schedule and render a frame, then drain xterm's write queue.
+			await vi.advanceTimersByTimeAsync(elapsed);
+			const flush = terminal.flush();
+			await vi.advanceTimersByTimeAsync(1);
+			await flush;
+			return toolRow(terminal) ?? "";
+		}
+		try {
+			const harness = await createHarness({ persistSession: true, tools: [tool], settings });
+			harnesses.push(harness);
+			vi.stubEnv(ENV_AGENT_DIR, harness.tempDir);
+			initTheme("dark");
+			vi.spyOn(KeybindingsManager, "create").mockReturnValue(new KeybindingsManager());
+			vi.spyOn(toolsManager, "ensureTool").mockResolvedValue(undefined);
+			vi.spyOn(toolsManager, "ensureToolWithStatus").mockResolvedValue({ status: "available", path: "fixture-rg" });
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+			const { connection, terminal } = await openInteractive(harness);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall(tool.name, args, { id: "quiet-call" }), { stopReason: "toolUse" }),
+			]);
+			turn = connection.promptAndWait("Start the quiet fixture");
+			await started;
+			expect(await frame(terminal)).toMatch(/\brunning\b.*\b0\.0s\b/);
+			expect(await frame(terminal, 1500)).toMatch(/\brunning\b.*\b1\.5s\b/);
+			expect(harness.eventsOfType("tool_execution_update")).toHaveLength(0);
+
+			await connection.abort();
+			await turn;
+			const aborted = /\baborted\b.*\b1\.5s\b/;
+			expect(onAbort).toHaveBeenCalledOnce();
+			const abortedRow = await frame(terminal);
+			expect(abortedRow).toMatch(aborted);
+			expect(await frame(terminal, 5_000)).toBe(abortedRow);
+			stopInteractive();
+
+			const sessionFile = harness.sessionManager.getSessionFile();
+			if (!sessionFile) throw new Error("Expected fixture session to be persisted");
+			const saved = readFileSync(sessionFile, "utf8");
+			const reopened = await createHarness({ existingSessionFile: sessionFile, tools: [tool], settings });
+			harnesses.push(reopened);
+			const { terminal: reopenedTerminal } = await openInteractive(reopened);
+			const reopenedRow = await frame(reopenedTerminal);
+			expect(reopenedRow).toMatch(aborted);
+			expect(await frame(reopenedTerminal, 5_000)).toBe(reopenedRow);
+			stopInteractive();
+			expect(readFileSync(sessionFile, "utf8")).toBe(saved);
+
+			// Mirror a pre-PAPI-32 transcript: the ordinary tool error without timing metadata.
+			const legacyFile = `${sessionFile}.legacy.jsonl`;
+			const legacy = saved
+				.trimEnd()
+				.split("\n")
+				.map((line) => {
+					const entry = JSON.parse(line) as FileEntry;
+					if (entry.type === "message" && entry.message.role === "toolResult") delete entry.message.interrupted;
+					return JSON.stringify(entry);
+				});
+			writeFileSync(legacyFile, `${legacy.join("\n")}\n`);
+			const legacyHarness = await createHarness({ existingSessionFile: legacyFile, tools: [tool], settings });
+			harnesses.push(legacyHarness);
+			const { terminal: legacyTerminal } = await openInteractive(legacyHarness);
+			const legacyRow = await frame(legacyTerminal);
+			expect(legacyRow).toMatch(legacyStatus);
+			expect(legacyRow).not.toMatch(/\baborted\b|\d+(?:\.\d+)?s\b/);
+			expect(execute).toHaveBeenCalledOnce();
+		} finally {
+			releaseTool();
+			await turn?.catch(() => {});
+			stopInteractive();
+			stopThemeWatcher();
+			onThemeChange(() => {});
+			setKeybindings(previousKeys);
+			for (const harness of harnesses.reverse()) harness.cleanup();
+			vi.useRealTimers();
+			vi.restoreAllMocks();
+			vi.unstubAllEnvs();
+		}
+	},
+);

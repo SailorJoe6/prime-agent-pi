@@ -1,1 +1,2 @@
-- Added live elapsed time to interactive tool panels and showed the recorded duration of interrupted calls when reopening a session.
+- Added live elapsed time to interactive tool panels and the default IPython cell, and showed the recorded duration of interrupted calls when reopening a session.
+- Preserved startup with the previous daemon schema when app and protocol versions match, without requiring recovered tool timing.

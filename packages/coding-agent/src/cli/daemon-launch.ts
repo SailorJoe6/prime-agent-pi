@@ -11,7 +11,7 @@ import { appendRotatingLog, expandTildePath, getClientErrorLogPath, getDaemonLog
 import { ORPHAN_PROCESS_JOURNAL_ENV } from "../core/orphan-process-journal.js";
 import { getProcessStartId, SESSION_LEASE_OWNER_ID_ENV, SESSION_LEASES_ENABLED_ENV } from "../core/session-lease.js";
 import { DaemonClient, type DaemonHello } from "../modes/daemon/daemon-client.js";
-import { DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID } from "../modes/daemon/daemon-protocol.js";
+import { DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION } from "../modes/daemon/daemon-protocol.js";
 import { getDaemonRuntimeIdentity } from "../modes/daemon/daemon-runtime-identity.js";
 import { isSessionSummaryBusy, type SessionSummary } from "../modes/daemon/daemon-session-list.js";
 import { defaultDaemonSocketPath, normalizeSocketPath } from "../modes/daemon/daemon-socket.js";
@@ -73,15 +73,22 @@ type DaemonVersionProbe =
 	| { status: "stale"; hello: DaemonHello }
 	| { status: "unresponsive" };
 
-function isCurrentDaemonHello(hello: DaemonHello): boolean {
+// Schema 34 only adds optional tool interruption timing. Keep the exact schema 33
+// fingerprint eligible for reuse without changing feature negotiation.
+const PRE_INTERRUPTION_TIMING_SCHEMA_ID = "protocol-7-schema-33-075c978dbdfe";
+
+function isStartupCompatibleDaemonHello(hello: DaemonHello): boolean {
 	return (
 		hello.protocol.version === DAEMON_PROTOCOL_VERSION &&
-		hello.schemaId === DAEMON_SCHEMA_ID &&
-		hello.appVersion === VERSION
+		hello.appVersion === VERSION &&
+		(hello.schemaId === DAEMON_SCHEMA_ID ||
+			(DAEMON_SCHEMA_REVISION === 34 &&
+				hello.schemaId === PRE_INTERRUPTION_TIMING_SCHEMA_ID &&
+				hello.schemaRevision === 33))
 	);
 }
 
-/** Connect to a running daemon and check whether it matches this client's protocol and app version. */
+/** Connect to a running daemon and check whether startup can reuse it. */
 export async function probeDaemonVersion(socketPath: string, helloTimeoutMs = 2000): Promise<DaemonVersionProbe> {
 	let client: DaemonClient | undefined;
 	for (const timeoutMs of [250, 2000]) {
@@ -99,7 +106,7 @@ export async function probeDaemonVersion(socketPath: string, helloTimeoutMs = 20
 	}
 	try {
 		const hello = await client.waitForHello(helloTimeoutMs);
-		const current = isCurrentDaemonHello(hello);
+		const current = isStartupCompatibleDaemonHello(hello);
 		if (!current) {
 			logDaemonLaunch(
 				`running daemon on ${socketPath} is stale: daemon v${hello.appVersion}/proto${hello.protocol.version}` +
@@ -336,7 +343,7 @@ async function shutdownStaleDaemonIfNotBusy(socketPath: string): Promise<StaleDa
 	}
 
 	const hello = client.hello;
-	if (hello && isCurrentDaemonHello(hello)) {
+	if (hello && isStartupCompatibleDaemonHello(hello)) {
 		client.close();
 		logDaemonLaunch(`daemon on ${socketPath} finished starting while staleness was being checked; reusing it`);
 		return "current";
@@ -490,7 +497,7 @@ function readDaemonLogTail(socketPath: string, offset: number): string {
 const ensurePromises = new Map<string, Promise<void>>();
 
 /**
- * Ensure a current-version daemon is listening on socketPath, spawning one if
+ * Ensure a startup-compatible daemon is listening on socketPath, spawning one if
  * needed. Memoized per socket so the early kick from cli.ts and the await in
  * main.ts share one probe/spawn; failed attempts are forgotten so a later call
  * retries (and surfaces the real error at its await site).

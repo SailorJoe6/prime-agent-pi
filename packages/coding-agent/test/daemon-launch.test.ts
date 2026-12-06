@@ -8,6 +8,7 @@ import {
 	ensureInteractiveDaemonRunning,
 	probeDaemonVersion,
 	probeRunningDaemonSessions,
+	StaleDaemonError,
 	shouldStartDaemonEarly,
 	shutdownDaemonAndWait,
 } from "../src/cli/daemon-launch.js";
@@ -25,6 +26,7 @@ interface FakeDaemonOptions {
 	protocolVersion?: number;
 	appVersion?: string;
 	schemaId?: string;
+	schemaRevision?: number;
 	firstSchemaId?: string;
 	serverCapabilities?: string[];
 	shouldSendHello?: (connectionIndex: number) => boolean;
@@ -59,6 +61,7 @@ async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<FakeDae
 					currentConnectionIndex === 0 && options.firstSchemaId
 						? options.firstSchemaId
 						: (options.schemaId ?? DAEMON_SCHEMA_ID),
+				schemaRevision: options.schemaRevision,
 				clientId: "fake-client",
 				serverCapabilities: options.serverCapabilities ?? [],
 			});
@@ -252,6 +255,42 @@ describe("ensureInteractiveDaemonRunning", () => {
 	const cleanups: Array<() => Promise<void>> = [];
 	afterEach(async () => {
 		await Promise.all(cleanups.splice(0).map((fn) => fn()));
+	});
+
+	const schema33 = { schemaId: "protocol-7-schema-33-075c978dbdfe", schemaRevision: 33 };
+
+	it("PAPI-32: reuses the schema 33 daemon at startup without requiring interruption timing", async () => {
+		const commands: string[] = [];
+		const daemon = await startFakeDaemon({
+			...schema33,
+			appVersion: VERSION,
+			busyClientOwnedSessionCount: 1,
+			onCommand: (command) => commands.push(command.type),
+		});
+		cleanups.push(daemon.close);
+
+		await expect(ensureInteractiveDaemonRunning(daemon.socketPath)).resolves.toBeUndefined();
+		expect(commands).toEqual([]);
+	});
+
+	it.each([
+		["another app version", { appVersion: "0.0.0" }],
+		["another protocol version", { protocolVersion: DAEMON_PROTOCOL_VERSION - 1 }],
+		["an unrecognized schema fingerprint", { schemaId: "protocol-7-schema-33-other" }],
+		["a mismatched schema revision", { schemaRevision: 32 }],
+	])("PAPI-32: does not reuse a busy daemon with %s", async (_label, mismatch) => {
+		const commands: string[] = [];
+		const daemon = await startFakeDaemon({
+			...schema33,
+			appVersion: VERSION,
+			...mismatch,
+			busyClientOwnedSessionCount: 1,
+			onCommand: (command) => commands.push(command.type),
+		});
+		cleanups.push(daemon.close);
+
+		await expect(ensureInteractiveDaemonRunning(daemon.socketPath)).rejects.toBeInstanceOf(StaleDaemonError);
+		expect(commands).not.toContain("shutdown");
 	});
 
 	it("rejects a busy pre-session-action daemon before attach", async () => {
