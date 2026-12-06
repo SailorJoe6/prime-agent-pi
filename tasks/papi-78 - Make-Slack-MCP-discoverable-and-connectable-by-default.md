@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:46:00Z'
+updated_date: '2026-12-06T22:50:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -98,6 +98,8 @@ Independent review of code 3a863b3a697f1f997b16d4f597a5f4511c979689 by openai-co
 Review confirms pinned default catalog RED/GREEN 69->70 with one connectable Slack and unchanged Vercel; guarded Connect test covers public identity through exchange, saved connection and refresh. Coverage qualification: guarded mock includes response_types_supported and token_type; upstream stable 8aac8692 login.rs fixture omits both, whereas Pi SDK schemas require them. Neither fixture establishes live Slack response. Offline result is not live success or exact upstream wire-fixture replay; no separate-app prerequisite indicated.
 
 Disposition: findings are recorded for owning Conversation review, not self-authorized repairs. Code remains published unchanged at 3a863b3a697f1f997b16d4f597a5f4511c979689. All AC remain unchecked because preservation defects require disposition. No new slice, merge, status or ownership change, live calls, build or release action. The next step is owner disposition of these concrete in-scope findings.
+
+2026-12-06 — Owning Conversation accepted the two recorded existing-configuration preservation findings for this single revision slice. Starting from published code 3a863b3a697f1f997b16d4f597a5f4511c979689 and task 68fa345b384483e29a084db26d519c5004294a88: make nonreserved compiled Slack fill an absent local ID, preserving legacy reservations; suppress spurious primary connection-inventory catalog duplicate when a user server owns that nonreserved ID, retaining distinct accounts and endpoint-bound credentials. Add offline RED/GREEN catalog-resolution/Connect and real mcp.list_connections regressions; retain pinned default catalog, public OAuth and unaffected connector controls. No generic OAuth rewrite from fixture omissions, live Slack, separate app prerequisite, unrelated production changes, merge, runtime activation or release. Publish revised code/evidence and obtain same-provider independent re-review. Task lifecycle remains In Progress.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
