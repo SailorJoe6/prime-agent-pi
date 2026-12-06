@@ -1,9 +1,10 @@
 ---
 id: PAPI-70
 title: Prevent file truncation when restoring saved Python handles
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-06T16:57:00Z'
+updated_date: '2026-12-06T17:02:00Z'
 labels: []
 dependencies: []
 references:
@@ -36,3 +37,13 @@ Use the smallest justified snapshot/restore protection that preserves file bytes
 - [ ] #2 Restore preserves safe bindings and reports any rejected/unsupported bindings accurately; tests cover ordinary snapshot roundtrip and failed restore behavior without weakening production safety.
 - [ ] #3 Modified focused tests and required repository checks pass; exact source, failed-before and passing-after evidence and compatibility limits are recorded.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Create an isolated Orca checkout at exactly 33fe25948315baf8b238be48d6886f73fc078844 (release/pi-0.10.0.3). Read full repl.py and its existing snapshot regression suite before edits; leave other checkouts and owned Episodes untouched.
+2. Add temp-only regressions for direct and nested closed write-mode handles, ordinary safe snapshot roundtrip and truthful failure diagnostics. Run against unchanged production source and retain the failing result.
+3. Implement the smallest snapshot/restore protection that prevents unsafe writable handle reopening, including old saved payloads where applicable, while preserving safe bindings and existing diagnostics. Record any unsupported binding limits rather than claiming destructive success.
+4. Run the modified focused tests directly in the project-native runtime, relevant regression suite, npm run check and npm run check:test-policy. Retain first failures, demonstrate green with protection and add the coding-agent changelog fragment.
+5. Publish exact code/test/evidence and native task updates for parent independent review/integration; leave Done, merge, release identity, activation and restart to the authorized parent/operator.
+<!-- SECTION:PLAN:END -->
