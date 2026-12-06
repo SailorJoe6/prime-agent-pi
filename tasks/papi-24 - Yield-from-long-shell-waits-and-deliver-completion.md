@@ -1,10 +1,10 @@
 ---
 id: PAPI-24
 title: Yield from long shell waits and deliver completion
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T18:22:00Z'
+updated_date: '2026-12-06T18:31:00Z'
 labels: []
 milestone: m-3
 dependencies: []
