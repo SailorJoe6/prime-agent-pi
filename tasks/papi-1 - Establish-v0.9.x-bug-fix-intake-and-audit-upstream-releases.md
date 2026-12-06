@@ -4,7 +4,7 @@ title: Establish v0.9.x bug-fix intake and audit upstream releases
 status: In Planning
 assignee: []
 created_date: 2026-10-28 20:14
-updated_date: '2026-12-06T17:16:00Z'
+updated_date: '2026-12-06T19:12:00Z'
 labels: []
 dependencies: []
 references:
@@ -87,3 +87,19 @@ This task establishes the intake process and performs the initial audit. It does
 6. Document the repeatable stable-only/local-defect intake flow: reproduce/root cause, separate native bug, red-without-fix, minimal justified behavior change, each modified focused test run directly (and deterministic shuffled repetitions for ordering/process changes), npm run check and test-policy, applicable extension/Orca/Prime Claw/Python-first/state/protocol compatibility, independent review and exact-candidate integration approval. Tests use disposable state and faux providers, never live credentials. Plans and investigative techniques remain revisable means.
 7. Review the ledger for exact-once symptom coverage, traceability, unsupported exclusions and unresolved items, and publish the audit’s own docs-only candidate through its separately coordinated review/integration path. PAPI-1 neither implements repair code nor authorizes branch topology changes, automation, version bumps, packages, publication, installation or runtime action. Preserve both retired maintenance automations disabled and unchanged. Product contract remains standing policy; PAPI-68 separately owns exact versioned .0 release qualification. Do not wait for whole .7 catch-up or claim .0 parity closed before its finite applicability work and proven fixes are resolved.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+### v0.10.1 — named source dispositions
+
+Upstream stable `8aac8692456c00c01d4e53e60e6d3347a3506559`; Pi `main` evidence pin `4bd5f3d11a0576ee06aff0c1ea7d7e120d6bb651`. Original m-1: 13/13 Done. This is a bounded disposition, not full applicability signoff or release qualification.
+
+- **#3526**, REPL head/tail: PAPI-9 `e59a686df6ab21877503dd8e099f8bd0168ddcc1` is ancestral. Exact-pin code retains a bounded prefix and rolling suffix with an omission marker. Prior prefix-only observation does not apply to this pin. Existing regression retained; no rerun for this audit.
+- **#3616**, configured MCP client and callback: PAPI-48 covers configured clients using a fixed loopback redirect on both legs, conflict without fallback, and omission retaining dynamic callback. Offline evidence only; not proof of Slack discovery or registration.
+- **#3660**, built-in Slack: upstream compiles its Slack entry independent of catalog downloads. With normal `catalog:assets` generation from real catalog `39386892056a676feb7cff071807abb72cbb4e96` (MCP SHA-256 `522afc14718342083874517e0040c38f9b7a131ebfcd84c3ad9e78879605737c`), Pi’s real service picker listed 69, Slack search returned zero, and Vercel returned one. The parser accepts the upstream metadata shape, but listing and authorized desktop OAuth wiring are not supplied by this source/input pair. Tracked in PAPI-78. Other catalog pins, authorized registration access, and live connection are not established by this check.
+- **#3631/#3632 and #3713**, Factory: PAPI-63 records selected Resume with retained work and owner-only milestones/paused counts via offline proof. Independent-worker death respawn differs from Pi’s shared DaemonMode topology: losing that process also loses the Factory executor. Source-based non-applicability rationale retained; no replacement or live recovery proof. Historical depth-1 S6 is not a demonstrated supported-root defect.
+- **Related m-1 evidence:** PAPI-69 verifies the actual compaction request prompt, not live model compliance. PAPI-24 closes bounded opt-in shell yielding on its supported path with exact-pin focused proof; full REPL 125/128 with three documented unchanged failures. #3828 first shipped in v0.10.3 and is separate.
+
+Remaining bounded closeout: PAPI-78 actual source/generated catalog listing and legitimate supported registration/wiring proof; verify exact inclusion of accepted PAPI-71–77 v0.10.0 corrections when integrated into the v0.10.1 source, without duplicate implementations or waiting for v0.10.0 publication. Do not treat the screening ledger as signed-off dispositions or require Builder’s later archive qualification to adjudicate source parity.
+<!-- SECTION:NOTES:END -->
