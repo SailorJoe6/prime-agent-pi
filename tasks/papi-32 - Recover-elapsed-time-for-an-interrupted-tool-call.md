@@ -4,7 +4,7 @@ title: Recover elapsed time for an interrupted tool call
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T03:42:00Z'
+updated_date: '2026-12-06T03:45:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -16,6 +16,14 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#daemon-terminal-packaging-and-accounting-findings
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/blob/56b8c2460bfff9a2974eda0983e014dca5a2b8f7/docs/tool-execution-progress.md
+modified_files:
+  - packages/agent/src/agent-loop.ts
+  - packages/agent/src/types.ts
+  - packages/agent/test/agent-loop.test.ts
+  - docs/tool-execution-progress.md
+  - packages/agent/.changes/papi-32-tool-progress.md
 type: feature
 ordinal: 32000
 ---
@@ -46,4 +54,6 @@ v0.10.1 records start, heartbeat and elapsed-on-abort. Tool lifecycle/history an
 
 <!-- SECTION:NOTES:BEGIN -->
 Slice 1: expose monotonic elapsed progress for active tool bodies from the local agent loop, separate from partial output. Test quiet execution and tick cleanup on success, failure, and abort. Session persistence and interactive display remain follow-up work.
+
+Slice 1 pushed as 56b8c2460bfff9a2974eda0983e014dca5a2b8f7. The opt-in local agent-loop callback reports monotonic elapsed time without fabricating partial tool output. Quiet fixture observes start and 1000/2000 ms progress across a wall-clock change (AC1, local API), with no new reports after success, tool failure, or abort (AC3, local API). The agent-loop suite passed 38/38 on shuffle seeds 32 and 73 using npx tsx ../../node_modules/vitest/dist/cli.js --run test/agent-loop.test.ts --sequence.shuffle --sequence.seed=<seed> from packages/agent. Removing callback delivery failed all 3 new cases. npm run check and npm run check:test-policy passed. AC2 and product-level live/reopen display remain open; no daemon/schema change.
 <!-- SECTION:NOTES:END -->
