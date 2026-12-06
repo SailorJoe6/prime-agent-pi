@@ -1,10 +1,10 @@
 ---
 id: PAPI-63
 title: Recover failed factory states and show run feedback
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-06T08:25:00Z'
+updated_date: '2026-12-06T08:29:00Z'
 labels: []
 milestone: m-1
 dependencies:
