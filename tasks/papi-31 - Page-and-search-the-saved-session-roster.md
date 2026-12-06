@@ -1,10 +1,10 @@
 ---
 id: PAPI-31
 title: Page and search the saved-session roster
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T03:10:00Z'
+updated_date: '2026-12-06T03:11:00Z'
 labels: []
 milestone: m-1
 dependencies: []
