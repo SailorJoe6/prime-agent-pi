@@ -1,10 +1,10 @@
 ---
 id: PAPI-71
 title: Report ACP token-limit completion without losing normal command outcomes
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-06T16:58:00Z'
-updated_date: '2026-12-06T17:03:00Z'
+updated_date: '2026-12-06T17:09:00Z'
 labels: []
 dependencies: []
 references:
