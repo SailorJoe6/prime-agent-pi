@@ -4,7 +4,7 @@ title: Recover failed factory states and show run feedback
 status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-06T07:44:00Z'
+updated_date: '2026-12-06T07:57:00Z'
 labels: []
 milestone: m-1
 dependencies:
@@ -17,6 +17,11 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#factory-workflows-sessions-and-terminal-controls
+modified_files:
+  - prime-agent-runtime/src/rlm/factory.py
+  - prime-agent-runtime/test/test_factory.py
+  - docs/factory-definitions.md
+  - packages/coding-agent/.changes/papi-63-factory-resume.md
 type: feature
 ordinal: 63000
 ---
@@ -45,3 +50,9 @@ Use upstream v0.10.1 (8aac8692456c00c01d4e53e60e6d3347a3506559) as the behavior 
 
 3. Update relevant factory help/docs and a changelog fragment for visible changes. Run every changed focused suite plus relevant baseline regressions; use deterministic failure/death fixtures and negative controls that show the new checks fail without the behavior. Run npm run check and npm run check:test-policy. Record what was proven and distinguish fixtures from live UAT.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Resume slice: an escalated failure from the selected run now retries the same logical entry; a second failure pauses again, and success releases downstream work using the new output. Settled predecessors and other runs are untouched. Provider-free factory/definition suites: 32 passed normally and with shuffle seeds 17, 42, 63. Negative control: the old executor never re-admitted the failed draft after Resume. No live UAT. Dead-worker replacement, execution guards, and run feedback/navigation remain; no AC marked complete.
+<!-- SECTION:NOTES:END -->
