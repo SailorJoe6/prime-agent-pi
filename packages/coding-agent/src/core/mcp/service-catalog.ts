@@ -673,6 +673,7 @@ export function mcpLoginEligibility(options: {
  */
 export interface McpOAuthIdentity {
 	clientId?: string;
+	redirectUri?: string;
 	clientSecret?: string;
 	clientMetadataUrl?: string;
 	scopes?: string[];
@@ -684,6 +685,7 @@ export function resolveMcpOAuthIdentity(config: McpServerConfig | undefined): Mc
 	const identity: McpOAuthIdentity = {};
 	const clientId = config.oauthClientId?.trim();
 	if (clientId) identity.clientId = clientId;
+	if (config.oauthRedirectUri !== undefined) identity.redirectUri = config.oauthRedirectUri;
 	const secretEnvVar = config.oauthClientSecretEnvVar?.trim();
 	if (secretEnvVar) identity.clientSecret = process.env[secretEnvVar]?.trim() ?? "";
 	const metadataUrl = config.oauthClientMetadataUrl?.trim();
@@ -724,6 +726,7 @@ export function createConfiguredMcpProvider(options: {
 		...(options.label !== undefined ? { label: options.label } : {}),
 		url: options.url,
 		...(identity.clientId !== undefined ? { clientId: identity.clientId } : {}),
+		...(identity.redirectUri !== undefined ? { redirectUri: identity.redirectUri } : {}),
 		...(identity.clientSecret !== undefined ? { clientSecret: identity.clientSecret } : {}),
 		...(identity.clientMetadataUrl !== undefined ? { clientMetadataUrl: identity.clientMetadataUrl } : {}),
 		...(scopes !== undefined ? { scopes } : {}),

@@ -1,9 +1,10 @@
 // ENG-6108 OAuth client identity wiring. The five provider registration sites must resolve the SAME identity
 // (settings fields -> engine options) at login and refresh time; the engine pins client identity on stored
 // credentials and refuses drift, so a mismatched factory breaks refresh spuriously. Offline: temporary files, denied
-// fetch, synthetic credentials, no OAuth flow.
+// fetch outside the mocked OAuth exchange, and synthetic credentials.
 
 import { mkdtempSync, rmSync } from "node:fs";
+import { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetOAuthProviders } from "@earendil-works/pi-ai/oauth";
@@ -12,7 +13,7 @@ import { AuthStorage } from "../src/core/auth-storage.js";
 import { McpConnectionStore } from "../src/core/mcp/connection-store.js";
 import { McpManager } from "../src/core/mcp/mcp-manager.js";
 import { createConfiguredMcpProvider, resolveMcpOAuthIdentity } from "../src/core/mcp/service-catalog.js";
-import type { McpServerConfig } from "../src/core/settings-manager.js";
+import { type McpServerConfig, SettingsManager } from "../src/core/settings-manager.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 
 const createProviderMock = vi.hoisted(() => vi.fn());
@@ -89,6 +90,75 @@ describe("ENG-6108 OAuth client identity wiring", () => {
 				clientRegistration: "pre-registered",
 			},
 		]);
+	});
+
+	it("PAPI-48 uses the exact Slack redirect URI from settings for authorization and code exchange", async () => {
+		const origin = "https://mcp.slack.test";
+		const url = `${origin}/mcp`;
+		const redirectUri = "http://localhost:3118/callback";
+		const settings = SettingsManager.inMemory({
+			mcpServers: {
+				slack: { type: "http", url, oauth: true, oauthClientId: "slack-client", oauthRedirectUri: redirectUri },
+			},
+		});
+		const provider = createConfiguredMcpProvider({
+			server: "slack",
+			url,
+			identity: resolveMcpOAuthIdentity(settings.getGlobalMcpServers()?.slack),
+		});
+
+		const exchangeUrl = `${origin}/token`;
+		globalThis.fetch = async (input, init) => {
+			switch (String(input)) {
+				case url:
+					return new Response(null, { status: 401 });
+				case `${origin}/.well-known/oauth-protected-resource/mcp`:
+					return Response.json({ resource: url, authorization_servers: [origin] });
+				case `${origin}/.well-known/oauth-authorization-server`:
+					return Response.json({
+						issuer: origin,
+						authorization_endpoint: `${origin}/authorize`,
+						token_endpoint: exchangeUrl,
+						response_types_supported: ["code"],
+						token_endpoint_auth_methods_supported: ["none"],
+					});
+				case exchangeUrl:
+					expect(init?.method).toBe("POST");
+					expect(new URLSearchParams(String(init?.body)).get("redirect_uri")).toBe(redirectUri);
+					return Response.json({ access_token: "slack-access", token_type: "Bearer", expires_in: 3600 });
+				default:
+					throw new Error(`Unexpected offline OAuth request: ${input}`);
+			}
+		};
+		const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args) {
+			const onListening = args.at(-1);
+			if (typeof onListening !== "function") throw new Error("Expected an OAuth listen callback");
+			onListening();
+			return this;
+		});
+		const close = vi.spyOn(Server.prototype, "close").mockImplementation(function (this: Server) {
+			return this;
+		});
+		try {
+			let state: string | null = null;
+			const creds = await provider.login({
+				onAuth: ({ url }) => {
+					const params = new URL(url).searchParams;
+					expect(params.get("redirect_uri")).toBe(redirectUri);
+					state = params.get("state");
+				},
+				onPrompt: async () => {
+					throw new Error("Expected a manual callback URL paste");
+				},
+				onManualCodeInput: async () => {
+					return `${redirectUri}?code=slack-code&state=${state}`;
+				},
+			});
+			expect(creds.access).toBe("slack-access");
+		} finally {
+			close.mockRestore();
+			listen.mockRestore();
+		}
 	});
 
 	it("factory falls back to reviewed catalog scopes when no settings scopes exist", () => {

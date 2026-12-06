@@ -1,0 +1,1 @@
+- Added exact registered loopback redirects for pre-registered MCP OAuth clients.

@@ -165,6 +165,8 @@ export type McpServerConfig =
 			oauth?: boolean;
 			/** Pre-registered OAuth client id for this server (optional). */
 			oauthClientId?: string;
+			/** Exact registered loopback redirect URI for the pre-registered OAuth client. */
+			oauthRedirectUri?: string;
 			/**
 			 * Env var holding the OAuth client secret. When set, a missing or
 			 * empty env value fails the login/refresh — never a stale stored
