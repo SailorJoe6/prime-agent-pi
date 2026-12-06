@@ -4,7 +4,7 @@ title: Make Slack MCP discoverable and connectable by default
 status: In Progress
 assignee: []
 created_date: '2026-12-06T19:07:00Z'
-updated_date: '2026-12-06T22:42:00Z'
+updated_date: '2026-12-06T22:43:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -87,4 +87,6 @@ Mutation proof: temporary production Slack row removal makes both PAPI-78 catalo
 Focused validation: packages/ai mcp-catalog + mcp-oauth 50/50; coding-agent mcp-manager + mcp-provider-identity + mcp-service-catalog + mcp-catalog-eligibility 113/113. Modified manager and provider-identity suites also pass shuffled seeds 78 and 3118. Identity integration intercepts every fetch, drives real guarded Connect, code exchange (matching redirect, PKCE verifier/challenge, state, no secret or DCR), SDK initialize/tools/list, durable connected state, and public-client refresh. Other URL variants cannot receive the Slack public client. The existing PAPI-48 engine regression proves busy fixed port refuses without another-port attempt. Two old snapshot assumptions were updated after real failures; final full focused runs pass. npm run check and explicit check:test-policy passed once; final check after last test edits is in progress.
 
 Coverage limits: no live Slack sign-in/MCP calls, workspace-admin approval, tenant access or provider endorsement claimed. Public desktop app may show Claude branding; docs disclose it. No new app, copied secrets, credentials/user settings writes, packages/builds/releases, generated snapshot commits or unrelated changes. npm ci --ignore-scripts installed the existing lockfile locally for validation; npm reported 30 pre-existing dependency vulnerabilities (10 moderate, 16 high, 4 critical), no dependency or lockfile edits. Candidate code publication and independent exact-candidate review follow; task status remains In Progress and AC checks remain pending review.
+
+Candidate published: code 3a863b3a697f1f997b16d4f597a5f4511c979689 on origin/JLanders/prime-agent-papi-78-episode-4a816eec, direct ls-remote matched; clean worktree. Final npm run check after all file edits passed (including type/test-policy/installer/push-guard/browser-smoke), and explicit npm run check:test-policy passed. Code and task history remain separate. Independent review admitted for this exact candidate and published task evidence 9cbd0b5621aca400645859c6916a542d743f0bc0, model openai-codex/gpt-6.2-astra at high (launch rejected max as unsupported; strongest advertised level high used). Review has not completed. No merge, lifecycle/status or runtime action taken.
 <!-- SECTION:NOTES:END -->
