@@ -1,18 +1,18 @@
 ---
 id: PAPI-1
 title: Establish v0.9.x bug-fix intake and audit upstream releases
-status: In Design
+status: In Planning
 assignee: []
-created_date: '2026-10-28 20:14'
-updated_date: '2026-11-01 15:39'
+created_date: 2026-10-28 20:14
+updated_date: '2026-12-06T17:16:00Z'
 labels: []
 dependencies: []
 references:
-  - 'https://github.com/PrimeIntellect-ai/prime-agent/releases'
-  - 'https://github.com/SailorJoe6/prime-agent-pi'
+  - https://github.com/PrimeIntellect-ai/prime-agent/releases
+  - https://github.com/SailorJoe6/prime-agent-pi
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/commit/a1faacd53ac4473a75de1d434afaf50945c2f647
-  - 'https://github.com/SailorJoe6/prime-agent-upstream'
+  - https://github.com/SailorJoe6/prime-agent-upstream
 ordinal: 1000
 ---
 
@@ -75,3 +75,15 @@ This task establishes the intake process and performs the initial audit. It does
 - [ ] #9 The intake triggers only from stable upstream releases and can append a later stable release without duplicating prior entries or automatically modifying code, tasks, automation, branches, tags, installations, or releases; moving branches, nightlies, and candidates are supporting provenance only.
 - [ ] #10 Both retired maintenance automations remain disabled and unchanged, and no Prime Agent build is installed, staged, activated, restarted, or migrated.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Pin and record immutable upstream stable provenance and the exact Pi candidate for each version. Follow Joe’s corrected order: complete v0.10.0 applicability evidence first for PAPI-68; then v0.10.1 and v0.10.2 separately, appending later stable versions through current v0.10.7 as version-indexed intake, never as a gate for an earlier release. Preserve older validated source and published release identities. Coordinate with PAPI-24 feature owner; do not sweep later main into the .0 candidate.
+2. Reconcile each release’s notes/fragments, stable-range commits, linked PRs/issues and regression tests into a deduplicated symptom-level ledger under docs/maintenance/. Start from retained read-only corpus (605 uniquely partitioned .0–.7 commits; .0 has161 commits and94 symptom/routing inputs), but do not treat lexical census or unadjudicated inputs as complete applicability evidence. Split bundled fixes and record release/tag/peeled SHA/date, exact upstream source/test provenance and audit cutoff.
+3. For each .0 fix first, state observable symptom/invariant and exact analogous TS/Python path at release169f689b plus reviewed repairs. Classify only with evidence: Rust-only/architecturally irrelevant; already safe; potentially applicable with concrete reproduction strategy; reproduced needing separate task; ported and verified. Do not cite later-main implementations as safe at the isolated .0 source. Close the six bounded .0 applicability groups with their concrete findings, tested-safe/architecture-specific evidence and explicit coverage limits; enumerate any unadjudicated symptom rows, without blanket deferral or parity signoff.
+4. Keep proven repair implementation outside PAPI-1: PAPI-70 records local named-file restore data loss (upstream first fixed .2, independently reproduced at .0); PAPI-71 records released .0 ACP truncation stop reason. PAPI-72 records the separately reproduced .0 raw-fd/process-handle restore case; one repl.py implementor handles70/72 to avoid overlap. PAPI-73/75 own terminal-stream completion/retry, PAPI-74 artifact traversal, and PAPI-76 saved-view deleted-child spend. Publish each specification before isolated implementation, preserve red/green regression and root-cause evidence, and link reviewed integrated exact candidates back into the ledger. New proven .0 defects receive separate finite tasks; later-version deltas remain in their own queues.
+5. Record bounded dispositions: S6auto_one fails at inherited depth1 and passes at root depth0 on exact .0 repair and later main; root-only refine suppression is intentional, so the fixture weakness is not evidence of a supported root-session .0 runtime defect. Slack first ships .1, issuer normalization .2 and live-model catalog fixes .7; catalog source generation/registration already exists. Missing Pi release assets do not establish absent source capability. Preserve explicit evidence limits and create a separate fixture task if needed, not a production guard weakening.
+6. Document the repeatable stable-only/local-defect intake flow: reproduce/root cause, separate native bug, red-without-fix, minimal justified behavior change, each modified focused test run directly (and deterministic shuffled repetitions for ordering/process changes), npm run check and test-policy, applicable extension/Orca/Prime Claw/Python-first/state/protocol compatibility, independent review and exact-candidate integration approval. Tests use disposable state and faux providers, never live credentials. Plans and investigative techniques remain revisable means.
+7. Review the ledger for exact-once symptom coverage, traceability, unsupported exclusions and unresolved items, and publish the audit’s own docs-only candidate through its separately coordinated review/integration path. PAPI-1 neither implements repair code nor authorizes branch topology changes, automation, version bumps, packages, publication, installation or runtime action. Preserve both retired maintenance automations disabled and unchanged. Product contract remains standing policy; PAPI-68 separately owns exact versioned .0 release qualification. Do not wait for whole .7 catch-up or claim .0 parity closed before its finite applicability work and proven fixes are resolved.
+<!-- SECTION:PLAN:END -->
