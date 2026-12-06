@@ -1,10 +1,10 @@
 ---
 id: PAPI-48
 title: Honor a registered fixed callback for a configured MCP connector
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-06T06:32:00Z'
+updated_date: '2026-12-06T06:34:00Z'
 labels: []
 milestone: m-1
 dependencies: []
