@@ -54,6 +54,7 @@ describe("createAgentSession session manager defaults", () => {
 		vi.spyOn(modelRegistry, "waitForPendingModelRefreshes").mockImplementation(async () => {
 			waiting.resolve();
 			await readiness.promise;
+			return true;
 		});
 		const sessionManager = SessionManager.create(cwd, join(agentDir, "sessions"));
 		const options = {

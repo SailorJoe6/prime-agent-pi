@@ -367,17 +367,13 @@ export async function resolveFreshScopedModel(options: {
 	const { patterns, modelRegistry, defaultProvider, defaultModelId } = options;
 	let available = await modelRegistry.refreshAvailableModels();
 	let scopedModels = resolveScope(patterns, available, false);
-	if (
-		!defaultProvider ||
-		!defaultModelId ||
-		!isPrivatePrimeInferenceModel({ provider: defaultProvider, id: defaultModelId })
-	) {
+	if (!defaultProvider || !defaultModelId) {
 		return { selected: scopedModels[0], scopedModels };
 	}
 
 	const isDefault = (model: ScopeModelReference) => model.provider === defaultProvider && model.id === defaultModelId;
 	const defaultModel = available.find(isDefault);
-	if (defaultModel) {
+	if (defaultModel || !isPrivatePrimeInferenceModel({ provider: defaultProvider, id: defaultModelId })) {
 		return { selected: scopedModels.find(({ model }) => isDefault(model)) ?? scopedModels[0], scopedModels };
 	}
 
@@ -387,11 +383,20 @@ export async function resolveFreshScopedModel(options: {
 		id: defaultModelId,
 		name: defaultModelId,
 	};
-	if (!resolveScope(patterns, [...available, reference], false).some(({ model }) => isDefault(model))) {
+	// A bare ID can be ambiguous while the catalog is refreshing. It is
+	// sufficient to wait, but the post-wait scope still has to resolve it.
+	const bareIntent = patterns.some((pattern) => {
+		const normalized = pattern.trim().toLowerCase();
+		const id = defaultModelId.toLowerCase();
+		return (
+			normalized === id || (normalized.startsWith(`${id}:`) && isValidThinkingLevel(normalized.slice(id.length + 1)))
+		);
+	});
+	if (!bareIntent && !resolveScope(patterns, [...available, reference], false).some(({ model }) => isDefault(model))) {
 		return { selected: scopedModels[0], scopedModels };
 	}
 
-	await modelRegistry.waitForPendingModelRefreshes(SESSION_MODEL_RESTORE_READINESS_TIMEOUT_MS);
+	const settled = await modelRegistry.waitForPendingModelRefreshes(SESSION_MODEL_RESTORE_READINESS_TIMEOUT_MS);
 	available = modelRegistry.getAvailable();
 	scopedModels = resolveScope(patterns, available, false);
 	const granted = scopedModels.find(({ model }) => isDefault(model));
@@ -400,7 +405,7 @@ export async function resolveFreshScopedModel(options: {
 	return {
 		selected,
 		scopedModels,
-		fallbackMessage: `Configured model ${defaultProvider}/${defaultModelId} was not available in the requested scope at startup.${selected ? ` Using ${selected.model.provider}/${selected.model.id}.` : ""}`,
+		fallbackMessage: `Configured model ${defaultProvider}/${defaultModelId} ${settled ? "was not available in the requested scope at startup" : "was still pending when startup stopped waiting"}.${selected ? ` Using ${selected.model.provider}/${selected.model.id}.` : ""}`,
 	};
 }
 

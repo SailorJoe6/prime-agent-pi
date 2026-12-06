@@ -264,6 +264,11 @@ Extension state persistence. Does NOT participate in LLM context.
 
 Use `customType` to identify your extension's entries on reload.
 
+A fresh scoped startup that cannot select a configured private default records
+`startup-model-fallback` with a `data.reason` string. This records the opening
+outcome, including a readiness deadline when applicable, without adding it to
+the model context.
+
 ### ChildUsageAttributionEntry
 
 Records RLM child usage folded into a parent assistant message. This entry is daemon bookkeeping and does not enter model context.

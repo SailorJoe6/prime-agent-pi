@@ -688,6 +688,7 @@ interface PreparedRuntimeServices {
 	sessionOptions: CreateAgentSessionOptions;
 	cliThinkingFromModel: boolean;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	freshModelScope?: string[];
 }
 
 export function daemonServerDefaultSessionConfig(config: AgentSessionRuntimeConfig): AgentSessionRuntimeConfig {
@@ -750,6 +751,8 @@ export function createDefaultRuntimeFactory(
 			sessionManager,
 			extensionFactories,
 			sessionOptionsOverride: runtimeSessionOptions,
+			deferFreshModelScope:
+				!config.serializedRefine && (config.executionMode === undefined || config.executionMode === "interactive"),
 		});
 		const { services, sessionOptions, diagnostics } = prepared;
 		const resolvedSessionOptions = resolveRuntimeSessionOptions(sessionOptions, runtimeSessionOptions);
@@ -759,6 +762,7 @@ export function createDefaultRuntimeFactory(
 			sessionManager,
 			sessionStartEvent,
 			...resolvedSessionOptions,
+			freshModelScope: prepared.freshModelScope,
 			// Main agents boot their kernel in the background at session creation;
 			// subagent sessions (rlmDepth > 0) keep the lazy first-call start.
 			prewarmIpythonKernel: true,
@@ -791,6 +795,7 @@ async function prepareRuntimeServices(options: {
 	sessionManager: SessionManager;
 	extensionFactories?: ExtensionFactory[];
 	sessionOptionsOverride?: CreateAgentSessionOptions;
+	deferFreshModelScope?: boolean;
 }): Promise<PreparedRuntimeServices> {
 	const { config, sessionManager } = options;
 	const effectiveAgentDir = config.agentDir ?? options.agentDir;
@@ -837,19 +842,24 @@ async function prepareRuntimeServices(options: {
 	];
 
 	const modelPatterns = config.models ?? settingsManager.getEnabledModels();
+	const hasExistingSession = sessionManager.buildSessionContext().messages.length > 0;
+	const freshModelScope =
+		options.deferFreshModelScope &&
+		!hasExistingSession &&
+		!config.model &&
+		!config.apiKey &&
+		!options.sessionOptionsOverride?.model &&
+		options.sessionOptionsOverride?.scopedModels === undefined &&
+		modelPatterns?.length
+			? modelPatterns
+			: undefined;
 	const scopedModels =
-		modelPatterns && modelPatterns.length > 0 ? await resolveModelScope(modelPatterns, modelRegistry) : [];
+		!freshModelScope && modelPatterns?.length ? await resolveModelScope(modelPatterns, modelRegistry) : [];
 	const {
 		options: sessionOptions,
 		cliThinkingFromModel,
 		diagnostics: sessionOptionDiagnostics,
-	} = buildSessionOptions(
-		config,
-		scopedModels,
-		sessionManager.buildSessionContext().messages.length > 0,
-		modelRegistry,
-		settingsManager,
-	);
+	} = buildSessionOptions(config, scopedModels, hasExistingSession, modelRegistry, settingsManager);
 	diagnostics.push(...sessionOptionDiagnostics);
 
 	const effectiveSessionModel = options.sessionOptionsOverride?.model ?? sessionOptions.model;
@@ -870,6 +880,7 @@ async function prepareRuntimeServices(options: {
 		sessionOptions,
 		cliThinkingFromModel,
 		diagnostics,
+		freshModelScope,
 	};
 }
 
@@ -1492,8 +1503,6 @@ export async function main(args: string[], options?: MainOptions) {
 		// A fresh default chat opens a real but message-less session; the lifecycle
 		// axis treats it as a draft (hidden, discarded on detach if never used), so
 		// no DeferredAgentConnection is needed to avoid creating it up front.
-		const isFreshDefaultSession =
-			!activeDaemonSessionSummary && !getInteractiveDaemonSessionPath(parsed, sessionManager);
 		let connection: DaemonAgentConnection;
 		let summary: SessionSummary;
 		try {
@@ -1516,9 +1525,7 @@ export async function main(args: string[], options?: MainOptions) {
 			throw error;
 		}
 		const agentConnection: AgentConnection = connection;
-		const attachModelFallbackMessage = isFreshDefaultSession
-			? startupModel.modelFallbackMessage
-			: resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
+		const attachModelFallbackMessage = resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
 
 		const interactiveMode = new InteractiveMode({
 			agentConnection,

@@ -43,6 +43,8 @@ export interface CreateAgentSessionOptions extends AgentSessionCreationOptions {
 	thinkingLevel?: ThinkingLevel;
 	/** Models available for cycling (Ctrl+P in interactive mode) */
 	scopedModels?: Array<{ model: Model<any>; thinkingLevel?: ThinkingLevel }>;
+	/** @internal Original patterns from interactive runtime creation, before readiness. */
+	freshModelScope?: string[];
 
 	/**
 	 * Optional default tool suppression mode when no explicit allowlist is provided.
@@ -187,6 +189,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	let model = options.model;
 	let scopedModels = options.scopedModels;
 	let scopedThinkingLevel: ThinkingLevel | undefined;
+	let scopedFallbackReason: string | undefined;
 	let modelFallbackMessage: string | undefined;
 
 	if (!model && hasExistingSession && existingSession.model) {
@@ -208,7 +211,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 
 	const configuredScope =
-		scopedModels === undefined && !hasExistingSession ? settingsManager.getEnabledModels() : undefined;
+		scopedModels === undefined && !hasExistingSession
+			? (options.freshModelScope ?? settingsManager.getEnabledModels())
+			: undefined;
 	if (!model && configuredScope?.length) {
 		const result = await resolveFreshScopedModel({
 			patterns: configuredScope,
@@ -219,6 +224,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		model = result.selected?.model;
 		scopedThinkingLevel = result.selected?.thinkingLevel;
 		scopedModels = result.scopedModels;
+		scopedFallbackReason = result.fallbackMessage;
 		modelFallbackMessage = model
 			? result.fallbackMessage
 			: [formatNoModelsAvailableMessage(), result.fallbackMessage].filter(Boolean).join("\n");
@@ -375,6 +381,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 	if (!hasServiceTierEntry) {
 		sessionManager.appendServiceTierChange(serviceTierPreference);
+	}
+	if (scopedFallbackReason) {
+		sessionManager.appendCustomEntry("startup-model-fallback", { reason: scopedFallbackReason });
+		sessionManager.flushNow();
 	}
 
 	const session = new AgentSession({

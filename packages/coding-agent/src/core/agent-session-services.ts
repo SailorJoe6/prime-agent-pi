@@ -86,6 +86,7 @@ export interface AgentSessionCreationOptions {
 }
 
 export interface CreateAgentSessionFromServicesOptions extends AgentSessionCreationOptions {
+	freshModelScope?: string[];
 	services: AgentSessionServices;
 	sessionManager: SessionManager;
 	sessionStartEvent?: SessionStartEvent;
@@ -272,6 +273,7 @@ export async function createAgentSessionFromServices(
 		thinkingLevel: options.thinkingLevel,
 		serviceTier: options.serviceTier,
 		scopedModels: options.scopedModels,
+		freshModelScope: options.freshModelScope,
 		tools: options.tools,
 		noTools: options.noTools,
 		customTools: options.customTools,

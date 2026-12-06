@@ -27,6 +27,7 @@ import { type CreateAgentSessionRuntimeFactory, rlmSubagentRuntimeSpec } from ".
 import { installAgentTraceUpload } from "../src/core/agent-traces.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { type AgentCronJob, AgentCronJobStore } from "../src/core/cron-jobs.js";
+import { ModelRegistry } from "../src/core/model-registry.js";
 import { PRIME_AGENT_TRACES_PROVIDER_ID } from "../src/core/prime-inference-auth.js";
 import type { CreateRlmSubagentRuntimeOptions, SubagentRuntimeHost } from "../src/core/rlm-runtime.js";
 import { canonicalSessionPath } from "../src/core/session-lease.js";
@@ -68,7 +69,7 @@ import {
 import { type PrivateFrame, PrivateFrameDecoder } from "../src/modes/session-worker/private-framing.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
-describe("PAPI-7 daemon model admission", () => {
+describe("daemon startup and model admission", () => {
 	const first = "faux-first";
 	const second = "faux-second";
 	const blocked = "faux-blocked";
@@ -134,6 +135,7 @@ describe("PAPI-7 daemon model admission", () => {
 		});
 		return {
 			provider,
+			fixtureModels: faux.models,
 			settingsPath,
 			writeSettings: (settings: object) => writeFileSync(settingsPath, JSON.stringify(settings)),
 			start: (model: string, noSession = true) =>
@@ -146,6 +148,104 @@ describe("PAPI-7 daemon model admission", () => {
 			restore: (sessionPath: string) => daemon.createRuntime({ type: "create", sessionPath }),
 		};
 	}
+
+	it.each(["grant", "denied", "deadline", "empty"] as const)(
+		"PAPI-41 reports and saves the scoped daemon startup outcome (%s)",
+		async (outcome) => {
+			const fixture = setup();
+			const fallback = fixture.fixtureModels.find(({ id }) => id === first)!;
+			const decoy = fixture.fixtureModels.find(({ id }) => id === blocked)!;
+			const preferred = { ...fallback, provider: "prime-inference", id: "internal/daemon-default" };
+			fixture.writeSettings({ defaultProvider: preferred.provider, defaultModel: preferred.id });
+			let available: Model<Api>[] = [decoy, fallback];
+			let beginWait!: () => void;
+			let finishWait!: (settled: boolean) => void;
+			const waiting = new Promise<void>((resolve) => {
+				beginWait = resolve;
+			});
+			const readiness = new Promise<boolean>((resolve) => {
+				finishWait = resolve;
+			});
+			const refresh = vi
+				.spyOn(ModelRegistry.prototype, "refreshAvailableModels")
+				.mockImplementation(async () => available);
+			const read = vi.spyOn(ModelRegistry.prototype, "getAvailable").mockImplementation(() => available);
+			const wait = vi.spyOn(ModelRegistry.prototype, "waitForPendingModelRefreshes").mockImplementation(() => {
+				beginWait();
+				return readiness;
+			});
+			const models =
+				outcome === "empty"
+					? [`${preferred.provider}/internal/*`]
+					: [`${fixture.provider}/${first}`, `${preferred.provider}/internal/*`];
+			const opening = fixture.control({ type: "create", config: { models, executionMode: "interactive" } });
+			try {
+				expect(await Promise.race([waiting.then(() => "waiting"), opening.then(() => "opened")])).toBe("waiting");
+				if (outcome === "grant") available = [...available, preferred];
+				finishWait(outcome !== "deadline");
+				const result = await opening;
+				expect(result).toMatchObject({ success: true });
+				const summary = (result?.success ? result.data : undefined) as SessionSummary;
+				const expected = outcome === "grant" ? preferred : outcome === "empty" ? undefined : fallback;
+				expect(summary.model?.id ?? "unknown").toBe(expected?.id ?? "unknown");
+				if (outcome === "grant") {
+					expect(summary.modelFallbackMessage).toBeUndefined();
+				} else {
+					expect(summary.modelFallbackMessage).toContain(preferred.id);
+					expect(summary.modelFallbackMessage).not.toContain(decoy.id);
+					expect(summary.modelFallbackMessage).toMatch(outcome === "deadline" ? /pending/ : /not available/);
+				}
+				const saved = SessionManager.open(summary.sessionFile!);
+				expect(saved.buildSessionContext().model?.modelId).toBe(expected?.id);
+				const reasons = saved
+					.getEntries()
+					.filter((entry) => entry.type === "custom" && entry.customType === "startup-model-fallback");
+				if (outcome === "grant") {
+					expect(reasons).toEqual([]);
+				} else {
+					expect(reasons).toHaveLength(1);
+					const reason = reasons[0];
+					expect(reason).toMatchObject({ data: { reason: expect.stringContaining(preferred.id) } });
+					if (reason.type !== "custom") throw new Error("Expected a custom fallback entry");
+					expect(summary.modelFallbackMessage).toContain((reason.data as { reason: string }).reason);
+				}
+			} finally {
+				finishWait(true);
+				await opening.catch(() => undefined);
+				wait.mockRestore();
+				read.mockRestore();
+				refresh.mockRestore();
+			}
+		},
+	);
+
+	it.each(["explicit", "saved"] as const)("PAPI-41 preserves %s model precedence on daemon create", async (source) => {
+		const fixture = setup();
+		const models = [`${fixture.provider}/${first}`, "prime-inference/internal/*"];
+		fixture.writeSettings({
+			enabledModels: models,
+			defaultProvider: "prime-inference",
+			defaultModel: "internal/preferred",
+		});
+		const wait = vi.spyOn(ModelRegistry.prototype, "waitForPendingModelRefreshes");
+		try {
+			const saved = fixture.createSavedSession();
+			saved.appendModelChange(fixture.provider, second);
+			saved.appendMessage({ role: "user", content: "saved prompt", timestamp: 1 });
+			saved.appendMessage({ ...fauxAssistantMessage("saved reply"), provider: fixture.provider, model: second });
+			const result = await fixture.control(
+				source === "explicit"
+					? { type: "create", config: { models, provider: fixture.provider, model: second } }
+					: { type: "create", sessionPath: saved.getSessionFile()! },
+			);
+			expect(result).toMatchObject({ success: true, data: { model: { id: second } } });
+			const summary = (result?.success ? result.data : undefined) as SessionSummary;
+			expect(summary.modelFallbackMessage).toBeUndefined();
+			expect(wait).not.toHaveBeenCalled();
+		} finally {
+			wait.mockRestore();
+		}
+	});
 
 	it("PAPI-29 creates a fresh user session in the saved scope cwd and reports its roster parent", async () => {
 		const fixture = setup();
