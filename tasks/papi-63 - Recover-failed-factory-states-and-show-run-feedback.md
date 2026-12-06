@@ -4,7 +4,7 @@ title: Recover failed factory states and show run feedback
 status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-06T08:03:00Z'
+updated_date: '2026-12-06T08:08:00Z'
 labels: []
 milestone: m-1
 dependencies:
@@ -22,6 +22,8 @@ modified_files:
   - prime-agent-runtime/test/test_factory.py
   - docs/factory-definitions.md
   - packages/coding-agent/.changes/papi-63-factory-resume.md
+  - prime-agent-runtime/src/rlm/factory_spec.py
+  - prime-agent-runtime/test/test_factory_spec.py
 type: feature
 ordinal: 63000
 ---
@@ -57,4 +59,8 @@ Use upstream v0.10.1 (8aac8692456c00c01d4e53e60e6d3347a3506559) as the behavior 
 Resume slice: an escalated failure from the selected run now retries the same logical entry; a second failure pauses again, and success releases downstream work using the new output. Settled predecessors and other runs are untouched. Provider-free factory/definition suites: 32 passed normally and with shuffle seeds 17, 42, 63. Negative control: the old executor never re-admitted the failed draft after Resume. No live UAT. Dead-worker replacement, execution guards, and run feedback/navigation remain; no AC marked complete.
 
 Resume review correction (#3631, upstream v0.10.1): retry only the failed foreach item in the same entry; keep completed answers, original live children, and pending items. A provider-free run/resume/watch regression fails on 8929fd751 (Resume starts the completed preface instead of failed body) and passes with the fix. The original live child handle remains active and its output, the earlier completed output, the retried output, and the pending item output all reach the successor in order. 33 factory/definition tests passed normally and with shuffle seeds 17, 42, 63. No live UAT; no acceptance criteria changed.
+
+AC1/AC3 checkpoint: validated the existing live Factory-off guard before stored or library selection. Disabled run calls reach neither selection nor the host, create no run, and leave stored/library bytes unchanged; both sources run when enabled. Shared DAG/machine validation now rejects positive retries for resident states (matching released v0.10.1), retains explicit zero, and accepts positive task retries. The existing public task retry and foreach Resume regressions still pass. Concurrent runs use run-qualified child names, and the selected run exposes its ID, failed state and failure reason while the other stays running. Negative controls exposed the old resident validation gap and failed when the execution guard or failed-state detail was removed. 35 provider-free tests passed normally and with seeds 17, 42, and 63; npm run check and npm run check:test-policy passed. No live UAT.
+
+Dead-worker comparison (released v0.10.1 8aac8692; #3631 8d58e5b6f, #3632 d356a1c69): upstream relies on distinct child worker processes and a dead-worker delete route. Pi creates child AgentSession runtimes inside the same DaemonMode worker as the parent (daemon-mode.ts admitRlmSubagentRuntime); loss of that worker also removes the in-memory Factory executor. Pi delete already performs exact-child local cleanup without a child daemon handshake. No exact, independently dead worker signal exists on Pi collect. No automatic replacement was added or tested; ordinary task failures were not relabeled infrastructure failures. A child Python REPL exit is a distinct, potentially recoverable event, not proof of task death. AC1 remains open for review of applicability; terminal feedback/navigation was not started.
 <!-- SECTION:NOTES:END -->
