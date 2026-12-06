@@ -1,0 +1,1 @@
+- Added Slack to the default MCP catalog alongside existing integrations.

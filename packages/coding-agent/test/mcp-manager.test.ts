@@ -43,6 +43,30 @@ describe("McpManager", () => {
 		expect(status?.enabled).toBe(true);
 	});
 
+	it("PAPI-78 discovers exactly one eligible Slack connector by default without a credential", async () => {
+		const manager = new McpManager({
+			authStorage,
+			connectionStore: McpConnectionStore.open(join(tempDir, "mcp-connections.json")),
+			noBackgroundVerification: true,
+		});
+		const handlers = manager.hostHandlers();
+		const listed = (await handlers["mcp.list_plugins"]({ limit: 200 })) as {
+			plugins: Array<{ serviceId: string; connectable: boolean; connectionStatus: string }>;
+		};
+		const found = (await handlers["mcp.search_plugins"]({ query: "SLACK" })) as {
+			plugins: Array<{ serviceId: string; connectable: boolean; connectionStatus: string }>;
+		};
+		expect(listed.plugins.filter((plugin) => plugin.serviceId === "slack")).toEqual(found.plugins);
+		expect(found.plugins).toHaveLength(1);
+		expect(found.plugins[0]).toMatchObject({
+			serviceId: "slack",
+			connectable: true,
+			connectionStatus: "not_connected",
+		});
+		expect(await handlers["mcp.config"]({ server: "slack" })).toEqual({});
+		expect(authStorage.get("mcp:slack")).toBeUndefined();
+	});
+
 	it("registers an OAuth provider per built-in integration", () => {
 		new McpManager({ authStorage });
 		expect(getOAuthProvider("mcp:linear")).toBeDefined();

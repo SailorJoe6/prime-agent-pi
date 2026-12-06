@@ -3,11 +3,12 @@
 // credentials and refuses drift, so a mismatched factory breaks refresh spuriously. Offline: temporary files, denied
 // fetch outside the mocked OAuth exchange, and synthetic credentials.
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetOAuthProviders } from "@earendil-works/pi-ai/oauth";
+import { getOAuthProvider, resetOAuthProviders } from "@earendil-works/pi-ai/oauth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { McpConnectionStore } from "../src/core/mcp/connection-store.js";
@@ -93,7 +94,7 @@ describe("ENG-6108 OAuth client identity wiring", () => {
 	});
 
 	it("PAPI-48 uses the exact Slack redirect URI from settings for authorization and code exchange", async () => {
-		const origin = "https://mcp.slack.test";
+		const origin = "https://mcp.slack.com";
 		const url = `${origin}/mcp`;
 		const redirectUri = "http://localhost:3118/callback";
 		const settings = SettingsManager.inMemory({
@@ -144,6 +145,7 @@ describe("ENG-6108 OAuth client identity wiring", () => {
 			const creds = await provider.login({
 				onAuth: ({ url }) => {
 					const params = new URL(url).searchParams;
+					expect(params.get("client_id")).toBe("slack-client");
 					expect(params.get("redirect_uri")).toBe(redirectUri);
 					state = params.get("state");
 				},
@@ -155,6 +157,214 @@ describe("ENG-6108 OAuth client identity wiring", () => {
 				},
 			});
 			expect(creds.access).toBe("slack-access");
+		} finally {
+			close.mockRestore();
+			listen.mockRestore();
+		}
+	});
+
+	it.each([
+		"https://mcp.slack.com/mcp/",
+		"https://mcp.slack.com/mcp?tenant=custom",
+		"https://mcp.slack.com.example.test/mcp",
+		"https://mcp.acme.test/mcp",
+	])("PAPI-78 does not send the Slack public client to %s", async (url) => {
+		const origin = new URL(url).origin;
+		globalThis.fetch = async (input) => {
+			if (String(input) === url) return new Response(null, { status: 401 });
+			if (String(input).includes("/.well-known/oauth-protected-resource")) {
+				return Response.json({ resource: url, authorization_servers: [origin] });
+			}
+			if (String(input) === `${origin}/.well-known/oauth-authorization-server`) {
+				return Response.json({
+					issuer: origin,
+					authorization_endpoint: `${origin}/authorize`,
+					token_endpoint: `${origin}/token`,
+					response_types_supported: ["code"],
+				});
+			}
+			throw new Error(`Unexpected offline discovery request: ${input}`);
+		};
+		const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args) {
+			const onListening = args.at(-1);
+			if (typeof onListening !== "function") throw new Error("Expected OAuth listen callback");
+			onListening();
+			return this;
+		});
+		const close = vi.spyOn(Server.prototype, "close").mockImplementation(function (this: Server) {
+			return this;
+		});
+		try {
+			await expect(
+				createConfiguredMcpProvider({ server: "slack", url }).login({
+					onAuth: () => {
+						throw new Error("Unexpected Slack client authorization");
+					},
+					onPrompt: async () => {
+						throw new Error("Unexpected prompt");
+					},
+				}),
+			).rejects.toThrow("no clientId was configured");
+		} finally {
+			close.mockRestore();
+			listen.mockRestore();
+		}
+	});
+
+	it("PAPI-78 connects Slack without settings and refreshes its saved public-client grant", async () => {
+		const origin = "https://mcp.slack.com";
+		const endpoint = `${origin}/mcp`;
+		const clientId = "1601185624273.8899143856786";
+		const redirectUri = "http://localhost:3118/callback";
+		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
+		const store = McpConnectionStore.open(join(tempDir, "mcp-connections.json"));
+		const settingsManager = SettingsManager.inMemory({});
+		let authorization: URLSearchParams | undefined;
+		const tokenGrants: string[] = [];
+		globalThis.fetch = async (input, init) => {
+			const url = String(input);
+			if (url === endpoint) {
+				if (new Headers(init?.headers).get("authorization") !== "Bearer slack-access") {
+					return new Response(null, { status: 401 });
+				}
+				if (init?.method !== "POST") return new Response(null, { status: 405 });
+				const request = JSON.parse(String(init.body)) as { id?: number; method: string };
+				if (request.method === "notifications/initialized") return new Response(null, { status: 202 });
+				if (request.method === "initialize") {
+					return Response.json({
+						jsonrpc: "2.0",
+						id: request.id,
+						result: {
+							protocolVersion: "2025-03-26",
+							capabilities: { tools: {} },
+							serverInfo: { name: "offline-slack", version: "1" },
+						},
+					});
+				}
+				if (request.method === "tools/list") {
+					return Response.json({
+						jsonrpc: "2.0",
+						id: request.id,
+						result: { tools: [{ name: "search", inputSchema: { type: "object" } }] },
+					});
+				}
+				throw new Error(`Unexpected MCP method: ${request.method}`);
+			}
+			if (url === `${origin}/.well-known/oauth-protected-resource/mcp`) {
+				return Response.json({ resource: endpoint, authorization_servers: [origin] });
+			}
+			if (url === `${origin}/.well-known/oauth-authorization-server`) {
+				return Response.json({
+					issuer: origin,
+					authorization_endpoint: `${origin}/authorize`,
+					token_endpoint: `${origin}/token`,
+					registration_endpoint: `${origin}/register`,
+					response_types_supported: ["code"],
+					code_challenge_methods_supported: ["S256"],
+					token_endpoint_auth_methods_supported: ["none"],
+				});
+			}
+			if (url === `${origin}/token`) {
+				const params = new URLSearchParams(String(init?.body));
+				expect(params.get("client_id")).toBe(clientId);
+				expect(params.has("client_secret")).toBe(false);
+				expect(new Headers(init?.headers).has("authorization")).toBe(false);
+				const grant = params.get("grant_type")!;
+				tokenGrants.push(grant);
+				if (grant === "authorization_code") {
+					expect(params.get("redirect_uri")).toBe(redirectUri);
+					expect(params.get("code")).toBe("slack-code");
+					const verifier = params.get("code_verifier")!;
+					expect(createHash("sha256").update(verifier).digest("base64url")).toBe(
+						authorization?.get("code_challenge"),
+					);
+					expect(verifier).not.toBe(authorization?.get("state"));
+				} else {
+					expect(grant).toBe("refresh_token");
+					expect(params.get("refresh_token")).toBe("slack-refresh");
+				}
+				return Response.json({
+					access_token: "slack-access",
+					refresh_token: "slack-refresh",
+					token_type: "Bearer",
+					expires_in: 3600,
+				});
+			}
+			throw new Error(`Unexpected offline OAuth request: ${url}`);
+		};
+		const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args) {
+			expect(args[0]).toBe(3118);
+			const onListening = args.at(-1);
+			if (typeof onListening !== "function") throw new Error("Expected OAuth listen callback");
+			onListening();
+			return this;
+		});
+		const close = vi.spyOn(Server.prototype, "close").mockImplementation(function (this: Server) {
+			return this;
+		});
+		try {
+			const fake = {
+				mcpConnectionStore: store,
+				modelRegistry: { authStorage },
+				settingsManager,
+				createAuthFlows: () => ({
+					runMcpLogin: async (serverId: string) => {
+						const provider = getOAuthProvider(`mcp:${serverId}`);
+						if (!provider) throw new Error("Missing staged Slack provider");
+						const credential = await provider.login({
+							onAuth: ({ url }) => {
+								authorization = new URL(url).searchParams;
+								expect(authorization.get("client_id")).toBe(clientId);
+								expect(authorization.get("redirect_uri")).toBe(redirectUri);
+								expect(authorization.get("code_challenge_method")).toBe("S256");
+								expect(authorization.get("state")).toBeTruthy();
+							},
+							onPrompt: async () => {
+								throw new Error("Expected manual callback paste");
+							},
+							onManualCodeInput: async () =>
+								`${redirectUri}?code=slack-code&state=${authorization?.get("state")}`,
+						});
+						authStorage.set(`mcp:${serverId}`, { type: "oauth", ...credential });
+						return { status: "success" };
+					},
+				}),
+				ui: { requestRender: vi.fn() },
+				uiServices: { settingsManager },
+				showStatus: vi.fn(),
+				showWarning: vi.fn(),
+				showError: vi.fn(),
+				isAgentStreaming: () => false,
+				isAgentCompacting: () => false,
+				handleReloadCommand: vi.fn(async () => true),
+			} as unknown as Record<string, unknown>;
+			Object.setPrototypeOf(fake, InteractiveMode.prototype);
+			const outcome = await (
+				fake as unknown as {
+					connectMcpAccountByName: (name: string) => Promise<{ resolved: boolean; result: { status: string } }>;
+				}
+			).connectMcpAccountByName("slack");
+			expect(outcome).toMatchObject({ resolved: true, result: { status: "success" } });
+			expect(McpConnectionStore.open(join(tempDir, "mcp-connections.json")).get("slack")).toMatchObject({
+				status: "connected",
+				endpoint,
+				toolCount: 1,
+			});
+			expect(AuthStorage.create(join(tempDir, "auth.json")).get("mcp:slack")).toMatchObject({
+				type: "oauth",
+				clientId,
+				clientRegistration: "pre-registered",
+				endpoint,
+			});
+			expect(authStorage.list().filter((id) => id.includes("--"))).toEqual([]);
+			const saved = authStorage.get("mcp:slack");
+			if (saved?.type !== "oauth") throw new Error("Expected saved Slack grant");
+			expect(saved.clientSecret).toBeUndefined();
+			authStorage.set("mcp:slack", { ...saved, expires: Date.now() - 1 });
+			const manager = new McpManager({ authStorage, connectionStore: store, noBackgroundVerification: true });
+			await manager.hostHandlers()["mcp.refresh"]({ server: "slack" });
+			expect(tokenGrants).toEqual(["authorization_code", "refresh_token"]);
+			expect(settingsManager.getGlobalMcpServers()).toBeUndefined();
 		} finally {
 			close.mockRestore();
 			listen.mockRestore();

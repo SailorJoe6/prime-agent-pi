@@ -714,7 +714,20 @@ export function createConfiguredMcpProvider(options: {
 	reviewedScopes?: readonly string[];
 	clientRegistration?: "dynamic" | "pre-registered" | "unknown";
 }): ReturnType<typeof createMcpOAuthProvider> {
-	const identity = options.identity ?? {};
+	const configuredIdentity = options.identity ?? {};
+	const useSlackPublicClient =
+		options.url === "https://mcp.slack.com/mcp" &&
+		configuredIdentity.clientId === undefined &&
+		configuredIdentity.redirectUri === undefined &&
+		configuredIdentity.clientSecret === undefined &&
+		configuredIdentity.clientMetadataUrl === undefined;
+	const identity: McpOAuthIdentity = useSlackPublicClient
+		? {
+				...configuredIdentity,
+				clientId: "1601185624273.8899143856786",
+				redirectUri: "http://localhost:3118/callback",
+			}
+		: configuredIdentity;
 	const scopes =
 		identity.scopes !== undefined
 			? identity.scopes.join(" ")

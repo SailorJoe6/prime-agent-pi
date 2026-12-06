@@ -23,6 +23,8 @@ uses `127.0.0.1` for `localhost` and `127.0.0.1`, and `::1` for `[::1]`. Prime A
 sends the configured URI unchanged in both authorization and code exchange. If
 the required port is busy, free it before retrying; no other port will be used.
 
-Omit `oauthRedirectUri` to keep the normal dynamic-port and client registration
-behavior. This setting does not add any connector to the bundled catalog or supply
-client credentials.
+Omit `oauthRedirectUri` to keep the connector’s default callback and client
+registration behavior. Most connectors use dynamic ports; the built-in [Slack
+connector](slack-mcp.md) uses its public desktop client and fixed port `3118`.
+This setting does not add a connector to the bundled catalog or supply client
+credentials.

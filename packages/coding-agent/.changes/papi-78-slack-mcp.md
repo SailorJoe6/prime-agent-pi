@@ -1,0 +1,1 @@
+- Added default Slack MCP discovery and desktop OAuth connection with a fixed callback and no client secret.
