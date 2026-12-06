@@ -1,10 +1,10 @@
 ---
 id: PAPI-32
 title: Recover elapsed time for an interrupted tool call
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-06T03:18:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -32,3 +32,12 @@ v0.10.1 records start, heartbeat and elapsed-on-abort. Tool lifecycle/history an
 - [ ] #2 Abort then reopen its record to see aborted status and elapsed time.
 - [ ] #3 No later ticks after settle.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace `tool_execution_start/update/end` in `packages/agent/src/agent-loop.ts` through AgentSession, extension dispatch, and the interactive live and transcript renderers. Use the existing tool call identity and terminal result path. Keep timing additive and independent of tool output; do not relaunch tools, change execution/cancellation policy, or treat every error as an abort.
+2. Make elapsed progress observable for a started tool that emits no output. Prefer a monotonic elapsed clock and a bounded per-active-call tick, with a single settlement boundary that stops ticks on success, failure, and abort. Do not manufacture partial results or confuse timing-only updates with extension output. Preserve current event names, required fields, and legacy consumer behavior. If a daemon wire change is necessary, follow its capability/schema and mixed-version rules; do not make timing a startup dependency.
+3. Carry the final elapsed value and explicit aborted outcome through the existing durable Pi session record for the same call. Reopen via the normal reader and show the stored values without re-executing the tool or inferring duration from the current clock. Transcripts without timing retain their current behavior; no migration or history rewrite.
+4. Add focused regressions in the existing agent-loop and coding-agent session/consumer suites, using a quiet gated fixture, deterministic time, and the public event and normal save/reopen paths. For AC1 assert start and increasing elapsed progress without tool output; for AC2 abort after measurable elapsed time and reopen from disk in a fresh session reader to assert the same call's aborted state and fixed elapsed time; for AC3 advance past settlement on success, failure, and abort and assert no later timing ticks. Also cover a legacy transcript and existing extension handlers/real partial updates. Prove the regressions fail with the relevant behavior removed, run modified suites from their package roots with multiple shuffle seeds for timer/ordering coverage, and run `npm run check` and `npm run check:test-policy`. Record the precise evidence and update applicable session/event docs and changelog fragments; no release or wider parity claim.
+<!-- SECTION:PLAN:END -->
