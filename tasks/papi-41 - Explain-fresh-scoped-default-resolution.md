@@ -4,7 +4,7 @@ title: Explain fresh scoped default resolution
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-06T05:42:00Z'
+updated_date: '2026-12-06T05:54:00Z'
 labels: []
 milestone: m-1
 dependencies: []
@@ -68,10 +68,12 @@ Interactive startup slice at d3abfb138b5eb443d1bb730c3eeac4a08b723157: runtime c
 Accepted bounded review revision of d3abfb138: keep original fresh headless and interactive --api-key --models scope until shared readiness, including an empty early match; preserve explicit and saved precedence and existing provider/key binding. Replace preliminary interactive output with the daemon opening outcome. Report observed availability only, not inferred pending private auth. Validate fixture-backed CLI output and persisted reason without a live provider; no change to Print restore.
 
 Bounded CLI/opening revision at ed285447b287acd8811b7a2fc3b0c6974f7fccf4. Fresh headless and interactive --api-key --models reach the same scoped readiness decision; the early key lookup binds only its existing provider and never becomes an explicit model. Ordinary interactive launch reads the attached daemon scope instead of presenting a preliminary list; unavailability at the readiness deadline no longer claims private auth was pending. Daemon create fixtures verify delayed interactive and JSON grant, preserved key binding, opening connection state, scoped fallback/empty scope, truthful deadline wording, reason readback, and explicit/saved precedence. Real offline JSON CLI subprocess + daemon test verifies no stdout on empty scope and machine JSON plus a faux-only fallback on success, with the reason on stderr. The empty-scope assertion fails on the pre-revision checkpoint (false success and a JSON header); prior negative controls cover removing the wait and reason persistence. Five focused suites passed 237 tests each with seeds 41 and 3628; all 22 daemon-client regressions passed with seed 41 and the new CLI regression also passed with 3628. npm run check and npm run check:test-policy passed. The interactive opening scope is verified at the daemon connection-state boundary, not via a rendered TUI or real private grant fetch. No live provider, Print restore change, release, activation or restart.
+
+Accepted bounded revision at 5af2e6cb4d4c046a1bb697eee611dccb7120adaa: when an initially authenticated scoped candidate exists, the CLI key keeps that provider binding. With no initial candidate it binds only when all patterns explicitly qualify one recognized provider; authenticated shared readiness still decides the model. Fresh interactive startup reports final invalid/unmatched scope warnings from the existing daemon state and suppresses a preliminary miss resolved by a delayed grant. Offline real JSON CLI/daemon fixture verifies qualified key-only admission and receipt at the faux stream, unqualified duplicate and mixed unauthenticated rejection with no stdout, and preservation of the authenticated provider in mixed scope. In-process public create/get_state cases verify final invalid and unmatched warnings, with and without delayed grant; existing cases verify explicit/saved precedence and durable fallback reason readback. Negative control removing early-empty binding failed the key-only case while the existing binding control passed; removing warning publication failed both warning cases. Five suites passed 239 tests each with shuffle seeds 41/3628 (env -u RLM_DEPTH); all 26 daemon-client regressions passed with seed 41. npm run check and npm run check:test-policy passed. No rendered TUI or live private grant fetch tested. No Print restore change, activation, restart or merge.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Fresh scoped startup uses one readiness-aware selection for SDK, interactive, and headless CLI. An eligible private default can win; otherwise the opening and saved history explain the scoped fallback. Offline CLI and daemon fixtures validate the candidate; rendered TUI and real grant fetch are not covered.
+Fresh scoped startup waits for an eligible private default or explains and records the scoped fallback. A runtime key binds only to its already selected provider or an unambiguous explicitly qualified provider; interactive startup shows final scope warnings. Offline daemon/CLI fixtures passed; no rendered TUI or live grant fetch was tested.
 <!-- SECTION:FINAL_SUMMARY:END -->
