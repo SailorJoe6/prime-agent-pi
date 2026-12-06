@@ -2243,11 +2243,11 @@ class RestoreApplyShieldTest(unittest.TestCase):
                 signal.raise_signal(signal.SIGINT)
 
     def test_sigint_during_staging_leaves_namespace_unchanged(self):
-        import dill
+        import pickle
 
         from rlm.repl import _restore_state
 
-        real_load = dill.Unpickler.load
+        real_load = pickle._Unpickler.load
         calls = {"n": 0}
 
         def load_then_sigint(unpickler):
@@ -2260,7 +2260,7 @@ class RestoreApplyShieldTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write_snapshot(tmp, {"a": 1, "b": 2})
             ns = {"a": "old", "unrelated": "keep"}
-            with mock.patch.object(dill.Unpickler, "load", load_then_sigint):
+            with mock.patch.object(pickle._Unpickler, "load", load_then_sigint):
                 with self.assertRaises(KeyboardInterrupt):
                     _restore_state(ns, path)
         # The old namespace is byte-identical: no partial old/new mixture.
@@ -2480,6 +2480,58 @@ class SnapshotResourceHandleTest(unittest.TestCase):
                     self.assertIn("bash process handle", item["reason"])
                 events = child.execute("after-legacy", "keep + 1")
                 self.assertEqual(one(events, "result")["text"], "8")
+        finally:
+            child.close()
+
+    def test_papi_72_pathlike_read_handle_preserves_supported_offset(self):
+        child = ReplProcess()
+        try:
+            child.ready()
+            with tempfile.TemporaryDirectory() as tmp:
+                target = os.path.join(tmp, "notes")
+                with open(target, "wb") as fh:
+                    fh.write(b"abcdef")
+                events = child.execute("setup-path", "import io, pathlib, dill\n"
+                    "dill.settings['fmode'] = dill.CONTENTS_FMODE\n"
+                    "handle = io.FileIO(pathlib.Path(" + repr(target) + "), 'rb')\n"
+                    "handle.seek(2)\nkeep = 7")
+                self.assertEqual(one(events, "done")["status"], "ok", events)
+                path = os.path.join(tmp, "state.dill")
+                child.send({"type": "snapshot", "id": "path-save", "path": path,
+                            "manifest_path": os.path.join(tmp, "manifest.json")})
+                saved = one(child.until_done("path-save"), "done")
+                self.assertIn("handle", saved["saved"])
+                child.execute("close-path", "handle.close()")
+                child.send({"type": "restore", "id": "path-restore", "path": path})
+                restored = one(child.until_done("path-restore"), "done")
+                self.assertIn("handle", restored["restored"], restored)
+                self.assertEqual(restored["failed"], [])
+                events = child.execute("read-path", "(handle.tell(), handle.read(), keep)")
+                self.assertEqual(one(events, "result")["text"], "(2, b'cdef', 7)")
+                child.execute("close-restored-path", "handle.close()")
+        finally:
+            child.close()
+
+    def test_papi_72_public_bash_handle_type_and_function_references_restore(self):
+        child = ReplProcess()
+        try:
+            child.ready()
+            events = child.execute("setup-types", "from rlm import BashHandle\n"
+                "def is_shell(x):\n    return isinstance(x, BashHandle)\nkeep = 7")
+            self.assertEqual(one(events, "done")["status"], "ok", events)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "state.dill")
+                child.send({"type": "snapshot", "id": "types-save", "path": path,
+                            "manifest_path": os.path.join(tmp, "manifest.json")})
+                saved = one(child.until_done("types-save"), "done")
+                self.assertTrue({"BashHandle", "is_shell", "keep"}.issubset(saved["saved"]))
+                child.execute("clear-types", "del BashHandle, is_shell, keep")
+                child.send({"type": "restore", "id": "types-restore", "path": path})
+                restored = one(child.until_done("types-restore"), "done")
+                self.assertEqual(restored["failed"], [])
+                self.assertEqual(restored["restored"], ["BashHandle", "is_shell", "keep"])
+                events = child.execute("use-types", "import rlm\n(BashHandle is rlm.BashHandle, is_shell(keep))")
+                self.assertEqual(one(events, "result")["text"], "(True, False)")
         finally:
             child.close()
 

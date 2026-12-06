@@ -983,18 +983,62 @@ def _restore_state(
         import dill
     except Exception as err:  # noqa: BLE001
         return {"error": f"dill unavailable: {err}"}
-    class SnapshotUnpickler(dill.Unpickler):
+    # The stdlib interpreter exposes per-unpickler construction hooks. Keep
+    # dill's lookup and main-module normalization without patching live classes.
+    import pickle
+
+    class SnapshotUnpickler(pickle._Unpickler):
+        dispatch = pickle._Unpickler.dispatch.copy()
+
+        def __init__(self, file):
+            self._dill = dill.Unpickler(file)
+            super().__init__(file)
+
+        def load(self):
+            value = super().load()
+            if type(value).__module__ == getattr(self._dill._main, "__name__", "__main__"):
+                if not self._dill._ignore:
+                    try:
+                        value.__class__ = getattr(self._dill._main, type(value).__name__)
+                    except (AttributeError, TypeError):
+                        pass
+            return value
+
         def find_class(self, module, name):
-            original = super().find_class(module, name)
-            if original is BashHandle:
-                raise ValueError("cannot restore bash process handle; save its result instead")
-            if module == "dill._dill" and name == "_create_filehandle":
+            original = self._dill.find_class(module, name)
+            if original is dill._dill._create_filehandle:
                 def restore_file(filename, mode, position, closed, opener, strictio, fmode, fdata):
-                    if not isinstance(filename, (str, bytes)):
-                        raise ValueError("cannot restore raw file descriptor; reopen the resource explicitly")
+                    try:
+                        filename = os.fspath(filename)
+                    except TypeError:
+                        raise ValueError("cannot restore raw file descriptor; reopen the resource explicitly") from None
                     return original(filename, mode, position, closed, opener, strictio, fmode, fdata)
                 return restore_file
             return original
+
+        def _check_constructor(self, value):
+            if isinstance(value, type) and issubclass(value, BashHandle):
+                raise ValueError("cannot restore bash process handle; save its result instead")
+
+        def load_newobj(self):
+            self._check_constructor(self.stack[-2])
+            super().load_newobj()
+
+        def load_newobj_ex(self):
+            self._check_constructor(self.stack[-3])
+            super().load_newobj_ex()
+
+        def load_reduce(self):
+            self._check_constructor(self.stack[-2])
+            super().load_reduce()
+
+        def _instantiate(self, klass, args):
+            self._check_constructor(klass)
+            super()._instantiate(klass, args)
+
+        dispatch[pickle.NEWOBJ[0]] = load_newobj
+        dispatch[pickle.NEWOBJ_EX[0]] = load_newobj_ex
+        dispatch[pickle.REDUCE[0]] = load_reduce
 
     try:
         with open(path, "rb") as fh:
