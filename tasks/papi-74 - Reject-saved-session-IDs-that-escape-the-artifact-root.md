@@ -1,10 +1,10 @@
 ---
 id: PAPI-74
 title: Reject saved session IDs that escape the artifact root
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-06T17:12:00Z'
-updated_date: '2026-12-06T17:24:00Z'
+updated_date: '2026-12-06T17:25:00Z'
 labels: []
 dependencies: []
 references:
