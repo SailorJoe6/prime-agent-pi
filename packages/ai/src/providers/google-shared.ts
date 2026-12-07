@@ -53,6 +53,7 @@ export function getGoogleThinkingLevel(effort: ModelThinkingLevel, model: Model<
 	const lowEffort = effort === "minimal" || effort === "low";
 	if (/gemma-?4/i.test(model.id)) return lowEffort ? "MINIMAL" : "HIGH";
 	if (/gemini-3(?:\.\d+)?-pro/i.test(model.id)) return lowEffort ? "LOW" : "HIGH";
+	if (/gemini-3(?:\.\d+)?-flash/i.test(model.id) && effort === "minimal") return "MINIMAL";
 	return lowEffort ? "LOW" : effort === "medium" ? "MEDIUM" : "HIGH";
 }
 
@@ -60,7 +61,7 @@ export function getGoogleDisabledThinkingConfig(model: Model<GoogleApiType>): Th
 	if (!usesGoogleThinkingLevels(model)) return { thinkingBudget: 0 };
 	const minimum = getSupportedThinkingLevels(model).find((level) => level !== "off");
 	const mapped = minimum ? mappedThinkingLevel(model, minimum) : undefined;
-	const level = mapped ?? (/gemma-?4/i.test(model.id) ? "MINIMAL" : "LOW");
+	const level = mapped ?? (/gemma-?4|gemini-3(?:\.\d+)?-flash/i.test(model.id) ? "MINIMAL" : "LOW");
 	return { thinkingLevel: SdkThinkingLevel[level] };
 }
 

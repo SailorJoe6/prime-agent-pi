@@ -1,1 +1,2 @@
 - Fixed Google and Vertex thinking controls for newer Gemini models and aliases using supported model levels while retaining legacy thinking budgets.
+- Fixed Gemini 3 Flash off and minimal reasoning to retain the supported `MINIMAL` fallback when level metadata has no wire value.

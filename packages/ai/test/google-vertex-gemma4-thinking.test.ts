@@ -81,7 +81,31 @@ describe.each(["google-generative-ai", "google-vertex"] as const)("PAPI-54 %s se
 		{ id: "gemma-4-26b-a4b-it", reasoning: "off", expected: { thinkingLevel: "MINIMAL" } },
 		{ id: "gemini-4-argon", reasoning: "minimal", expected: { includeThoughts: true, thinkingLevel: "LOW" } },
 		{ id: "gemini-4-argon", reasoning: "off", expected: { thinkingLevel: "LOW" } },
-		{ id: "gemini-3.7-flash", reasoning: "off", expected: { thinkingLevel: "LOW" } },
+		{ id: "gemini-3.7-flash", reasoning: "off", expected: { thinkingLevel: "MINIMAL" } },
+		{
+			id: "gemini-3-flash-preview",
+			reasoning: "off",
+			map: { off: null },
+			expected: { thinkingLevel: "MINIMAL" },
+		},
+		{
+			id: "gemini-3-flash-preview",
+			reasoning: "minimal",
+			map: { off: null },
+			expected: { includeThoughts: true, thinkingLevel: "MINIMAL" },
+		},
+		{
+			id: "gemini-3-flash-preview",
+			reasoning: "off",
+			map: { off: null, minimal: "LOW" },
+			expected: { thinkingLevel: "LOW" },
+		},
+		{
+			id: "gemini-3-flash-preview",
+			reasoning: "minimal",
+			map: { off: null, minimal: "LOW" },
+			expected: { includeThoughts: true, thinkingLevel: "LOW" },
+		},
 		{ id: "gemini-3-pro-preview", reasoning: "medium", expected: { includeThoughts: true, thinkingLevel: "HIGH" } },
 		{
 			id: "gemini-2.5-flash",
