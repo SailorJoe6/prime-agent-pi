@@ -4,7 +4,7 @@ title: Page and count family transcripts from Python
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T10:54:00Z'
+updated_date: '2026-12-07T11:10:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -16,6 +16,21 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - packages/coding-agent/docs/rlm-runtime.md
+modified_files:
+  - packages/coding-agent/docs/rlm-runtime.md
+  - packages/coding-agent/src/core/agent-observe.ts
+  - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/src/core/session-manager.ts
+  - packages/coding-agent/src/modes/daemon/daemon-mode.ts
+  - packages/coding-agent/test/daemon-mode.test.ts
+  - packages/coding-agent/test/session-manager/file-operations.test.ts
+  - packages/coding-agent/test/suite/agent-session-observe.test.ts
+  - prime-agent-runtime/src/rlm/__init__.py
+  - prime-agent-runtime/test/test_subagent_registry.py
+  - packages/coding-agent/.changes/papi-22-session-transcripts.md
+  - packages/coding-agent/src/core/session-transcript.ts
+  - packages/coding-agent/test/session-transcript.test.ts
 type: feature
 ordinal: 22000
 ---
@@ -28,9 +43,9 @@ v0.10.3 paged family transcript reads and counts, runtime + daemon active-branch
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Multiple pages include numbered pre-compaction messages without duplicates.
-- [ ] #2 Family selection/role filter and count agree for matching rows.
-- [ ] #3 Unrelated session returns no data.
+- [x] #1 Multiple pages include numbered pre-compaction messages without duplicates.
+- [x] #2 Family selection/role filter and count agree for matching rows.
+- [x] #3 Unrelated session returns no data.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -50,3 +65,21 @@ v0.10.3 paged family transcript reads and counts, runtime + daemon active-branch
 3. Wire the Python host request in `agent-session.ts` and the daemon-backed controller in `daemon-mode.ts`. Use the existing family identity rules for self, parent, siblings, and direct children before reading any transcript; resolve names only in that scope. For a saved family member, use the authorized durable record read-only. Unknown, ambiguous or unrelated targets expose neither rows nor totals; never fall back to global search or accept a caller-provided file path. Keep current observation/list and public TypeScript SDK surfaces compatible. Prefer existing internal host routing; if a daemon wire change proves necessary, keep it optional and gate on negotiated capability, update schema/compatibility maps, test both old/new directions and leave startup, Orca and Prime Claw behavior unchanged.
 4. Use deterministic offline Python, runtime and daemon fixtures: walk several pages of a branched, compacted history and assert original IDs, indexes and pre-compaction rows exactly once; prove role/family selection and count agree across supported selectors, zero limit and empty results; use unrelated synthetic sessions to verify isolation for both calls. Cover live-host and saved legacy history and show existing callers still work. Run the changed suites and project checks with targeted regression controls. Document the Python behavior and limits in the RLM runtime guide and add a changelog fragment. No TUI feature, release or activation.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented Python rlm.session.messages/count with typed rows, role globs/tuples and existing family selectors. The internal host bridge projects SessionManager.getBranch(), preserving pre-compaction messages and entry IDs with filtered indexes; count shares the page filter. Daemon selection authorizes self/parent/siblings/direct children before reading; saved family transcripts use openReadOnly without repair, rewriting, or runtime hydration. Existing observation/list APIs and daemon wire/startup are unchanged; non-daemon hosts without a family controller support self only.
+
+Validation (2026-12-07): npm run check passed, including test-policy, typecheck, installer, push-guard (31 cases), and browser smoke. From packages/coding-agent: npx tsx /Users/jlanders/code/prime-agent/node_modules/vitest/dist/cli.js --run test/session-transcript.test.ts test/session-manager/file-operations.test.ts test/suite/agent-session-observe.test.ts passed 77 tests; --run test/daemon-mode.test.ts passed all 131 tests (root RLM_DEPTH=0). Transcript and observe focused suites passed shuffled seeds 22 and 103 (12 tests each); daemon PAPI-22 tests passed both seeds. From prime-agent-runtime: uv run python -m unittest discover -s test -p test_subagent_registry.py -v passed 35 tests. The shared installed Vitest CLI was used because this worktree has no root node_modules.
+
+Regression controls: disabling transcript projection failed both paging and live-host tests; changing read-only loader to persist=true failed the legacy-byte preservation test; empty daemon results failed both added daemon tests; Python limit=0 forwarding failed the default-limit test. All controls were restored before final passing runs. Initial child full daemon run failed 4 tests: two captured concurrent projection mutation, two inherited RLM_DEPTH=1 and failed root-depth/family expectations. The child confirmed that environment; the complete root rerun passed 131/131. Initial repository check fixture type/style errors were fixed before the clean final check.
+
+Acceptance evidence: session-transcript.test.ts and daemon-mode.test.ts assert ordered IDs/indexes across pages, pre-compaction inclusion and excluded branches/housekeeping. Role filtering/count/zero-limit agreement and self/parent/sibling/child/saved selectors are covered. Daemon tests reject unknown, ambiguous and unrelated selectors for pages and counts, with no runtime hydration. Legacy saved bytes remain unchanged. Documentation: packages/coding-agent/docs/rlm-runtime.md, Transcript Pages and Counts. No merge, release, runtime activation, or lifecycle status change performed.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added durable Python transcript pages and counts for self and authorized family sessions, including pre-compaction history, filtered indexes, role patterns, and read-only saved history. Repository checks, 131 daemon tests, 77 focused TypeScript tests, 35 Python tests, shuffled runs, and regression controls passed. Candidate awaits Conversation review; status remains In Progress.
+<!-- SECTION:FINAL_SUMMARY:END -->
