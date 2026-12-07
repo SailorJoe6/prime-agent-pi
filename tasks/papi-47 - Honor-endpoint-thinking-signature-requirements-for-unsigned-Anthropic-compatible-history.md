@@ -3,10 +3,10 @@ id: PAPI-47
 title: >-
   Honor endpoint thinking-signature requirements for unsigned
   Anthropic-compatible history
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T03:49:00Z'
+updated_date: '2026-12-07T03:56:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -32,10 +32,10 @@ For unsigned reasoning in Anthropic-compatible history, resolve the signature re
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An unsigned fixture reasoning block stays reasoning on a non-signing endpoint.
-- [ ] #2 On a signature-required endpoint it is omitted, not re-emitted as visible assistant text.
-- [ ] #3 Ordinary text survives both.
-- [ ] #4 With the same unsigned history, explicit false on a Claude model retains the thinking block without a signature; explicit true on a non-Claude compatible model omits the block without converting it to text. Omitting the override restores the model default.
+- [x] #1 An unsigned fixture reasoning block stays reasoning on a non-signing endpoint.
+- [x] #2 On a signature-required endpoint it is omitted, not re-emitted as visible assistant text.
+- [x] #3 Ordinary text survives both.
+- [x] #4 With the same unsigned history, explicit false on a Claude model retains the thinking block without a signature; explicit true on a non-Claude compatible model omits the block without converting it to text. Omitting the override restores the model default.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,4 +62,12 @@ Completed validation:
 - Root npm run check passed (Biome, check:test-policy, tsgo, installer, 31 push-guard cases, browser smoke). The mandatory pre-commit npm run check also passed with no fixes. Separate npm run check:test-policy passed. git diff --check passed. Local logs: /tmp/papi-47-check.log, /tmp/papi-47-code-commit.log, /tmp/papi-47-ai-test.log, /tmp/papi-47-ai-mutation.log, /tmp/papi-47-ai-precedence-mutation.log, /tmp/papi-47-ai-seed47.log, /tmp/papi-47-ai-seed471.log, /tmp/papi-47-ai-seed472.log.
 
 This records implementation and completed validation only. Status, acceptance criterion checkboxes, final summary and all other task fields remain unchanged. Independent review is not claimed.
+
+After the implementation evidence above was recorded, openai-codex/gpt-6.2-astra independently reviewed be6cc4925d3785168da20d712da8d9af2bd3bb8b. The reviewer inspected code, fixtures and logs, without rerunning tests. The one documentation finding was resolved at c79a091d42681e90fa0d0e20681f7f6e17b1e9fa: the no-visible-text guarantee is for same-model replay; cross-model behavior is unchanged. The reviewer verified the doc-only delta, unchanged runtime/test blobs and no outstanding findings at that exact commit. Main fast-forwarded from 9856f30a445595168924aafc0df1a811b40670cd to c79a091d42681e90fa0d0e20681f7f6e17b1e9fa; local, upstream and direct remote main verified.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Merged to main at c79a091d42681e90fa0d0e20681f7f6e17b1e9fa for v0.10.2 source parity. Same-model unsigned thinking is retained without a signature on non-signers and omitted without text conversion on signers. Explicit booleans override provider/model defaults; ordinary text, source history and signed/redacted behavior are preserved. Offline request and configuration coverage: 30 AI and 75 registry/catalog tests passed, with three additional AI shuffle runs and four restored negative controls. Full check and test-policy passed on the implementation; the final doc-only commit passed its mandatory hook. Independent Astra review closed without findings. No live provider validation, backport, activation or release.
+<!-- SECTION:FINAL_SUMMARY:END -->
