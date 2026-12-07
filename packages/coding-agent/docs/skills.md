@@ -71,7 +71,13 @@ availability callback, it uses `SERPER_API_KEY`, then its `agentDir/auth.json`.
 The default session loaders use the selected model registry's credential store;
 callers with a different store can supply `bundledWebsearchAvailable` to their
 `DefaultResourceLoader`. Third-party resource loaders retain their own skill
-lists.
+lists. A winning ambient key does not open the fallback credential store.
+
+Offline `prime-agent prompt` previews and `reload({ localInspection: true })`
+leave credential storage and credential commands untouched. They omit automatic
+bundled web search rather than resolving credentials. Explicit `true`/`false`
+settings and same-name user/project skills still apply; a later normal reload
+reevaluates automatic availability.
 
 Optional overrides (environment variables):
 

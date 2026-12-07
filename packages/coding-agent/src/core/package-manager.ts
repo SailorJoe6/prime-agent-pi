@@ -768,7 +768,14 @@ export class DefaultPackageManager implements PackageManager {
 			);
 		}
 
-		this.addAutoDiscoveredResources(accumulator, globalSettings, projectSettings, globalBaseDir, projectBaseDir);
+		this.addAutoDiscoveredResources(
+			accumulator,
+			globalSettings,
+			projectSettings,
+			globalBaseDir,
+			projectBaseDir,
+			options?.noConfiguredCommands,
+		);
 
 		return this.toResolvedPaths(accumulator);
 	}
@@ -1982,6 +1989,7 @@ export class DefaultPackageManager implements PackageManager {
 		projectSettings: ReturnType<SettingsManager["getProjectSettings"]>,
 		globalBaseDir: string,
 		projectBaseDir: string,
+		noConfiguredCommands?: boolean,
 	): void {
 		const userMetadata: PathMetadata = {
 			source: "auto",
@@ -2107,7 +2115,8 @@ export class DefaultPackageManager implements PackageManager {
 			}
 			let websearchEnabled = this.settingsManager.getBundledWebsearchSetting();
 			if (websearchEnabled === undefined) {
-				websearchEnabled = this.bundledWebsearchAvailable?.() ?? false;
+				// Offline inspection must not open credential storage or evaluate credential commands.
+				websearchEnabled = !noConfiguredCommands && (this.bundledWebsearchAvailable?.() ?? false);
 			}
 			const builtinSkillOverrides = [
 				...userOverrides.skills,

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -16,11 +16,15 @@ describe("DefaultResourceLoader", () => {
 	let agentDir: string;
 	let cwd: string;
 	let previousSerperApiKey: string | undefined;
+	let previousHome: string | undefined;
 
 	beforeEach(() => {
 		tempDir = join(tmpdir(), `rl-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		agentDir = join(tempDir, "agent");
 		cwd = join(tempDir, "project");
+		previousHome = process.env.HOME;
+		process.env.HOME = join(tempDir, "home");
+		mkdirSync(process.env.HOME, { recursive: true });
 		previousSerperApiKey = process.env.SERPER_API_KEY;
 		delete process.env.SERPER_API_KEY;
 		mkdirSync(agentDir, { recursive: true });
@@ -28,6 +32,8 @@ describe("DefaultResourceLoader", () => {
 	});
 
 	afterEach(() => {
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
 		if (previousSerperApiKey === undefined) {
 			delete process.env.SERPER_API_KEY;
 		} else {
@@ -142,6 +148,70 @@ describe("DefaultResourceLoader", () => {
 		});
 		await loader.reload();
 		expect(loader.getSkills().skills.some((skill) => skill.name === "websearch")).toBe(expected);
+	});
+
+	it.each([
+		{ name: "offline without ambient credentials", localInspection: true, ambient: "", expected: false },
+		{ name: "offline with ambient credentials", localInspection: true, ambient: " offline-key ", expected: false },
+		{
+			name: "online discovery with ambient credentials",
+			localInspection: false,
+			ambient: " offline-key ",
+			expected: true,
+		},
+	])("PAPI-45: $name does not initialize fallback auth storage", async ({ localInspection, ambient, expected }) => {
+		process.env.SERPER_API_KEY = ambient;
+		const loader = new DefaultResourceLoader({
+			cwd,
+			agentDir,
+			settingsManager: SettingsManager.inMemory(),
+			noExtensions: true,
+			noThemes: true,
+			noContextFiles: true,
+		});
+		await loader.reload({ localInspection });
+		expect(existsSync(join(agentDir, "auth.json"))).toBe(false);
+		expect(
+			loader
+				.getSkills()
+				.skills.filter((skill) => skill.name === "websearch")
+				.map((skill) => skill.filePath),
+		).toEqual(expected ? [join(getBundledSkillsDir(), "websearch", "SKILL.md")] : []);
+		if (localInspection && ambient.trim()) {
+			await loader.reload();
+			expect(
+				loader
+					.getSkills()
+					.skills.filter((skill) => skill.name === "websearch")
+					.map((skill) => skill.filePath),
+			).toEqual([join(getBundledSkillsDir(), "websearch", "SKILL.md")]);
+			expect(existsSync(join(agentDir, "auth.json"))).toBe(false);
+		}
+	});
+
+	it.each([
+		{ name: "automatic", settings: {}, expected: false },
+		{ name: "explicit enable", settings: { bundledSkills: { websearch: true } }, expected: true },
+		{ name: "explicit disable", settings: { bundledSkills: { websearch: false } }, expected: false },
+	])("PAPI-45: local inspection respects $name without credential resolution", async ({ settings, expected }) => {
+		const loader = new DefaultResourceLoader({
+			cwd,
+			agentDir,
+			settingsManager: SettingsManager.inMemory(settings),
+			noExtensions: true,
+			noThemes: true,
+			noContextFiles: true,
+			bundledWebsearchAvailable: () => {
+				throw new Error("Offline inspection must not evaluate the selected credential resolver");
+			},
+		});
+		await loader.reload({ localInspection: true });
+		expect(
+			loader
+				.getSkills()
+				.skills.filter((skill) => skill.name === "websearch")
+				.map((skill) => skill.filePath),
+		).toEqual(expected ? [join(getBundledSkillsDir(), "websearch", "SKILL.md")] : []);
 	});
 
 	describe("resource precedence", () => {
