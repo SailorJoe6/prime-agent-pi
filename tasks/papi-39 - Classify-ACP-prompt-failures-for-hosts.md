@@ -1,10 +1,10 @@
 ---
 id: PAPI-39
 title: Classify ACP prompt failures for hosts
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T00:30:00Z'
+updated_date: '2026-12-07T00:32:00Z'
 labels: []
 milestone: m-2
 dependencies: []
