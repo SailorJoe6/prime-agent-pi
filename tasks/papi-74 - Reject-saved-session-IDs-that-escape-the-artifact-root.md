@@ -1,10 +1,10 @@
 ---
 id: PAPI-74
 title: Reject saved session IDs that escape the artifact root
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T17:12:00Z'
-updated_date: '2026-12-06T17:25:00Z'
+updated_date: '2026-12-07T15:50:00Z'
 labels: []
 dependencies: []
 references:
@@ -31,9 +31,9 @@ Fix the actual header/artifact trust boundary with the smallest justified ID/pat
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A disposable real-recorder regression proves ../outside and .. saved IDs escape without the fix and are rejected before any out-of-root artifact write with the fix.
-- [ ] #2 Valid saved-session IDs load and write artifacts at intended paths through supported sync/async/open/list routes; malformed IDs fail truthfully without silently rewriting identity or requiring a fresh state directory.
-- [ ] #3 Modified focused suites and required checks pass with preserved .9.8 session/state/integration behavior; exact failed-before/passing-after evidence and any protocol/format impacts are recorded.
+- [x] #1 A disposable real-recorder regression proves ../outside and .. saved IDs escape without the fix and are rejected before any out-of-root artifact write with the fix.
+- [x] #2 Valid saved-session IDs load and write artifacts at intended paths through supported sync/async/open/list routes; malformed IDs fail truthfully without silently rewriting identity or requiring a fresh state directory.
+- [x] #3 Modified focused suites and required checks pass with preserved .9.8 session/state/integration behavior; exact failed-before/passing-after evidence and any protocol/format impacts are recorded.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,3 +45,15 @@ Fix the actual header/artifact trust boundary with the smallest justified ID/pat
 4. Run modified focused tests, relevant shuffled repeats, npm run check and npm run check:test-policy. Record passing-after evidence, compatibility limits and whether any daemon wire shape changed. Add the coding-agent changelog fragment.
 5. Commit and push only owned source/test/changelog paths on the worker branch. Record evidence in this task and leave final acceptance, Done, merge and release to the parent. Before source edits, coordinate publication of In Planning and then In Progress in the independent task store with the parent.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Root accepted AC1-3 retrospectively for integrated candidate 3948b6db260c8ca54045444b323fc5432891ed03 via 8119ff0ed07e0dda1fba42786f5857046f821a49 after reviewing the complete task, retained initial/review reports, coordinator semantic acceptance at 2026-12-06T18:45:54.585Z, independent review CLEAR and published integration evidence. The actual SemanticEdgeRecorder traversal red/green, valid UUID and safe historical-ID controls, transactional active-session identity, invalid ledger-row omission and real registry-seed/job-scan repairs support the accepted outcome. Retained final reports record 206 tests under each of seeds 74/3259 and required checks; maintenance did not rerun them. No wire or saved-format migration was introduced. Recorded platform/fixture limits remain; this closes the source task, not current 0.10.1 whole qualification, release publication or runtime activation.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Completed the reviewed saved-session artifact-ID trust-boundary correction at 3948b6db260c8ca54045444b323fc5432891ed03, integrated via 8119ff0ed07e0dda1fba42786f5857046f821a49. Root accepted all three ACs from retained real-recorder, valid-state, review-repair and integration evidence. No tests rerun, format migration or whole-release qualification claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
