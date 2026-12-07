@@ -4,7 +4,7 @@ title: Reject unsafe resource handles during Python snapshot restore
 status: In Progress
 assignee: []
 created_date: '2026-12-06T17:03:00Z'
-updated_date: '2026-12-06T17:17:00Z'
+updated_date: '2026-12-07T15:22:00Z'
 labels: []
 dependencies: []
 references:
@@ -47,3 +47,11 @@ Use one existing repl.py implementor coordinated with PAPI-70 to avoid overlappi
 4. Run modified runtime tests directly, relevant regression checks, npm run check and npm run check:test-policy, retaining first failures and green evidence. Add the coding-agent changelog fragment and record compatibility limits.
 5. Publish exact-source evidence for both tasks and parent independent review/integration. Do not mark Done, merge, change release identity, activate, install or restart.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Maintenance reconciliation (historical evidence; no tests rerun): resource-only candidate 7b575c68dc0fd6cb5cd0dd18b13a682bda8f526c was integrated by merge 8119ff0ed07e0dda1fba42786f5857046f821a49. /tmp/papi-72-only-implementation-evidence/PROTOCOL-REPORT.md records final-source validation: 126 runtime tests, 29 focused tests under each of seeds 17/41/103, npm run check and check:test-policy passed historically. These are reported historical results, not fresh maintenance executions. Earlier d80 candidate and PAUSED checkpoint are superseded historical evidence, not the integrated review target.
+
+PAPI-70 named-file data-loss protection is separate from this resource-only correction. Older combined-scope wording in AC #3 remains unresolved here; this note does not amend or accept any AC. Status remains In Progress with all three ACs unchecked. Integration and focused evidence do not establish whole-release qualification, current PAPI-80/0.10.1 qualification, release publication or runtime activation.
+<!-- SECTION:NOTES:END -->
