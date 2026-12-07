@@ -4,7 +4,7 @@ title: Record confirmed cancellation separately from child return
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T00:26:00Z'
+updated_date: '2026-12-07T00:41:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -16,6 +16,14 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - docs/child-cancellation-ledger.md
+modified_files:
+  - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/src/core/semantic-edges.ts
+  - packages/coding-agent/test/agent-session-semantic-edges.test.ts
+  - packages/coding-agent/test/semantic-edges.test.ts
+  - docs/child-cancellation-ledger.md
+  - packages/coding-agent/.changes/papi-23-child-cancellation-ledger.md
 type: feature
 ordinal: 23000
 ---
@@ -48,4 +56,12 @@ v0.10.2 records a cancellation edge (71beca9478f5), supervisor + parent semantic
 Slice 1: add durable child_cancelled records and wire the in-process AgentSession explicit-cancel/live-delete boundary. Use the child-associated parent request and durable child session ID; retain parent_delete/user_cancel reason values, replay deduplication and legacy return folding. Supervisor/daemon cancellation confirmation, parent-kill coverage and full acceptance remain follow-up, not claimed complete. Upstream reference inspected locally with git show 71beca9478f552dc6fc898bba9685f9ce00515cf. No daemon wire change is planned for this slice.
 
 Slice 1 refinement: inspection showed run.abort discards the asynchronous child.abort promise; a synchronous callback return is not confirmation. Narrowed implementation to explicit deletion of live in-process children after runtime cleanup fulfills. Removing finished children emits no cancel event. Cancel/refused-abort recovery, parent-kill and supervisor paths remain unfinished; no acceptance criterion is marked complete. Added durable replay/dedup/unknown-reason tests and deletion tests using explicit start/cleanup/settlement signals, without new delays/polling. Initial focused test invocation could not start because this isolated worktree had no node_modules; installing the locked native dependency environment with npm ci before validation. Catalog snapshots generated successfully via npm run catalog:assets (1369 models, 69 services); generated files remain ignored.
+
+Slice 1 checkpoint (not full-task completion): local code commit 756d00ab8ea24619c48783501f27667dd3560dfa. Implemented child_cancelled records with durable parent/child IDs, original child-associated parent request, reason parent_delete, replay deduplication, unknown reason retention and cancelled-return suppression. Live in-process deletion records only after runtime cleanup fulfills; finished-child deletion records no cancellation. Serving-model adapters now preserve semantic unwrapping, fixing inherited child/side-question provenance without changing request-body fingerprint order. Docs: docs/child-cancellation-ledger.md. No daemon wire or Python API change.
+
+Validation from packages/coding-agent: npx tsx ../../node_modules/vitest/dist/cli.js --run test/semantic-edges.test.ts test/agent-session-semantic-edges.test.ts passed 75/75; repeated with --sequence.shuffle --sequence.seed=23 and --sequence.shuffle --sequence.seed=71, each 75/75. Temporarily disabling the production cancellation append made the two new recorder tests and live-deletion test fail (3 expected failures); restored source before final passing runs. Initial full suite exposed side-question/child provenance failures; both pass after preserving outer-wrapper unwrapping. npm run check passed, including check:test-policy, types, installer, 31 push-guard cases and browser-smoke; pre-commit reran it successfully. npm ci completed with existing audit findings (30 vulnerabilities) and install-script warnings; no dependency changes or audit-fix run. Exact logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-23-validation-8brr9epv.
+
+Publication limit: git push -u origin JLanders/prime-agent-papi-23-episode-bbaf561c returned exit 1, remote rejected (failed). Subsequent exact git ls-remote returned no branch. Code commit 756d00ab8ea24619c48783501f27667dd3560dfa remains UNPUBLISHED in the clean Episode worktree; no retry or merge performed. Owning Conversation informed and retains code-push disposition. This task evidence update is separate, within the specific coordinator-granted window based on 45cc1e2ecc6b7a071409d3f257344559bf697fe6.
+
+Remaining: explicit cancel confirmation/refused-abort live-retryable behavior, parent-kill/supervisor paths, and their focused offline tests. Full upstream cancellation parity is not claimed. All acceptance criteria and status remain unchanged. No new slice, lifecycle mutation, main merge, runtime activation or resource cleanup.
 <!-- SECTION:NOTES:END -->
