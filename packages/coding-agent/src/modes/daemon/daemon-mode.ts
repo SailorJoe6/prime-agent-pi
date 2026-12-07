@@ -66,7 +66,7 @@ import {
 	normalizeObserveLimit,
 	normalizeObserveMaxChars,
 } from "../../core/agent-observe.js";
-import { type PromptOptions, rlmChildLabel } from "../../core/agent-session.js";
+import { type PromptOptions, type RlmChildCloseCancellation, rlmChildLabel } from "../../core/agent-session.js";
 import { type AgentSessionRuntimeConfig, mergeAgentSessionRuntimeConfig } from "../../core/agent-session-config.js";
 import {
 	type AgentSessionRuntime,
@@ -546,6 +546,7 @@ export class AgentDaemon {
 	private rlmSpawnLedgerInstance?: RlmSpawnLedger;
 	/** In-flight admission spawn appends, awaited (and consumed) by createRlmSubagentRuntime. */
 	private readonly pendingRlmSpawnAppends = new Map<string, Promise<void>>();
+	private readonly pendingRlmCloseCancellations = new Map<ActiveSessionState, RlmChildCloseCancellation>();
 
 	constructor(
 		private readonly socketPath: string,
@@ -6886,12 +6887,17 @@ export class AgentDaemon {
 		descendantCollector?: Set<ActiveSessionState>,
 		disposal?: AgentSessionRuntimeDisposeOptions,
 	): Promise<void> {
+		const reserved: ActiveSessionState[] = [];
+		const clearReservations = () => {
+			for (const child of reserved) this.discardRlmCloseCancellation(child);
+		};
 		this.abortWaitingPromptAdmissionsForSession(state.activeSessionId);
 		for (const client of state.clients) {
 			this.abortSideQuestionsFor(client, state.activeSessionId);
 		}
 		const existingClose = this.closingSessions.get(state.activeSessionId);
 		if (existingClose) {
+			if (reason === "killed" && cascadeChildren) reserved.push(...this.reserveRlmCloseCancellations(state));
 			const requestedReason = this.isStrongerCloseReason(reason, existingClose.reason)
 				? reason
 				: existingClose.reason;
@@ -6914,28 +6920,73 @@ export class AgentDaemon {
 			existingClose.reasonUpgrade = reasonUpgrade.catch(() => undefined);
 			try {
 				await reasonUpgrade;
+				if (closeFailed) throw closeError;
+				if (reason === "killed") {
+					this.confirmRlmCloseCancellation(state);
+					for (const descendant of existingClose.descendants) this.confirmRlmCloseCancellation(descendant);
+				}
+			} catch (error) {
+				this.discardRlmCloseCancellation(state);
+				throw error;
 			} finally {
+				if (reason === "killed") this.discardRlmCloseCancellation(state);
+				clearReservations();
 				descendantCollector?.add(state);
 				for (const descendant of existingClose.descendants) descendantCollector?.add(descendant);
 			}
-			if (closeFailed) throw closeError;
 			return;
 		}
 		const descendants = new Set<ActiveSessionState>();
 		const closePromise = Promise.resolve().then(() =>
-			this.closeSessionOnce(state, reason, waitForAbort, cascadeChildren, descendants, disposal),
+			this.closeSessionOnce(state, reason, waitForAbort, cascadeChildren, descendants, disposal, reserved),
 		);
 		const close = { promise: closePromise, reason, descendants };
 		this.closingSessions.set(state.activeSessionId, close);
 		try {
 			await closePromise;
+			if (reason === "killed") this.confirmRlmCloseCancellation(state);
+		} catch (error) {
+			this.discardRlmCloseCancellation(state);
+			throw error;
 		} finally {
+			if (reason === "killed") this.discardRlmCloseCancellation(state);
+			clearReservations();
 			descendantCollector?.add(state);
 			for (const descendant of descendants) descendantCollector?.add(descendant);
 			if (this.closingSessions.get(state.activeSessionId) === close) {
 				this.closingSessions.delete(state.activeSessionId);
 			}
 		}
+	}
+
+	private reserveRlmCloseCancellations(parent: ActiveSessionState): ActiveSessionState[] {
+		const reserved: ActiveSessionState[] = [];
+		for (const child of getChildActiveSessionStates(this.sessions, parent)) {
+			const childId = child.runtime.metadata.rlmChildId;
+			const parentSession = parent.runtime.session;
+			const childSession = child.runtime.session;
+			if (childId && !this.pendingRlmCloseCancellations.has(child)) {
+				const cancellation = parentSession.prepareRlmChildClose(childId, childSession);
+				if (cancellation) {
+					this.pendingRlmCloseCancellations.set(child, cancellation);
+					reserved.push(child);
+				}
+			}
+			// Reserve the whole live tree before the first abort can settle a descendant.
+			reserved.push(...this.reserveRlmCloseCancellations(child));
+		}
+		return reserved;
+	}
+
+	private confirmRlmCloseCancellation(state: ActiveSessionState): void {
+		const cancellation = this.pendingRlmCloseCancellations.get(state);
+		this.pendingRlmCloseCancellations.delete(state);
+		cancellation?.confirm("close:killed");
+	}
+
+	private discardRlmCloseCancellation(state: ActiveSessionState): void {
+		this.pendingRlmCloseCancellations.get(state)?.discard();
+		this.pendingRlmCloseCancellations.delete(state);
 	}
 
 	private closeReasonStrength(reason: DaemonSessionClosedReason): number {
@@ -6997,6 +7048,7 @@ export class AgentDaemon {
 		cascadeChildren: boolean,
 		descendants: Set<ActiveSessionState>,
 		disposal?: AgentSessionRuntimeDisposeOptions,
+		reserved: ActiveSessionState[] = [],
 	): Promise<void> {
 		if (!this.sessions.has(state.activeSessionId)) {
 			return;
@@ -7006,6 +7058,7 @@ export class AgentDaemon {
 		} else if (reason !== "shutdown" && reason !== "update") {
 			await this.cancelSubagentRlmHeartbeats(state);
 		}
+		if (reason === "killed" && cascadeChildren) reserved.push(...this.reserveRlmCloseCancellations(state));
 		// Abort in-flight status work before any await/dispose so it can't write
 		// agent_status to a session being torn down.
 		this.summarizer.forget(state.activeSessionId);

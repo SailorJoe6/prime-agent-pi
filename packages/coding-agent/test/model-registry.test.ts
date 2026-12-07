@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { getBundledModels } from "../src/core/bundled-model-catalog.js";
 import { ModelRegistry, type ProviderConfigInput } from "../src/core/model-registry.js";
+import { PROVIDER_MODEL_CATALOG_URL } from "../src/core/provider-model-catalog.js";
 
 describe("ModelRegistry", () => {
 	let tempDir: string;
@@ -867,24 +868,48 @@ describe("ModelRegistry", () => {
 	describe("auth refresh across processes", () => {
 		test("refreshAvailableModels returns while provider catalog refresh is still pending", async () => {
 			vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
+			vi.stubEnv("PI_OFFLINE", "0");
 			const registry = ModelRegistry.inMemory(authStorage);
+			let resolveProviderCatalog!: (response: Response) => void;
+			let rejectProviderCatalog!: (reason: unknown) => void;
+			const providerCatalog = new Promise<Response>((resolve, reject) => {
+				resolveProviderCatalog = resolve;
+				rejectProviderCatalog = reject;
+			});
 			let providerCatalogRequested = false;
+			let providerCatalogSettled = false;
 			vi.stubGlobal(
 				"fetch",
-				vi.fn((input: string | URL | Request) => {
-					if (String(input).includes("prime-agent-catalog/main/models/catalog.v1.json"))
-						providerCatalogRequested = true;
-					return new Promise<Response>(() => {});
+				vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+					if (String(input) !== PROVIDER_MODEL_CATALOG_URL) return new Response("offline", { status: 404 });
+					providerCatalogRequested = true;
+					const signal = init?.signal;
+					const onAbort = () => rejectProviderCatalog(signal?.reason);
+					signal?.addEventListener("abort", onAbort, { once: true });
+					try {
+						signal?.throwIfAborted();
+						return await providerCatalog;
+					} finally {
+						signal?.removeEventListener("abort", onAbort);
+						providerCatalogSettled = true;
+					}
 				}),
 			);
 
-			// Deterministic non-blocking proof: refreshAvailableModels resolves before the
-			// pending fetch settles, and the fetch was started. A deferred promise stands in
-			// for the network; no wall-clock timer is involved.
-			const models = await registry.refreshAvailableModels();
-			expect(models.length).toBeGreaterThan(0);
-			expect(providerCatalogRequested).toBe(true);
-			await registry.waitForPendingModelRefreshes(1_000).catch(() => undefined);
+			try {
+				const models = await registry.refreshAvailableModels();
+				expect(models.length).toBeGreaterThan(0);
+				expect(providerCatalogRequested).toBe(true);
+				expect(providerCatalogSettled).toBe(false);
+			} finally {
+				resolveProviderCatalog(new Response("offline", { status: 404 }));
+				try {
+					await expect(registry.waitForPendingModelRefreshes(1_000)).resolves.toBe(true);
+					expect(providerCatalogSettled).toBe(true);
+				} finally {
+					vi.unstubAllGlobals();
+				}
+			}
 		});
 
 		test("model catalog includes unauthenticated public models and hides private Prime routes", async () => {

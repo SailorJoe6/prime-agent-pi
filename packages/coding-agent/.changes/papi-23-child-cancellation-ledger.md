@@ -1,0 +1,9 @@
+- Added distinct cancellation ledger records after confirmed cancellation or deletion of live in-process children.
+- Fixed refused child aborts leaving explicit cancellation unretryable.
+- Fixed inherited child streams and side questions incorrectly writing parent provenance through serving-model adapters.
+- Added request-anchored cancellation records after successful daemon parent-kill child closure.
+- Added confirmed explicit-cancellation records in each affected descendant's parent ledger.
+- Fixed cancellation during child startup to use the first published child abort result and keep refused cancellations retryable.
+- Fixed refused cancellation before task dispatch preventing the original child task from starting.
+- Fixed missing cancellation records when deleting or parent-killing active follow-ups in returned children.
+- Fixed false child cancellation records when a retained follow-up finished naturally during teardown preflight.
