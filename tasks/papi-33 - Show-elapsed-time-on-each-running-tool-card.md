@@ -1,10 +1,10 @@
 ---
 id: PAPI-33
 title: Show elapsed time on each running tool card
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T09:08:00Z'
+updated_date: '2026-12-07T09:19:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -79,5 +79,5 @@ Validation: the new rendered regression drives the actual subscribeToAgent liste
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Added elapsed time to stock edit cards while preserving custom SDK layouts, snapshots, settlement and unrelated clocks. Execution-start receipt time now survives both the subscription queue and renderer loading without out-of-order card mutations. A real-listener rendered regression reproduced the missing queue interval and fails when receipt capture is removed. All 19 focused tests passed with two shuffle seeds, and final repository checks passed. Candidate awaits Conversation review; status remains In Progress.
+Added elapsed time to stock edit cards while preserving custom SDK layouts, snapshots, settlement and unrelated clocks. Execution-start receipt time now survives both the subscription queue and renderer loading without out-of-order card mutations. A real-listener rendered regression reproduced the missing queue interval and fails when receipt capture is removed. All 19 focused tests passed with two shuffle seeds, and final repository checks passed. The reviewed candidate is Ready for Merge and awaits separate Root merge authorization.
 <!-- SECTION:FINAL_SUMMARY:END -->
