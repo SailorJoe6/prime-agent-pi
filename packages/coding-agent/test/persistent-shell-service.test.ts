@@ -8,9 +8,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { ENV_SESSION_DIR } from "../src/config.js";
 import { getSessionArtifactsRoot } from "../src/core/session-manager.js";
 import {
-	listPersistentShells,
-	readPersistentShellOutput,
-	stopPersistentShell,
+	listPersistentShells as listCatalogShells,
+	readPersistentShellOutput as readCatalogOutput,
+	stopPersistentShell as stopCatalogShell,
 } from "../src/modes/daemon/persistent-shell-service.js";
 import * as childProcess from "../src/utils/child-process.js";
 import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
@@ -19,6 +19,13 @@ const runtime = fileURLToPath(new URL("../../../prime-agent-runtime", import.met
 let python: string;
 let temp: string;
 let artifacts: string;
+let fixtureRoots: Map<string, string>;
+const listPersistentShells = (known: ReadonlySet<string>, sessionDir?: string) =>
+	listCatalogShells(known, sessionDir, fixtureRoots);
+const readPersistentShellOutput = (session: string, shell: string, sessionDir?: string) =>
+	readCatalogOutput(session, shell, sessionDir, fixtureRoots);
+const stopPersistentShell = (session: string, shell: string, sessionDir?: string) =>
+	stopCatalogShell(session, shell, sessionDir, fixtureRoots);
 
 async function completed(
 	sessionId: string,
@@ -26,6 +33,7 @@ async function completed(
 	output: string,
 	artifactRoot = artifacts,
 ): Promise<string> {
+	fixtureRoots.set(sessionId, join(artifactRoot, sessionId, "persistent-shells"));
 	const record = join(artifactRoot, sessionId, "persistent-shells", sessionId, shellId);
 	await mkdir(record, { recursive: true });
 	await writeFile(join(record, "output"), output);
@@ -44,6 +52,7 @@ async function completed(
 }
 
 async function livePair() {
+	fixtureRoots.set("owner", join(artifacts, "owner", "persistent-shells"));
 	const driver = spawn(
 		python,
 		[
@@ -154,6 +163,7 @@ describe("PAPI-26 persistent shell read-only service", () => {
 		temp = await mkdtemp(join(tmpdir(), "persistent-shell-service-"));
 		const sessions = join(temp, "sessions");
 		artifacts = getSessionArtifactsRoot(sessions);
+		fixtureRoots = new Map();
 		vi.stubEnv(ENV_SESSION_DIR, sessions);
 		vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", python);
 		vi.stubEnv("PYTHONPATH", join(runtime, "src"));
@@ -162,6 +172,13 @@ describe("PAPI-26 persistent shell read-only service", () => {
 		vi.restoreAllMocks();
 		vi.unstubAllEnvs();
 		await rm(temp, { recursive: true, force: true });
+	});
+
+	it("PAPI-26 requires catalog attribution before inventory, output or stop", async () => {
+		await completed("session", "job", "private");
+		await expect(listCatalogShells(new Set(["session"]))).rejects.toThrow("Persistent shell read unavailable");
+		await expect(readCatalogOutput("session", "job")).rejects.toThrow("Persistent shell read unavailable");
+		await expect(stopCatalogShell("session", "job")).rejects.toThrow("Persistent shell stop unavailable");
 	});
 
 	it("PAPI-26 stops only the selected authenticated live job through the real bridge", async () => {

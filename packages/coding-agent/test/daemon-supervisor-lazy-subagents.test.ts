@@ -10,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR, ENV_LEGACY_SESSION_DIR, ENV_SESSION_DIR } from "../src/config.js";
@@ -35,6 +35,7 @@ import {
 } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
+import { RlmSpawnLedger } from "../src/modes/daemon/rlm-ledger.js";
 import { listDaemonSavedSessionsPage } from "../src/modes/daemon/saved-session-catalog.js";
 import * as childProcess from "../src/utils/child-process.js";
 import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
@@ -819,8 +820,8 @@ describe("daemon supervisor passive subagent topology", () => {
 		const saved = SessionManager.create(directory, sessionDir);
 		saved.flushNow();
 		const owner = saved.getSessionId();
-		const writeShell = (sessionId: string, shellId: string, output: string) => {
-			const record = join(directory, "session-artifacts", sessionId, "persistent-shells", sessionId, shellId);
+		const writeShell = (sessionId: string, shellId: string, output: string, base = directory) => {
+			const record = join(base, "session-artifacts", sessionId, "persistent-shells", sessionId, shellId);
 			mkdirSync(record, { recursive: true });
 			writeFileSync(join(record, "output"), output);
 			writeFileSync(
@@ -837,7 +838,29 @@ describe("daemon supervisor passive subagent topology", () => {
 		};
 		writeShell(owner, "saved-shell", "saved output");
 		writeShell("resident-owner", "resident-shell", "resident output");
-		writeShell("lost-owner", "orphan-shell", "orphan output");
+		writeFileSync(
+			join(sessionDir, "resident-owner.jsonl"),
+			`${JSON.stringify({
+				type: "session",
+				version: 3,
+				id: "resident-owner",
+				timestamp: new Date().toISOString(),
+				cwd: directory,
+			})}\n`,
+		);
+		const orphanId = "11111111-2222-4333-8444-555555555555";
+		const orphanBase = join(directory, "session-artifacts", owner);
+		writeShell(orphanId, "orphan-shell", "orphan output", orphanBase);
+		const ledger = new RlmSpawnLedger(directory, sessionDir);
+		const orphanPath = join(orphanBase, "sub-1234abcd", `${orphanId}.jsonl`);
+		await ledger.appendSpawn({
+			childId: "sub-orphan",
+			parent: saved.getSessionFile()!,
+			child: orphanPath,
+			depth: 1,
+			name: "orphan",
+		});
+		await ledger.appendDelete({ childId: "sub-orphan", child: orphanPath, reason: "user" });
 		const supervisor = new DaemonSupervisor(join(directory, "daemon.sock"), {
 			defaultSessionConfig: { agentDir: directory, cwd: directory, sessionDir },
 			descriptorDir: join(directory, "workers"),
@@ -883,7 +906,7 @@ describe("daemon supervisor passive subagent topology", () => {
 						ownership: "owned",
 						ownerSessionId: "resident-owner",
 					}),
-					expect.objectContaining({ sessionId: "lost-owner", ownership: "orphan" }),
+					expect.objectContaining({ sessionId: orphanId, ownership: "orphan" }),
 				]),
 			);
 			expect(shells).toHaveLength(3);
@@ -932,28 +955,44 @@ describe("daemon supervisor passive subagent topology", () => {
 	});
 
 	it.each([
-		{ hasSelectedRecords: false, active: false },
-		{ hasSelectedRecords: true, active: false },
-		{ hasSelectedRecords: false, active: true },
-		{ hasSelectedRecords: true, active: true },
+		{ hasSelectedRecords: false, active: false, shared: false },
+		{ hasSelectedRecords: true, active: false, shared: false },
+		{ hasSelectedRecords: false, active: true, shared: false },
+		{ hasSelectedRecords: true, active: true, shared: false },
+		{ hasSelectedRecords: false, active: false, shared: true },
+		{ hasSelectedRecords: true, active: false, shared: true },
+		{ hasSelectedRecords: false, active: true, shared: true },
+		{ hasSelectedRecords: true, active: true, shared: true },
 	])(
-		"PAPI-26 routes list, output and stop to the client roster catalog, not the supervisor catalog ($hasSelectedRecords, active=$active)",
-		async ({ hasSelectedRecords, active }) => {
+		"PAPI-26 routes list, output and stop to the client roster catalog, not the supervisor catalog ($hasSelectedRecords, active=$active, shared=$shared)",
+		async ({ hasSelectedRecords, active, shared }) => {
 			const directory = mkdtempSync(join(tmpdir(), "prime-shell-catalog-"));
 			tempDirs.push(directory);
 			const selected = join(directory, "selected");
 			const ambient = join(directory, "ambient");
 			const supervisorRoot = join(directory, "supervisor");
-			const sessionDir = join(selected, "sessions");
+			const sessionDirFor = (agentDir: string) =>
+				shared
+					? join(
+							directory,
+							`sessions-${agentDir === selected ? "selected" : agentDir === ambient ? "ambient" : "supervisor"}`,
+						)
+					: join(agentDir, "sessions");
+			const sessionDir = sessionDirFor(selected);
 			vi.stubEnv(ENV_AGENT_DIR, ambient);
 			vi.stubEnv(ENV_SESSION_DIR, "");
 			vi.stubEnv(ENV_LEGACY_SESSION_DIR, "");
-			const writeRecord = (agentDir: string, output: string, sameOwner?: string) => {
-				const saved = SessionManager.create(agentDir, join(agentDir, "sessions"));
+			const writeRecord = (
+				agentDir: string,
+				output: string,
+				sameOwner?: string,
+				savedDir = sessionDirFor(agentDir),
+			) => {
+				const saved = SessionManager.create(agentDir, savedDir);
 				saved.flushNow();
 				const sessionId = sameOwner ?? saved.getSessionId();
 				const record = join(
-					agentDir,
+					dirname(savedDir),
 					"session-artifacts",
 					sessionId,
 					"persistent-shells",
@@ -971,9 +1010,50 @@ describe("daemon supervisor passive subagent topology", () => {
 			writeRecord(ambient, "ambient output");
 			const supervisorOwner = writeRecord(supervisorRoot, "supervisor output");
 			const owner = hasSelectedRecords ? writeRecord(selected, "selected output") : undefined;
-			if (owner) writeRecord(supervisorRoot, "wrong catalog output", owner);
+			if (owner && !shared) writeRecord(supervisorRoot, "wrong catalog output", owner);
+			const ambiguous = owner && shared ? writeRecord(selected, "ambiguous output") : undefined;
+			if (ambiguous) {
+				const foreignDir = sessionDirFor(supervisorRoot);
+				mkdirSync(foreignDir, { recursive: true });
+				writeFileSync(
+					join(foreignDir, `${ambiguous}.jsonl`),
+					`${JSON.stringify({
+						type: "session",
+						version: 3,
+						id: ambiguous,
+						timestamp: new Date().toISOString(),
+						cwd: supervisorRoot,
+					})}\n`,
+				);
+			}
+			const orphanDir = join(shared ? directory : selected, "session-artifacts", owner ?? "absent", "sub-1234abcd");
+			const orphan = owner ? writeRecord(selected, "attributed orphan output", undefined, orphanDir) : undefined;
+			if (orphan && owner) {
+				const orphanPath = join(orphanDir, `${orphan}.jsonl`);
+				rmSync(orphanPath);
+				const ledger = new RlmSpawnLedger(supervisorRoot, sessionDir);
+				await ledger.appendSpawn({
+					childId: "sub-orphan",
+					parent: join(sessionDir, `${owner}.jsonl`),
+					child: orphanPath,
+					depth: 1,
+					name: "orphan",
+				});
+				await ledger.appendDelete({ childId: "sub-orphan", child: orphanPath, reason: "user" });
+			}
+			const unattributed = writeRecord(selected, "unattributed legacy output");
+			const unattributedPath = join(sessionDir, `${unattributed}.jsonl`);
+			rmSync(unattributedPath);
+			if (owner)
+				await new RlmSpawnLedger(supervisorRoot, sessionDir).appendSpawn({
+					childId: "sub-unattributed",
+					parent: join(sessionDir, `${owner}.jsonl`),
+					child: unattributedPath,
+					depth: 1,
+					name: "unknown identity",
+				});
 			const recordFor = (root: string, id: string) =>
-				join(root, "session-artifacts", id, "persistent-shells", id, "saved-shell");
+				join(shared ? directory : root, "session-artifacts", id, "persistent-shells", id, "saved-shell");
 			// Benign bridge fixture: read only these completed records; launch no shell process.
 			vi.spyOn(childProcess, "execFileHidden").mockImplementation((_file, args, _options, callback) => {
 				const index = args.indexOf("rlm._persistent_shell");
@@ -1022,6 +1102,12 @@ describe("daemon supervisor passive subagent topology", () => {
 					sessionId: "selected-root-session",
 					cwd: selected,
 				}),
+				summary({
+					id: "foreign-active",
+					activeSessionId: "foreign-active",
+					sessionId: supervisorOwner,
+					cwd: supervisorRoot,
+				}),
 			]);
 			Object.assign(resident.descriptor, { sessionDir });
 			const context = active ? { activeSessionId: "selected-root-active" } : { cwd: selected, sessionDir };
@@ -1058,17 +1144,37 @@ describe("daemon supervisor passive subagent topology", () => {
 				const shells = await listDaemonPersistentShells(client, catalogId);
 				if (hasSelectedRecords) {
 					if (!owner) throw new Error("Missing selected fixture owner");
-					expect(shells).toEqual([
-						{
-							sessionId: owner,
-							shellId: "saved-shell",
-							ownerSessionId: owner,
-							ownership: "owned",
-							state: "completed",
-							exitCode: 0,
-							duration: 0.25,
-						},
-					]);
+					if (!orphan) throw new Error("Missing attributed orphan");
+					expect(shells).toHaveLength(2);
+					expect(shells).toEqual(
+						expect.arrayContaining([
+							{
+								sessionId: owner,
+								shellId: "saved-shell",
+								ownerSessionId: owner,
+								ownership: "owned",
+								state: "completed",
+								exitCode: 0,
+								duration: 0.25,
+							},
+							{
+								sessionId: orphan,
+								shellId: "saved-shell",
+								ownership: "orphan",
+								state: "completed",
+								exitCode: 0,
+								duration: 0.25,
+							},
+						]),
+					);
+					await expect(readDaemonPersistentShellOutput(client, orphan, "saved-shell", catalogId)).resolves.toEqual(
+						{ sessionId: orphan, shellId: "saved-shell", output: "attributed orphan output" },
+					);
+					await expect(stopDaemonPersistentShell(client, orphan, "saved-shell", catalogId)).resolves.toEqual({
+						sessionId: orphan,
+						shellId: "saved-shell",
+						stopped: true,
+					});
 					await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell", catalogId)).resolves.toEqual({
 						sessionId: owner,
 						shellId: "saved-shell",
@@ -1080,13 +1186,19 @@ describe("daemon supervisor passive subagent topology", () => {
 						stopped: true,
 					});
 					expect(readFileSync(join(recordFor(selected, owner), "stop.fixture"), "utf8")).toBe("selected");
-					expect(existsSync(join(recordFor(supervisorRoot, owner), "stop.fixture"))).toBe(false);
+					if (!shared) expect(existsSync(join(recordFor(supervisorRoot, owner), "stop.fixture"))).toBe(false);
 				} else {
 					expect(shells).toEqual([]);
 				}
-				await expect(
-					readDaemonPersistentShellOutput(client, supervisorOwner, "saved-shell", catalogId),
-				).rejects.toThrow("Persistent shell output unavailable");
+				for (const rejectedOwner of [supervisorOwner, unattributed, ...(ambiguous ? [ambiguous] : [])]) {
+					await expect(
+						readDaemonPersistentShellOutput(client, rejectedOwner, "saved-shell", catalogId),
+					).rejects.toThrow("Persistent shell output unavailable");
+					await expect(stopDaemonPersistentShell(client, rejectedOwner, "saved-shell", catalogId)).rejects.toThrow(
+						"Persistent shell stop unavailable",
+					);
+					expect(existsSync(join(recordFor(supervisorRoot, rejectedOwner), "stop.fixture"))).toBe(false);
+				}
 				await expect(stopDaemonPersistentShell(client, supervisorOwner, "saved-shell", catalogId)).rejects.toThrow(
 					"Persistent shell stop unavailable",
 				);

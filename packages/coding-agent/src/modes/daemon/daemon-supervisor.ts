@@ -168,7 +168,12 @@ import {
 	SESSION_LEASES_ENABLED_ENV,
 } from "./daemon-worker-protocol.js";
 import { MutationDrainLatch } from "./mutation-drain-latch.js";
-import { listPersistentShells, readPersistentShellOutput, stopPersistentShell } from "./persistent-shell-service.js";
+import {
+	listPersistentShells,
+	persistentShellCatalogRoots,
+	readPersistentShellOutput,
+	stopPersistentShell,
+} from "./persistent-shell-service.js";
 import {
 	createRlmLedgerRegistrySeedSource,
 	type RlmLedgerEdge,
@@ -2226,9 +2231,13 @@ export class DaemonSupervisor {
 					const saved = await this.catalog.list(undefined, sessionDir);
 					const sessions = await withPassiveRlmDescendantInfos(saved, this.rlmSpawnLedgerFor(sessionDir));
 					const known = new Set(sessions.map((session) => session.id));
-					for (const entry of this.roster().values()) known.add(entry.summary.sessionId);
+					const roots = await persistentShellCatalogRoots(
+						sessionDir,
+						saved,
+						await this.rlmSpawnLedgerFor(sessionDir).edges(true),
+					);
 					return success(command.id, command.type, {
-						shells: await listPersistentShells(known, sessionDir),
+						shells: await listPersistentShells(known, sessionDir, roots),
 					});
 				} catch {
 					return failure(command.id, command.type, "Persistent shell inventory unavailable");
@@ -2240,7 +2249,16 @@ export class DaemonSupervisor {
 					return success(
 						command.id,
 						command.type,
-						await readPersistentShellOutput(command.sessionId, command.shellId, sessionDir),
+						await readPersistentShellOutput(
+							command.sessionId,
+							command.shellId,
+							sessionDir,
+							await persistentShellCatalogRoots(
+								sessionDir,
+								await this.catalog.list(undefined, sessionDir),
+								await this.rlmSpawnLedgerFor(sessionDir).edges(true),
+							),
+						),
 					);
 				} catch {
 					return failure(command.id, command.type, "Persistent shell output unavailable");
@@ -2251,7 +2269,16 @@ export class DaemonSupervisor {
 					return success(
 						command.id,
 						command.type,
-						await stopPersistentShell(command.sessionId, command.shellId, sessionDir),
+						await stopPersistentShell(
+							command.sessionId,
+							command.shellId,
+							sessionDir,
+							await persistentShellCatalogRoots(
+								sessionDir,
+								await this.catalog.list(undefined, sessionDir),
+								await this.rlmSpawnLedgerFor(sessionDir).edges(true),
+							),
+						),
 					);
 				} catch {
 					return failure(command.id, command.type, "Persistent shell stop unavailable");

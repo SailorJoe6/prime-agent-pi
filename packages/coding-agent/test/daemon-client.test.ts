@@ -124,6 +124,55 @@ function emitHello(
 }
 
 describe("DaemonClient", () => {
+	it.each([{ cwd: "/offline", sessionDir: "/offline/sessions" }, { activeSessionId: "attached" }])(
+		"PAPI-26 refreshes catalog binding with one-row pages, not full catalogs (%j)",
+		async (context) => {
+			const client = new DaemonClient("/tmp/prime-agent.sock");
+			try {
+				const connected = client.connect();
+				const socket = netMock.sockets[0]!;
+				socket.emit("connect");
+				await connected;
+				emitHello(socket, 7, ["persistent_shell_catalog", "saved_session_pages"], 39);
+				for (const catalog of ["first", "first", "changed"]) {
+					const written = new Promise<void>((resolve) => socket.once("write", () => resolve()));
+					const binding = getDaemonPersistentShellCatalog(client, context);
+					await written;
+					const request = JSON.parse(socket.writes.at(-1)!);
+					socket.emit(
+						"data",
+						`${JSON.stringify({ id: request.id, type: "response", command: request.command.type, success: true, data: { sessions: [], total: 500, shellCatalogId: catalog } })}\n`,
+					);
+					await expect(binding).resolves.toBe(catalog);
+					expect(request.command).toEqual({
+						id: request.id,
+						type: "list_saved_sessions_page",
+						...context,
+						scope: "all",
+						limit: 1,
+					});
+				}
+			} finally {
+				client.close();
+			}
+		},
+	);
+
+	it("PAPI-26 sends no full-catalog fallback when pages are unavailable", async () => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connected = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connected;
+			emitHello(socket, 7, ["persistent_shell_catalog"], 39);
+			await expect(getDaemonPersistentShellCatalog(client, { cwd: "/offline" })).resolves.toBeUndefined();
+			expect(socket.writes).toEqual([]);
+		} finally {
+			client.close();
+		}
+	});
+
 	it.each([
 		[38, ["persistent_shells", "persistent_shell_stop", "persistent_shell_catalog"]],
 		[39, ["persistent_shells", "persistent_shell_stop"]],

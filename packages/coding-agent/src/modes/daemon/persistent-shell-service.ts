@@ -1,14 +1,21 @@
 import { lstat, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { getSessionsDir } from "../../config.js";
 import { getKernelVenvDir, kernelVenvPython } from "../../core/kernel/bootstrap.js";
-import { getSessionArtifactsRoot } from "../../core/session-manager.js";
+import { canonicalSessionPath } from "../../core/session-lease.js";
+import {
+	getSessionArtifactPathForFile,
+	getSessionArtifactsRoot,
+	readSessionInfo,
+	type SessionInfo,
+} from "../../core/session-manager.js";
 import { execFileHidden } from "../../utils/child-process.js";
 import type {
 	DaemonPersistentShell,
 	DaemonPersistentShellOutput,
 	DaemonPersistentShellStop,
 } from "./daemon-protocol.js";
+import type { RlmLedgerEdge } from "./rlm-ledger.js";
 
 const UNAVAILABLE = "Persistent shell read unavailable";
 const COMPONENT = /^[A-Za-z0-9_-]+$/;
@@ -28,13 +35,80 @@ async function directory(path: string): Promise<boolean> {
 	}
 }
 
+/** Exact roots attributed by saved paths and this catalog's durable spawn topology. */
+export async function persistentShellCatalogRoots(
+	sessionDir: string,
+	saved: readonly SessionInfo[],
+	edges: readonly RlmLedgerEdge[],
+): Promise<ReadonlyMap<string, string | null>> {
+	const selected = canonicalSessionPath(sessionDir);
+	const paths = new Map(
+		saved
+			.filter((s) => canonicalSessionPath(dirname(s.path)) === selected)
+			.map((s) => [canonicalSessionPath(s.path), s.id]),
+	);
+	const pending = [...edges];
+	// Surviving ledger-linked headers prove child identity; never infer it from a missing file.
+	while (pending.length) {
+		let advanced = false;
+		for (let i = pending.length - 1; i >= 0; i--) {
+			const edge = pending[i]!;
+			if (!paths.has(canonicalSessionPath(edge.parent))) continue;
+			const info = await readSessionInfo(edge.child);
+			if (info && COMPONENT.test(info.id)) paths.set(canonicalSessionPath(edge.child), info.id);
+			pending.splice(i, 1);
+			advanced = true;
+		}
+		if (!advanced) break;
+	}
+	const roots = new Map<string, string | null>();
+	const sourcePaths = new Map<string, string>();
+	const ambiguous = new Set<string>();
+	const catalogs = new Map<string, Set<string>>();
+	for (const [path, id] of paths) {
+		component(id);
+		const root = join(getSessionArtifactPathForFile(path, id), "persistent-shells");
+		if (sourcePaths.has(id) && sourcePaths.get(id) !== path) ambiguous.add(id);
+		sourcePaths.set(id, path);
+		roots.set(id, root);
+		const parent = dirname(dirname(path));
+		const dirs = catalogs.get(parent) ?? new Set<string>();
+		dirs.add(dirname(path));
+		catalogs.set(parent, dirs);
+	}
+	// Sibling catalogs can share the same physical artifact path for a duplicate ID.
+	// Such a record has no unique attribution, even if one selected transcript exists.
+	for (const [parent, selectedDirs] of catalogs) {
+		if (!(await directory(parent))) continue;
+		for (const entry of await readdir(parent, { withFileTypes: true })) {
+			const dir = join(parent, entry.name);
+			if (entry.name === "session-artifacts" || selectedDirs.has(dir) || !entry.isDirectory()) continue;
+			for (const file of await readdir(dir, { withFileTypes: true })) {
+				if (!file.isFile() || !file.name.endsWith(".jsonl")) continue;
+				const info = await readSessionInfo(join(dir, file.name));
+				if (
+					info &&
+					roots.get(info.id) === join(getSessionArtifactPathForFile(info.path, info.id), "persistent-shells")
+				)
+					ambiguous.add(info.id);
+			}
+		}
+	}
+	for (const id of ambiguous) roots.set(id, null);
+	return roots;
+}
+
 // Follow only app-managed artifact roots and the fixed RLM child-directory layout.
-async function shellRoots(sessionDir: string): Promise<Map<string, string>> {
+async function shellRoots(
+	sessionDir: string,
+	catalog?: ReadonlyMap<string, string | null>,
+): Promise<Map<string, string>> {
+	if (!catalog) throw new Error(UNAVAILABLE);
 	const artifacts = resolve(getSessionArtifactsRoot(sessionDir));
 	const roots = new Map<string, string>();
-	const pending = [{ path: artifacts, artifactRoot: true }];
+	const pending = [{ path: artifacts, artifactRoot: true, attributed: false }];
 	while (pending.length > 0) {
-		const { path, artifactRoot } = pending.pop()!;
+		const { path, artifactRoot, attributed } = pending.pop()!;
 		if (!(await directory(path))) continue;
 		for (const entry of await readdir(path, { withFileTypes: true })) {
 			const artifact = artifactRoot && COMPONENT.test(entry.name);
@@ -44,9 +118,13 @@ async function shellRoots(sessionDir: string): Promise<Map<string, string>> {
 			if (entry.isSymbolicLink()) throw new Error(UNAVAILABLE);
 			if (!entry.isDirectory()) continue;
 			const next = join(path, entry.name);
+			let member = attributed;
 			if (artifact) {
 				const root = join(next, "persistent-shells");
-				if (await directory(root)) {
+				const approved = catalog.get(entry.name);
+				if (approved !== undefined)
+					member = approved !== null && canonicalSessionPath(approved) === canonicalSessionPath(root);
+				if (member && (await directory(root))) {
 					const owner = join(root, entry.name);
 					if (await directory(owner)) {
 						if (roots.has(entry.name)) throw new Error(UNAVAILABLE);
@@ -54,7 +132,7 @@ async function shellRoots(sessionDir: string): Promise<Map<string, string>> {
 					}
 				}
 			}
-			pending.push({ path: next, artifactRoot: nested });
+			pending.push({ path: next, artifactRoot: nested, attributed: member });
 		}
 	}
 	return roots;
@@ -138,10 +216,11 @@ function row(value: unknown, sessionId: string): Omit<DaemonPersistentShell, "ow
 export async function listPersistentShells(
 	knownSessionIds: ReadonlySet<string>,
 	sessionDir = getSessionsDir(),
+	catalog?: ReadonlyMap<string, string | null>,
 ): Promise<DaemonPersistentShell[]> {
 	try {
 		const shells: DaemonPersistentShell[] = [];
-		for (const [sessionId, root] of await shellRoots(sessionDir)) {
+		for (const [sessionId, root] of await shellRoots(sessionDir, catalog)) {
 			for (const shell of await readdir(join(root, sessionId), { withFileTypes: true })) {
 				if (!COMPONENT.test(shell.name)) continue;
 				if (shell.isSymbolicLink()) throw new Error(UNAVAILABLE);
@@ -169,11 +248,12 @@ export async function readPersistentShellOutput(
 	sessionId: string,
 	shellId: string,
 	sessionDir = getSessionsDir(),
+	catalog?: ReadonlyMap<string, string | null>,
 ): Promise<DaemonPersistentShellOutput> {
 	try {
 		component(sessionId);
 		component(shellId);
-		const root = (await shellRoots(sessionDir)).get(sessionId);
+		const root = (await shellRoots(sessionDir, catalog)).get(sessionId);
 		if (!root) throw new Error(UNAVAILABLE);
 		await validateRecord(root, sessionId, shellId);
 		const value = await bridge(root, sessionId, shellId);
@@ -197,11 +277,12 @@ export async function stopPersistentShell(
 	sessionId: string,
 	shellId: string,
 	sessionDir = getSessionsDir(),
+	catalog?: ReadonlyMap<string, string | null>,
 ): Promise<DaemonPersistentShellStop> {
 	try {
 		component(sessionId);
 		component(shellId);
-		const root = (await shellRoots(sessionDir)).get(sessionId);
+		const root = (await shellRoots(sessionDir, catalog)).get(sessionId);
 		if (!root) throw new Error(UNAVAILABLE);
 		await validateRecord(root, sessionId, shellId);
 		const value = await bridge(root, sessionId, shellId, true);

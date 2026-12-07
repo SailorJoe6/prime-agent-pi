@@ -519,8 +519,24 @@ client catalog therefore remains selected even when the supervisor default is
 different. Missing, unknown, foreign-connection and expired approvals fail closed;
 there is no fallback to the supervisor or ambient catalog. A daemon without this
 optional binding leaves shell features unavailable, without blocking startup or
-ordinary roster/session behavior. Refresh obtains approval in the background;
-changing catalog clears a previous shell selection and output.
+ordinary roster/session behavior. Refresh obtains approval in the background
+through the existing negotiated saved-session page command with `limit: 1`, not
+an unpaged catalog transfer. Without page support, binding stays unavailable;
+there is no full-catalog fallback. Changing catalog clears a previous shell
+selection and output.
+
+Catalog approval alone is not artifact membership. Session directories with the
+same parent share an artifact root. The supervisor resolves exact artifact roots
+from the selected catalog's saved-session paths and its durable spawn ledger,
+and the established child artifact namespaces beneath proven parents. Surviving
+ledger-linked headers can prove descendant identity; a missing transcript's
+filename alone cannot. Each list, output and stop request rechecks attribution
+before accessing a worker or output. Global resident IDs alone do not
+authorize records. A same-ID record shared with another sibling catalog is
+ambiguous and unavailable. An attributed, verified record without a visible owner
+remains an orphan; foreign records are not orphans. Legacy records without
+provable attribution stay unavailable in this UI, without moving or rewriting
+those records or changing Python recovery.
 
 Shell rows put the shell ID and state before owner metadata so jobs remain
 distinguishable at normal terminal widths. Following an owner clears the local
@@ -624,3 +640,41 @@ outputs and controls: `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-
 This is offline macOS arm64 / Node 25.6.0 evidence, not independent acceptance,
 live GUI/deployed-daemon, cross-platform, activation or release proof. No native
 task write or lifecycle change occurred during this revision.
+
+
+### Shared-artifact-root membership validation
+
+Shell actions now require attributed membership, not just a catalog token or an
+artifact root. Exact saved paths and surviving ledger-linked headers identify
+members. Established child namespaces beneath a proven member retain genuine
+orphans. A missing transcript filename cannot prove identity; unattributed
+legacy records and ambiguous same-ID records remain unavailable without being
+moved or rewritten. Global resident IDs alone are not membership evidence.
+Binding refresh reuses negotiated one-row saved-session pages; it does not
+transfer an unpaged saved catalog to the client. Server catalog work is not a
+new performance guarantee. No wire/schema/startup change is needed.
+
+All ten offline suites passed 441 tests directly and under sequential shuffle
+seeds `2677` and `2678`, stopping on failure rather than retrying. The four
+modified test files ran in full. Eight socket rows cover shared and distinct
+roots, explicit and attached contexts, empty and populated selected catalogs,
+foreign resident IDs, ambiguous duplicate IDs, unattributed legacy records and
+attributed nested orphans. Selected output and stop routing remain exact. The
+socket stop stub writes a fixture marker only; existing owned-worker service
+cases passed without changing the runtime worker. Repeated binding requests
+verify `limit: 1`, current context and no full-catalog fallback when page support
+is unavailable.
+
+Six disposable source controls failed intended assertions for inventory, output
+and stop membership, ambiguous-ID rejection, inherited orphan preservation and
+binding request shape. No production source was reverted. Development attempts
+caught nested traversal pruning, path-alias handling and obsolete UI fixture
+assumptions; the final audit removed filename-based identity inference. A type
+narrowing error and lint infos were fixed. The final binding control also fixes
+its initial cleanup-only unhandled rejections. Final `npm run check` passed all
+checks on 933 files without formatting fixes. Full commands and outputs are in
+`/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-membership-7oja16hb`.
+
+This is Episode-reported benign offline evidence, not independent acceptance,
+live GUI/deployed-daemon integration, cross-platform proof, activation or release.
+No native task write, lifecycle change, new allocation or extra dispatch occurred.

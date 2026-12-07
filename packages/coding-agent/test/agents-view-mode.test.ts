@@ -3343,7 +3343,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 					error: "offline fixture failed",
 				};
 			const data =
-				command.type === "list_saved_sessions"
+				command.type === "list_saved_sessions" || command.type === "list_saved_sessions_page"
 					? { sessions: [], shellCatalogId: "fixture-catalog" }
 					: command.type === "list_persistent_shells"
 						? { shells: inventory }
@@ -3371,7 +3371,12 @@ describe("PAPI-26 agents view persistent shells", () => {
 				type: "daemon_hello",
 				protocol: { name: "prime-agent.daemon", version: DAEMON_PROTOCOL_VERSION },
 				schemaRevision: DAEMON_SCHEMA_REVISION,
-				serverCapabilities: ["persistent_shells", "persistent_shell_stop", "persistent_shell_catalog"],
+				serverCapabilities: [
+					"persistent_shells",
+					"persistent_shell_stop",
+					"persistent_shell_catalog",
+					"saved_session_pages",
+				],
 			},
 			supportsServerCapability: () => false,
 			request,
@@ -3765,6 +3770,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 								? { sessions: [], shellCatalogId: "fixture-catalog" }
 								: command.type === "list_saved_sessions_page"
 									? {
+											shellCatalogId: "fixture-catalog",
 											sessions: [
 												{
 													...savedTarget,
@@ -3785,7 +3791,10 @@ describe("PAPI-26 agents view persistent shells", () => {
 				if (kind === "saved") {
 					const pages = h.request.mock.calls
 						.map(([command]) => command)
-						.filter((command) => command.type === "list_saved_sessions_page");
+						.filter(
+							(command): command is Extract<DaemonCommand, { type: "list_saved_sessions_page" }> =>
+								command.type === "list_saved_sessions_page" && command.limit !== 1,
+						);
 					expect(pages).toHaveLength(1);
 					expect(pages[0]).toMatchObject({
 						type: "list_saved_sessions_page",
@@ -3798,7 +3807,10 @@ describe("PAPI-26 agents view persistent shells", () => {
 				expect(h.render(80)).toContain(`Persistent shells · ${targetId}`);
 				expect(h.render(80)).toContain("target-job · running");
 				expect(
-					h.request.mock.calls.map(([command]) => command.type).filter((type) => type !== "list_saved_sessions"),
+					h.request.mock.calls
+						.filter(([command]) => command.type !== "list_saved_sessions_page" || command.limit !== 1)
+						.map(([command]) => command.type)
+						.filter((type) => type !== "list_saved_sessions"),
 				).toEqual(
 					kind === "saved"
 						? [

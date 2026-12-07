@@ -148,7 +148,10 @@ export async function getDaemonPersistentShellCatalog(
 		})
 	)
 		return undefined;
-	const response = await client.request({ type: "list_saved_sessions", ...context, scope: "all" });
+	const command = { type: "list_saved_sessions_page", ...context, scope: "all", limit: 1 } as const;
+	if (!getDaemonCommandCompatibilities(command).every((rule) => meetsDaemonCommandCompatibility(hello, rule)))
+		return undefined;
+	const response = await client.request(command);
 	if (!response.success) throw new Error("Persistent shell catalog unavailable");
 	const id = (response.data as { shellCatalogId?: unknown } | undefined)?.shellCatalogId;
 	return typeof id === "string" && id.length > 0 ? id : undefined;
