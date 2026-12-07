@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T03:35:00Z'
+updated_date: '2026-12-07T03:43:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -46,3 +46,20 @@ For unsigned reasoning in Anthropic-compatible history, resolve the signature re
 3. Use existing offline Anthropic request fixtures to capture the outbound payload for the same mixed thinking/text history: default non-Claude compatible endpoint retains unsigned thinking; default Anthropic provider with a neutral ID and default compatible endpoint with a mixed-case Claude ID each drop it. Explicit `false` on Claude retains it and explicit `true` on a non-Claude compatible endpoint drops it; removing each override restores the fallback. Assert no signature key when retained, no leaked thinking as text, unchanged ordinary text, unchanged source history, and a signed/redacted preservation control. Exercise both boolean overrides through the existing model-registry configuration path. No live credentials or provider calls.
 4. Document the model compatibility option and add the appropriate package changelog fragments. Run each modified test file directly from its package, show the regression fails on the old conversion or with the precedence rule disabled, and run `npm run check` and `npm run check:test-policy`.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implementation candidate: be6cc4925d3785168da20d712da8d9af2bd3bb8b on JLanders/prime-agent-papi-47-episode-3e86ab18. Non-force code push succeeded; git ls-remote verified that exact SHA. No merge or runtime activation performed.
+
+Added compat.requiresThinkingSignature to the public Anthropic compatibility type and both model compatibility schemas. Explicit true/false wins; absent override defaults to requiring signatures for provider anthropic or a model ID containing claude case-insensitively. Request conversion retains unsigned nonblank thinking without a signature on non-signing endpoints and omits it on signing endpoints, never converting it to visible assistant text. Missing, empty and whitespace-only signatures are covered. Ordinary text, source history, signed and redacted blocks remain unchanged in the request fixtures. Persisted transcripts, cross-model transform behavior and other adapters were not changed. TASK-1 signed replay repairs remain out of scope. Updated packages/coding-agent/docs/models.md and both package changelog fragments.
+
+Completed validation:
+- From packages/ai: npx tsx ../../node_modules/vitest/dist/cli.js --run test/anthropic-thinking-disable.test.ts: 30 passed. The same full file passed independently with --sequence.shuffle --sequence.seed=47, then 471, then 472. New six-case request matrix covers default non-signing, Anthropic neutral ID, mixed-case Claude ID, explicit false on Claude, restored Claude default, explicit true on non-Claude, plus each unsigned signature form and signed/redacted controls.
+- From packages/coding-agent: npx tsx ../../node_modules/vitest/dist/cli.js --run test/model-registry.test.ts test/catalog-compat.test.ts: 75 passed. Both boolean values survive configured-model inheritance, overrides and public catalog serialization/parsing.
+- Initial registry run before full catalog asset generation had 57 passed / 8 failed because catalog models were missing; both new cases passed. npm run catalog:assets then generated actual assets (1369 models, 42 transport tuples, 69 MCP services), and the complete focused suites passed. Generated assets were not committed.
+- Mutation proofs, all restored: restoring old conversion failed all six PAPI-47 request cases; disabling explicit boolean precedence failed both override cases; deleting the compatibility field during merge failed both registry cases; omitting the AI schema property failed both catalog parsing cases. These were deliberate negative controls, not retries.
+- Root npm run check passed (Biome, check:test-policy, tsgo, installer, 31 push-guard cases, browser smoke). The mandatory pre-commit npm run check also passed with no fixes. Separate npm run check:test-policy passed. git diff --check passed. Local logs: /tmp/papi-47-check.log, /tmp/papi-47-code-commit.log, /tmp/papi-47-ai-test.log, /tmp/papi-47-ai-mutation.log, /tmp/papi-47-ai-precedence-mutation.log, /tmp/papi-47-ai-seed47.log, /tmp/papi-47-ai-seed471.log, /tmp/papi-47-ai-seed472.log.
+
+This records implementation and completed validation only. Status, acceptance criterion checkboxes, final summary and all other task fields remain unchanged. Independent review is not claimed.
+<!-- SECTION:NOTES:END -->
