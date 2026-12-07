@@ -77,8 +77,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 36 combines retained deleted-child spend with the newer optional features.
 // Revision 37 adds capability-gated, read-only persistent-shell inventory and output.
 // Revision 38 adds capability-gated persistent-shell stop.
-export const DAEMON_SCHEMA_REVISION = 38;
-// Startup fingerprint is unchanged: revisions 35 through 38 are optional.
+// Revision 39 binds optional shell actions to a daemon-issued saved-catalog identity.
+export const DAEMON_SCHEMA_REVISION = 39;
+// Startup fingerprint is unchanged: revisions 35 through 39 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -133,7 +134,8 @@ export type DaemonServerCapability =
 	| "roster_child_progress_notes"
 	| "saved_deleted_child_cost"
 	| "persistent_shells"
-	| "persistent_shell_stop";
+	| "persistent_shell_stop"
+	| "persistent_shell_catalog";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -427,6 +429,8 @@ export type DaemonSavedSessionPageCommand = (
 	DaemonSavedSessionPageOptions;
 
 export interface DaemonSavedSessionPage {
+	/** Optional connection-scoped approval for shell actions in this catalog. */
+	shellCatalogId?: string;
 	sessions: DaemonSavedSessionInfo[];
 	/** Full saved-lineage totals, bounded to identities returned in this page. */
 	rollups?: Record<string, { descendantCount: number; cost: number; hasChildren: boolean }>;
@@ -457,9 +461,9 @@ export interface DaemonPersistentShellStop {
 }
 
 export type DaemonCommand =
-	| { id?: string; type: "stop_persistent_shell"; sessionId: string; shellId: string }
-	| { id?: string; type: "list_persistent_shells" }
-	| { id?: string; type: "get_persistent_shell_output"; sessionId: string; shellId: string }
+	| { id?: string; type: "stop_persistent_shell"; sessionId: string; shellId: string; catalogId?: string }
+	| { id?: string; type: "list_persistent_shells"; catalogId?: string }
+	| { id?: string; type: "get_persistent_shell_output"; sessionId: string; shellId: string; catalogId?: string }
 	| {
 			id?: string;
 			type: "list";
@@ -1089,6 +1093,14 @@ export function isSessionPlaneDaemonCommand(type: string): boolean {
 
 export function getDaemonCommandCompatibilities(command: DaemonCommand): readonly DaemonCommandCompatibility[] {
 	const requirements: DaemonCommandCompatibility[] = [];
+	if (
+		(command.type === "list_persistent_shells" ||
+			command.type === "get_persistent_shell_output" ||
+			command.type === "stop_persistent_shell") &&
+		command.catalogId !== undefined
+	) {
+		requirements.push({ minProtocol: 7, minSchemaRevision: 39, capability: "persistent_shell_catalog" });
+	}
 	if ((command.type === "attach" || command.type === "reattach") && command.recoveryConfig !== undefined) {
 		requirements.push(OWNED_SESSION_RECOVERY_CONTEXT);
 	}

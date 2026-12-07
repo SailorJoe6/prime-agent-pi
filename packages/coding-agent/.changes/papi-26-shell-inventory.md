@@ -2,4 +2,5 @@
 - Added optional capability-gated daemon reads for persistent-shell inventory and selected output without starting a session kernel.
 - Added optional authenticated stop for one selected local persistent shell without affecting other jobs.
 - Added durable persistent-shell counts in the roster and dock, selected output and stop controls, and owner navigation.
-- Fixed normal-width shell identity, global owner navigation, output retention across refresh, initial dock error visibility, and selected-catalog isolated bridge reads and stop.
+- Fixed normal-width shell identity, global owner navigation, output retention across refresh, initial dock error visibility, and isolated bridge imports.
+- Fixed shell listing, output and stop to use the client roster’s approved catalog when it differs from the supervisor default, without a fallback.

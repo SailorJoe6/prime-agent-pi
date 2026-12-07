@@ -25,6 +25,7 @@ import {
 	meetsDaemonCommandCompatibility,
 } from "./daemon-protocol.js";
 import type { DaemonWorkerCommand, DaemonWorkerCommandBody } from "./daemon-worker-protocol.js";
+import type { DaemonSavedSessionCatalogContext } from "./saved-session-catalog.js";
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 export type DaemonCommandBody = DistributiveOmit<DaemonCommand, "id">;
@@ -133,17 +134,37 @@ export interface DaemonTransportClient {
 	close(): void;
 }
 
-/** Optional reads never send traffic to a daemon without the negotiated capability. */
-export async function listDaemonPersistentShells(
+/** Resolve through the roster's existing catalog path; no shell root is accepted on the wire. */
+export async function getDaemonPersistentShellCatalog(
 	client: DaemonTransportClient,
-): Promise<DaemonPersistentShell[] | undefined> {
+	context: DaemonSavedSessionCatalogContext,
+): Promise<string | undefined> {
 	const hello = client.hello ?? (await client.waitForHello());
 	if (
-		!meetsDaemonCommandCompatibility(hello, getDaemonCommandCompatibilities({ type: "list_persistent_shells" })[0]!)
-	) {
+		!meetsDaemonCommandCompatibility(hello, {
+			minProtocol: 7,
+			minSchemaRevision: 39,
+			capability: "persistent_shell_catalog",
+		})
+	)
 		return undefined;
-	}
-	const response = await client.request({ type: "list_persistent_shells" });
+	const response = await client.request({ type: "list_saved_sessions", ...context, scope: "all" });
+	if (!response.success) throw new Error("Persistent shell catalog unavailable");
+	const id = (response.data as { shellCatalogId?: unknown } | undefined)?.shellCatalogId;
+	return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
+/** Optional reads never send traffic without negotiated catalog binding. */
+export async function listDaemonPersistentShells(
+	client: DaemonTransportClient,
+	catalogId?: string,
+): Promise<DaemonPersistentShell[] | undefined> {
+	if (!catalogId) return undefined;
+	const command = { type: "list_persistent_shells", catalogId } as const;
+	const hello = client.hello ?? (await client.waitForHello());
+	if (!getDaemonCommandCompatibilities(command).every((rule) => meetsDaemonCommandCompatibility(hello, rule)))
+		return undefined;
+	const response = await client.request(command);
 	if (!response.success) throw new Error(response.error);
 	return (response.data as { shells: DaemonPersistentShell[] }).shells;
 }
@@ -152,10 +173,13 @@ export async function readDaemonPersistentShellOutput(
 	client: DaemonTransportClient,
 	sessionId: string,
 	shellId: string,
+	catalogId?: string,
 ): Promise<DaemonPersistentShellOutput | undefined> {
-	const command = { type: "get_persistent_shell_output", sessionId, shellId } as const;
+	if (!catalogId) return undefined;
+	const command = { type: "get_persistent_shell_output", sessionId, shellId, catalogId } as const;
 	const hello = client.hello ?? (await client.waitForHello());
-	if (!meetsDaemonCommandCompatibility(hello, getDaemonCommandCompatibilities(command)[0]!)) return undefined;
+	if (!getDaemonCommandCompatibilities(command).every((rule) => meetsDaemonCommandCompatibility(hello, rule)))
+		return undefined;
 	const response = await client.request(command);
 	if (!response.success) throw new Error(response.error);
 	return response.data as DaemonPersistentShellOutput;
@@ -165,10 +189,13 @@ export async function stopDaemonPersistentShell(
 	client: DaemonTransportClient,
 	sessionId: string,
 	shellId: string,
+	catalogId?: string,
 ): Promise<DaemonPersistentShellStop | undefined> {
-	const command = { type: "stop_persistent_shell", sessionId, shellId } as const;
+	if (!catalogId) return undefined;
+	const command = { type: "stop_persistent_shell", sessionId, shellId, catalogId } as const;
 	const hello = client.hello ?? (await client.waitForHello());
-	if (!meetsDaemonCommandCompatibility(hello, getDaemonCommandCompatibilities(command)[0]!)) return undefined;
+	if (!getDaemonCommandCompatibilities(command).every((rule) => meetsDaemonCommandCompatibility(hello, rule)))
+		return undefined;
 	const response = await client.request(command);
 	if (!response.success) throw new Error(response.error);
 	return response.data as DaemonPersistentShellStop;

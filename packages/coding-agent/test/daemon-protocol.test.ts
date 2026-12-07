@@ -79,7 +79,7 @@ describe("daemon protocol helpers", () => {
 
 	it("PAPI-76 advertises optional saved metadata without changing the protocol floor", () => {
 		expect(DAEMON_PROTOCOL_INFO.version).toBe(7);
-		expect(DAEMON_SCHEMA_REVISION).toBe(38);
+		expect(DAEMON_SCHEMA_REVISION).toBe(39);
 		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("saved_deleted_child_cost");
 	});
 

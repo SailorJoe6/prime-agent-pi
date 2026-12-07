@@ -28,6 +28,7 @@ import { AgentsViewRosterStore, STALE_ROSTER_DAEMON_MESSAGE } from "../agents-vi
 import {
 	DaemonCapabilityUnavailableError,
 	type DaemonTransportClient,
+	getDaemonPersistentShellCatalog,
 	getDaemonSocketCloseReason,
 	listDaemonPersistentShells,
 } from "../daemon/daemon-client.js";
@@ -583,7 +584,8 @@ export class DaemonAgentConnection implements AgentConnection {
 	}
 
 	async listPersistentShells(): Promise<DaemonPersistentShell[] | undefined> {
-		return listDaemonPersistentShells(this.client);
+		const catalogId = await getDaemonPersistentShellCatalog(this.client, { activeSessionId: this.activeSessionId });
+		return listDaemonPersistentShells(this.client, catalogId);
 	}
 
 	async subscribeAgentRoster(

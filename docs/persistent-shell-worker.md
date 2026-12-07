@@ -509,6 +509,19 @@ named row.
 running app-managed shell through the existing negotiated stop helper. It does
 not stop a session or accept a PID. Escape returns to the session roster.
 
+Shell operations require the optional `persistent_shell_catalog` capability
+(schema revision 39; protocol 7 and startup fingerprint unchanged). A saved-roster
+catalog read issues an opaque approval bound to that socket and selected session
+catalog. Inventory, selected output and explicit stop carry that approval, not a
+filesystem root, worker endpoint or PID. Agents view uses its saved-roster
+context; the dock uses its attached session's daemon-approved catalog. A custom
+client catalog therefore remains selected even when the supervisor default is
+different. Missing, unknown, foreign-connection and expired approvals fail closed;
+there is no fallback to the supervisor or ambient catalog. A daemon without this
+optional binding leaves shell features unavailable, without blocking startup or
+ordinary roster/session behavior. Refresh obtains approval in the background;
+changing catalog clears a previous shell selection and output.
+
 Shell rows put the shell ID and state before owner metadata so jobs remain
 distinguishable at normal terminal widths. Following an owner clears the local
 scope and resolves the exact durable owner in the global roster, including an
@@ -579,3 +592,35 @@ commands, outputs and controls are recorded at
 `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-defensive-validation-37x__3kr`.
 This remains offline macOS arm64 / Node 25.6.0 evidence, not live activation,
 release, cross-platform proof or full-task acceptance. No Backlog write occurred.
+
+
+### Client-selected catalog binding validation
+
+Shell reads and stop use the same daemon-approved catalog as the client saved
+roster, including explicit session-directory and attached-session selections
+that differ from the supervisor and ambient catalogs. This is a capability-gated
+wire extension: optional catalog approval metadata and shell-command identities,
+with schema revision 39, protocol 7 and the startup fingerprint unchanged.
+New clients send no optional shell requests to older daemons without binding
+support. Unbound legacy shell requests fail unavailable on the new supervisor;
+ordinary legacy roster and saved-session listing remain usable.
+
+Ten offline suites passed 433 tests directly and under sequential shuffle seeds
+`2651` and `2652`, stopping on a failed run rather than retrying. The actual
+supervisor socket fixtures use distinct client, supervisor and ambient catalogs,
+including same-ID records with different output. Missing, unknown and
+foreign-socket approvals reject all three operations. Empty client catalogs do
+not fall back. The benign bridge stub records stop routing with a fixture marker;
+it does not terminate a process or prove new live-daemon stop integration. The
+existing owned-worker service cases also passed, without changing the worker.
+Four disposable source controls failed the intended inventory, output,
+stop-marker and catalog-change selection assertions. No production source was
+reverted. The first run exposed two old test-fixture assumptions about request
+ordering and capabilities; both were corrected before the final runs. The first
+repository check also caught an assignment-expression lint error; the final
+`npm run check` passed all checks without formatting fixes. Full commands,
+outputs and controls: `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-client-catalog-b5g323md`.
+
+This is offline macOS arm64 / Node 25.6.0 evidence, not independent acceptance,
+live GUI/deployed-daemon, cross-platform, activation or release proof. No native
+task write or lifecycle change occurred during this revision.

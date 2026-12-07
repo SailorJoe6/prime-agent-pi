@@ -206,6 +206,7 @@ const SUPERVISOR_SERVER_CAPABILITIES: readonly DaemonServerCapability[] = [
 	"direct_peer_transport",
 	"persistent_shells",
 	"persistent_shell_stop",
+	"persistent_shell_catalog",
 ];
 const PEER_TRANSPORT_GRANT_TTL_MS = 10_000;
 const WORKER_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -694,6 +695,26 @@ export class DaemonSupervisor {
 	private readonly supervisorConfigPath: string;
 	private readonly defaultSessionConfig: AgentSessionRuntimeConfig;
 	private readonly persistentShellSessionDir: string;
+	private readonly shellCatalogs = new WeakMap<DaemonSocketClient, Map<string, string>>();
+
+	private approveShellCatalog(client: DaemonSocketClient, sessionDir: string): string {
+		let catalogs = this.shellCatalogs.get(client);
+		if (!catalogs) {
+			catalogs = new Map();
+			this.shellCatalogs.set(client, catalogs);
+		}
+		const root = resolve(sessionDir);
+		for (const [id, dir] of catalogs) if (dir === root) return id;
+		const id = randomUUID();
+		catalogs.set(id, root);
+		return id;
+	}
+
+	private shellCatalogDir(client: DaemonSocketClient, catalogId: string | undefined): string {
+		const dir = catalogId === undefined ? undefined : this.shellCatalogs.get(client)?.get(catalogId);
+		if (dir === undefined) throw new Error("Persistent shell catalog unavailable");
+		return dir;
+	}
 	private readonly snapshotCacheRoot: string;
 	private commandJournal!: CommandRecoveryJournal;
 	private readonly streamReconstructor = new CompactAssistantStreamReconstructor();
@@ -2201,15 +2222,13 @@ export class DaemonSupervisor {
 				return this.handleList(client, command);
 			case "list_persistent_shells": {
 				try {
-					const saved = await this.catalog.list(undefined, this.persistentShellSessionDir);
-					const sessions = await withPassiveRlmDescendantInfos(
-						saved,
-						this.rlmSpawnLedgerFor(this.persistentShellSessionDir),
-					);
+					const sessionDir = this.shellCatalogDir(client, command.catalogId);
+					const saved = await this.catalog.list(undefined, sessionDir);
+					const sessions = await withPassiveRlmDescendantInfos(saved, this.rlmSpawnLedgerFor(sessionDir));
 					const known = new Set(sessions.map((session) => session.id));
 					for (const entry of this.roster().values()) known.add(entry.summary.sessionId);
 					return success(command.id, command.type, {
-						shells: await listPersistentShells(known, this.persistentShellSessionDir),
+						shells: await listPersistentShells(known, sessionDir),
 					});
 				} catch {
 					return failure(command.id, command.type, "Persistent shell inventory unavailable");
@@ -2217,20 +2236,22 @@ export class DaemonSupervisor {
 			}
 			case "get_persistent_shell_output":
 				try {
+					const sessionDir = this.shellCatalogDir(client, command.catalogId);
 					return success(
 						command.id,
 						command.type,
-						await readPersistentShellOutput(command.sessionId, command.shellId, this.persistentShellSessionDir),
+						await readPersistentShellOutput(command.sessionId, command.shellId, sessionDir),
 					);
 				} catch {
 					return failure(command.id, command.type, "Persistent shell output unavailable");
 				}
 			case "stop_persistent_shell":
 				try {
+					const sessionDir = this.shellCatalogDir(client, command.catalogId);
 					return success(
 						command.id,
 						command.type,
-						await stopPersistentShell(command.sessionId, command.shellId, this.persistentShellSessionDir),
+						await stopPersistentShell(command.sessionId, command.shellId, sessionDir),
 					);
 				} catch {
 					return failure(command.id, command.type, "Persistent shell stop unavailable");
@@ -3154,11 +3175,11 @@ export class DaemonSupervisor {
 		if ("activeSessionId" in command) {
 			const match = await this.findWorkerForClient(client, command.activeSessionId);
 			cwd = match.summary.cwd;
-			sessionDir = this.defaultSessionConfig.sessionDir;
+			sessionDir = match.worker.descriptor.sessionDir ?? this.persistentShellSessionDir;
 			activeSessionId = match.summary.activeSessionId ?? match.summary.id;
 		} else {
 			cwd = resolve(command.cwd);
-			sessionDir = command.sessionDir;
+			sessionDir = command.sessionDir ?? this.persistentShellSessionDir;
 		}
 		const callbacks =
 			command.type === "list_saved_sessions" && command.id
@@ -3188,9 +3209,13 @@ export class DaemonSupervisor {
 			...(callbacks ? { onSession: callbacks.onSession } : {}),
 			log: (message) => this.log(message),
 		});
+		const shellCatalogId = this.approveShellCatalog(client, sessionDir);
 		if (command.type === "list_saved_sessions_page")
-			return success(command.id, command.type, savedSessionPage(sessions, command));
-		return success(command.id, "list_saved_sessions", { sessions: sessions.map(serializeSavedSessionInfo) });
+			return success(command.id, command.type, { ...savedSessionPage(sessions, command), shellCatalogId });
+		return success(command.id, "list_saved_sessions", {
+			sessions: sessions.map(serializeSavedSessionInfo),
+			shellCatalogId,
+		});
 	}
 
 	private async createOrReuseWorker(clientId: string, command: DaemonCreateCommand): Promise<ResidentWorker> {

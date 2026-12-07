@@ -3343,17 +3343,19 @@ describe("PAPI-26 agents view persistent shells", () => {
 					error: "offline fixture failed",
 				};
 			const data =
-				command.type === "list_persistent_shells"
-					? { shells: inventory }
-					: command.type === "get_persistent_shell_output"
-						? {
-								sessionId: command.sessionId,
-								shellId: command.shellId,
-								output: `output-${command.sessionId}-${command.shellId}`,
-							}
-						: command.type === "stop_persistent_shell"
-							? { sessionId: command.sessionId, shellId: command.shellId, stopped: true }
-							: {};
+				command.type === "list_saved_sessions"
+					? { sessions: [], shellCatalogId: "fixture-catalog" }
+					: command.type === "list_persistent_shells"
+						? { shells: inventory }
+						: command.type === "get_persistent_shell_output"
+							? {
+									sessionId: command.sessionId,
+									shellId: command.shellId,
+									output: `output-${command.sessionId}-${command.shellId}`,
+								}
+							: command.type === "stop_persistent_shell"
+								? { sessionId: command.sessionId, shellId: command.shellId, stopped: true }
+								: {};
 			return { type: "response", id: "fixture", command: command.type, success: true, data };
 		});
 		const view = new AgentsViewMode(
@@ -3369,7 +3371,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 				type: "daemon_hello",
 				protocol: { name: "prime-agent.daemon", version: DAEMON_PROTOCOL_VERSION },
 				schemaRevision: DAEMON_SCHEMA_REVISION,
-				serverCapabilities: ["persistent_shells", "persistent_shell_stop"],
+				serverCapabilities: ["persistent_shells", "persistent_shell_stop", "persistent_shell_catalog"],
 			},
 			supportsServerCapability: () => false,
 			request,
@@ -3444,6 +3446,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 			await h.key("\x18", "stop");
 			expect(h.request).toHaveBeenCalledWith({
 				type: "stop_persistent_shell",
+				catalogId: "fixture-catalog",
 				sessionId: "saved-owner",
 				shellId: "one",
 			});
@@ -3467,7 +3470,12 @@ describe("PAPI-26 agents view persistent shells", () => {
 			await h.key("\x1bb", "refresh");
 			for (let i = 0; i < 3; i++) await h.key("\x1b[B");
 			await h.key("\x18", "stop");
-			expect(h.request).toHaveBeenCalledWith({ type: "stop_persistent_shell", sessionId: "lost", shellId: "three" });
+			expect(h.request).toHaveBeenCalledWith({
+				type: "stop_persistent_shell",
+				sessionId: "lost",
+				shellId: "three",
+				catalogId: "fixture-catalog",
+			});
 			await h.key("\x1b[B");
 			const verifiedStops = h.request.mock.calls.filter(
 				([command]) => command.type === "stop_persistent_shell",
@@ -3591,7 +3599,9 @@ describe("PAPI-26 agents view persistent shells", () => {
 			summaries: () => [],
 			onUpdate: () => () => undefined,
 		} as unknown as NonNullable<AgentsViewPersistentState["rosterStore"]>;
-		h.request.mockImplementationOnce(async () => {
+		const fixtureRequest = h.request.getMockImplementation()!;
+		h.request.mockImplementation(async (command) => {
+			if (command.type !== "list_persistent_shells") return fixtureRequest(command);
 			signalStarted();
 			return pending;
 		});
@@ -3687,8 +3697,13 @@ describe("PAPI-26 agents view persistent shells", () => {
 					.filter(([command]) => command.type === "get_persistent_shell_output")
 					.map(([command]) => command),
 			).toEqual([
-				{ type: "get_persistent_shell_output", sessionId: ownerId, shellId: firstId },
-				{ type: "get_persistent_shell_output", sessionId: ownerId, shellId: secondId },
+				{ type: "get_persistent_shell_output", sessionId: ownerId, shellId: firstId, catalogId: "fixture-catalog" },
+				{
+					type: "get_persistent_shell_output",
+					sessionId: ownerId,
+					shellId: secondId,
+					catalogId: "fixture-catalog",
+				},
 			]);
 		} finally {
 			invoke("finish", h.view, { type: "exit" });
@@ -3746,18 +3761,20 @@ describe("PAPI-26 agents view persistent shells", () => {
 						command: command.type,
 						success: true,
 						data:
-							command.type === "list_saved_sessions_page"
-								? {
-										sessions: [
-											{
-												...savedTarget,
-												created: savedTarget.created.toISOString(),
-												modified: savedTarget.modified.toISOString(),
-											},
-										],
-										total: 1,
-									}
-								: { shells: [shell(targetId, "target-job")] },
+							command.type === "list_saved_sessions"
+								? { sessions: [], shellCatalogId: "fixture-catalog" }
+								: command.type === "list_saved_sessions_page"
+									? {
+											sessions: [
+												{
+													...savedTarget,
+													created: savedTarget.created.toISOString(),
+													modified: savedTarget.modified.toISOString(),
+												},
+											],
+											total: 1,
+										}
+									: { shells: [shell(targetId, "target-job")] },
 					}));
 				}
 				await h.key("\x1b[C", "owner");
@@ -3780,7 +3797,9 @@ describe("PAPI-26 agents view persistent shells", () => {
 				await h.key("\x02", "refresh");
 				expect(h.render(80)).toContain(`Persistent shells · ${targetId}`);
 				expect(h.render(80)).toContain("target-job · running");
-				expect(h.request.mock.calls.map(([command]) => command.type)).toEqual(
+				expect(
+					h.request.mock.calls.map(([command]) => command.type).filter((type) => type !== "list_saved_sessions"),
+				).toEqual(
 					kind === "saved"
 						? [
 								"list_persistent_shells",

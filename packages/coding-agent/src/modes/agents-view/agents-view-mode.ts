@@ -36,7 +36,7 @@ import { canonicalizePath } from "../../utils/paths.js";
 import { ensureTool } from "../../utils/tools-manager.js";
 import { DaemonAgentConnection } from "../agent-connection/daemon-agent-connection.js";
 import type { AgentConnectionHeartbeat, AgentConnectionSavedSessionInfo } from "../agent-connection/types.js";
-import { DaemonClient, getDaemonSocketCloseReason } from "../daemon/daemon-client.js";
+import { DaemonClient, getDaemonPersistentShellCatalog, getDaemonSocketCloseReason } from "../daemon/daemon-client.js";
 import { DaemonSessionRecoveringError, isDaemonUpdateRestartingError } from "../daemon/daemon-errors.js";
 import {
 	collectDaemonClientEnv,
@@ -1267,7 +1267,10 @@ export class AgentsViewMode implements Component, Focusable {
 			return;
 		this.shellRefreshPending = true;
 		try {
-			await this.shellStore.refresh(this.client);
+			await this.shellStore.refresh(
+				this.client,
+				getDaemonPersistentShellCatalog(this.client, this.getSavedSessionCatalogContext()),
+			);
 			if (!this.stopped) {
 				this.reconcileCatalogs();
 				this.refreshSavedSessionPageAnchors();

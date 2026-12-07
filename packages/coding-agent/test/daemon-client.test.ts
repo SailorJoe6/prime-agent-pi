@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonHello } from "../src/modes/daemon/daemon-client.js";
 import {
 	DaemonClient,
+	getDaemonPersistentShellCatalog,
 	getDaemonSocketCloseReason,
 	listDaemonPersistentShells,
 	readDaemonPersistentShellOutput,
@@ -123,6 +124,44 @@ function emitHello(
 }
 
 describe("DaemonClient", () => {
+	it.each([
+		[38, ["persistent_shells", "persistent_shell_stop", "persistent_shell_catalog"]],
+		[39, ["persistent_shells", "persistent_shell_stop"]],
+	] as const)("PAPI-26 refuses unbound old-daemon catalog actions at schema %i", async (schema, capabilities) => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connected = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connected;
+			emitHello(socket, 7, [...capabilities], schema);
+			await expect(getDaemonPersistentShellCatalog(client, { cwd: "/offline" })).resolves.toBeUndefined();
+			await expect(listDaemonPersistentShells(client, "catalog")).resolves.toBeUndefined();
+			await expect(readDaemonPersistentShellOutput(client, "owner", "shell", "catalog")).resolves.toBeUndefined();
+			await expect(stopDaemonPersistentShell(client, "owner", "shell", "catalog")).resolves.toBeUndefined();
+			expect(socket.writes).toEqual([]);
+		} finally {
+			client.close();
+		}
+	});
+
+	it("PAPI-26 sends no shell action without an approved catalog even on a new daemon", async () => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connected = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connected;
+			emitHello(socket, 7, ["persistent_shells", "persistent_shell_stop", "persistent_shell_catalog"], 39);
+			await expect(listDaemonPersistentShells(client)).resolves.toBeUndefined();
+			await expect(readDaemonPersistentShellOutput(client, "owner", "shell")).resolves.toBeUndefined();
+			await expect(stopDaemonPersistentShell(client, "owner", "shell")).resolves.toBeUndefined();
+			expect(socket.writes).toEqual([]);
+		} finally {
+			client.close();
+		}
+	});
+
 	beforeEach(() => {
 		netMock.sockets.length = 0;
 		netMock.createConnection.mockClear();
@@ -187,9 +226,9 @@ describe("DaemonClient", () => {
 			socket.emit("connect");
 			await connected;
 			const written = new Promise<void>((resolve) => socket.once("write", () => resolve()));
-			const stopped = stopDaemonPersistentShell(client, "saved-owner", "selected");
+			const stopped = stopDaemonPersistentShell(client, "saved-owner", "selected", "catalog");
 			expect(socket.writes).toEqual([]);
-			emitHello(socket, 7, ["persistent_shell_stop"], 38);
+			emitHello(socket, 7, ["persistent_shell_stop", "persistent_shell_catalog"], 39);
 			await written;
 			const request = JSON.parse(socket.writes[0]!);
 			expect(request.command).toEqual({
@@ -197,6 +236,7 @@ describe("DaemonClient", () => {
 				type: "stop_persistent_shell",
 				sessionId: "saved-owner",
 				shellId: "selected",
+				catalogId: "catalog",
 			});
 			const result = { sessionId: "saved-owner", shellId: "selected", stopped: true };
 			socket.emit(
@@ -219,9 +259,9 @@ describe("DaemonClient", () => {
 			socket.emit("connect");
 			await connected;
 			const written = new Promise<void>((resolve) => socket.once("write", () => resolve()));
-			const inventory = listDaemonPersistentShells(client);
+			const inventory = listDaemonPersistentShells(client, "catalog");
 			expect(socket.writes).toEqual([]);
-			emitHello(socket, 7, ["persistent_shells"], 37);
+			emitHello(socket, 7, ["persistent_shells", "persistent_shell_catalog"], 39);
 			await written;
 			const list = JSON.parse(socket.writes[0]!);
 			expect(list.command.type).toBe("list_persistent_shells");
@@ -239,12 +279,13 @@ describe("DaemonClient", () => {
 			);
 			await expect(inventory).resolves.toEqual([shell]);
 			expect(socket.writes).toHaveLength(1);
-			const output = readDaemonPersistentShellOutput(client, "saved-owner", "selected");
+			const output = readDaemonPersistentShellOutput(client, "saved-owner", "selected", "catalog");
 			const read = JSON.parse(socket.writes[1]!);
 			expect(read.command).toMatchObject({
 				type: "get_persistent_shell_output",
 				sessionId: "saved-owner",
 				shellId: "selected",
+				catalogId: "catalog",
 			});
 			socket.emit(
 				"data",

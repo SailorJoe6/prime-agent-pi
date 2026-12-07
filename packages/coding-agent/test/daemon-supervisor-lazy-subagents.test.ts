@@ -1,5 +1,14 @@
 import { ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +23,7 @@ import { readSessionInfo, SessionManager } from "../src/core/session-manager.js"
 import { DaemonCatalogClient } from "../src/modes/daemon/daemon-catalog-process.js";
 import {
 	DaemonClient,
+	getDaemonPersistentShellCatalog,
 	listDaemonPersistentShells,
 	readDaemonPersistentShellOutput,
 	stopDaemonPersistentShell,
@@ -849,14 +859,15 @@ describe("daemon supervisor passive subagent topology", () => {
 			expect(hello.protocol.version).toBe(7);
 			expect(hello.serverCapabilities).toContain("persistent_shells");
 			expect(hello.serverCapabilities).toContain("persistent_shell_stop");
-			expect(hello.schemaRevision).toBe(38);
+			expect(hello.schemaRevision).toBe(39);
 			// A pre-feature client still uses the unchanged list command and response.
 			const legacy = await client.request({ type: "list" });
 			expect(legacy).toMatchObject({
 				success: true,
 				data: { sessions: [expect.objectContaining({ sessionId: "resident-owner" })] },
 			});
-			const shells = await listDaemonPersistentShells(client);
+			const catalogId = await getDaemonPersistentShellCatalog(client, { cwd: directory, sessionDir });
+			const shells = await listDaemonPersistentShells(client, catalogId);
 			expect(shells).toEqual(
 				expect.arrayContaining([
 					expect.objectContaining({
@@ -877,15 +888,15 @@ describe("daemon supervisor passive subagent topology", () => {
 			);
 			expect(shells).toHaveLength(3);
 			expect(JSON.stringify(shells)).not.toContain("output");
-			await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell")).resolves.toEqual({
+			await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell", catalogId)).resolves.toEqual({
 				sessionId: owner,
 				shellId: "saved-shell",
 				output: "saved output",
 			});
-			await expect(stopDaemonPersistentShell(client, owner, "saved-shell")).rejects.toThrow(
+			await expect(stopDaemonPersistentShell(client, owner, "saved-shell", catalogId)).rejects.toThrow(
 				"Persistent shell stop unavailable",
 			);
-			await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell")).resolves.toEqual({
+			await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell", catalogId)).resolves.toEqual({
 				sessionId: owner,
 				shellId: "saved-shell",
 				output: "saved output",
@@ -907,7 +918,7 @@ describe("daemon supervisor passive subagent topology", () => {
 			expect(JSON.stringify(rejected)).not.toContain("private-secret");
 			expect(JSON.stringify(rejected)).not.toContain(directory);
 			vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", join(directory, "private-secret-runner"));
-			const failedInventory = await client.request({ type: "list_persistent_shells" });
+			const failedInventory = await client.request({ type: "list_persistent_shells", catalogId });
 			expect(failedInventory).toMatchObject({ success: false, error: "Persistent shell inventory unavailable" });
 			expect(JSON.stringify(failedInventory)).not.toContain("private-secret");
 			expect(JSON.stringify(failedInventory)).not.toContain(directory);
@@ -920,20 +931,27 @@ describe("daemon supervisor passive subagent topology", () => {
 		}
 	});
 
-	it.each([false, true])(
-		"PAPI-26 uses the configured agentDir shell catalog with omitted sessionDir (records=%s)",
-		async (hasSelectedRecords) => {
+	it.each([
+		{ hasSelectedRecords: false, active: false },
+		{ hasSelectedRecords: true, active: false },
+		{ hasSelectedRecords: false, active: true },
+		{ hasSelectedRecords: true, active: true },
+	])(
+		"PAPI-26 routes list, output and stop to the client roster catalog, not the supervisor catalog ($hasSelectedRecords, active=$active)",
+		async ({ hasSelectedRecords, active }) => {
 			const directory = mkdtempSync(join(tmpdir(), "prime-shell-catalog-"));
 			tempDirs.push(directory);
 			const selected = join(directory, "selected");
 			const ambient = join(directory, "ambient");
+			const supervisorRoot = join(directory, "supervisor");
+			const sessionDir = join(selected, "sessions");
 			vi.stubEnv(ENV_AGENT_DIR, ambient);
 			vi.stubEnv(ENV_SESSION_DIR, "");
 			vi.stubEnv(ENV_LEGACY_SESSION_DIR, "");
-			const writeRecord = (agentDir: string, output: string) => {
+			const writeRecord = (agentDir: string, output: string, sameOwner?: string) => {
 				const saved = SessionManager.create(agentDir, join(agentDir, "sessions"));
 				saved.flushNow();
-				const sessionId = saved.getSessionId();
+				const sessionId = sameOwner ?? saved.getSessionId();
 				const record = join(
 					agentDir,
 					"session-artifacts",
@@ -951,7 +969,11 @@ describe("daemon supervisor passive subagent topology", () => {
 				return sessionId;
 			};
 			writeRecord(ambient, "ambient output");
+			const supervisorOwner = writeRecord(supervisorRoot, "supervisor output");
 			const owner = hasSelectedRecords ? writeRecord(selected, "selected output") : undefined;
+			if (owner) writeRecord(supervisorRoot, "wrong catalog output", owner);
+			const recordFor = (root: string, id: string) =>
+				join(root, "session-artifacts", id, "persistent-shells", id, "saved-shell");
 			// Benign bridge fixture: read only these completed records; launch no shell process.
 			vi.spyOn(childProcess, "execFileHidden").mockImplementation((_file, args, _options, callback) => {
 				const index = args.indexOf("rlm._persistent_shell");
@@ -965,6 +987,8 @@ describe("daemon supervisor passive subagent topology", () => {
 						exitCode: number;
 						duration: number;
 					};
+				if (action === "--stop" && shellId)
+					writeFileSync(join(shellRoot, sessionId, shellId, "stop.fixture"), "selected");
 				const result =
 					action === "--inventory"
 						? {
@@ -986,15 +1010,52 @@ describe("daemon supervisor passive subagent topology", () => {
 				return new ChildProcess();
 			});
 			const supervisor = new DaemonSupervisor(join(directory, "daemon.sock"), {
-				defaultSessionConfig: { agentDir: selected, cwd: selected },
+				defaultSessionConfig: { agentDir: supervisorRoot, cwd: supervisorRoot },
 				descriptorDir: join(selected, "workers"),
 			}) as unknown as SupervisorInternals;
 			const client = new DaemonClient(join(directory, "daemon.sock"));
+			const foreignClient = new DaemonClient(join(directory, "daemon.sock"));
+			const resident = worker("selected", [
+				summary({
+					id: "selected-root-active",
+					activeSessionId: "selected-root-active",
+					sessionId: "selected-root-session",
+					cwd: selected,
+				}),
+			]);
+			Object.assign(resident.descriptor, { sessionDir });
+			const context = active ? { activeSessionId: "selected-root-active" } : { cwd: selected, sessionDir };
 			try {
 				await supervisor.start();
+				supervisor.workers.set("selected", resident);
+				seedSupervisorRoster(supervisor, resident);
 				await client.connect();
 				await client.waitForHello();
-				const shells = await listDaemonPersistentShells(client);
+				const roster = await client.request({ type: "list_saved_sessions", ...context, scope: "all" });
+				expect(roster.success).toBe(true);
+				const catalogId = await getDaemonPersistentShellCatalog(client, context);
+				expect(catalogId).toEqual(expect.any(String));
+				if (!catalogId) throw new Error("Missing approved catalog");
+				expect(roster.success && (roster.data as { shellCatalogId: string }).shellCatalogId).toBe(catalogId);
+				await foreignClient.connect();
+				for (const token of [undefined, "unavailable-catalog", catalogId]) {
+					const target = token === catalogId ? foreignClient : client;
+					for (const type of [
+						"list_persistent_shells",
+						"get_persistent_shell_output",
+						"stop_persistent_shell",
+					] as const) {
+						const rejected = await target.request({
+							type,
+							catalogId: token,
+							sessionId: owner ?? supervisorOwner,
+							shellId: "saved-shell",
+						});
+						expect(rejected.success).toBe(false);
+						expect(JSON.stringify(rejected)).not.toContain(directory);
+					}
+				}
+				const shells = await listDaemonPersistentShells(client, catalogId);
 				if (hasSelectedRecords) {
 					if (!owner) throw new Error("Missing selected fixture owner");
 					expect(shells).toEqual([
@@ -1008,21 +1069,33 @@ describe("daemon supervisor passive subagent topology", () => {
 							duration: 0.25,
 						},
 					]);
-					await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell")).resolves.toEqual({
+					await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell", catalogId)).resolves.toEqual({
 						sessionId: owner,
 						shellId: "saved-shell",
 						output: "selected output",
 					});
-					await expect(stopDaemonPersistentShell(client, owner, "saved-shell")).resolves.toEqual({
+					await expect(stopDaemonPersistentShell(client, owner, "saved-shell", catalogId)).resolves.toEqual({
 						sessionId: owner,
 						shellId: "saved-shell",
 						stopped: true,
 					});
+					expect(readFileSync(join(recordFor(selected, owner), "stop.fixture"), "utf8")).toBe("selected");
+					expect(existsSync(join(recordFor(supervisorRoot, owner), "stop.fixture"))).toBe(false);
 				} else {
 					expect(shells).toEqual([]);
 				}
+				await expect(
+					readDaemonPersistentShellOutput(client, supervisorOwner, "saved-shell", catalogId),
+				).rejects.toThrow("Persistent shell output unavailable");
+				await expect(stopDaemonPersistentShell(client, supervisorOwner, "saved-shell", catalogId)).rejects.toThrow(
+					"Persistent shell stop unavailable",
+				);
+				expect(existsSync(join(recordFor(supervisorRoot, supervisorOwner), "stop.fixture"))).toBe(false);
+				expect(resident.client.request).not.toHaveBeenCalled();
 			} finally {
 				client.close();
+				foreignClient.close();
+				supervisor.workers.clear();
 				await supervisor.cleanupSupervisorResources();
 			}
 		},

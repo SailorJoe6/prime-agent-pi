@@ -43,6 +43,7 @@ type StopStatus = "idle" | "stopping" | "stopped" | "unavailable" | "error";
 
 export class PersistentShellStore {
 	private status: InventoryStatus = "idle";
+	private catalogId?: string;
 	private projection = projectPersistentShells([]);
 	private selectedKey?: string;
 	private output?: string;
@@ -93,14 +94,25 @@ export class PersistentShellStore {
 		this.stopStatus = "idle";
 	}
 
-	async refresh(client: DaemonTransportClient): Promise<void> {
+	async refresh(
+		client: DaemonTransportClient,
+		catalog: string | undefined | Promise<string | undefined> = undefined,
+	): Promise<void> {
 		if (this.disposed) return;
 		const generation = ++this.refreshGeneration;
 		this.invalidateActions(true);
 		this.status = "loading";
 		this.notify();
 		try {
-			const rows = await listDaemonPersistentShells(client);
+			const catalogId = await catalog;
+			if (this.disposed || generation !== this.refreshGeneration) return;
+			if (catalogId !== this.catalogId) {
+				this.invalidateActions();
+				this.projection = projectPersistentShells([]);
+				this.selectedKey = undefined;
+			}
+			this.catalogId = catalogId;
+			const rows = await listDaemonPersistentShells(client, catalogId);
 			if (this.disposed || generation !== this.refreshGeneration) return;
 			if (rows === undefined) {
 				this.status = "unavailable";
@@ -141,7 +153,7 @@ export class PersistentShellStore {
 		this.outputStatus = "loading";
 		this.notify();
 		try {
-			const result = await readDaemonPersistentShellOutput(client, shell.sessionId, shell.shellId);
+			const result = await readDaemonPersistentShellOutput(client, shell.sessionId, shell.shellId, this.catalogId);
 			if (this.disposed || selection !== this.selectionGeneration || generation !== this.readGeneration) return;
 			if (!result) this.outputStatus = "unavailable";
 			else if (persistentShellKey(result) !== persistentShellKey(shell)) this.outputStatus = "error";
@@ -174,7 +186,7 @@ export class PersistentShellStore {
 		this.stopStatus = "stopping";
 		this.notify();
 		try {
-			const result = await stopDaemonPersistentShell(client, shell.sessionId, shell.shellId);
+			const result = await stopDaemonPersistentShell(client, shell.sessionId, shell.shellId, this.catalogId);
 			if (this.disposed || selection !== this.selectionGeneration || generation !== this.stopGeneration) return;
 			this.stopStatus = !result
 				? "unavailable"

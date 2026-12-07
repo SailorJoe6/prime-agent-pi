@@ -129,8 +129,8 @@ function row(sessionId: string, overrides: Partial<DaemonPersistentShell> = {}):
 
 async function withStore(
 	run: (store: PersistentShellStore, client: DaemonClient, socket: Socket) => Promise<void>,
-	capabilities = ["persistent_shells", "persistent_shell_stop"],
-	schema = 38,
+	capabilities = ["persistent_shells", "persistent_shell_stop", "persistent_shell_catalog"],
+	schema = 39,
 ): Promise<void> {
 	const store = new PersistentShellStore();
 	const client = new DaemonClient(`/offline-${randomUUID()}.sock`);
@@ -173,13 +173,39 @@ async function inventory(
 	socket: Socket,
 	shells: DaemonPersistentShell[],
 ): Promise<void> {
-	const { request, done } = await capture(socket, () => store.refresh(client));
+	const { request, done } = await capture(socket, () => store.refresh(client, "fixture-catalog"));
 	expect(request.command.type).toBe("list_persistent_shells");
 	reply(socket, request, { shells });
 	await done;
 }
 
 describe("PAPI-26 persistent shell store", () => {
+	it("PAPI-26 clears a same-ID selection when its approved catalog changes", async () => {
+		await withStore(async (store, client, socket) => {
+			const shell = row("same-owner");
+			await inventory(store, client, socket, [shell]);
+			store.select(shell);
+			const read = await capture(socket, () => store.readSelected(client));
+			reply(socket, read.request, { sessionId: shell.sessionId, shellId: shell.shellId, output: "catalog A" });
+			await read.done;
+			expect(store.snapshot().output).toBe("catalog A");
+			const next = await capture(socket, () => store.refresh(client, "catalog-B"));
+			expect(next.request.command).toMatchObject({ type: "list_persistent_shells", catalogId: "catalog-B" });
+			reply(socket, next.request, { shells: [shell] });
+			await next.done;
+			expect(store.snapshot().selected).toBeUndefined();
+			expect(store.snapshot().output).toBeUndefined();
+			store.select(shell);
+			const selected = await capture(socket, () => store.readSelected(client));
+			expect(selected.request.command).toMatchObject({
+				type: "get_persistent_shell_output",
+				catalogId: "catalog-B",
+			});
+			reply(socket, selected.request, { sessionId: shell.sessionId, shellId: shell.shellId, output: "catalog B" });
+			await selected.done;
+			expect(store.snapshot().output).toBe("catalog B");
+		});
+	});
 	it("projects durable identities, idle owners, deduplication and unknown ownership separately", () => {
 		const a = row("a");
 		const projection = projectPersistentShells([
@@ -213,14 +239,14 @@ describe("PAPI-26 persistent shell store", () => {
 			const unsubscribe = store.onUpdate(() => updates++);
 			await inventory(store, client, socket, [row("a"), row("b")]);
 			expect(store.snapshot().projection.totalRunning).toBe(2);
-			const first = await capture(socket, () => store.refresh(client));
-			const second = await capture(socket, () => store.refresh(client));
+			const first = await capture(socket, () => store.refresh(client, "fixture-catalog"));
+			const second = await capture(socket, () => store.refresh(client, "fixture-catalog"));
 			reply(socket, second.request, { shells: [row("new")] });
 			await second.done;
 			reply(socket, first.request, { shells: [row("stale")] });
 			await first.done;
 			expect(store.snapshot().projection.shells.map((shell) => shell.sessionId)).toEqual(["new"]);
-			const failed = await capture(socket, () => store.refresh(client));
+			const failed = await capture(socket, () => store.refresh(client, "fixture-catalog"));
 			reply(socket, failed.request, undefined, false);
 			await failed.done;
 			expect(store.snapshot().status).toBe("error");
@@ -242,7 +268,7 @@ describe("PAPI-26 persistent shell store", () => {
 	] as const)("does not send unsupported inventory at schema %i", async (schema, capabilities) => {
 		await withStore(
 			async (store, client, socket) => {
-				await store.refresh(client);
+				await store.refresh(client, "fixture-catalog");
 				expect(store.snapshot().status).toBe("unavailable");
 				store.select(row("absent"));
 				await store.readSelected(client);
@@ -312,7 +338,7 @@ describe("PAPI-26 persistent shell store", () => {
 			const read = await capture(socket, () => store.readSelected(client));
 			reply(socket, read.request, { ...b, output: "saved output" });
 			await read.done;
-			const refresh = await capture(socket, () => store.refresh(client));
+			const refresh = await capture(socket, () => store.refresh(client, "fixture-catalog"));
 			expect(store.snapshot().output).toBe("saved output");
 			expect(store.snapshot().outputStatus).toBe("ready");
 			reply(socket, refresh.request, { shells: [b, a] });
@@ -390,7 +416,7 @@ describe("PAPI-26 persistent shell store", () => {
 					.map((wire) => JSON.parse(wire) as WireRequest)
 					.filter((wire) => wire.command.type === "stop_persistent_shell"),
 			).toHaveLength(3);
-			const refresh = await capture(socket, () => store.refresh(client));
+			const refresh = await capture(socket, () => store.refresh(client, "fixture-catalog"));
 			const loadingCount = socket.writes.length;
 			await store.stopSelected(client);
 			expect(store.snapshot().stopStatus).toBe("unavailable");
@@ -435,8 +461,8 @@ describe("PAPI-26 persistent shell store", () => {
 				expect(store.snapshot().outputStatus).toBe("unavailable");
 				expect(socket.writes).toHaveLength(count);
 			},
-			["persistent_shells"],
-			37,
+			["persistent_shells", "persistent_shell_catalog"],
+			39,
 		);
 	});
 
@@ -444,13 +470,13 @@ describe("PAPI-26 persistent shell store", () => {
 		await withStore(async (store, client, socket) => {
 			const listener = vi.fn();
 			store.onUpdate(listener);
-			const pending = await capture(socket, () => store.refresh(client));
+			const pending = await capture(socket, () => store.refresh(client, "fixture-catalog"));
 			store.dispose();
 			const count = listener.mock.calls.length;
 			reply(socket, pending.request, { shells: [row("late")] });
 			await pending.done;
 			store.select(row("late"));
-			await store.refresh(client);
+			await store.refresh(client, "fixture-catalog");
 			expect(listener).toHaveBeenCalledTimes(count);
 			expect(store.snapshot().projection.shells).toEqual([]);
 		});
