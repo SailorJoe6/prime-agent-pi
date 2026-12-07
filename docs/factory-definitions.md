@@ -167,6 +167,11 @@ snapshot = await rlm.factory.status(started["run_id"])
 print(snapshot["state"], snapshot["children"])
 ```
 
+The same API works through the injected `rlm` object and after plain
+`import rlm`. Importing the `rlm.factory` submodule still exposes its existing
+implementation helpers. A running machine continues admitting child prompts
+between parent turns; another parent turn is not needed to deliver them.
+
 `run` returns before the children finish. Factory outputs bind from the exact
 child's settled answer preview, not its full reply or the public `rlm.collect`
 preview. The factory separates text blocks, collapses whitespace to single spaces,
@@ -224,6 +229,12 @@ an individual state to override it:
   siblings. The run finishes with `state: "error"` if any entry failed.
 - `fail_fast`: end the run with `state: "error"`, without starting downstream
   work, and cancel only its remaining active children.
+
+A final provider error from the child's actual prompt is a child failure,
+including after provider retries are exhausted. `rlm.collect` reports the error,
+and Factory applies the entry's failure policy instead of treating an empty
+answer or an earlier assistant message as success. A recovered provider retry
+still settles normally.
 
 A failed entry has no outputs. Unguarded transitions and joins can use its
 settlement under `continue`, but a required input from that failure

@@ -1,1 +1,2 @@
 - Added optional factory entry inputs that use missing values initially and bind settled outputs on loopback.
+- Fixed the factory API after plain `import rlm` and propagated final child provider errors instead of reporting successful empty results.

@@ -36,6 +36,7 @@ import { ModelRegistry } from "../src/core/model-registry.js";
 import {
 	createDefaultRlmSubagentSessionName,
 	createRlmRunHostHandler,
+	type RlmCollectResult,
 	type SubagentRuntimeHost,
 } from "../src/core/rlm-runtime.js";
 import { SessionManager } from "../src/core/session-manager.js";
@@ -3444,4 +3445,158 @@ describe("#617 subagent terminal agent messages", () => {
 		expect(getAssistantTexts(parent)).toEqual(["parent consumed the child result"]);
 		expect(parent.session.hasRunningRlmChildren()).toBe(false);
 	});
+});
+
+describe("PAPI-64 child prompt outcomes", () => {
+	const harnesses: Harness[] = [];
+	afterEach(async () => {
+		for (const harness of harnesses.reverse()) {
+			await harness.session.disposeAsync({ kernelSnapshot: false });
+			harness.cleanup();
+		}
+		harnesses.length = 0;
+		vi.useRealTimers();
+	});
+
+	it.each(["error", "aborted"] as const)(
+		"collect reports the actual child prompt's final %s rather than stale success",
+		async (stopReason) => {
+			const child = await createHarness({ settings: { retry: { enabled: false } } });
+			harnesses.push(child);
+			child.setResponses([fauxAssistantMessage("stale earlier success")]);
+			await child.session.promptAndWait("An earlier, unrelated prompt");
+			const parent = await createHarness({
+				subagentRuntimeHost: {
+					createRlmSubagentRuntime: async () => ({ session: child.session }),
+					deleteRlmSubagentRuntime: async () => {},
+				},
+			});
+			harnesses.push(parent);
+			child.setResponses([
+				(context) => {
+					expect(getMessageText(context.messages.filter((message) => message.role === "user").at(-1))).toContain(
+						"Actual failing child prompt",
+					);
+					return fauxAssistantMessage("", { stopReason, errorMessage: "actual provider failure" });
+				},
+			]);
+			const handle = await parent.session.runRlmChild("Actual failing child prompt", { name: "failed-child" });
+			const result = (await (parent.session as unknown as InspectableRlmSession)
+				._createKernelHostHandlers()
+				["rlm.collect"]({
+					targets: [handle.rlm_child_id],
+					timeout_ms: 10_000,
+					include_factory_preview: true,
+				})) as unknown as RlmCollectResult;
+			expect(result.results).toEqual([
+				expect.objectContaining({
+					rlm_child_id: handle.rlm_child_id,
+					status: "error",
+					settled: true,
+					error: "actual provider failure",
+				}),
+			]);
+			expect(result.results[0].factory_answer_preview).toBeUndefined();
+			const again = await parent.session.collectRlmChildren([handle.rlm_child_id], 0);
+			expect(again.results[0]).toMatchObject({ status: "error", settled: true, error: "actual provider failure" });
+		},
+	);
+
+	it("ignores an earlier provider error when the actual child prompt succeeds", async () => {
+		const child = await createHarness({ settings: { retry: { enabled: false } } });
+		harnesses.push(child);
+		child.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "stale failure" })]);
+		await child.session.promptAndWait("An earlier prompt");
+		const parent = await createHarness({
+			subagentRuntimeHost: {
+				createRlmSubagentRuntime: async () => ({ session: child.session }),
+				deleteRlmSubagentRuntime: async () => {},
+			},
+		});
+		harnesses.push(parent);
+		child.setResponses([fauxAssistantMessage("actual success")]);
+		const handle = await parent.session.runRlmChild("Actual successful prompt", { name: "successful-child" });
+		const result = (await (parent.session as unknown as InspectableRlmSession)
+			._createKernelHostHandlers()
+			["rlm.collect"]({
+				targets: [handle.rlm_child_id],
+				timeout_ms: 10_000,
+				include_factory_preview: true,
+			})) as unknown as RlmCollectResult;
+		expect(result.results[0]).toMatchObject({
+			status: "done",
+			settled: true,
+			factory_answer_preview: "actual success",
+		});
+		expect(result.results[0].error).toBeUndefined();
+	});
+
+	it.each([true, false])(
+		"keeps collect running until the actual prompt retry finishes (recovered=%s)",
+		async (recovered) => {
+			const child = await createHarness({ settings: { retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 } } });
+			harnesses.push(child);
+			const parent = await createHarness({
+				subagentRuntimeHost: {
+					createRlmSubagentRuntime: async () => ({ session: child.session }),
+					deleteRlmSubagentRuntime: async () => {},
+				},
+			});
+			harnesses.push(parent);
+			const retryStarted = deferred<void>();
+			const recovering = deferred<void>();
+			const release = deferred<void>();
+			child.session.subscribe((event) => {
+				if (event.type === "auto_retry_start") retryStarted.resolve();
+			});
+			child.setResponses([
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "transient actual error" }),
+				async () => {
+					recovering.resolve();
+					await release.promise;
+					return recovered
+						? fauxAssistantMessage("recovered answer")
+						: fauxAssistantMessage("", { stopReason: "error", errorMessage: "final exhausted provider error" });
+				},
+			]);
+			vi.useFakeTimers();
+			try {
+				const handle = await parent.session.runRlmChild("Recover this actual prompt", { name: "retry-child" });
+				await retryStarted.promise;
+				// The retry delay and its zero-delay continue dispatch are separate production timers.
+				await vi.advanceTimersToNextTimerAsync();
+				await vi.advanceTimersToNextTimerAsync();
+				await recovering.promise;
+				expect((await parent.session.collectRlmChildren([handle.rlm_child_id], 0)).results[0]).toMatchObject({
+					status: "running",
+					settled: false,
+				});
+				release.resolve();
+				const result = (await (parent.session as unknown as InspectableRlmSession)
+					._createKernelHostHandlers()
+					["rlm.collect"]({
+						targets: [handle.rlm_child_id],
+						timeout_ms: 10_000,
+						include_factory_preview: true,
+					})) as unknown as RlmCollectResult;
+				if (recovered) {
+					expect(result.results[0]).toMatchObject({
+						status: "done",
+						settled: true,
+						factory_answer_preview: "recovered answer",
+					});
+					expect(result.results[0].error).toBeUndefined();
+				} else {
+					expect(result.results[0]).toMatchObject({
+						status: "error",
+						settled: true,
+						error: "final exhausted provider error",
+					});
+					expect(result.results[0].factory_answer_preview).toBeUndefined();
+				}
+			} finally {
+				release.resolve();
+			}
+		},
+	);
 });

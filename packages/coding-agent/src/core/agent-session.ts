@@ -13436,15 +13436,22 @@ export class AgentSession {
 				await run.cancellation;
 				throwIfCancelled();
 				const parentReplyCountBeforeRun = child._parentReplyCount;
+				const previousAssistant = child._findLastAssistantMessage();
 				await child.promptAndWait(content, {
 					expandPromptTemplates: false,
 					source: "extension",
 					customMessage: spawnMessage,
 				});
+				const lastAssistant = child._findLastAssistantMessage();
+				const promptAssistant = lastAssistant === previousAssistant ? undefined : lastAssistant;
+				// promptAndWait joins retries, but provider failures are assistant messages, not thrown errors.
+				if (promptAssistant?.stopReason === "error" || promptAssistant?.stopReason === "aborted") {
+					throw new Error(promptAssistant.errorMessage || `Child prompt ${promptAssistant.stopReason}`);
+				}
 				await child.waitForRlmQuiescence();
 				await run.cancellation;
 				if (run.error) throw new Error(run.error);
-				run.factoryAnswerPreview = factoryAnswerPreview(child._findLastAssistantMessage());
+				run.factoryAnswerPreview = factoryAnswerPreview(promptAssistant);
 				run.status = "done";
 				// Only successful completions return; the edge lands on the parent's next commit.
 				const childLastCommitted = child.semanticEdges.lastCommittedRequestId;

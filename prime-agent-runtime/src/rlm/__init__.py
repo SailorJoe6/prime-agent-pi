@@ -9,6 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from . import factory
 from .bash import BashHandle, BashResult, BashSnapshot, bash, recover_shell
 from .factory import FACTORY_HELP, FactoryRuns, definition_graph, require_factory_enabled
 from .harness import HarnessEntry, HarnessScope, HarnessState, RefinementEvent, get_harness_state
@@ -663,6 +664,15 @@ class _RLMNamespace:
 rlm = _RLMNamespace()
 harness = _harness_state
 
+# Keep the importable submodule and the injected namespace on the same runner.
+factory.run = rlm.factory.run
+factory.status = rlm.factory.status
+factory.watch = rlm.factory.watch
+factory.resume = rlm.factory.resume
+factory.stop = rlm.factory.stop
+factory.help = rlm.factory.help
+factory.graph = rlm.factory.graph
+
 
 class _NotCallableModule(types.ModuleType):
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
@@ -693,6 +703,7 @@ __all__ = [
     "rename",
     "emit",
     "find_models",
+    "factory",
     "get_harness_state",
     "harness",
     "host_request",

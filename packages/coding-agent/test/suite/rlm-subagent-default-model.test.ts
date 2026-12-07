@@ -227,3 +227,189 @@ print("named machine finished")
 		rmSync(agentDir, { recursive: true, force: true });
 	}
 });
+
+it.each(["run", "resume"] as const)(
+	"PAPI-64 delivers an actual named factory %s child between parent turns",
+	async (action) => {
+		const python =
+			process.env.PRIME_AGENT_KERNEL_PYTHON ||
+			[
+				kernelVenvPython(getKernelVenvDir()),
+				kernelVenvPython(
+					join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "prime/agent/kernel-venv"),
+				),
+			].find((candidate) => existsSync(candidate));
+		if (!python) throw new Error("Run the test:ci kernel bootstrap first or set PRIME_AGENT_KERNEL_PYTHON.");
+		const agentDir = mkdtempSync(join(tmpdir(), "pi-suite-between-turns-"));
+		vi.stubEnv(ENV_AGENT_DIR, agentDir);
+		vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", python);
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ factory: { enabled: true } }));
+		const harness = await createHarness({ provider: `faux-between-turns-${action}`, persistSession: true });
+		let release!: () => void;
+		const answer = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let received!: (prompt: string) => void;
+		const reception = new Promise<string>((resolve) => {
+			received = resolve;
+		});
+		const setup = `
+import asyncio
+from rlm import rlm
+rlm.harness.save_factory("between-turns", {
+    "run": {"max_children": 1},
+    "nodes": [
+        {"id": "first", "subagent": {"prompt": "First actual prompt"}},
+        {"id": "second", "subagent": {"prompt": "Second actual prompt"}, "depends_on": ["first"]},
+    ],
+})
+${
+	action === "resume"
+		? `run_id = (await rlm.factory.run("between-turns", name="idle-machine"))["run_id"]
+async with asyncio.timeout(12):
+    result = await rlm.factory.status(run_id)
+    while result["state"] == "running":
+        result = await rlm.factory.watch(run_id, timeout=12)
+assert result["state"] == "paused", result`
+		: ""
+}
+print("prepared")
+`;
+		try {
+			harness.session.setActiveToolsByName(["ipython"]);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("ipython", { code: setup }), { stopReason: "toolUse" }),
+				...(action === "resume" ? [fauxAssistantMessage("first completed")] : []),
+				fauxAssistantMessage("Parent turn finished"),
+				async (context) => {
+					received(getMessageText(context.messages.filter((message) => message.role === "user").at(-1)));
+					await answer;
+					return fauxAssistantMessage("actual child completed");
+				},
+			]);
+			await harness.session.promptAndWait("Prepare the named machine.");
+			expect(
+				harness.session.messages.filter((message) => message.role === "toolResult").map(getMessageText),
+			).toEqual([expect.stringContaining("prepared")]);
+			expect(harness.session.isStreaming).toBe(false);
+			const ipython = harness.session.agent.state.tools.find((tool) => tool.name === "ipython");
+			if (!ipython) throw new Error("Missing IPython tool");
+			const command =
+				action === "run"
+					? 'run_id = (await rlm.factory.run("between-turns", name="idle-machine"))["run_id"]'
+					: "await rlm.factory.resume(run_id)";
+			let admitted!: (id: string) => void;
+			const admission = new Promise<string>((resolve) => {
+				admitted = resolve;
+			});
+			harness.session.subscribe((event) => {
+				if (event.type === "rlm_child_update" && event.child.status === "running") admitted(event.child.id);
+			});
+			const started = await ipython.execute("between-turn-start", { code: `${command}\nprint("factory accepted")` });
+			expect(getMessageText(started)).toContain("factory accepted");
+			const childId = await admission;
+			const receivedPrompt = await Promise.race([
+				reception,
+				harness.session
+					.collectRlmChildren([childId], 10_000)
+					.then(() => "Child settled without provider reception"),
+			]);
+			expect(receivedPrompt).toContain(action === "run" ? "First actual prompt" : "Second actual prompt");
+			expect(harness.session.isStreaming).toBe(false);
+			expect(harness.session.messages.filter((message) => message.role === "assistant").map(getMessageText)).toEqual(
+				["", "Parent turn finished"],
+			);
+			release();
+			const collected = await harness.session.collectRlmChildren([], 10_000);
+			expect(
+				collected.results.some((entry) => entry.settled && entry.answer_preview === "actual child completed"),
+			).toBe(true);
+			const stopped = await ipython.execute("between-turn-stop", {
+				code: 'await rlm.factory.stop(run_id)\nprint("factory stopped")',
+			});
+			expect(getMessageText(stopped)).toContain("factory stopped");
+		} finally {
+			release();
+			await harness.session.disposeAsync({ kernelSnapshot: false });
+			harness.cleanup();
+			vi.unstubAllEnvs();
+			rmSync(agentDir, { recursive: true, force: true });
+		}
+	},
+);
+
+it("PAPI-64 applies fail-fast factory policy to the actual child provider failure", async () => {
+	// CI provisions this interpreter before Vitest; never bootstrap it inside the test.
+	const python =
+		process.env.PRIME_AGENT_KERNEL_PYTHON ||
+		[
+			kernelVenvPython(getKernelVenvDir()),
+			kernelVenvPython(
+				join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "prime/agent/kernel-venv"),
+			),
+		].find((candidate) => existsSync(candidate));
+	if (!python) throw new Error("Run the test:ci kernel bootstrap first or set PRIME_AGENT_KERNEL_PYTHON.");
+	const agentDir = mkdtempSync(join(tmpdir(), "pi-suite-factory-"));
+	vi.stubEnv(ENV_AGENT_DIR, agentDir);
+	vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", python);
+	try {
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ factory: { enabled: true } }));
+		const harness = await createHarness({
+			provider: "faux-factory-failure",
+			persistSession: true,
+			settings: { retry: { enabled: false } },
+		});
+		try {
+			const childPrompts: string[] = [];
+			const savedPrompt = "Choose a title for the sample document.";
+			const code = `
+import asyncio
+from rlm import rlm
+
+rlm.harness.create_subagent("Title chooser", ${JSON.stringify(savedPrompt)}, id="title-chooser")
+rlm.harness.save_factory("format-document", {
+    "run": {"failure_policy": "fail_fast"},
+    "nodes": [
+        {"id": "choose", "subagent": "title-chooser", "outputs": [{"name": "title", "type": "text"}]},
+        {"id": "label", "subagent": {"prompt": "Label this document: {title}"},
+         "inputs": [{"name": "title", "type": "text", "from": "choose.title"}]},
+    ],
+})
+run_id = (await rlm.factory.run("format-document"))["run_id"]
+async with asyncio.timeout(12):
+    result = await rlm.factory.watch(run_id)
+    while result["state"] == "running":
+        result = await rlm.factory.watch(run_id, timeout=12)
+        assert result["changed"], result
+assert result["state"] == "error", result
+assert "actual factory provider failure" in result["error"], result
+print("actual provider failure reached factory")
+`;
+			harness.session.setActiveToolsByName(["ipython"]);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" }),
+				(context) => {
+					childPrompts.push(getMessageText(context.messages.filter((message) => message.role === "user").at(-1)));
+					return fauxAssistantMessage("", {
+						stopReason: "error",
+						errorMessage: "actual factory provider failure",
+					});
+				},
+				fauxAssistantMessage("Finished"),
+			]);
+
+			await harness.session.promptAndWait("Run the sample document machine.");
+
+			expect(
+				harness.session.messages.filter((message) => message.role === "toolResult").map(getMessageText),
+			).toEqual([expect.stringContaining("actual provider failure reached factory")]);
+			expect(childPrompts.map((prompt) => prompt.split("\n").at(-1))).toEqual([savedPrompt]);
+		} finally {
+			await harness.session.disposeAsync({ kernelSnapshot: false });
+			harness.cleanup();
+		}
+	} finally {
+		vi.unstubAllEnvs();
+		rmSync(agentDir, { recursive: true, force: true });
+	}
+});

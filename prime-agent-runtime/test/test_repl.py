@@ -1743,6 +1743,96 @@ class ReplTest(unittest.TestCase):
         self.assertEqual(one(events, "result")["text"], repr(envelope))
         self.assertEqual(one(events, "done")["status"], "ok")
 
+    def test_papi_64_plain_import_factory_runs_named_definition_in_real_repl(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Path(directory) / "settings.json"
+            settings.write_text('{"factory":{"enabled":false}}')
+            repl = ReplProcess({
+                "PRIME_AGENT_CODING_AGENT_DIR": directory,
+                "PRIME_AGENT_FACTORY_SETTINGS_PATH": str(settings),
+                "RLM_HARNESS_STATE_DIR": str(Path(directory) / "harness"),
+                "PRIME_AGENT_MACHINES_DIR": str(Path(directory) / "machines"),
+            })
+            try:
+                repl.ready()
+                setup = repl.execute("import-factory", """
+from rlm import rlm as injected
+import rlm
+import rlm.factory as factory_module
+from rlm.factory import FactoryRuns
+import json, types
+assert isinstance(factory_module, types.ModuleType)
+assert factory_module is rlm.factory
+assert isinstance(injected.factory._runs, FactoryRuns)
+assert rlm.factory.run == injected.factory.run
+assert all(callable(getattr(rlm.factory, name)) for name in
+           ('run', 'status', 'watch', 'resume', 'stop', 'help', 'graph'))
+assert rlm.factory.help() == injected.factory.help()
+assert 'rlm.factory.run' in rlm.factory.help()
+rlm.harness.save_factory('colors', {'nodes': [
+    {'id': 'first', 'subagent': {'prompt': 'Name a color.'}},
+]})
+""")
+                self.assertEqual(one(setup, "done")["status"], "ok", setup)
+                disabled = repl.execute("disabled-factory", "await rlm.factory.run('colors')")
+                self.assertEqual(one(disabled, "done")["status"], "error", disabled)
+                self.assertIn("factory is disabled", one(disabled, "error")["evalue"])
+                self.assertIsNone(one(disabled, "host_request"))
+                settings.write_text('{"factory":{"enabled":true}}')
+                started = repl.execute("start-factory", """
+run_id = (await rlm.factory.run('colors', name='palette'))['run_id']
+print(json.dumps(await injected.factory.status(run_id)))
+""")
+                self.assertEqual(one(started, "done")["status"], "ok", started)
+                status = json.loads(stream_text(started, "stdout"))
+                self.assertEqual((status["spec_id"], status["name"], status["state"]),
+                                 ("colors", "palette", "running"))
+                run_id = status["run_id"]
+                spawn = wait_for_host_request(repl, started)
+                self.assertEqual(spawn["data"]["type"], "rlm.run")
+                self.assertEqual(spawn["data"]["prompt"], "Name a color.")
+                self.assertTrue(spawn["data"]["factory_child"])
+                repl.send({"type": "host_reply", "id": spawn["id"], "data": {"status": "ok", "result": {
+                    "rlm_child_id": "color-child", "name": spawn["data"]["kwargs"]["name"],
+                    "session_dir": directory, "model": "fake",
+                }}})
+                collect = wait_for_host_request(repl, [])
+                self.assertEqual(collect["data"]["type"], "rlm.collect")
+                self.assertEqual(collect["data"]["targets"], ["color-child"])
+                snapshot = repl.execute("watch-running", "print(json.dumps(await rlm.factory.watch(run_id)))")
+                self.assertEqual(one(snapshot, "done")["status"], "ok", snapshot)
+                running = json.loads(stream_text(snapshot, "stdout"))
+                self.assertEqual((running["run_id"], running["state"], running["changed"]),
+                                 (run_id, "running", False))
+                repl.send({"type": "execute", "id": "watch-finished", "code": """
+import asyncio
+watching = asyncio.Event()
+async def watch_completion():
+    watching.set()
+    return await rlm.factory.watch(run_id, timeout=10)
+watcher = asyncio.create_task(watch_completion())
+await watching.wait()
+await rlm.host_request('watch-ready')
+print(json.dumps(await watcher))
+assert (await injected.factory.status(run_id))['state'] == 'done'
+assert (await rlm.factory.status(run_id))['state'] == 'done'
+"""})
+                barrier = wait_for_host_request(repl, [])
+                self.assertEqual(barrier["data"]["type"], "watch-ready")
+                reply_ok(repl, barrier)
+                repl.send({"type": "host_reply", "id": collect["id"], "data": {"status": "ok", "result": {
+                    "results": [{"rlm_child_id": "color-child", "status": "done", "settled": True,
+                                 "factory_answer_preview": "blue"}],
+                }}})
+                finished = repl.until_done("watch-finished")
+                self.assertEqual(one(finished, "done")["status"], "ok", finished)
+                final = json.loads(stream_text(finished, "stdout"))
+                self.assertEqual((final["run_id"], final["state"], final["error"]), (run_id, "done", None))
+                self.assertEqual(final["children"], {"first": "color-child"})
+                self.assertEqual(repl.shutdown(), 0)
+            finally:
+                repl.close()
+
     def test_papi_14_inspects_live_factory_graph_while_cell_waits(self):
         with tempfile.TemporaryDirectory() as directory:
             with open(os.path.join(directory, "settings.json"), "w", encoding="utf-8") as settings:
