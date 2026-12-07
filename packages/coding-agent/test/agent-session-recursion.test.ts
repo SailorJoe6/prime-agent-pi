@@ -3502,6 +3502,49 @@ describe("PAPI-64 child prompt outcomes", () => {
 		},
 	);
 
+	it("PAPI-64 collects the original overflow error after too-short compaction removes the assistant", async () => {
+		const child = await createHarness({
+			settings: { retry: { enabled: false }, compaction: { enabled: true } },
+		});
+		harnesses.push(child);
+		const parent = await createHarness({
+			subagentRuntimeHost: {
+				createRlmSubagentRuntime: async () => ({ session: child.session }),
+				deleteRlmSubagentRuntime: async () => {},
+			},
+		});
+		harnesses.push(parent);
+		child.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "prompt is too long" })]);
+		const handle = await parent.session.runRlmChild("Overflow the fresh child", { name: "overflow-child" });
+		const result = (await (parent.session as unknown as InspectableRlmSession)
+			._createKernelHostHandlers()
+			["rlm.collect"]({
+				targets: [handle.rlm_child_id],
+				timeout_ms: 10_000,
+				include_factory_preview: true,
+			})) as unknown as RlmCollectResult;
+		expect(child.eventsOfType("message_end").filter((event) => event.message.role === "assistant")).toEqual([
+			expect.objectContaining({
+				message: expect.objectContaining({ stopReason: "error", errorMessage: "prompt is too long" }),
+			}),
+		]);
+		expect(child.eventsOfType("compaction_end")).toEqual([
+			expect.objectContaining({
+				reason: "overflow",
+				willRetry: false,
+				errorMessage: expect.stringContaining("too short"),
+			}),
+		]);
+		expect(getAssistantTexts(child)).toEqual([]);
+		expect(result.results[0]).toMatchObject({ status: "error", settled: true, error: "prompt is too long" });
+		expect(result.results[0].factory_answer_preview).toBeUndefined();
+		expect((await parent.session.collectRlmChildren([handle.rlm_child_id], 0)).results[0]).toMatchObject({
+			status: "error",
+			settled: true,
+			error: "prompt is too long",
+		});
+	});
+
 	it("ignores an earlier provider error when the actual child prompt succeeds", async () => {
 		const child = await createHarness({ settings: { retry: { enabled: false } } });
 		harnesses.push(child);

@@ -13329,6 +13329,8 @@ export class AgentSession {
 				throwIfCancelled();
 				run.status = "running";
 				emitChildUpdate();
+				let promptAssistant: AssistantMessage | undefined;
+				let capturePromptOutcome = false;
 				const unsubscribeChildEvents = child.subscribe((event) => {
 					if (event.type === "rlm_child_update") {
 						this._emit(event);
@@ -13352,6 +13354,8 @@ export class AgentSession {
 						emitChildUpdate();
 					} else if (event.type === "message_end" && event.message.role === "assistant") {
 						const assistant = event.message as AssistantMessage;
+						// Recovery can remove errors from context; later retries supersede them.
+						if (capturePromptOutcome) promptAssistant = assistant;
 						if (assistant.stopReason !== "error" && assistant.stopReason !== "aborted") {
 							// Flush before the fold: a persisted aggregate may only include
 							// completions whose childUsage is durable with or before it.
@@ -13436,14 +13440,16 @@ export class AgentSession {
 				await run.cancellation;
 				throwIfCancelled();
 				const parentReplyCountBeforeRun = child._parentReplyCount;
-				const previousAssistant = child._findLastAssistantMessage();
-				await child.promptAndWait(content, {
-					expandPromptTemplates: false,
-					source: "extension",
-					customMessage: spawnMessage,
-				});
-				const lastAssistant = child._findLastAssistantMessage();
-				const promptAssistant = lastAssistant === previousAssistant ? undefined : lastAssistant;
+				capturePromptOutcome = true;
+				try {
+					await child.promptAndWait(content, {
+						expandPromptTemplates: false,
+						source: "extension",
+						customMessage: spawnMessage,
+					});
+				} finally {
+					capturePromptOutcome = false;
+				}
 				// promptAndWait joins retries, but provider failures are assistant messages, not thrown errors.
 				if (promptAssistant?.stopReason === "error" || promptAssistant?.stopReason === "aborted") {
 					throw new Error(promptAssistant.errorMessage || `Child prompt ${promptAssistant.stopReason}`);

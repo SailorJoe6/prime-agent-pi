@@ -338,31 +338,33 @@ print("prepared")
 	},
 );
 
-it("PAPI-64 applies fail-fast factory policy to the actual child provider failure", async () => {
-	// CI provisions this interpreter before Vitest; never bootstrap it inside the test.
-	const python =
-		process.env.PRIME_AGENT_KERNEL_PYTHON ||
-		[
-			kernelVenvPython(getKernelVenvDir()),
-			kernelVenvPython(
-				join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "prime/agent/kernel-venv"),
-			),
-		].find((candidate) => existsSync(candidate));
-	if (!python) throw new Error("Run the test:ci kernel bootstrap first or set PRIME_AGENT_KERNEL_PYTHON.");
-	const agentDir = mkdtempSync(join(tmpdir(), "pi-suite-factory-"));
-	vi.stubEnv(ENV_AGENT_DIR, agentDir);
-	vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", python);
-	try {
-		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ factory: { enabled: true } }));
-		const harness = await createHarness({
-			provider: "faux-factory-failure",
-			persistSession: true,
-			settings: { retry: { enabled: false } },
-		});
+it.each(["actual factory provider failure", "prompt is too long"])(
+	"PAPI-64 applies fail-fast factory policy to the actual child provider failure: %s",
+	async (providerError) => {
+		// CI provisions this interpreter before Vitest; never bootstrap it inside the test.
+		const python =
+			process.env.PRIME_AGENT_KERNEL_PYTHON ||
+			[
+				kernelVenvPython(getKernelVenvDir()),
+				kernelVenvPython(
+					join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "prime/agent/kernel-venv"),
+				),
+			].find((candidate) => existsSync(candidate));
+		if (!python) throw new Error("Run the test:ci kernel bootstrap first or set PRIME_AGENT_KERNEL_PYTHON.");
+		const agentDir = mkdtempSync(join(tmpdir(), "pi-suite-factory-"));
+		vi.stubEnv(ENV_AGENT_DIR, agentDir);
+		vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", python);
 		try {
-			const childPrompts: string[] = [];
-			const savedPrompt = "Choose a title for the sample document.";
-			const code = `
+			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ factory: { enabled: true } }));
+			const harness = await createHarness({
+				provider: "faux-factory-failure",
+				persistSession: true,
+				settings: { retry: { enabled: false }, compaction: { enabled: true } },
+			});
+			try {
+				const childPrompts: string[] = [];
+				const savedPrompt = "Choose a title for the sample document.";
+				const code = `
 import asyncio
 from rlm import rlm
 
@@ -382,34 +384,41 @@ async with asyncio.timeout(12):
         result = await rlm.factory.watch(run_id, timeout=12)
         assert result["changed"], result
 assert result["state"] == "error", result
-assert "actual factory provider failure" in result["error"], result
+assert ${JSON.stringify(providerError)} in result["error"], result
 print("actual provider failure reached factory")
 `;
-			harness.session.setActiveToolsByName(["ipython"]);
-			harness.setResponses([
-				fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" }),
-				(context) => {
-					childPrompts.push(getMessageText(context.messages.filter((message) => message.role === "user").at(-1)));
-					return fauxAssistantMessage("", {
-						stopReason: "error",
-						errorMessage: "actual factory provider failure",
-					});
-				},
-				fauxAssistantMessage("Finished"),
-			]);
+				harness.session.setActiveToolsByName(["ipython"]);
+				harness.setResponses([
+					fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" }),
+					(context) => {
+						childPrompts.push(
+							getMessageText(context.messages.filter((message) => message.role === "user").at(-1)),
+						);
+						return fauxAssistantMessage("", {
+							stopReason: "error",
+							errorMessage: providerError,
+						});
+					},
+					fauxAssistantMessage("Finished"),
+				]);
 
-			await harness.session.promptAndWait("Run the sample document machine.");
+				await harness.session.promptAndWait("Run the sample document machine.");
 
-			expect(
-				harness.session.messages.filter((message) => message.role === "toolResult").map(getMessageText),
-			).toEqual([expect.stringContaining("actual provider failure reached factory")]);
-			expect(childPrompts.map((prompt) => prompt.split("\n").at(-1))).toEqual([savedPrompt]);
+				expect(
+					harness.session.messages.filter((message) => message.role === "toolResult").map(getMessageText),
+				).toEqual([expect.stringContaining("actual provider failure reached factory")]);
+				expect(childPrompts.map((prompt) => prompt.split("\n").at(-1))).toEqual([savedPrompt]);
+				const collected = await harness.session.collectRlmChildren([], 0);
+				expect(collected.results).toEqual([
+					expect.objectContaining({ status: "error", settled: true, error: providerError }),
+				]);
+			} finally {
+				await harness.session.disposeAsync({ kernelSnapshot: false });
+				harness.cleanup();
+			}
 		} finally {
-			await harness.session.disposeAsync({ kernelSnapshot: false });
-			harness.cleanup();
+			vi.unstubAllEnvs();
+			rmSync(agentDir, { recursive: true, force: true });
 		}
-	} finally {
-		vi.unstubAllEnvs();
-		rmSync(agentDir, { recursive: true, force: true });
-	}
-});
+	},
+);
