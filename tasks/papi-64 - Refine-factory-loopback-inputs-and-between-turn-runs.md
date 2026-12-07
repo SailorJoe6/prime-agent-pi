@@ -4,7 +4,7 @@ title: Refine factory loopback inputs and between-turn runs
 status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-07T05:48:00Z'
+updated_date: '2026-12-07T05:50:00Z'
 labels: []
 milestone: m-2
 dependencies:
@@ -41,3 +41,9 @@ Track the v0.10.2 follow-up to named factory runs, not the baseline executor.
 3. Verify delivery and terminal failure through Pi’s real child runner (`AgentSession.runRlmChild`, `promptAndWait`, and existing host/collect integration). The current runner already calls the child prompt directly; first prove whether the between-turn path needs a fix rather than copying Rust’s supervisor wait logic or adding a timer. Schedule a named run or resume after the parent turn has settled and prove the child's provider receives the actual task prompt without requiring another parent turn. Fix only a demonstrated blocker, preserving active-turn ordering and cancellation. For a final provider error, carry the outcome and message of the actual child prompt (not a stale transcript result) through the existing error settlement and factory failure policy before treating any answer as success. Confirm `collect` and factory status expose failure, not empty success; preserve normal success, a recovered retry, and PAPI-23 confirmed-cancellation semantics. Use the existing failure notice rules and avoid new wire shapes.
 4. Add deterministic offline regressions in the existing runtime factory/REPL and coding-agent recursion/collect suites as appropriate. Use controlled provider events or deferred promises, not sleeps, to show real dispatch, final error after retry handling, and the successful controls. Fail the new regressions on the old behavior or a targeted break if Pi already satisfies the behavior. Run changed Python tests through the runtime's `uv run` environment, changed coding-agent suites directly with multiple shuffle seeds for ordering changes, and `npm run check` plus `npm run check:test-policy`. Update `docs/factory-definitions.md` and the relevant changelog fragment. Use upstream `e08c542f4`, `9083398b3`, `815e64b51` and `fe62c04bc` at the pinned release context as behavior references, not as a baseline port.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1 selected: optional entry inputs on first entry and loopback (AC #1). Keep the existing renderer and output bindings; change machine validation only if runtime evidence supports it. Imported factory API and between-turn/provider-failure behavior (AC #2) remain for later slices.
+<!-- SECTION:NOTES:END -->
