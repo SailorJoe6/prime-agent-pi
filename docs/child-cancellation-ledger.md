@@ -18,6 +18,10 @@ abort succeeds. Its boolean result reports admission, not confirmation. While
 abort is pending, terminal outcomes wait; a refused abort restores the prior
 live status without a cancellation claim, so callers can retry. A later parent
 abort or update restart takes precedence over that pending explicit request.
+Explicit cancellation also follows live descendants, including descendants
+retained under a completed child. Each confirmed descendant abort records
+`user_cancel` in that descendant's direct parent's ledger with its own original
+spawn request. A refused descendant abort does not create a cancellation record.
 The nonblocking delete receipt and invocation of abort do not prove that cleanup
 succeeded. Removing an already finished child does not create a cancellation
 record. A cancelled child does not claim a clean `child_returned` event.
@@ -42,8 +46,10 @@ ledger without migration.
 
 Parent-kill recording covers the daemon's successful worker-local child-close
 path. A supervisor forwarding receipt or forced worker stop is not cancellation
-confirmation. Explicit cancel records the selected live child; explicit-cancel
-descendant causes and cancellation admitted before a child runtime exists
-remain follow-up. Generic disposal, daemon restart, and update are not evidence
-of a parent cancellation and do not emit it. This does not establish full
+confirmation. Cancellation admitted before a child runtime exists has neither
+a durable child identity nor a confirmed abort at admission, so it writes no
+cancellation record then. Recording after a late runtime becomes available
+remains follow-up; no child identity or confirmation is fabricated. Generic
+disposal, daemon restart, and update are not evidence of a parent cancellation
+and do not emit it. This does not establish full
 upstream cancellation parity or change the daemon protocol or Python APIs.

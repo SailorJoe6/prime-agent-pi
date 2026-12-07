@@ -2,3 +2,4 @@
 - Fixed refused child aborts leaving explicit cancellation unretryable.
 - Fixed inherited child streams and side questions incorrectly writing parent provenance through serving-model adapters.
 - Added request-anchored cancellation records after successful daemon parent-kill child closure.
+- Added confirmed explicit-cancellation records in each affected descendant's parent ledger.

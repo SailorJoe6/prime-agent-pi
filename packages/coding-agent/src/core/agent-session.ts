@@ -1768,6 +1768,7 @@ export class AgentSession {
 	// Child usage not yet represented by an indexed attribution, including a delayed parent entry.
 	private _rlmUnindexedChildUsage = new WeakMap<AssistantMessage, Usage>();
 	private _activeRlmChildRuns = new Map<string, RlmChildRun>();
+	private _rlmAbortSemanticReason?: string;
 	/** Wall-clock ms of the last accepted progress note; throttles rlm.progress.note. */
 	private _lastRlmProgressNoteAt: number | undefined;
 	private _unsettledRlmChildRuns = new Set<RlmChildRun>();
@@ -8376,7 +8377,7 @@ export class AgentSession {
 		const compactionOperation = this._compactionOperation;
 		const branchSummaryOperation = this._branchSummaryOperation;
 		this.requestAbort();
-		this._cancelActiveRlmChildRuns("Parent session aborted");
+		this._cancelActiveRlmChildRuns("Parent session aborted", this._rlmAbortSemanticReason);
 		this._goalAbortInProgress = this._goalState.status === "active";
 		try {
 			await Promise.allSettled([
@@ -11612,9 +11613,27 @@ export class AgentSession {
 		this._maybeResumeAutonomousContinuationAfterRlmWork();
 	}
 
-	private _cancelActiveRlmChildRuns(reason: string): void {
-		for (const run of this._activeRlmChildRuns.values()) {
-			this._cancelRlmChildRun(run, reason);
+	private _cancelActiveRlmChildRuns(reason: string, semanticReason?: string): void {
+		for (const session of semanticReason ? this._rlmSubtreeSessions() : [this]) {
+			for (const run of session._activeRlmChildRuns.values()) {
+				session._cancelRlmChildRun(run, reason, semanticReason);
+			}
+		}
+	}
+
+	private _abortRlmChildWithSemanticReason(semanticReason: string): Promise<void> {
+		const previousReason = this._rlmAbortSemanticReason;
+		this._rlmAbortSemanticReason = semanticReason;
+		try {
+			// abort consumes the cause synchronously; keep public abort overrides in the path.
+			const aborted = this.abort();
+			const descendants = [...this._rlmSubtreeSessions()].flatMap((session) =>
+				[...session._activeRlmChildRuns.values()].flatMap((run) => (run.cancellation ? [run.cancellation] : [])),
+			);
+			// Outer cleanup must not supersede still-pending descendant confirmations.
+			return Promise.all([aborted, ...descendants]).then(() => undefined);
+		} finally {
+			this._rlmAbortSemanticReason = previousReason;
 		}
 	}
 
@@ -11645,12 +11664,11 @@ export class AgentSession {
 		if (semanticReason && child) {
 			// Keep publication and settlement reversible until the abort promise confirms.
 			run.cancellation = Promise.resolve()
-				.then(() => child.abort())
+				.then(() => child._abortRlmChildWithSemanticReason(semanticReason))
 				.then(
 					() => {
 						run.cancellation = undefined;
 						confirm();
-						child.cancelRunningRlmDescendants(reason);
 					},
 					() => {
 						run.cancellation = undefined;
@@ -12827,7 +12845,7 @@ export class AgentSession {
 		let cancelled = false;
 		for (const session of this._rlmSubtreeSessions()) {
 			for (const run of session._activeRlmChildRuns.values()) {
-				if (session._cancelRlmChildRun(run, reason)) cancelled = true;
+				if (session._cancelRlmChildRun(run, reason, "user_cancel")) cancelled = true;
 			}
 		}
 		return cancelled;
