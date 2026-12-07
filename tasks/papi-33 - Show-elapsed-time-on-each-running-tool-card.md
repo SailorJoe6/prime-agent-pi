@@ -4,7 +4,7 @@ title: Show elapsed time on each running tool card
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T08:52:00Z'
+updated_date: '2026-12-07T09:08:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -53,6 +53,8 @@ Execution checkpoint: the built-in edit self-shell was the only demonstrated mis
 Accepted-review correction checkpoint: restrict the extra edit row to stock renderer identity and a separately confirmed execution-start timestamp. Keep inherited-metadata SDK renderer overrides unchanged; argument snapshots, updates and completion do not start the new edit clock. Preserve existing other-tool/custom context and verify start-during-load ordering. Narrow timing documentation to execution-event receipt. Revision validation is reported in Implementation Notes; candidate awaits Conversation review.
 
 Accepted loading-interval correction checkpoint: retain the first locally observed execution-start timestamp by call ID across asynchronous card/renderer loading, using it only for the new stock edit row. Extend the existing rendered snapshot/load regression to include time after start and before loader completion; preserve snapshot/custom rendering, settlement and unrelated clocks.
+
+Accepted subscription-queue correction checkpoint: capture the UI-local execution-start receipt timestamp before ordered subscription processing, carry it through the existing session-generation check and renderer loading, and apply it only when the queued event runs. Keep card state changes ordered. Add a deterministic rendered regression through the actual subscription listener with deferred argument rendering, verify removal of receipt capture reproduces the undercount, and preserve custom renderers, snapshots, settlement and unrelated clocks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -69,10 +71,13 @@ Validation: all 18 tests in interactive-mode-streaming.test.ts passed directly w
 
 Accepted independent finding on e1dd00d945f398f3c334b6f45b06acb92b465f05: the previous start-during-load case proved activation but did not advance time between start and loader completion. Replaced the existing started-call Set with a timestamp Map, recording the first observed monotonic start before awaiting card creation. The component consumes that timestamp only for confirmedExecutionStartedAt; legacy executionStartedAt and snapshot inference remain unchanged. The rendered regression now waits 1250ms after execution start before releasing the loader and expects 1.3s immediately, then 1.8s after another 500ms. No wire, persistence, pre-attach or background-shell changes. Documentation and changelog clarify renderer loading time.
 Validation: all 18 interactive-mode-streaming.test.ts tests passed directly with shuffle seeds 33 and 2033; npm run check passed, including check:test-policy. Negative control replacing confirmedExecutionStartedAt with loader-time performance.now() failed only the start-during-load case (0.0s instead of 1.3s; 17 others passed). Restored production behavior; all 18 tests passed again with seed 2033. Logs /tmp/papi-33-loading-463c41d3. No live-provider/manual TUI proof claimed.
+
+Accepted independent finding on 0106e018bbe6cbd9ed4c851779167b4c13c9f022: an earlier argument event can await its renderer while the UI receives tool_execution_start; recording time only when handleEvent runs omits that subscription queue interval. The subscription now captures performance.now() at receipt, carries the value through the existing sessionEventGeneration check, and passes it into ordered event processing. The started-call Map and cards are not mutated at receipt. The existing first-start Map uses the passed timestamp, falling back to current time for direct calls. Only the stock edit confirmed clock consumes it; legacy clocks, snapshots, custom renderers and settlement remain unchanged. No remote, pre-attach, durable, wire or background-shell timing expansion.
+Validation: the new rendered regression drives the actual subscribeToAgent listener with an argument event awaiting a deferred renderer, receives start after 3000ms and releases loading 1250ms later; it checks 1.3s then 1.8s and settlement. Baseline and receipt-capture removal control each failed only this case (0.0s instead of 1.3s; 18 others passed). Restored production behavior; all 19 interactive-mode-streaming.test.ts tests passed directly with shuffle seeds 33 and 2033. The first npm run check found test variable initialization errors, corrected before final npm run check passed including check:test-policy. Logs /tmp/papi-33-subscription-463c41d3. No live-provider/manual TUI proof claimed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Added live elapsed time to stock edit cards while preserving custom SDK renderer layouts, snapshot behavior, settlement and unrelated clocks. Confirmed starts retain locally observed event time across asynchronous card/renderer loading, so the first edit timing row includes that interval. Strengthened rendered regression and proved it fails without the correction; both shuffle seeds and repository checks passed. Candidate awaits Conversation review; status remains In Progress.
+Added elapsed time to stock edit cards while preserving custom SDK layouts, snapshots, settlement and unrelated clocks. Execution-start receipt time now survives both the subscription queue and renderer loading without out-of-order card mutations. A real-listener rendered regression reproduced the missing queue interval and fails when receipt capture is removed. All 19 focused tests passed with two shuffle seeds, and final repository checks passed. Candidate awaits Conversation review; status remains In Progress.
 <!-- SECTION:FINAL_SUMMARY:END -->
