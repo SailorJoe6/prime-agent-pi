@@ -526,17 +526,33 @@ there is no full-catalog fallback. Changing catalog clears a previous shell
 selection and output.
 
 Catalog approval alone is not artifact membership. Session directories with the
-same parent share an artifact root. The supervisor resolves exact artifact roots
-from the selected catalog's saved-session paths and its durable spawn ledger,
-and the established child artifact namespaces beneath proven parents. Surviving
-ledger-linked headers can prove descendant identity; a missing transcript's
-filename alone cannot. Each list, output and stop request rechecks attribution
-before accessing a worker or output. Global resident IDs alone do not
-authorize records. A same-ID record shared with another sibling catalog is
-ambiguous and unavailable. An attributed, verified record without a visible owner
-remains an orphan; foreign records are not orphans. Legacy records without
-provable attribution stay unavailable in this UI, without moving or rewriting
-those records or changing Python recovery.
+same parent share an artifact root. For new root-session shells, the host derives
+the canonical catalog from the actual saved SessionManager. The existing managed
+bootstrap optionally latches it to the current shell root and session ID after
+snapshot restore, including reload and repair bootstrap. Only a matching tuple
+adds the private `creatingCatalog` request field when a new record is prepared.
+Snapshot, ambient environment, matching headers and inherited placement are not
+catalog authority. Nested contexts without an independently established root
+catalog remain unbound. Missing hooks, unsupported contexts and mismatched tuples
+preserve ordinary synchronous start and recovery without the optional field.
+
+Inventory, selected output and explicit stop check the exact request's catalog
+against the socket-approved canonical catalog before worker or output access.
+Discovery traverses only the existing artifact layout; it does not scan sibling
+catalogs or linked transcripts. Bound foreign records are excluded. An unproven
+record makes inventory unavailable rather than a confirmed zero; selected
+unproven records cannot be read or stopped through this UI. A positively bound,
+verified record without a visible owner remains an orphan. Record age alone is
+not an eligibility rule. Existing records, bytes, paths, IDs and Python recovery
+remain unchanged; no migration or backfill is performed.
+
+This is a forward-only additive private request field and an internal `--inspect`
+bridge action, not a daemon wire change. Protocol 7, schema revision 39, negotiated
+capabilities and the startup protocol fingerprint are unchanged. The existing
+runtime source-content fingerprint changes automatically with the Python source.
+Old runtime hooks may be absent and old bridges may lack inspection: optional
+browsing is then unavailable, not a startup requirement. Public TypeScript and
+Python calls and worker identity validation/HMAC are unchanged.
 
 Shell rows put the shell ID and state before owner metadata so jobs remain
 distinguishable at normal terminal widths. Following an owner clears the local
@@ -722,3 +738,48 @@ full outputs and controls: `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/pap
 This is partial offline macOS arm64 evidence, not independent repair closure,
 a completed provenance repair, live activation, cross-platform proof or release.
 No Backlog write occurred.
+
+
+### Forward-only managed catalog binding checkpoint
+
+The optional host-generated bootstrap now binds newly created root-session
+requests to their canonical creating catalog. The earlier header/lineage-based
+membership claims above are historical evidence, not proof for legacy records.
+Unproven records remain recoverable through Python but unavailable for optional
+browsing/control. Unknown inventory is not reported as a confirmed empty catalog.
+
+On macOS arm64 / Node 25.6.0, the eleven focused TypeScript files passed all
+479 cases: ten files passed 367 directly, and the unchanged connection file
+passed 112 directly. All eleven then passed together under sequential shuffle
+seeds `2711` and `2712`, stopping on failure. Every modified test file ran in
+full, including all kernel-heavy provisioner cases. The native worker file
+passed all 12 cases directly and under each of serial shuffle seeds `2711` and
+`2712`. Existing worker validation, authenticated stop and PAPI-25 recovery
+were not changed.
+
+Actual saved AgentSession bootstrap and synchronous producer fixtures cover
+fresh handles/IDs, snapshot restore, reload/rebinding, unbound/mismatched tuples,
+ordinary recovery with unchanged request bytes, and actual runtime switch, new
+and fork paths. Unsaved and nested host contexts do not inherit catalog authority.
+Two independently approved socket catalogs cover inventory, exact output and
+stop routing with shared artifact parents. The stop marker proves routing only,
+not termination. Existing real owned-worker stop cases passed separately.
+The existing repair path retains the same generated bootstrap; protocol-repair
+fault injection, live GUI/deployed-daemon and cross-platform behavior were not
+validated in this checkpoint.
+
+A disposable host copy omitted only the bootstrap catalog value. The positive
+producer assertion failed because `creatingCatalog` was absent. Restoring the
+exact copied host source made that same assertion pass. Production source was
+not reverted. Early development runs caught non-canonical macOS fixture paths,
+a missing fixture flush before fork, and test-result typing errors; these were
+corrected before final validation. An initial combined command misspelled the
+unchanged connection filename; its 112 cases ran directly afterward and were
+included in both complete seeded runs. The initial temporary worker shuffle
+script lacked the project import path and failed before collection; adding the
+native project cwd corrected the runner. No failed run was retried unchanged.
+
+Full commands, outputs, source hashes and control evidence are retained at
+`/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-bootstrap-binding-oifexjx3`.
+This is Episode-reported offline evidence, not independent repair acceptance,
+Ready, runtime activation, merge or release. No native task write occurred.

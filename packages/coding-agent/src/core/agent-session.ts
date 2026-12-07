@@ -11032,6 +11032,7 @@ export class AgentSession {
 				commandPrefix: this.settingsManager.getShellCommandPrefix(),
 				shellPath: this.settingsManager.getShellPath(),
 				sessionId: this.sessionId,
+				persistentShellCatalog: this._persistentShellCatalog(),
 				hostHandlers: this._createKernelHostHandlers(),
 				pythonSkills,
 				snapshotDir: this._ipythonKernelSnapshotDir,
@@ -11378,6 +11379,16 @@ export class AgentSession {
 				reason: "reload",
 			});
 			await this.extendResourcesFromExtensions("reload");
+		}
+	}
+
+	private _persistentShellCatalog(): string | undefined {
+		// A nested runtime has no independently established root-catalog binding.
+		if (this._rlmDepth !== 0 || !this.sessionManager.getSessionFile()) return undefined;
+		try {
+			return realpathSync(this.sessionManager.getSessionDir());
+		} catch {
+			return undefined;
 		}
 	}
 

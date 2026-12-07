@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_SESSION_DIR } from "../src/config.js";
+import { canonicalSessionPath } from "../src/core/session-lease.js";
 import { getSessionArtifactsRoot, SessionManager } from "../src/core/session-manager.js";
 import {
 	listPersistentShells as listCatalogShells,
@@ -34,10 +35,15 @@ async function completed(
 	shellId: string,
 	output: string,
 	artifactRoot = artifacts,
+	catalog = join(temp, "sessions"),
 ): Promise<string> {
 	fixtureRoots.set(sessionId, join(artifactRoot, sessionId, "persistent-shells"));
 	const record = join(artifactRoot, sessionId, "persistent-shells", sessionId, shellId);
 	await mkdir(record, { recursive: true });
+	await writeFile(
+		join(record, "request.json"),
+		JSON.stringify({ schemaVersion: 1, sessionId, shellId, creatingCatalog: canonicalSessionPath(catalog) }),
+	);
 	await writeFile(join(record, "output"), output);
 	await writeFile(
 		join(record, "result.json"),
@@ -63,8 +69,9 @@ async function livePair() {
 			`
 import json, shlex, socket, subprocess, sys
 from pathlib import Path
-from rlm._persistent_shell import prepare, launch, load_completed, stop_shell
+from rlm._persistent_shell import prepare, launch, load_completed, stop_shell, _bind_catalog
 root = Path(sys.argv[1])
+_bind_catalog(str(root), "owner", sys.argv[2])
 listeners, gates, records, workers = [], [], [], []
 try:
     for label in ("first", "second"):
@@ -97,6 +104,7 @@ finally:
     print(json.dumps({"results": [{"exitCode": r.exit_code, "output": r.output} for r in results]}), flush=True)
 `,
 			join(artifacts, "owner", "persistent-shells"),
+			join(temp, "sessions"),
 		],
 		{
 			cwd: runtime,
@@ -433,7 +441,7 @@ describe("PAPI-26 persistent shell read-only service", () => {
 
 	it("uses the daemon-selected custom saved-session root instead of the environment root", async () => {
 		const selected = join(temp, "selected", "sessions");
-		await completed("selected", "job", "selected", getSessionArtifactsRoot(selected));
+		await completed("selected", "job", "selected", getSessionArtifactsRoot(selected), selected);
 		await completed("environment", "job", "environment");
 		expect((await listPersistentShells(new Set(["selected"]), selected)).map((row) => row.sessionId)).toEqual([
 			"selected",
@@ -528,6 +536,18 @@ describe("PAPI-26 persistent shell read-only service", () => {
 			await expect(readPersistentShellOutput("session", "job")).rejects.toThrow("Persistent shell read unavailable");
 		},
 	);
+
+	it("PAPI-26 withholds unbound legacy records without rewriting bytes or inventing an empty inventory", async () => {
+		const record = await completed("legacy", "job", "original output");
+		const request = join(record, "request.json");
+		await writeFile(request, JSON.stringify({ schemaVersion: 1, sessionId: "legacy", shellId: "job" }));
+		const before = await readFile(request);
+		await expect(listPersistentShells(new Set(["legacy"]))).rejects.toThrow("Persistent shell read unavailable");
+		await expect(readPersistentShellOutput("legacy", "job")).rejects.toThrow("Persistent shell read unavailable");
+		await expect(stopPersistentShell("legacy", "job")).rejects.toThrow("Persistent shell stop unavailable");
+		expect(await readFile(request)).toEqual(before);
+		expect(await readFile(join(record, "output"), "utf8")).toBe("original output");
+	});
 
 	it("returns empty only for absent artifacts, and fails generically on scan and runner errors", async () => {
 		expect(await listPersistentShells(new Set())).toEqual([]);

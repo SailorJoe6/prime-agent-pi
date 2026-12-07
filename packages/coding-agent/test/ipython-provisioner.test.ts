@@ -1,8 +1,23 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	type CreateAgentSessionRuntimeFactory,
+	createAgentSessionFromServices,
+	createAgentSessionRuntime,
+	createAgentSessionServices,
+} from "../src/core/agent-session-runtime.js";
 import type { ExtensionContext } from "../src/core/extensions/types.js";
 import type { KernelBootstrapProgressHandler } from "../src/core/kernel/bootstrap.js";
 import * as kernelBootstrap from "../src/core/kernel/bootstrap.js";
@@ -16,9 +31,13 @@ import { createDeferred } from "../src/core/kernel/shared.js";
 import { createAgentSession } from "../src/core/sdk.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
-import { createIpythonToolDefinition, IpythonKernelProvisioner } from "../src/core/tools/ipython.js";
-
+import {
+	buildRlmBootstrapCode,
+	createIpythonToolDefinition,
+	IpythonKernelProvisioner,
+} from "../src/core/tools/ipython.js";
 import { getCodingAgentFixtureModel } from "./fixture-models.js";
+import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
 
 let tempDir = "";
 
@@ -176,6 +195,232 @@ describe("IpythonKernelProvisioner", () => {
 			tempDir = "";
 		}
 	});
+
+	it("PAPI-26 binds fresh synchronous requests through the actual saved host bootstrap and clears unsupported contexts", {
+		tags: ["kernel-heavy"],
+	}, async () => {
+		const python = await persistentShellTestPython();
+		const runtime = resolve(import.meta.dirname, "../../../prime-agent-runtime");
+		const selectPython = vi.spyOn(kernelBootstrap, "ensureKernelPython").mockResolvedValue(python);
+		vi.stubEnv("PYTHONPATH", join(runtime, "src"));
+		vi.stubEnv("PRIME_AGENT_PERSISTENT_SHELL_CATALOG", join(tempDir, "ambient-is-not-authority"));
+		const sessions = join(tempDir, "saved");
+		const manager = SessionManager.create(tempDir, sessions);
+		manager.flushNow();
+		const { session } = await createAgentSession({
+			cwd: tempDir,
+			agentDir: tempDir,
+			model: getCodingAgentFixtureModel("anthropic", "claude-sonnet-4-5")!,
+			sessionManager: manager,
+			tools: ["ipython"],
+			prewarmIpythonKernel: false,
+		});
+		const execute = async (code: string) => {
+			const tool = session.agent.state.tools.find((tool) => tool.name === "ipython");
+			if (!tool) throw new Error("Missing ipython");
+			const result = await tool.execute("catalog-fixture", { code });
+			if ("isError" in result && result.isError) throw new Error(JSON.stringify(result.content));
+			return result.content
+				.filter((part) => part.type === "text")
+				.map((part) => part.text)
+				.join("");
+		};
+		try {
+			const artifact = manager.getSessionArtifactDir()!;
+			const start =
+				"import inspect, json\nh = bash('printf original', persistent=True)\nassert not inspect.iscoroutine(h) and hasattr(h, 'shell_id')\noriginal_id = h.shell_id\nassert (await h).output == 'original'\nprint(h.shell_id)";
+			const first = (await execute(start)).trim();
+			const record = join(artifact, "persistent-shells", manager.getSessionId(), first);
+			const request = readFileSync(join(record, "request.json"));
+			expect(JSON.parse(request.toString()).creatingCatalog).toBe(realpathSync(sessions));
+			const second = (
+				await execute("h2 = bash('printf second', persistent=True)\nawait h2\nprint(h2.shell_id)")
+			).trim();
+			expect(second).not.toBe(first);
+			await execute("remembered = 'snapshot marker'");
+			await session.reload();
+			expect(
+				(
+					await execute(
+						"from rlm import recover_shell\nassert remembered == 'snapshot marker'\nassert recover_shell(original_id).poll().output == 'original'\nprint('restored')",
+					)
+				).trim(),
+			).toBe("restored");
+			expect(readFileSync(join(record, "request.json"))).toEqual(request);
+			// A mismatched tuple remains an ordinary unbound producer, not an error.
+			await execute(
+				`from pathlib import Path\nfrom rlm._persistent_shell import prepare\nr = prepare(Path(${JSON.stringify(join(tempDir, "different-root"))}), 'different-session', 'printf unlaunched')\nassert 'creatingCatalog' not in json.loads((r.directory / 'request.json').read_text())`,
+			);
+			// Re-running the real bootstrap without a host value clears a prior latch.
+			await execute(buildRlmBootstrapCode());
+			await execute(
+				"h3 = bash('printf unbound', persistent=True)\nunbound_id = h3.shell_id\nassert (await h3).output == 'unbound'\nprint(h3.shell_id)",
+			);
+			const unbound = JSON.parse(
+				readFileSync(
+					join(
+						artifact,
+						"persistent-shells",
+						manager.getSessionId(),
+						(await execute("print(h3.shell_id)")).trim(),
+						"request.json",
+					),
+					"utf8",
+				),
+			);
+			expect(unbound).not.toHaveProperty("creatingCatalog");
+			const unboundPath = join(
+				artifact,
+				"persistent-shells",
+				manager.getSessionId(),
+				(await execute("print(h3.shell_id)")).trim(),
+				"request.json",
+			);
+			const legacyBytes = readFileSync(unboundPath);
+			await session.reload();
+			expect(
+				(
+					await execute("assert recover_shell(unbound_id).poll().output == 'unbound'\nprint('legacy recovered')")
+				).trim(),
+			).toBe("legacy recovered");
+			expect(readFileSync(unboundPath)).toEqual(legacyBytes);
+			const rebound = (
+				await execute("h4 = bash('printf rebound', persistent=True)\nawait h4\nprint(h4.shell_id)")
+			).trim();
+			expect(
+				JSON.parse(
+					readFileSync(
+						join(artifact, "persistent-shells", manager.getSessionId(), rebound, "request.json"),
+						"utf8",
+					),
+				).creatingCatalog,
+			).toBe(realpathSync(sessions));
+		} finally {
+			await session.disposeAsync({ kernelSnapshot: false });
+			selectPython.mockRestore();
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("PAPI-26 refreshes catalog binding across actual switch, new and fork runtimes", {
+		tags: ["kernel-heavy"],
+	}, async () => {
+		const python = await persistentShellTestPython();
+		const runtimePath = resolve(import.meta.dirname, "../../../prime-agent-runtime");
+		vi.stubEnv("PYTHONPATH", join(runtimePath, "src"));
+		const selectPython = vi.spyOn(kernelBootstrap, "ensureKernelPython").mockResolvedValue(python);
+		const build: CreateAgentSessionRuntimeFactory = async (options) => {
+			const services = await createAgentSessionServices({
+				cwd: options.cwd,
+				agentDir: options.agentDir,
+				telemetryDisabled: true,
+				resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true },
+			});
+			const result = await createAgentSessionFromServices({
+				services,
+				sessionManager: options.sessionManager,
+				model: getCodingAgentFixtureModel("anthropic", "claude-sonnet-4-5")!,
+				tools: ["ipython"],
+				telemetryDisabled: true,
+				prewarmIpythonKernel: false,
+			});
+			return { ...result, services, diagnostics: [] };
+		};
+		const first = SessionManager.create(tempDir, join(tempDir, "first-catalog"));
+		const other = SessionManager.create(tempDir, join(tempDir, "other-catalog"));
+		first.flushNow();
+		other.flushNow();
+		const runtime = await createAgentSessionRuntime(build, {
+			cwd: tempDir,
+			agentDir: tempDir,
+			sessionManager: first,
+		});
+		const ids = new Set<string>();
+		const check = async () => {
+			const session = runtime.session;
+			const tool = session.agent.state.tools.find((tool) => tool.name === "ipython");
+			if (!tool) throw new Error("Missing ipython");
+			const result = await tool.execute("context-fixture", {
+				code: "h = bash('printf context', persistent=True)\nawait h\nprint(h.shell_id)",
+			});
+			if ("isError" in result && result.isError) throw new Error(JSON.stringify(result.content));
+			const id = result.content
+				.filter((part) => part.type === "text")
+				.map((part) => part.text)
+				.join("")
+				.trim();
+			expect(ids.has(id)).toBe(false);
+			ids.add(id);
+			const manager = session.sessionManager;
+			const request = JSON.parse(
+				readFileSync(
+					join(manager.getSessionArtifactDir()!, "persistent-shells", manager.getSessionId(), id, "request.json"),
+					"utf8",
+				),
+			);
+			expect(request).toMatchObject({
+				sessionId: session.sessionId,
+				shellId: id,
+				creatingCatalog: realpathSync(manager.getSessionDir()),
+			});
+		};
+		try {
+			await check();
+			expect(await runtime.switchSession(other.getSessionFile()!)).toEqual({ cancelled: false });
+			await check();
+			expect(await runtime.newSession()).toEqual({ cancelled: false });
+			await check();
+			const entry = runtime.session.sessionManager.appendMessage({
+				role: "user",
+				content: "offline fork fixture",
+				timestamp: Date.now(),
+			});
+			runtime.session.sessionManager.flushNow();
+			expect(await runtime.fork(entry, { position: "at" })).toMatchObject({ cancelled: false });
+			await check();
+		} finally {
+			await runtime.dispose({ kernelSnapshot: false });
+			selectPython.mockRestore();
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it.each([false, true])(
+		"PAPI-26 leaves an unsupported host context unbound (nested=%s)",
+		{ tags: ["kernel-heavy"] },
+		async (nested) => {
+			const python = await persistentShellTestPython();
+			const runtimePath = resolve(import.meta.dirname, "../../../prime-agent-runtime");
+			vi.stubEnv("PYTHONPATH", join(runtimePath, "src"));
+			vi.stubEnv("PRIME_AGENT_PERSISTENT_SHELL_CATALOG", join(tempDir, "ambient-catalog"));
+			const selectPython = vi.spyOn(kernelBootstrap, "ensureKernelPython").mockResolvedValue(python);
+			const manager = nested
+				? SessionManager.create(tempDir, join(tempDir, "nested"))
+				: SessionManager.inMemory(tempDir);
+			const { session } = await createAgentSession({
+				cwd: tempDir,
+				agentDir: tempDir,
+				model: getCodingAgentFixtureModel("anthropic", "claude-sonnet-4-5")!,
+				sessionManager: manager,
+				rlmDepth: nested ? 1 : 0,
+				tools: ["ipython"],
+				prewarmIpythonKernel: false,
+			});
+			try {
+				const tool = session.agent.state.tools.find((tool) => tool.name === "ipython");
+				if (!tool) throw new Error("Missing ipython");
+				const result = await tool.execute("unbound-fixture", {
+					code: `import json, os\nfrom pathlib import Path\nfrom rlm._persistent_shell import prepare\nr = prepare(Path(os.environ.get('PRIME_AGENT_PERSISTENT_SHELL_ROOT') or ${JSON.stringify(join(tempDir, "unbound-records"))}), os.environ.get('PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID') or 'unbound', 'printf unlaunched')\nassert 'creatingCatalog' not in json.loads((r.directory / 'request.json').read_text())\nprint('unbound')`,
+				});
+				expect(result).not.toHaveProperty("isError", true);
+				expect(result.content).toEqual([{ type: "text", text: "unbound\n" }]);
+			} finally {
+				await session.disposeAsync({ kernelSnapshot: false });
+				selectPython.mockRestore();
+				vi.unstubAllEnvs();
+			}
+		},
+	);
 
 	it("PAPI-14 re-reads global factory settings and controls paused and live runs in one REPL", {
 		tags: ["kernel-heavy"],

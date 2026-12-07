@@ -19,6 +19,7 @@ import {
 	assertAgentFamilyReach,
 	sessionNameReservationKey,
 } from "../src/core/agent-messages.js";
+import { canonicalSessionPath } from "../src/core/session-lease.js";
 import { readSessionInfo, SessionManager } from "../src/core/session-manager.js";
 import { DaemonCatalogClient } from "../src/modes/daemon/daemon-catalog-process.js";
 import {
@@ -823,6 +824,10 @@ describe("daemon supervisor passive subagent topology", () => {
 		const writeShell = (sessionId: string, shellId: string, output: string, base = directory) => {
 			const record = join(base, "session-artifacts", sessionId, "persistent-shells", sessionId, shellId);
 			mkdirSync(record, { recursive: true });
+			writeFileSync(
+				join(record, "request.json"),
+				JSON.stringify({ schemaVersion: 1, sessionId, shellId, creatingCatalog: realpathSync(sessionDir) }),
+			);
 			writeFileSync(join(record, "output"), output);
 			writeFileSync(
 				join(record, "result.json"),
@@ -987,6 +992,7 @@ describe("daemon supervisor passive subagent topology", () => {
 				output: string,
 				sameOwner?: string,
 				savedDir = sessionDirFor(agentDir),
+				creatingCatalog = sessionDirFor(agentDir),
 			) => {
 				const saved = SessionManager.create(agentDir, savedDir);
 				saved.flushNow();
@@ -1000,6 +1006,15 @@ describe("daemon supervisor passive subagent topology", () => {
 					"saved-shell",
 				);
 				mkdirSync(record, { recursive: true });
+				writeFileSync(
+					join(record, "request.json"),
+					JSON.stringify({
+						schemaVersion: 1,
+						sessionId,
+						shellId: "saved-shell",
+						creatingCatalog: canonicalSessionPath(creatingCatalog),
+					}),
+				);
 				writeFileSync(join(record, "output"), output);
 				writeFileSync(
 					join(record, "result.json"),
@@ -1041,7 +1056,13 @@ describe("daemon supervisor passive subagent topology", () => {
 				});
 				await ledger.appendDelete({ childId: "sub-orphan", child: orphanPath, reason: "user" });
 			}
-			const unattributed = writeRecord(selected, "unattributed legacy output");
+			const unattributed = writeRecord(
+				selected,
+				"foreign bound output",
+				undefined,
+				sessionDir,
+				sessionDirFor(supervisorRoot),
+			);
 			const unattributedPath = join(sessionDir, `${unattributed}.jsonl`);
 			rmSync(unattributedPath);
 			if (owner)
@@ -1078,14 +1099,16 @@ describe("daemon supervisor passive subagent topology", () => {
 									state: "completed",
 								})),
 							}
-						: action === "--output" && shellId
-							? {
-									schemaVersion: 1,
-									...readRecord(shellId),
-									state: "completed",
-									output: readFileSync(join(shellRoot, sessionId, shellId, "output"), "utf8"),
-								}
-							: { schemaVersion: 1, sessionId, shellId, stopped: true };
+						: action === "--inspect" && shellId
+							? { schemaVersion: 1, ...readRecord(shellId), state: "completed" }
+							: action === "--output" && shellId
+								? {
+										schemaVersion: 1,
+										...readRecord(shellId),
+										state: "completed",
+										output: readFileSync(join(shellRoot, sessionId, shellId, "output"), "utf8"),
+									}
+								: { schemaVersion: 1, sessionId, shellId, stopped: true };
 				callback(null, JSON.stringify(result), "");
 				return new ChildProcess();
 			});
@@ -1145,7 +1168,15 @@ describe("daemon supervisor passive subagent topology", () => {
 				if (hasSelectedRecords) {
 					if (!owner) throw new Error("Missing selected fixture owner");
 					if (!orphan) throw new Error("Missing attributed orphan");
-					expect(shells).toHaveLength(2);
+					expect(shells).toHaveLength(ambiguous ? 3 : 2);
+					if (ambiguous) {
+						await expect(
+							readDaemonPersistentShellOutput(client, ambiguous, "saved-shell", catalogId),
+						).resolves.toMatchObject({ output: "ambiguous output" });
+						await expect(
+							stopDaemonPersistentShell(client, ambiguous, "saved-shell", catalogId),
+						).resolves.toMatchObject({ stopped: true });
+					}
 					expect(shells).toEqual(
 						expect.arrayContaining([
 							{
@@ -1190,7 +1221,7 @@ describe("daemon supervisor passive subagent topology", () => {
 				} else {
 					expect(shells).toEqual([]);
 				}
-				for (const rejectedOwner of [supervisorOwner, unattributed, ...(ambiguous ? [ambiguous] : [])]) {
+				for (const rejectedOwner of [supervisorOwner, unattributed]) {
 					await expect(
 						readDaemonPersistentShellOutput(client, rejectedOwner, "saved-shell", catalogId),
 					).rejects.toThrow("Persistent shell output unavailable");
@@ -1203,6 +1234,30 @@ describe("daemon supervisor passive subagent topology", () => {
 					"Persistent shell stop unavailable",
 				);
 				expect(existsSync(join(recordFor(supervisorRoot, supervisorOwner), "stop.fixture"))).toBe(false);
+				const otherCatalog = await getDaemonPersistentShellCatalog(foreignClient, {
+					cwd: supervisorRoot,
+					sessionDir: sessionDirFor(supervisorRoot),
+				});
+				const otherShells = await listDaemonPersistentShells(foreignClient, otherCatalog);
+				expect(otherShells).toEqual(
+					expect.arrayContaining([expect.objectContaining({ sessionId: supervisorOwner })]),
+				);
+				expect(JSON.stringify(otherShells)).not.toContain(directory);
+				expect(JSON.stringify(otherShells)).not.toContain("creatingCatalog");
+				await expect(
+					readDaemonPersistentShellOutput(foreignClient, supervisorOwner, "saved-shell", otherCatalog),
+				).resolves.toMatchObject({ output: "supervisor output" });
+				await expect(
+					stopDaemonPersistentShell(foreignClient, supervisorOwner, "saved-shell", otherCatalog),
+				).resolves.toMatchObject({ stopped: true });
+				if (shared && owner) {
+					await expect(
+						readDaemonPersistentShellOutput(foreignClient, owner, "saved-shell", otherCatalog),
+					).rejects.toThrow("Persistent shell output unavailable");
+					await expect(
+						stopDaemonPersistentShell(foreignClient, owner, "saved-shell", otherCatalog),
+					).rejects.toThrow("Persistent shell stop unavailable");
+				}
 				expect(resident.client.request).not.toHaveBeenCalled();
 			} finally {
 				client.close();

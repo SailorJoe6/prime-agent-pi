@@ -31,6 +31,22 @@ def _component(value: str) -> str:
     return value
 
 
+_catalog_binding: tuple[Path, str, str] | None = None
+
+
+def _bind_catalog(root: str, session_id: str, catalog: str) -> None:
+    """Latch only the host bootstrap's current saved context, never restored state."""
+    global _catalog_binding
+    _catalog_binding = None
+    if not root or not os.path.isabs(root) or not catalog or not os.path.isabs(catalog):
+        return
+    try:
+        _component(session_id)
+        _catalog_binding = (Path(root).resolve(), session_id, str(Path(catalog).resolve()))
+    except (OSError, ValueError):
+        pass
+
+
 def prepare(root: Path, session_id: str, command: str) -> ShellRecord:
     """Create a fresh, private request without starting any process."""
     _component(session_id)
@@ -47,6 +63,9 @@ def prepare(root: Path, session_id: str, command: str) -> ShellRecord:
         "cwd": os.getcwd(),
         "shell": _shell(),
     }
+    binding = _catalog_binding
+    if binding is not None and binding[:2] == (root.resolve(), session_id):
+        request["creatingCatalog"] = binding[2]
     record.directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     record.directory.mkdir(mode=0o700)
     _write_json(record.directory / "request.json", request)
@@ -476,6 +495,8 @@ def _read_cli(args: list[str]) -> None:
             raise ValueError("shell root must be absolute")
         if len(args) == 3 and args[0] == "--inventory":
             value: object = {"schemaVersion": 1, "shells": inventory(Path(args[1]), args[2])}
+        elif len(args) == 4 and args[0] == "--inspect":
+            value = {"schemaVersion": 1, **inspect_shell(_record_at(Path(args[1]), args[2], args[3]))}
         elif len(args) == 4 and stopping:
             value = stop_shell(_record_at(Path(args[1]), args[2], args[3]))
         elif len(args) == 4 and args[0] == "--output":
@@ -495,7 +516,7 @@ def _read_cli(args: list[str]) -> None:
 
 
 def main() -> None:
-    if sys.argv[1:2] in (["--inventory"], ["--output"], ["--stop"]):
+    if sys.argv[1:2] in (["--inventory"], ["--inspect"], ["--output"], ["--stop"]):
         _read_cli(sys.argv[1:])
         return
     root, session_id, shell_id = sys.argv[1:4]

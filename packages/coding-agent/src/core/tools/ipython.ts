@@ -104,8 +104,20 @@ export function parseUnavailablePythonSkills(stdout: string): UnavailablePythonS
 	return Object.keys(errors).length > 0 ? errors : undefined;
 }
 
-export function buildRlmBootstrapCode(pythonSkills: readonly PythonSkillRuntimeInfo[] = []): string {
-	const baseCode = [RLM_BOOTSTRAP_HEADER_CODE, RLM_BOOTSTRAP_RUNTIME_CODE].join("\n\n");
+export function buildRlmBootstrapCode(
+	pythonSkills: readonly PythonSkillRuntimeInfo[] = [],
+	shellContext?: { root: string; sessionId: string; catalog?: string },
+): string {
+	const shellBinding = `
+try:
+    from rlm import _persistent_shell as _prime_agent_shell_runtime
+    _prime_agent_shell_bind = getattr(_prime_agent_shell_runtime, "_bind_catalog", None)
+    if callable(_prime_agent_shell_bind):
+        _prime_agent_shell_bind(${JSON.stringify(shellContext?.root ?? "")}, ${JSON.stringify(shellContext?.sessionId ?? "")}, ${JSON.stringify(shellContext?.catalog ?? "")})
+except Exception:
+    pass
+`.trim();
+	const baseCode = [RLM_BOOTSTRAP_HEADER_CODE, RLM_BOOTSTRAP_RUNTIME_CODE, shellBinding].join("\n\n");
 	const importNames = [...new Set(pythonSkills.map((skill) => skill.importName))];
 	if (importNames.length === 0) {
 		return baseCode;
@@ -329,6 +341,8 @@ export interface IpythonToolOptions {
 	/** Shell used by bash(). */
 	shellPath?: string;
 	sessionId?: string;
+	/** Private host-selected saved catalog; never sourced from the kernel environment. */
+	persistentShellCatalog?: string;
 	/** Typed host request handlers for the kernel↔host bridge (rlm.run, goal.*, …). */
 	hostHandlers?: HostRequestHandlers;
 	pythonSkills?: readonly PythonSkillRuntimeInfo[];
@@ -540,7 +554,11 @@ export class IpythonKernelProvisioner {
 			// without bash, where the runtime's teaching error fires instead).
 			const shellPath = resolveKernelBashShell(this.options?.shellPath);
 			const commandPrefix = this.options?.commandPrefix;
-			const bootstrapCode = buildRlmBootstrapCode(this.options?.pythonSkills);
+			const bootstrapCode = buildRlmBootstrapCode(this.options?.pythonSkills, {
+				root: this.options?.env?.PRIME_AGENT_PERSISTENT_SHELL_ROOT ?? "",
+				sessionId: this.options?.env?.PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID ?? "",
+				catalog: this.options?.persistentShellCatalog,
+			});
 			const m = new ReplKernelManager({
 				python: this.options?.python,
 				cwd: this.cwd,
