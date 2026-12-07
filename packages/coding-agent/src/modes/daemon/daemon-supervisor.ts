@@ -168,6 +168,7 @@ import {
 	SESSION_LEASES_ENABLED_ENV,
 } from "./daemon-worker-protocol.js";
 import { MutationDrainLatch } from "./mutation-drain-latch.js";
+import { listPersistentShells, readPersistentShellOutput } from "./persistent-shell-service.js";
 import {
 	createRlmLedgerRegistrySeedSource,
 	type RlmLedgerEdge,
@@ -203,6 +204,7 @@ const SUPERVISOR_SERVER_CAPABILITIES: readonly DaemonServerCapability[] = [
 	...DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	"agent_roster",
 	"direct_peer_transport",
+	"persistent_shells",
 ];
 const PEER_TRANSPORT_GRANT_TTL_MS = 10_000;
 const WORKER_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -2193,6 +2195,33 @@ export class DaemonSupervisor {
 				return undefined;
 			case "list":
 				return this.handleList(client, command);
+			case "list_persistent_shells": {
+				try {
+					const saved = await this.catalog.list(undefined, this.defaultSessionConfig.sessionDir);
+					const sessions = await withPassiveRlmDescendantInfos(saved, this.rlmSpawnLedger());
+					const known = new Set(sessions.map((session) => session.id));
+					for (const entry of this.roster().values()) known.add(entry.summary.sessionId);
+					return success(command.id, command.type, {
+						shells: await listPersistentShells(known, this.defaultSessionConfig.sessionDir),
+					});
+				} catch {
+					return failure(command.id, command.type, "Persistent shell inventory unavailable");
+				}
+			}
+			case "get_persistent_shell_output":
+				try {
+					return success(
+						command.id,
+						command.type,
+						await readPersistentShellOutput(
+							command.sessionId,
+							command.shellId,
+							this.defaultSessionConfig.sessionDir,
+						),
+					);
+				} catch {
+					return failure(command.id, command.type, "Persistent shell output unavailable");
+				}
 			case "roster_subscribe":
 				client.rosterSubscribed = true;
 				return success(command.id, command.type, { roster: this.rosterEntriesForClient() });

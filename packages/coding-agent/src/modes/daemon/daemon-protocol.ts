@@ -75,8 +75,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 34 adds optional interruption timing to tool results in session events and snapshots.
 // Revision 35 adds a capability-gated progressNote to running RLM child summaries.
 // Revision 36 combines retained deleted-child spend with the newer optional features.
-export const DAEMON_SCHEMA_REVISION = 36;
-// Startup fingerprint is unchanged: revisions 35 and 36 add optional metadata only.
+// Revision 37 adds capability-gated, read-only persistent-shell inventory and output.
+export const DAEMON_SCHEMA_REVISION = 37;
+// Startup fingerprint is unchanged: revisions 35 through 37 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -129,7 +130,8 @@ export type DaemonServerCapability =
 	| "saved_session_pages"
 	| "tool_result_interruption"
 	| "roster_child_progress_notes"
-	| "saved_deleted_child_cost";
+	| "saved_deleted_child_cost"
+	| "persistent_shells";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -430,7 +432,25 @@ export interface DaemonSavedSessionPage {
 	nextOffset?: number;
 }
 
+export interface DaemonPersistentShell {
+	sessionId: string;
+	shellId: string;
+	state: "running" | "completed" | "unavailable";
+	ownership: "owned" | "orphan" | "unverified";
+	ownerSessionId?: string;
+	exitCode?: number;
+	duration?: number;
+}
+
+export interface DaemonPersistentShellOutput {
+	sessionId: string;
+	shellId: string;
+	output: string;
+}
+
 export type DaemonCommand =
+	| { id?: string; type: "list_persistent_shells" }
+	| { id?: string; type: "get_persistent_shell_output"; sessionId: string; shellId: string }
 	| {
 			id?: string;
 			type: "list";
@@ -792,6 +812,8 @@ const DIRECT_PEER_TRANSPORT_COMMAND = {
 } as const;
 
 export const DAEMON_COMMAND_COMPATIBILITY = {
+	list_persistent_shells: { minProtocol: 7, minSchemaRevision: 37, capability: "persistent_shells" },
+	get_persistent_shell_output: { minProtocol: 7, minSchemaRevision: 37, capability: "persistent_shells" },
 	ack_result: LEGACY_DAEMON_COMMAND,
 	list: LEGACY_DAEMON_COMMAND,
 	// Retained cost is optional saved_deleted_child_cost metadata; the legacy command stays supported.
@@ -907,6 +929,8 @@ export const DAEMON_COMMAND_COMPATIBILITY = {
 
 /** Commands only the supervisor serves; a worker rejects them as unknown. */
 const SUPERVISOR_ONLY_DAEMON_COMMANDS: ReadonlySet<string> = new Set([
+	"list_persistent_shells",
+	"get_persistent_shell_output",
 	"complete_owned_session",
 	"get_direct_worker_transport",
 	"list_agent_peers",
@@ -933,6 +957,8 @@ export const WORKER_DAEMON_COMMAND_TYPES: ReadonlySet<string> = new Set(
  * unclassified command is a compile error and never routes direct.
  */
 export const DAEMON_COMMAND_PLANE = {
+	list_persistent_shells: "control",
+	get_persistent_shell_output: "control",
 	ack_result: "control",
 	list: "control",
 	list_saved_sessions: "control",
@@ -1381,6 +1407,8 @@ export function salvageDaemonCommandId(line: string): string | undefined {
 }
 
 const READ_ONLY_DAEMON_COMMANDS: ReadonlySet<DaemonCommand["type"]> = new Set([
+	"list_persistent_shells",
+	"get_persistent_shell_output",
 	"ack_result",
 	"list",
 	"list_saved_sessions",

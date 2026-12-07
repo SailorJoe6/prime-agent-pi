@@ -1,1 +1,2 @@
 - Added an internal read-only persistent-shell inventory and selected-output bridge that works without a session kernel.
+- Added optional capability-gated daemon reads for persistent-shell inventory and selected output without starting a session kernel.

@@ -338,3 +338,69 @@ when the absolute-root or regular-output-file checks were removed. The live sour
 mutated for these controls. `npm run check` passed, including required
 test-policy; no formatting fixes were applied. This is local worker/bridge
 validation, not daemon, UI, release or cross-platform proof.
+
+## PAPI-26 optional daemon reads
+
+The daemon offers explicit read-only `list_persistent_shells` and
+`get_persistent_shell_output` requests behind the negotiated `persistent_shells`
+server capability. Clients must check that capability before sending either
+request. A daemon without it remains usable; the optional shell read is simply
+unavailable. Older clients need not send the new commands. This additive wire
+change does not make shell discovery part of startup or session attachment.
+
+Inventory uses the existing app-managed persistent-shell records and the private
+runtime bridge. It associates owners by durable session ID, including saved or
+idle owners, without opening a session kernel. Discovery follows the daemon's
+configured saved-session artifact root and the existing nested RLM child layout,
+not caller-supplied filesystem paths. It does not bootstrap or install Python;
+explicit reads fail if the configured runtime is unavailable. A verified record
+without a known owner is an orphan. Unavailable records are not proof of a live orphan. Route IDs,
+labels, cwd and numeric process IDs are not shell ownership or control authority.
+
+Selected output requires the exact durable session ID and shell ID. It retains
+the worker authentication and completed-result output boundary described above.
+Wire responses contain shell identity, state and bounded selected output, not
+private record locations, worker endpoints or authentication secrets. Read
+failures remain errors rather than a successful empty inventory.
+
+This slice does not add stop commands, roster/dock counts, navigation, refresh
+subscriptions, remote access or a general process interface. No runtime
+activation, daemon restart, release or full-task acceptance is implied.
+
+Daemon-read validation on macOS arm64 passed all 21 service cases and all 112
+cases across `daemon-client.test.ts`, `daemon-protocol.test.ts` and
+`daemon-supervisor-lazy-subagents.test.ts`. The three existing suites also passed
+shuffled seeds `17`, `43`, `91`; the service suite passed shuffled seeds `26`
+and `2602` after the native fixture setup correction (`2602` includes the final
+shared helper). Offline completed-record fixtures prove selected session/job
+output isolation, completion byte boundaries, owner/orphan distinctions,
+nested child discovery and custom saved-session roots. An actual temporary
+daemon socket exercises inactive and resident owner joins, legacy listing,
+selected output and generic failures without worker/kernel hydration. Client
+fixtures cover old schema/missing capability degradation with no unsupported
+wire request. This is not stop, UI or live-worker daemon integration proof.
+
+From `packages/coding-agent`, run the modified files directly:
+
+```sh
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/persistent-shell-service.test.ts
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/daemon-client.test.ts test/daemon-protocol.test.ts test/daemon-supervisor-lazy-subagents.test.ts
+```
+
+This Episode had no `node_modules`, so validation used the same project's
+installed canonical-checkout Vitest CLI by absolute path, from the Episode
+package directory. Fixtures await `uv run --locked` against the checkout-local
+runtime with `UV_PROJECT_ENVIRONMENT` pinned to its `.venv`; they do not invoke
+shared kernel bootstrap. A disposable runtime copy with no `.venv` passed all
+21 service cases with `UV_OFFLINE=1`, using cached dependencies. Collection no
+longer assumes a previously prepared interpreter. This proves cached offline
+preparation, not an uncached dependency download or an untested platform.
+
+Disposable-source negative controls failed when selected output projection or
+durable ownership was removed, when unsupported reads falsely returned an empty
+inventory, and when the supervisor omitted saved catalog owner IDs. The live
+source was not mutated for these controls. One early client test failed because
+hello readiness was not command-write completion; it now awaits the concrete
+write event. Initial missing-runner and copied-layout dependency errors occurred
+before behavioral assertions and are not negative-control proof. Final
+`npm run check` passed, including required test-policy, with no formatting fixes.

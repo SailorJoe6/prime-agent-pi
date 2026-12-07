@@ -11,6 +11,8 @@ import {
 	type DaemonCommandCompatibility,
 	type DaemonCommandEnvelope,
 	type DaemonOutbound,
+	type DaemonPersistentShell,
+	type DaemonPersistentShellOutput,
 	type DaemonProtocolVersion,
 	type DaemonRequestProgress,
 	type DaemonResponse,
@@ -128,6 +130,34 @@ export interface DaemonTransportClient {
 		options?: DaemonClientRequestOptions,
 	): Promise<DaemonResponse>;
 	close(): void;
+}
+
+/** Optional reads never send traffic to a daemon without the negotiated capability. */
+export async function listDaemonPersistentShells(
+	client: DaemonTransportClient,
+): Promise<DaemonPersistentShell[] | undefined> {
+	const hello = client.hello ?? (await client.waitForHello());
+	if (
+		!meetsDaemonCommandCompatibility(hello, getDaemonCommandCompatibilities({ type: "list_persistent_shells" })[0]!)
+	) {
+		return undefined;
+	}
+	const response = await client.request({ type: "list_persistent_shells" });
+	if (!response.success) throw new Error(response.error);
+	return (response.data as { shells: DaemonPersistentShell[] }).shells;
+}
+
+export async function readDaemonPersistentShellOutput(
+	client: DaemonTransportClient,
+	sessionId: string,
+	shellId: string,
+): Promise<DaemonPersistentShellOutput | undefined> {
+	const command = { type: "get_persistent_shell_output", sessionId, shellId } as const;
+	const hello = client.hello ?? (await client.waitForHello());
+	if (!meetsDaemonCommandCompatibility(hello, getDaemonCommandCompatibilities(command)[0]!)) return undefined;
+	const response = await client.request(command);
+	if (!response.success) throw new Error(response.error);
+	return response.data as DaemonPersistentShellOutput;
 }
 
 const DEFAULT_DAEMON_REQUEST_TIMEOUT_MS = 30_000;

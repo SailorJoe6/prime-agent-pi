@@ -78,13 +78,19 @@ describe("daemon protocol helpers", () => {
 
 	it("PAPI-76 advertises optional saved metadata without changing the protocol floor", () => {
 		expect(DAEMON_PROTOCOL_INFO.version).toBe(7);
-		expect(DAEMON_SCHEMA_REVISION).toBe(36);
+		expect(DAEMON_SCHEMA_REVISION).toBe(37);
 		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("saved_deleted_child_cost");
 	});
 
 	// One table for the static command-compatibility gates: protocol floor, schema revision,
 	// capability name, and whether a default server advertises that capability.
 	it.each([
+		["list_persistent_shells", { minProtocol: 7, minSchemaRevision: 37, capability: "persistent_shells" }, false],
+		[
+			"get_persistent_shell_output",
+			{ minProtocol: 7, minSchemaRevision: 37, capability: "persistent_shells" },
+			false,
+		],
 		["list_saved_sessions_page", { minProtocol: 7, minSchemaRevision: 33, capability: "saved_session_pages" }, true],
 		["delete_rlm_subagent", { minProtocol: 7, capability: "delete_rlm_subagent" }, true],
 		["replace_acp_mcp_servers", { minProtocol: 7, minSchemaRevision: 22, capability: "acp_mcp_servers" }, true],
@@ -265,6 +271,8 @@ describe("daemon protocol helpers", () => {
 
 	it("admits every compatibility-table command, and workers reject only supervisor-only commands", () => {
 		const supervisorOnly = [
+			"list_persistent_shells",
+			"get_persistent_shell_output",
 			"complete_owned_session",
 			"get_direct_worker_transport",
 			"list_agent_peers",

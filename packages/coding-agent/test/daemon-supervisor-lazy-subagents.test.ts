@@ -10,7 +10,11 @@ import {
 } from "../src/core/agent-messages.js";
 import { readSessionInfo, SessionManager } from "../src/core/session-manager.js";
 import { DaemonCatalogClient } from "../src/modes/daemon/daemon-catalog-process.js";
-import { DaemonClient } from "../src/modes/daemon/daemon-client.js";
+import {
+	DaemonClient,
+	listDaemonPersistentShells,
+	readDaemonPersistentShellOutput,
+} from "../src/modes/daemon/daemon-client.js";
 import {
 	type DaemonRequestProgress,
 	type DaemonSavedSessionPage,
@@ -19,6 +23,7 @@ import {
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import { listDaemonSavedSessionsPage } from "../src/modes/daemon/saved-session-catalog.js";
+import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
 interface SupervisorInternals {
@@ -786,6 +791,111 @@ describe("daemon supervisor passive subagent topology", () => {
 		).rejects.toThrow("an agent of that name already exists at depth 1 under this parent");
 		releaseLaunch();
 		await expect(first).resolves.toBe(launched);
+	});
+
+	it("PAPI-26 joins inactive and resident shell owners on explicit socket reads without kernel hydration", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "prime-supervisor-shells-"));
+		tempDirs.push(directory);
+		const sessionDir = join(directory, "sessions");
+		const runtimeRoot = fileURLToPath(new URL("../../../prime-agent-runtime/", import.meta.url));
+		vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", await persistentShellTestPython());
+		// The service must use supervisor config, not the ambient session directory.
+		vi.stubEnv("PRIME_AGENT_SESSION_DIR", join(directory, "other-sessions"));
+		vi.stubEnv("PYTHONPATH", join(runtimeRoot, "src"));
+		const saved = SessionManager.create(directory, sessionDir);
+		saved.flushNow();
+		const owner = saved.getSessionId();
+		const writeShell = (sessionId: string, shellId: string, output: string) => {
+			const record = join(directory, "session-artifacts", sessionId, "persistent-shells", sessionId, shellId);
+			mkdirSync(record, { recursive: true });
+			writeFileSync(join(record, "output"), output);
+			writeFileSync(
+				join(record, "result.json"),
+				JSON.stringify({
+					schemaVersion: 1,
+					sessionId,
+					shellId,
+					exitCode: 0,
+					duration: 0.25,
+					outputBytes: Buffer.byteLength(output),
+				}),
+			);
+		};
+		writeShell(owner, "saved-shell", "saved output");
+		writeShell("resident-owner", "resident-shell", "resident output");
+		writeShell("lost-owner", "orphan-shell", "orphan output");
+		const supervisor = new DaemonSupervisor(join(directory, "daemon.sock"), {
+			defaultSessionConfig: { agentDir: directory, cwd: directory, sessionDir },
+			descriptorDir: join(directory, "workers"),
+		}) as unknown as SupervisorInternals;
+		const launchWorker = vi.fn(() => {
+			throw new Error("read attempted kernel hydration");
+		});
+		Object.assign(supervisor, { launchWorker });
+		const client = new DaemonClient(join(directory, "daemon.sock"));
+		try {
+			await supervisor.start();
+			const resident = worker("resident", [
+				summary({ id: "resident-active", activeSessionId: "resident-active", sessionId: "resident-owner" }),
+			]);
+			supervisor.workers.set("resident", resident);
+			seedSupervisorRoster(supervisor, resident);
+			await client.connect();
+			const hello = await client.waitForHello();
+			expect(hello.protocol.version).toBe(7);
+			expect(hello.serverCapabilities).toContain("persistent_shells");
+			// A pre-feature client still uses the unchanged list command and response.
+			const legacy = await client.request({ type: "list" });
+			expect(legacy).toMatchObject({
+				success: true,
+				data: { sessions: [expect.objectContaining({ sessionId: "resident-owner" })] },
+			});
+			const shells = await listDaemonPersistentShells(client);
+			expect(shells).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						sessionId: owner,
+						shellId: "saved-shell",
+						state: "completed",
+						ownership: "owned",
+						ownerSessionId: owner,
+						exitCode: 0,
+					}),
+					expect.objectContaining({
+						sessionId: "resident-owner",
+						ownership: "owned",
+						ownerSessionId: "resident-owner",
+					}),
+					expect.objectContaining({ sessionId: "lost-owner", ownership: "orphan" }),
+				]),
+			);
+			expect(shells).toHaveLength(3);
+			expect(JSON.stringify(shells)).not.toContain("output");
+			await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell")).resolves.toEqual({
+				sessionId: owner,
+				shellId: "saved-shell",
+				output: "saved output",
+			});
+			const rejected = await client.request({
+				type: "get_persistent_shell_output",
+				sessionId: "../private-secret",
+				shellId: "saved-shell",
+			});
+			expect(rejected).toMatchObject({ success: false, error: "Persistent shell output unavailable" });
+			expect(JSON.stringify(rejected)).not.toContain("private-secret");
+			expect(JSON.stringify(rejected)).not.toContain(directory);
+			vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", join(directory, "private-secret-runner"));
+			const failedInventory = await client.request({ type: "list_persistent_shells" });
+			expect(failedInventory).toMatchObject({ success: false, error: "Persistent shell inventory unavailable" });
+			expect(JSON.stringify(failedInventory)).not.toContain("private-secret");
+			expect(JSON.stringify(failedInventory)).not.toContain(directory);
+			expect(launchWorker).not.toHaveBeenCalled();
+			expect(resident.client.request).not.toHaveBeenCalled();
+		} finally {
+			client.close();
+			supervisor.workers.clear();
+			await supervisor.cleanupSupervisorResources();
+		}
 	});
 
 	it("PAPI-31 bounds actual socket pages, searches the full roster, and preserves legacy listing", async () => {

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonHello } from "../src/modes/daemon/daemon-client.js";
-import { DaemonClient, getDaemonSocketCloseReason } from "../src/modes/daemon/daemon-client.js";
+import {
+	DaemonClient,
+	getDaemonSocketCloseReason,
+	listDaemonPersistentShells,
+	readDaemonPersistentShellOutput,
+} from "../src/modes/daemon/daemon-client.js";
 import {
 	DAEMON_COMMAND_COMPATIBILITY,
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
@@ -73,6 +78,7 @@ const netMock = vi.hoisted(() => {
 
 		write(chunk: string | Buffer): boolean {
 			this.writes.push(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
+			this.emit("write", chunk);
 			return true;
 		}
 
@@ -124,6 +130,80 @@ describe("DaemonClient", () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	it.each([
+		[36, []],
+		[36, ["persistent_shells"]],
+		[37, []],
+	] as const)("PAPI-26 degrades locally with schema %i and capabilities %j", async (schema, capabilities) => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connected = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connected;
+			emitHello(socket, 7, [...capabilities], schema);
+			await expect(listDaemonPersistentShells(client)).resolves.toBeUndefined();
+			await expect(readDaemonPersistentShellOutput(client, "saved-owner", "selected")).resolves.toBeUndefined();
+			await expect(client.request({ type: "list_persistent_shells" })).rejects.toThrow("persistent_shells");
+			await expect(
+				client.request({ type: "get_persistent_shell_output", sessionId: "saved-owner", shellId: "selected" }),
+			).rejects.toThrow("persistent_shells");
+			expect(socket.writes).toEqual([]);
+		} finally {
+			client.close();
+		}
+	});
+
+	it("PAPI-26 only reads inventory and selected output on explicit request", async () => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connected = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connected;
+			const written = new Promise<void>((resolve) => socket.once("write", () => resolve()));
+			const inventory = listDaemonPersistentShells(client);
+			expect(socket.writes).toEqual([]);
+			emitHello(socket, 7, ["persistent_shells"], 37);
+			await written;
+			const list = JSON.parse(socket.writes[0]!);
+			expect(list.command.type).toBe("list_persistent_shells");
+			const shell = {
+				sessionId: "saved-owner",
+				shellId: "selected",
+				state: "completed",
+				ownership: "owned",
+				ownerSessionId: "saved-owner",
+				exitCode: 0,
+			};
+			socket.emit(
+				"data",
+				`${JSON.stringify({ id: list.id, type: "response", command: list.command.type, success: true, data: { shells: [shell] } })}\n`,
+			);
+			await expect(inventory).resolves.toEqual([shell]);
+			expect(socket.writes).toHaveLength(1);
+			const output = readDaemonPersistentShellOutput(client, "saved-owner", "selected");
+			const read = JSON.parse(socket.writes[1]!);
+			expect(read.command).toMatchObject({
+				type: "get_persistent_shell_output",
+				sessionId: "saved-owner",
+				shellId: "selected",
+			});
+			socket.emit(
+				"data",
+				`${JSON.stringify({ id: read.id, type: "response", command: read.command.type, success: true, data: { sessionId: "saved-owner", shellId: "selected", output: "selected output" } })}\n`,
+			);
+			await expect(output).resolves.toEqual({
+				sessionId: "saved-owner",
+				shellId: "selected",
+				output: "selected output",
+			});
+			expect(socket.writes).toHaveLength(2);
+		} finally {
+			client.close();
+		}
 	});
 
 	it("allows connect retry after the socket emits an error before connecting", async () => {
