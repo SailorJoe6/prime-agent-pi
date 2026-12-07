@@ -4,7 +4,7 @@ title: Make bundled search availability follow selected credentials
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T04:57:00Z'
+updated_date: '2026-12-07T05:07:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -16,6 +16,20 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#providers-model-selection-and-web-search
+modified_files:
+  - packages/coding-agent/.changes/papi-45-search-availability.md
+  - packages/coding-agent/docs/settings.md
+  - packages/coding-agent/docs/skills.md
+  - packages/coding-agent/src/core/agent-session-services.ts
+  - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/src/core/package-manager.ts
+  - packages/coding-agent/src/core/resource-loader.ts
+  - packages/coding-agent/src/core/sdk.ts
+  - packages/coding-agent/src/core/settings-manager.ts
+  - packages/coding-agent/src/core/websearch-credential.ts
+  - packages/coding-agent/test/agent-session-recursion.test.ts
+  - packages/coding-agent/test/agent-session-services.test.ts
+  - packages/coding-agent/test/resource-loader.test.ts
 type: feature
 ordinal: 45000
 ---
@@ -28,9 +42,9 @@ v0.10.2 follow credential availability; new-session skill gate/settings. This is
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With automatic availability, a fresh session omits the bundled skill without its selected fixture key and includes it with one.
-- [ ] #2 Explicit enable/disable wins in both cases.
-- [ ] #3 A user’s same-name skill retains precedence.
+- [x] #1 With automatic availability, a fresh session omits the bundled skill without its selected fixture key and includes it with one.
+- [x] #2 Explicit enable/disable wins in both cases.
+- [x] #3 A user’s same-name skill retains precedence.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,4 +60,23 @@ v0.10.2 follow credential availability; new-session skill gate/settings. This is
 
 <!-- SECTION:NOTES:BEGIN -->
 Execution slice: implemented the selected-auth-context wiring for fresh session services and the default SDK loader; shared Serper selection and bundled-only discovery gating are being completed with offline session/resource regression coverage. Public settings getter defaults remain compatible; the discovery path reads the unset value separately. No runtime activation or merge. Validation and acceptance evidence follow in this slice.
+
+Completed one end-to-end PAPI-45 slice. Fresh default services and SDK discovery gate only the bundled websearch path using the active model registry auth context. Explicit booleans, project-over-global settings, broad skill opt-outs, and same-name user/project precedence are preserved. Serper resolution is shared with kernel injection (nonblank ambient before stored api_key; existing resolveConfigValue semantics). Existing public boolean settings getter defaults remain unchanged; discovery uses a separate raw preference getter. Docs and changelog updated.
+
+Validation (offline fixture keys, no live providers):
+- From packages/coding-agent: npx tsx ../../node_modules/vitest/dist/cli.js --run test/agent-session-services.test.ts test/resource-loader.test.ts: 49/49 passed (35 services, 14 loader). Artifact /tmp/papi-45-tests-final.log.
+- From packages/coding-agent, top-level host context: env -u RLM_DEPTH -u RLM_MAX_DEPTH npx tsx ../../node_modules/vitest/dist/cli.js --run test/agent-session-recursion.test.ts: 103/103 passed. Artifact /tmp/papi-45-kernel-env-validation/baseline-root-context.log. Initial child-context run was 102/103 because an existing root-depth assertion inherited RLM_DEPTH=1; corrected only the test host environment.
+- npm run check passed (full output /tmp/papi-45-evidence/npm-run-check.log); npm run check:test-policy passed separately.
+- Mutation proofs: always-enabled and always-disabled bundled gates each caused 14 failures; discarding the user override caused 2 failures. Removing injection guards and trim caused 3 failures while the positive control passed. All production bytes restored exactly. Final PAPI-45 kernel-env cases 4/4 passed.
+- Read-only independent review found no material issues against description/AC.
+
+Fresh-worktree prerequisites: npm ci; npm run catalog:assets -- --fixture; targeted node_modules/.bin/tsgo -p packages/{tui,ai,agent}/tsconfig.build.json (separate commands, that order) prepared ignored workspace artifacts needed by existing extension-loading tests. Before preparation, four existing loader tests failed at import.meta.resolve; afterward all 14 passed. Fixture catalog is not release validation. npm ci reported existing audit findings (30 vulnerabilities); no dependency updates were included.
+
+Acceptance evidence: automatic absent/blank vs ambient/stored credentials and fresh auth-file builds; every explicit boolean/key combination and project precedence; user override with automatic on/off plus existing project collision fixture. Status remains In Progress for owning Conversation review. No merge, runtime activation, release, or ownership edit.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented credential-aware bundled websearch discovery for fresh services/SDK sessions, preserving explicit settings, selected credential precedence, user/project overrides, and public settings getter behavior. Added offline regressions, settings/skills docs, and changelog. Three modified suites pass 152/152 tests; npm run check and test policy pass; negative mutations detect gate, precedence, guard, and trim regressions. Candidate awaits Conversation review; lifecycle status unchanged.
+<!-- SECTION:FINAL_SUMMARY:END -->
