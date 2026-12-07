@@ -495,6 +495,8 @@ export interface RlmSubagentRuntime {
 }
 
 export interface CreateRlmSubagentRuntimeOptions {
+	/** Canonical explicit child directory; omission keeps parent inheritance. */
+	cwd?: string;
 	parentSession: AgentSession;
 	id: string;
 	prompt: string;

@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, registerFauxProvider } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ENV_AGENT_DIR } from "../../src/config.js";
 import type { AgentSession } from "../../src/core/agent-session.js";
 import type { AgentSessionRuntimeConfig } from "../../src/core/agent-session-config.js";
 import {
@@ -45,6 +46,20 @@ type RecordedSessionEvent =
 type RuntimeSubagentMapAccess = {
 	subagentRuntimes: Map<string, AgentSessionRuntime>;
 };
+
+let testHome: string;
+
+beforeEach(() => {
+	testHome = mkdtempSync(join(tmpdir(), "pi-runtime-home-"));
+	vi.stubEnv("HOME", testHome);
+	vi.stubEnv(ENV_AGENT_DIR, join(testHome, "agent"));
+	vi.stubEnv("RLM_DEPTH", "0");
+});
+
+afterEach(() => {
+	vi.unstubAllEnvs();
+	rmSync(testHome, { recursive: true, force: true });
+});
 
 describe("AgentSessionRuntime characterization", () => {
 	const cleanups: Array<() => Promise<void> | void> = [];
@@ -385,6 +400,32 @@ describe("AgentSessionRuntime characterization", () => {
 			}),
 		).rejects.toThrow("startup was cancelled");
 		expect((runtime as unknown as RuntimeSubagentMapAccess).subagentRuntimes.has("cancelled-child")).toBe(false);
+	});
+
+	it("PAPI-21 uses the requested cwd through the inline runtime host without changing the parent", async () => {
+		const { runtime } = await createRuntimeForTest(() => {});
+		const parentCwd = runtime.cwd;
+		const parentPrompt = runtime.session.systemPrompt;
+		const childCwd = join(parentCwd, "child-project");
+		mkdirSync(childCwd);
+		writeFileSync(join(childCwd, "AGENTS.md"), "PAPI_21_RUNTIME_CHILD_MARKER");
+
+		const handle = await runtime.session.runRlmChild("inspect the child project", {
+			name: "cwd-worker",
+			cwd: childCwd,
+		});
+		await runtime.session.waitForRlmQuiescence();
+		expect((await runtime.session.collectRlmChildren([handle.rlm_child_id], 0)).results).toMatchObject([
+			{ status: "done", settled: true },
+		]);
+		const child = runtime.session.getRlmChildSession(handle.rlm_child_id);
+		expect(child).toBeDefined();
+		expect(child!.sessionManager.getCwd()).toBe(realpathSync(childCwd));
+		expect(child!.systemPrompt).toContain("PAPI_21_RUNTIME_CHILD_MARKER");
+		expect(runtime.cwd).toBe(parentCwd);
+		expect(runtime.session.sessionManager.getCwd()).toBe(parentCwd);
+		expect(runtime.session.systemPrompt).toBe(parentPrompt);
+		expect(runtime.session.systemPrompt).not.toContain("PAPI_21_RUNTIME_CHILD_MARKER");
 	});
 
 	it("releases a failed child run from the inline runtime host", async () => {
@@ -904,6 +945,7 @@ describe("AgentSessionRuntime characterization", () => {
 					services,
 					sessionManager,
 					sessionStartEvent,
+					model: faux.getModel(),
 				})),
 				services,
 				diagnostics: services.diagnostics,
@@ -978,6 +1020,7 @@ describe("AgentSessionRuntime characterization", () => {
 					services,
 					sessionManager,
 					sessionStartEvent,
+					model: faux.getModel(),
 				})),
 				services,
 				diagnostics: services.diagnostics,
@@ -1256,6 +1299,7 @@ describe("ENG-4620 fast mode settings", () => {
 			provider: "openai-codex",
 			models: ["gpt-5.4", "gpt-5.3"],
 			switchTo: async (current: Harness, modelId: string) => {
+				current.session.setScopedModels(current.models.map((model) => ({ model })));
 				const result = await current.session.cycleModel();
 				expect(result?.model.id).toBe(modelId);
 				return result?.serviceTier;

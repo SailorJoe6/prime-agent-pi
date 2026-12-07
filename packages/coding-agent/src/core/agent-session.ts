@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -277,7 +277,7 @@ import {
 	reviewAutoRefine,
 	saveHarnessState,
 } from "./refinement/index.js";
-import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
+import { loadProjectContextFiles, type ResourceExtensionPaths, type ResourceLoader } from "./resource-loader.js";
 import {
 	type CreateRlmSubagentRuntimeOptions,
 	createAsyncBashCompletionHostHandler,
@@ -11524,7 +11524,25 @@ export class AgentSession {
 	}
 
 	private _createInlineRlmSubagentRuntime(options: CreateRlmSubagentRuntimeOptions): RlmSubagentRuntime {
-		const childSessionManager = SessionManager.create(this._cwd, options.sessionDir);
+		const cwd = options.cwd ?? this._cwd;
+		const inheritedResources = this._resourceLoader;
+		const resourceLoader: ResourceLoader =
+			options.cwd === undefined
+				? inheritedResources
+				: {
+						getExtensions: () => inheritedResources.getExtensions(),
+						getSkills: () => inheritedResources.getSkills(),
+						getPrompts: () => inheritedResources.getPrompts(),
+						getThemes: () => inheritedResources.getThemes(),
+						getAgentsFiles: () => ({
+							agentsFiles: loadProjectContextFiles({ cwd, agentDir: this._agentDir ?? getAgentDir() }),
+						}),
+						getSystemPrompt: () => inheritedResources.getSystemPrompt(),
+						getAppendSystemPrompt: () => inheritedResources.getAppendSystemPrompt(),
+						extendResources: (paths) => inheritedResources.extendResources(paths),
+						reload: () => inheritedResources.reload(),
+					};
+		const childSessionManager = SessionManager.create(cwd, options.sessionDir);
 		if (options.parentSession.sessionFile) {
 			childSessionManager.newSession({
 				parentSession: options.parentSession.sessionFile,
@@ -11562,10 +11580,10 @@ export class AgentSession {
 			sessionManager: childSessionManager,
 			settingsManager: this.settingsManager,
 			serviceTierPreference: options.serviceTier,
-			cwd: this._cwd,
+			cwd,
 			agentDir: this._agentDir,
 			scopedModels: options.scopedModels,
-			resourceLoader: this._resourceLoader,
+			resourceLoader,
 			customTools: options.customTools,
 			modelRegistry: this._modelRegistry,
 			initialActiveToolNames: options.activeToolNames,
@@ -13055,7 +13073,7 @@ export class AgentSession {
 		// executing now. A spawn arriving outside an active run (a detached kernel task
 		// firing while the parent is idle) has no such turn; an absent edge beats a wrong one.
 		const spawnedByRequestId = this.isStreaming ? this._semanticEdges.lastTurnRequestId : undefined;
-		const { name: rawName, model: rawModel, thinking: rawThinking, ...unsupported } = kwargs;
+		const { name: rawName, model: rawModel, thinking: rawThinking, cwd: rawCwd, ...unsupported } = kwargs;
 		const unsupportedKwargs = Object.keys(unsupported);
 		if (unsupportedKwargs.length > 0) {
 			throw new Error(`Unsupported rlm.spawn kwargs: ${unsupportedKwargs.sort().join(", ")}`);
@@ -13063,6 +13081,18 @@ export class AgentSession {
 		const requestedSessionName = normalizeRequestedRlmSubagentSessionName(rawName);
 		const requestedModel = normalizeRequestedRlmSubagentModel(rawModel);
 		const requestedThinkingLevel = normalizeRequestedRlmSubagentThinkingLevel(rawThinking);
+		let childCwd: string | undefined;
+		if (rawCwd !== undefined) {
+			if (typeof rawCwd !== "string" || !rawCwd.trim()) {
+				throw new Error("rlm.spawn cwd must be a non-empty directory path");
+			}
+			try {
+				childCwd = realpathSync(resolve(this._cwd, rawCwd));
+				if (!statSync(childCwd).isDirectory()) throw new Error("not a directory");
+			} catch (error) {
+				throw new Error(`Invalid rlm.spawn cwd: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
 		if (requestedSessionName) assertDirectAgentMessageTarget(requestedSessionName);
 		if (this._rlmDepth >= this._rlmMaxDepth) {
 			throw new Error(
@@ -13238,6 +13268,7 @@ export class AgentSession {
 			if (run.status === "cancelled" && !run.cancellation) run.abort();
 		};
 		const subagentOptions: CreateRlmSubagentRuntimeOptions = {
+			...(childCwd !== undefined ? { cwd: childCwd } : {}),
 			...this._createRlmSubagentRuntimeOptions({
 				id: childNodeId,
 				prompt,

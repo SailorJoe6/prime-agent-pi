@@ -167,19 +167,22 @@ async def spawn(
     name: str,
     model: str | None = None,
     thinking: str | None = None,
+    cwd: str | None = None,
 ) -> RLMSpawnHandle:
     """Spawn a recursive Prime Agent child and return once its task is admitted.
 
     ``name`` is required and must be unique among siblings.
     ``model`` selects a child with an exact ``provider/model`` selector.
+    ``cwd`` sets the child working directory; omission inherits the parent directory.
     ``thinking`` sets the child reasoning level (e.g. 'off', 'low', 'medium', 'high');
     defaults to the parent level; levels invalid for the resolved model fail the spawn.
     """
-    return await _spawn_child(prompt, name=name, model=model, thinking=thinking)
+    return await _spawn_child(prompt, name=name, model=model, thinking=thinking, cwd=cwd)
 
 
 async def _spawn_child(
-    prompt: str, *, name: str, model: str | None, thinking: str | None, factory_child: bool = False,
+    prompt: str, *, name: str, model: str | None, thinking: str | None, cwd: str | None = None,
+    factory_child: bool = False,
 ) -> RLMSpawnHandle:
     if not isinstance(prompt, str):
         raise TypeError(f"prompt must be str, got {type(prompt).__name__}")
@@ -188,6 +191,8 @@ async def _spawn_child(
         kwargs["model"] = model
     if thinking is not None:
         kwargs["thinking"] = thinking
+    if cwd is not None:
+        kwargs["cwd"] = cwd
     # Wire type stays "rlm.run" so kernels and hosts of different versions stay compatible.
     request: dict[str, Any] = {"prompt": prompt, "kwargs": kwargs}
     if factory_child:
@@ -618,8 +623,9 @@ class _RLMNamespace:
         name: str,
         model: str | None = None,
         thinking: str | None = None,
+        cwd: str | None = None,
     ) -> RLMSpawnHandle:
-        return await spawn(prompt, name=name, model=model, thinking=thinking)
+        return await spawn(prompt, name=name, model=model, thinking=thinking, cwd=cwd)
 
     async def create_session(
         self,

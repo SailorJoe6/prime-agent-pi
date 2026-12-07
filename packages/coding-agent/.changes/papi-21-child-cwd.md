@@ -1,0 +1,1 @@
+- Added optional `cwd` selection to Python child spawning without changing the parent working directory.

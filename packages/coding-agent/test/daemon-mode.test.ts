@@ -7,6 +7,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -68,7 +69,7 @@ import {
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import { type DaemonWorkerFrameHeader, isDaemonWorkerFrameHeader } from "../src/modes/daemon/daemon-worker-protocol.js";
-import { RlmSpawnLedger } from "../src/modes/daemon/rlm-ledger.js";
+import { RlmSpawnLedger, rlmLedgerPath } from "../src/modes/daemon/rlm-ledger.js";
 import {
 	createSnapshotTranscriptChunks,
 	SnapshotTranscriptCache,
@@ -608,6 +609,96 @@ describe("daemon startup and model admission", () => {
 			const handle = await session.runRlmChild("do the work", { name, model: first });
 			expect(handle).toMatchObject({ name, model: `${fixture.provider}/${first}` });
 			await session.collectRlmChildren([handle.rlm_child_id], 10_000);
+		},
+	);
+
+	it.each(["absolute", "relative", "omitted"] as const)(
+		"PAPI-21 admits daemon children with %s cwd and loads their AGENTS context",
+		async (selection) => {
+			const fixture = setup();
+			const parentCwd = dirname(fixture.settingsPath);
+			const childCwd = join(parentCwd, "child-cwd");
+			mkdirSync(childCwd);
+			writeFileSync(join(parentCwd, "AGENTS.md"), "PAPI21_PARENT_CONTEXT");
+			writeFileSync(join(childCwd, "AGENTS.md"), "PAPI21_CHILD_CONTEXT");
+			const parent = await fixture.start(first, false);
+			const session = parent.runtime.session;
+			const processCwd = process.cwd();
+			const parentPrompt = session.systemPrompt;
+			fixture.setResponses([fauxAssistantMessage("child answer")]);
+			const handle = await session.runRlmChild("inspect working directory", {
+				name: "cwd-child",
+				model: first,
+				...(selection === "omitted" ? {} : { cwd: selection === "relative" ? "child-cwd" : childCwd }),
+			});
+			const collected = await session.collectRlmChildren([handle.rlm_child_id], 10_000);
+			expect(collected.results).toEqual([
+				expect.objectContaining({ rlm_child_id: handle.rlm_child_id, status: "done", settled: true }),
+			]);
+			const row = (await session.listRlmSubagents()).subagents.find(
+				(child) => child.rlm_child_id === handle.rlm_child_id,
+			);
+			if (!row?.session_id) throw new Error("Missing durable child session ID");
+			const child = [...fixture.states.values()].find((state) => state.runtime.session.sessionId === row.session_id);
+			if (!child) throw new Error("Missing resident child");
+			const expectedCwd = realpathSync(selection === "omitted" ? parentCwd : childCwd);
+			expect(realpathSync(child.runtime.cwd)).toBe(expectedCwd);
+			expect(realpathSync(child.runtime.services.cwd)).toBe(expectedCwd);
+			expect(realpathSync(child.runtime.session.sessionManager.getCwd())).toBe(expectedCwd);
+			const saved = await readSessionInfo(child.runtime.session.sessionFile!);
+			if (!saved) throw new Error("Missing saved child session");
+			expect(realpathSync(saved.cwd)).toBe(expectedCwd);
+			expect(child.runtime.session.systemPrompt).toContain("PAPI21_PARENT_CONTEXT");
+			if (selection === "omitted") {
+				expect(child.runtime.session.systemPrompt).not.toContain("PAPI21_CHILD_CONTEXT");
+			} else {
+				expect(child.runtime.session.systemPrompt).toContain("PAPI21_CHILD_CONTEXT");
+			}
+			expect(realpathSync(parent.runtime.cwd)).toBe(realpathSync(parentCwd));
+			expect(realpathSync(session.sessionManager.getCwd())).toBe(realpathSync(parentCwd));
+			expect(session.systemPrompt).toBe(parentPrompt);
+			expect(session.systemPrompt).not.toContain("PAPI21_CHILD_CONTEXT");
+			expect(process.cwd()).toBe(processCwd);
+		},
+	);
+
+	it.each(["missing", "file", "empty", "non-string"] as const)(
+		"PAPI-21 rejects %s daemon child cwd before recording or allocating a child",
+		async (selection) => {
+			const fixture = setup();
+			const root = dirname(fixture.settingsPath);
+			const file = join(root, "not-a-directory");
+			writeFileSync(file, "file");
+			const parent = await fixture.start(first, false);
+			const session = parent.runtime.session;
+			const artifactDir = session.sessionManager.getSessionArtifactDir()!;
+			const artifacts = () => (existsSync(artifactDir) ? readdirSync(artifactDir, { recursive: true }).sort() : []);
+			const ledgerPath = rlmLedgerPath(root, join(root, "sessions"));
+			const ledger = () => (existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8") : undefined);
+			const beforeArtifacts = artifacts();
+			const beforeLedger = ledger();
+			const beforeStates = [...fixture.states.keys()];
+			const cwd =
+				selection === "missing"
+					? join(root, "missing")
+					: selection === "file"
+						? file
+						: selection === "empty"
+							? " "
+							: 42;
+			await expect(
+				session.runRlmChild("do not allocate", { name: "invalid-cwd", model: first, cwd }),
+			).rejects.toThrow(/cwd/);
+			expect(artifacts()).toEqual(beforeArtifacts);
+			expect(ledger()).toBe(beforeLedger);
+			expect([...fixture.states.keys()]).toEqual(beforeStates);
+			expect((await session.listRlmSubagents()).subagents).toEqual([]);
+			fixture.setResponses([fauxAssistantMessage("valid replacement")]);
+			const handle = await session.runRlmChild("reuse refused name", { name: "invalid-cwd", model: first });
+			const collected = await session.collectRlmChildren([handle.rlm_child_id], 10_000);
+			expect(collected.results).toEqual([
+				expect.objectContaining({ rlm_child_id: handle.rlm_child_id, status: "done", settled: true }),
+			]);
 		},
 	);
 

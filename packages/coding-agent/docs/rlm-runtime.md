@@ -116,7 +116,7 @@ The runtime ships the call to the host as a `host_request` event and keeps its e
 
 ```python
 rlm
-spawn(prompt: str, *, name: str, model: str | None = None, thinking: str | None = None)
+spawn(prompt: str, *, name: str, model: str | None = None, thinking: str | None = None, cwd: str | None = None)
 find_models(query: str = "", limit: int = 8)
 list_subagents()
 delete_subagent(selector)
@@ -125,6 +125,10 @@ RLMSpawnHandle
 RLMModel
 RLMSubagent
 ```
+
+Use `cwd="../other-project"` to start a child in another existing directory. Relative paths resolve from the parent session's working directory, not the Python process directory. Explicit paths are canonicalized and validated before child allocation. The child uses that directory for tools and `AGENTS.md` discovery; the parent is unchanged. Omitted `cwd` (or Python `None`) keeps existing inheritance. Missing paths and regular files fail without admitting a child.
+
+This option travels through the local kernel host and child-runtime admission, not a daemon protocol command. Older hosts reject explicit `cwd` as an unsupported spawn keyword; calls that omit it retain their existing request shape. No daemon capability or startup change is required. Inline children retain inherited extensions and skills while discovering context files at the selected directory.
 
 The kernel bootstrap places the `rlm` object in the user namespace, so a cell calls `await rlm.spawn("subtask", name="worker")`. The `rlm` object itself is not callable, and the old `rlm.run` attribute is gone; both raise an error naming `rlm.spawn`.
 

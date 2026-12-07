@@ -118,6 +118,27 @@ class RlmSubagentRegistryTest(unittest.TestCase):
         self.assertEqual(result.name, "api-reviewer")
         self.assertEqual(result.model, "deepseek/deepseek-v4-flash")
 
+    def test_papi_21_spawn_forwards_cwd_only_when_provided(self) -> None:
+        payload = {
+            "rlm_child_id": "sub-cwd",
+            "name": "worker",
+            "session_dir": "/tmp/parent/sub-cwd",
+            "model": "provider/model",
+        }
+        for spawn in (rlm_module.spawn, rlm_module.rlm.spawn):
+            for options in ({}, {"cwd": None}, {"cwd": "/tmp/child work"}, {"cwd": "relative/path"}, {"cwd": ""}):
+                with self.subTest(spawn=spawn.__qualname__, options=options):
+                    host_request = AsyncMock(return_value=payload)
+                    with patch.object(rlm_module, "host_request", host_request):
+                        result = asyncio.run(spawn("task", name="worker", **options))
+                    expected_kwargs = {"name": "worker"}
+                    if options.get("cwd") is not None:
+                        expected_kwargs["cwd"] = options["cwd"]
+                    host_request.assert_awaited_once_with(
+                        "rlm.run", {"prompt": "task", "kwargs": expected_kwargs},
+                    )
+                    self.assertEqual(result.session_dir, Path(payload["session_dir"]))
+
     def test_requires_an_explicit_child_name(self) -> None:
         host_request = AsyncMock()
         with patch.object(rlm_module, "host_request", host_request):

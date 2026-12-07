@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -354,6 +354,39 @@ describe("AgentSession rlm recursion", () => {
 		if (!handler) throw new Error(`Missing ${name} host handler`);
 		return handler;
 	}
+
+	it("PAPI-21: inline children select cwd and context without changing their parent", async () => {
+		const childDir = join(tempDir, "child workspace");
+		mkdirSync(childDir);
+		writeFileSync(join(childDir, "AGENTS.md"), "PAPI21_CHILD_CONTEXT_MARKER");
+		const processCwd = process.cwd();
+		const root = createSession();
+		const parentPrompt = root.systemPrompt;
+		const explicit = await root.runRlmChild("inspect cwd", { name: "explicit", cwd: "child workspace" });
+		const inherited = await root.runRlmChild("inherit cwd", { name: "inherited" });
+		const collected = await root.collectRlmChildren([], 10_000);
+		expect(collected.results).toEqual([
+			expect.objectContaining({ status: "done", settled: true }),
+			expect.objectContaining({ status: "done", settled: true }),
+		]);
+		const child = root.getRlmChildSession(explicit.rlm_child_id)!;
+		expect(child.sessionManager.getCwd()).toBe(realpathSync(childDir));
+		expect(child.systemPrompt).toContain("PAPI21_CHILD_CONTEXT_MARKER");
+		expect(SessionManager.open(child.sessionFile!).getCwd()).toBe(realpathSync(childDir));
+		expect(root.getRlmChildSession(inherited.rlm_child_id)!.sessionManager.getCwd()).toBe(tempDir);
+		expect(root.sessionManager.getCwd()).toBe(tempDir);
+		expect(root.systemPrompt).toBe(parentPrompt);
+		expect(process.cwd()).toBe(processCwd);
+	});
+
+	it.each(["missing", "AGENTS.md", "", 7])("PAPI-21: invalid cwd %s admits no inline child", async (cwd) => {
+		writeFileSync(join(tempDir, "AGENTS.md"), "file, not a directory");
+		const root = createSession();
+		const before = readdirSync(tempDir, { recursive: true });
+		await expect(root.runRlmChild("invalid", { name: "invalid", cwd })).rejects.toThrow(/cwd/);
+		expect((await root.listRlmSubagents()).subagents).toEqual([]);
+		expect(readdirSync(tempDir, { recursive: true })).toEqual(before);
+	});
 
 	it("PAPI-20: reopens the same session under its Python self-rename name", async () => {
 		const root = createSession();
