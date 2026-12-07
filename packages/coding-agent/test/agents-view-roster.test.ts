@@ -14,7 +14,12 @@ import {
 } from "../src/modes/daemon/agent-roster.js";
 import { DaemonCatalogClient } from "../src/modes/daemon/daemon-catalog-process.js";
 import { DaemonClient } from "../src/modes/daemon/daemon-client.js";
-import type { DaemonOutbound } from "../src/modes/daemon/daemon-protocol.js";
+import {
+	DAEMON_PROTOCOL_NAME,
+	DAEMON_PROTOCOL_VERSION,
+	DAEMON_SCHEMA_REVISION,
+	type DaemonOutbound,
+} from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import { RlmSpawnLedger } from "../src/modes/daemon/rlm-ledger.js";
@@ -82,6 +87,31 @@ function fakeRosterClient(roster: AgentRosterEntry[], supported = true): FakeCli
 }
 
 describe("agents-view roster store", () => {
+	it("PAPI-57: negotiates note metadata without requiring it to attach to an older daemon", async () => {
+		const entry = ledgerEntry(
+			{ id: "child", sessionId: "child", runtimeKind: "subagent", progressNote: "verifying" },
+			{ status: "running" },
+		);
+		const client = fakeRosterClient([entry]);
+		const store = new AgentsViewRosterStore();
+		for (const [schemaRevision, serverCapabilities, expected] of [
+			[34, ["agent_roster"], undefined],
+			[DAEMON_SCHEMA_REVISION, ["agent_roster", "roster_child_progress_notes"], "verifying"],
+		] as const) {
+			client.hello = {
+				type: "daemon_hello",
+				protocol: { name: DAEMON_PROTOCOL_NAME, version: DAEMON_PROTOCOL_VERSION },
+				schemaRevision,
+				serverCapabilities,
+			};
+			await expect(store.attach(client as never)).resolves.toBe(true);
+			expect(store.summaries().map((summary) => [summary.sessionId, summary.progressNote])).toEqual([
+				["child", expected],
+			]);
+		}
+		await store.dispose();
+	});
+
 	it("owns the subscription lifecycle: capability miss, raced pushes, hello re-key, attach/dispose races", async () => {
 		const unsupported = fakeRosterClient([], false);
 		await expect(new AgentsViewRosterStore().attach(unsupported as never)).resolves.toBe(false);
@@ -322,7 +352,21 @@ describe("supervisor roster subscription", () => {
 					summary({ id: "parent-active", sessionId: "parent", activeSessionId: "parent-active" }),
 				),
 			);
-			internals.writeRosterEntry(barChild("child-a", { activeSessionId: "child-a-active", isSessionActive: true }));
+			internals.writeRosterEntry(
+				barChild("child-a", {
+					activeSessionId: "child-a-active",
+					isSessionActive: true,
+					progressNote: "checking the result",
+				}),
+			);
+			// The existing protocol-7 subscriber still receives ordinary, usable roster rows.
+			const currentSnapshot = await client.request({ type: "roster_subscribe" });
+			if (!currentSnapshot.success) throw new Error(currentSnapshot.error);
+			const child = (currentSnapshot.data as { roster: AgentRosterEntry[] }).roster.find(
+				(entry) => entry.agentId === "parent-active#child-a",
+			);
+			expect(child).toMatchObject({ status: "running", summary: { activeSessionId: "child-a-active" } });
+			expect(child?.summary.progressNote).toBe("checking the result");
 			const barClient = new DaemonClient(socketPath);
 			await barClient.connect();
 			await barClient.waitForHello();

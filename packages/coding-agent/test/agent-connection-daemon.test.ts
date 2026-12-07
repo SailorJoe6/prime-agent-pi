@@ -2,6 +2,7 @@ import { PassThrough } from "node:stream";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it, vi } from "vitest";
+import * as outputGuard from "../src/core/output-guard.js";
 import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
 import type {
 	AgentConnectionEvent,
@@ -17,6 +18,7 @@ import {
 	type DaemonTransportClient,
 } from "../src/modes/daemon/daemon-client.js";
 import {
+	DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	DAEMON_PROTOCOL_INFO,
 	DAEMON_SCHEMA_REVISION,
 	type DaemonAttachResult,
@@ -29,6 +31,7 @@ import {
 import { DaemonRoutedClient } from "../src/modes/daemon/daemon-routed-client.js";
 import type { DaemonWorkerClient } from "../src/modes/daemon/daemon-worker-client.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
+import { runPrintModeWithConnection } from "../src/modes/print-mode.js";
 import { attachJsonlLineReader, serializeJsonLine } from "../src/modes/rpc/jsonl.js";
 import { getCodingAgentFixtureModel } from "./fixture-models.js";
 
@@ -872,7 +875,146 @@ function emitSequencedQueueUpdate(client: FakeDaemonClient, activeSessionId: str
 	});
 }
 
+describe("daemon-backed print mode", () => {
+	it("PAPI-40 streams the late parent reply in JSON before exiting", async () => {
+		const client = new FakeDaemonClient();
+		client.serverCapabilities.add("rlm_quiescence_barrier");
+		const connection = await DaemonAgentConnection.attach(asDaemonClient(client), "active-1");
+		const header = {
+			type: "session",
+			id: "session-current",
+			timestamp: "2026-01-01T00:00:00.000Z",
+			cwd: "/tmp/project",
+		};
+		const initial = { type: "message_end", message: fauxAssistantMessage("Initial parent turn") } as const;
+		const late = {
+			type: "message_end",
+			message: fauxAssistantMessage("Parent incorporated the child reply"),
+		} as const;
+		const sendEvent = (event: typeof initial | typeof late) =>
+			client.emitMessage({ type: "session_event", activeSessionId: "active-1", event });
+
+		let enterBarrier!: () => void;
+		const barrierEntered = new Promise<void>((resolve) => {
+			enterBarrier = resolve;
+		});
+		let releaseBarrier!: () => void;
+		const barrierReleased = new Promise<void>((resolve) => {
+			releaseBarrier = resolve;
+		});
+		const request = client.request.bind(client);
+		vi.spyOn(client, "request").mockImplementation(async (command, ...options) => {
+			if (command.type === "get_session_header") return success(command.id, command.type, { header });
+			if (command.type === "prompt_and_wait") sendEvent(initial);
+			if (command.type === "wait_for_headless_completion" && command.waitForRlmQuiescence) {
+				enterBarrier();
+				await barrierReleased;
+			}
+			return request(command, ...options);
+		});
+		const stdout = vi.spyOn(outputGuard, "writeRawStdout").mockImplementation(() => {});
+		const output = () => stdout.mock.calls.map(([line]) => line).join("");
+		const jsonl = (...records: unknown[]) => records.map((record) => `${JSON.stringify(record)}\n`).join("");
+		const print = runPrintModeWithConnection(connection, { mode: "json", initialMessage: "Delegate work" });
+		try {
+			const first = await Promise.race([barrierEntered.then(() => "barrier"), print.then(() => "exit")]);
+			expect(first).toBe("barrier");
+			expect(output()).toBe(jsonl(header, initial));
+			sendEvent(late);
+			releaseBarrier();
+			await expect(print).resolves.toBe(0);
+			expect(output()).toBe(jsonl(header, initial, late));
+		} finally {
+			releaseBarrier();
+			await print.catch(() => {});
+			stdout.mockRestore();
+		}
+	});
+
+	it("PAPI-40 fails without printing an unsettled answer when the daemon lacks the barrier", async () => {
+		const client = new FakeDaemonClient();
+		const connection = await DaemonAgentConnection.attach(asDaemonClient(client), "active-1");
+		const stdout = vi.spyOn(outputGuard, "writeRawStdout").mockImplementation(() => {});
+		const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await expect(
+				runPrintModeWithConnection(connection, { mode: "text", initialMessage: "Delegate work" }),
+			).resolves.toBe(1);
+			expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/RLM quiescence barriers.*restart the daemon/i));
+			expect(stdout).not.toHaveBeenCalled();
+			expect(client.requests.map(({ type }) => type)).toEqual(["attach", "prompt_and_wait", "detach"]);
+		} finally {
+			stderr.mockRestore();
+			stdout.mockRestore();
+		}
+	});
+});
+
 describe("DaemonAgentConnection", () => {
+	it.each([
+		["current daemon", true, true, false],
+		["old daemon", false, false, false],
+		["old schema even with the capability", false, true, false],
+		["current schema without the capability", true, false, false],
+		["current supervisor with an old direct worker", false, false, true],
+	] as const)(
+		"PAPI-32 negotiates interruption metadata without blocking attach: %s",
+		async (_, current, advertised, routed) => {
+			const endpoint = new FakeDaemonClient();
+			endpoint.hello = {
+				...endpoint.hello!,
+				schemaRevision: current ? DAEMON_SCHEMA_REVISION : 33,
+				serverCapabilities: advertised ? DAEMON_DEFAULT_SERVER_CAPABILITIES : [],
+			};
+			const supervisor = new FakeDaemonClient();
+			supervisor.hello = { ...supervisor.hello!, serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES };
+			const result: AgentMessage = {
+				role: "toolResult",
+				toolCallId: "quiet-call",
+				toolName: "quiet",
+				content: [{ type: "text", text: "Tool execution aborted" }],
+				isError: true,
+				timestamp: 1,
+				...(current || routed ? { interrupted: { elapsedMs: 1_025 } } : {}),
+			};
+			endpoint.attachResultFactory = (command) =>
+				createAttachResult(command.activeSessionId, command.clientId, command.capabilities, 12, {
+					messages: [result],
+				});
+			const client = routed
+				? new DaemonRoutedClient(asDaemonClient(supervisor), endpoint as unknown as DaemonWorkerClient)
+				: asDaemonClient(endpoint);
+			const connection = await DaemonAgentConnection.attach(client, "active-1");
+			try {
+				const present = (message: AgentMessage) =>
+					message.role === "toolResult" && connection.supportsToolResultInterruption()
+						? message.interrupted?.elapsedMs
+						: undefined;
+				const supported = current && advertised;
+				const snapshot = await connection.getInitialSnapshot();
+				expect(snapshot.messages).toEqual([result]);
+				expect(connection.supportsToolResultInterruption()).toBe(supported);
+				expect(present(snapshot.messages[0]!)).toBe(supported ? 1_025 : undefined);
+
+				const live: AgentMessage[] = [];
+				connection.subscribe((update) => {
+					if (update.type === "session_event" && update.event.type === "message_end")
+						live.push(update.event.message);
+				});
+				endpoint.emitMessage({
+					type: "session_event",
+					activeSessionId: "active-1",
+					event: { type: "message_end", message: result },
+				});
+				await connection.flushBufferedSessionEvents();
+				expect(live).toEqual([result]);
+				expect(present(live[0]!)).toBe(supported ? 1_025 : undefined);
+			} finally {
+				await connection.dispose();
+			}
+		},
+	);
+
 	it("PAPI-14: negotiates factory commands with the attached direct worker, not the supervisor", async () => {
 		const supervisor = new FakeDaemonClient();
 		supervisor.serverCapabilities.add("factory_runs");

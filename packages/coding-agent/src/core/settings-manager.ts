@@ -14,6 +14,7 @@ export interface CompactionSettings {
 	enabled?: boolean; // default: true
 	reserveTokens?: number; // default: 16384
 	keepRecentTokens?: number; // default: 20000
+	thresholdPercent?: number; // default: 95; finite values from 1 through 100, including fractions
 	agentCallable?: boolean; // default: true - expose the compact skill so the model can request compaction
 }
 
@@ -164,6 +165,8 @@ export type McpServerConfig =
 			oauth?: boolean;
 			/** Pre-registered OAuth client id for this server (optional). */
 			oauthClientId?: string;
+			/** Exact registered loopback redirect URI for the pre-registered OAuth client. */
+			oauthRedirectUri?: string;
 			/**
 			 * Env var holding the OAuth client secret. When set, a missing or
 			 * empty env value fails the login/refresh — never a stale stored
@@ -220,6 +223,7 @@ export interface Settings {
 	followUpMode?: "all" | "one-at-a-time";
 	theme?: string;
 	compaction?: CompactionSettings;
+	harnessRefinements?: boolean; // Global-only master switch; default: true
 	autoRefine?: AutoRefineSettings;
 	agentTraces?: AgentTracesSettings;
 	telemetry?: TelemetrySettings;
@@ -459,6 +463,7 @@ export class SettingsManager {
 	private globalSettingsLoadError: Error | null = null; // Track if global settings file had parse errors
 	private projectSettingsLoadError: Error | null = null; // Track if project settings file had parse errors
 	private writeQueue: Promise<void> = Promise.resolve();
+	private pendingHarnessRefinements: { enabled: boolean } | undefined;
 	private errors: SettingsError[];
 
 	private constructor(
@@ -1084,16 +1089,59 @@ export class SettingsManager {
 		return this.settings.compaction?.keepRecentTokens ?? 20000;
 	}
 
+	getCompactionThresholdPercent(): number {
+		for (const settings of [this.runtimeOverrides, this.projectSettings, this.globalSettings]) {
+			const value = settings.compaction?.thresholdPercent;
+			if (typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 100) {
+				return value;
+			}
+		}
+		return 95;
+	}
+
 	getCompactionAgentCallable(): boolean {
 		return this.settings.compaction?.agentCallable ?? true;
 	}
 
-	getCompactionSettings(): { enabled: boolean; reserveTokens: number; keepRecentTokens: number } {
+	getCompactionSettings(): {
+		enabled: boolean;
+		reserveTokens: number;
+		keepRecentTokens: number;
+		thresholdPercent: number;
+	} {
 		return {
 			enabled: this.getCompactionEnabled(),
 			reserveTokens: this.getCompactionReserveTokens(),
 			keepRecentTokens: this.getCompactionKeepRecentTokens(),
+			thresholdPercent: this.getCompactionThresholdPercent(),
 		};
+	}
+
+	getHarnessRefinementsEnabled(): boolean {
+		if (this.pendingHarnessRefinements) return this.pendingHarnessRefinements.enabled;
+		try {
+			// Attached UIs and workers have separate managers; read the persisted global choice at each gate.
+			this.storage.withLock("global", (current) => {
+				const settings: unknown = current === undefined ? {} : JSON.parse(current);
+				if (isSettingsObject(settings))
+					this.globalSettings.harnessRefinements = settings.harnessRefinements !== false;
+				return undefined;
+			});
+		} catch {
+			// As with reload(), retain the last readable preference on storage errors.
+		}
+		return this.globalSettings.harnessRefinements !== false;
+	}
+
+	setHarnessRefinementsEnabled(enabled: boolean): void {
+		const pending = { enabled };
+		this.pendingHarnessRefinements = pending;
+		this.globalSettings.harnessRefinements = enabled;
+		this.markModified("harnessRefinements");
+		this.save();
+		void this.writeQueue.then(() => {
+			if (this.pendingHarnessRefinements === pending) this.pendingHarnessRefinements = undefined;
+		});
 	}
 
 	getAutoRefineSettings(): { enabled: boolean; turnInterval: number; compact: boolean; cooldownMs: number } {

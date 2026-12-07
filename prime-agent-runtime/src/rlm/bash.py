@@ -13,9 +13,9 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast, overload
 
 from . import _winjob
 
@@ -41,6 +41,7 @@ _COMPLETION_SUFFIX = b"\x1f"
 _CANCEL_TERM_GRACE = 0.5
 _CANCEL_KILL_WAIT = 2.0
 _COMPLETION_NOTICE_COMMAND_CAP = 1000
+_BASH_COMMAND_MIME = "application/vnd.prime-agent.bash-command+json"
 _ASYNCIO_WRAPPER_CALLBACKS = {
     ("asyncio.tasks", "gather.<locals>._done_callback"),
     ("asyncio.tasks", "shield.<locals>._inner_done_callback"),
@@ -67,7 +68,7 @@ def _current_cell_completion_context() -> tuple[asyncio.Event, asyncio.Task[Any]
     return None
 
 
-def _consume_notice_task(task: asyncio.Task[None]) -> None:
+def _consume_notice_task(task: asyncio.Task[Any]) -> None:
     """Retrieve detached notifier failures so they never become loop warnings."""
     if not task.cancelled():
         task.exception()
@@ -173,6 +174,21 @@ class BashResult:
     duration: float
 
 
+@dataclass(frozen=True)
+class BashSnapshot:
+    """Output so far from an opted-in bounded await; handle retains the result."""
+
+    output: str
+    exit_code: None
+    running: Literal[True]
+    duration: float
+    handle: BashHandle
+
+
+# Keep the result's original serialization identity; the lean handle imports it.
+from .persistent_shell import PersistentShellHandle
+
+
 class _BoundedBuffer:
     """First _HEAD_CAP bytes plus a rolling _TAIL_CAP-byte tail; the middle is dropped."""
 
@@ -239,10 +255,12 @@ class BashHandle:
         import asyncio
 
         self.command = command
+        self._yield_after: float | None = None
         completion_context = _current_cell_completion_context()
         self._creating_cell_finished = completion_context[0] if completion_context else None
         self._creating_cell_task = completion_context[1] if completion_context else None
         self._awaited_by_creating_cell = False
+        self._completion_notice_loop: asyncio.AbstractEventLoop | None = None
         self._buffer = _BoundedBuffer()
         self._done = threading.Event()
         self._eof = threading.Event()
@@ -704,6 +722,7 @@ class BashHandle:
             repl.emit({"application/vnd.prime-agent.bash-activity+json": {**activity, "active": False}})
             raise
         task.add_done_callback(_consume_notice_task)
+        self._completion_notice_loop = loop
 
     async def _notify_background_completion(
         self, cell_finished: asyncio.Event, activity: dict[str, Any]
@@ -920,7 +939,27 @@ class BashHandle:
         if delivered:
             _record_journal(self._pid, active=False)
 
-    def __await__(self) -> Generator[Any, None, BashResult]:
+    async def _bounded_wait(self, wait: Awaitable[BashResult], bound: float | None) -> BashResult | None:
+        if bound is None:
+            return await wait
+        task = asyncio.ensure_future(wait)
+        try:
+            done, _ = await asyncio.wait({task}, timeout=bound)
+        except asyncio.CancelledError:
+            # Preserve owned kill-and-confirm and background detach semantics.
+            task.cancel()
+            while not task.done():
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    continue
+            raise
+        if task in done:
+            return task.result()
+        task.add_done_callback(_consume_notice_task)
+        return None
+
+    def __await__(self) -> Generator[Any, None, BashResult | BashSnapshot]:
         # A handle awaited before any other API use is a one-shot command tied
         # to the await (kill-on-cancel); touching the handle API first marks it
         # as a deliberate background handle whose awaits only wait.
@@ -933,12 +972,30 @@ class BashHandle:
         wait = self._wait_owned() if owned else self._wait()
         self._released = True
         completed = False
+        yielded = False
+        # A worker's temporary loop can cancel its notifier before the cell ends.
+        bound = (
+            self._yield_after
+            if self._creating_cell_task is not None
+            and self._completion_notice_loop is self._creating_cell_task.get_loop()
+            and os.environ.get("PRIME_AGENT_BASH_COMPLETION_NOTICES") == "1"
+            else None
+        )
         try:
-            result = yield from wait.__await__()
+            result = yield from self._bounded_wait(wait, bound).__await__()
+            if result is None:
+                yielded = True
+                return BashSnapshot(
+                    output=self._buffer.text(),
+                    exit_code=None,
+                    running=True,
+                    duration=time.monotonic() - self._started,
+                    handle=self,
+                )
             completed = True
             return result
         finally:
-            if (completed or owned) and (
+            if not yielded and (completed or owned) and (
                 creating_cell_waited
                 or _creating_cell_waits_for(self._creating_cell_task, current_task)
             ):
@@ -951,8 +1008,35 @@ class BashHandle:
         return f"<BashHandle pid={self._pid} {state} command={self.command!r}>"
 
 
-def bash(command: str) -> BashHandle:
+@overload
+def bash(command: str, *, persistent: Literal[False] = False, yield_after: float | None = None) -> BashHandle: ...
+
+
+@overload
+def bash(command: str, *, persistent: Literal[True]) -> PersistentShellHandle: ...
+
+
+@overload
+def bash(command: str, *, persistent: bool, yield_after: float | None = None) -> BashHandle | PersistentShellHandle: ...
+
+
+def bash(
+    command: str, *, persistent: bool = False, yield_after: float | None = None
+) -> BashHandle | PersistentShellHandle:
     """Start a shell command immediately; await the handle for the result.
+
+    `yield_after=10` opts ordinary commands into bounded awaits (positive seconds,
+    capped at 300). With host completion delivery wired, a timeout returns a
+    BashSnapshot with output so far, running=True, exit_code=None and the live
+    .handle. End the turn and collect its final result on completion. Omitted
+    bounds and unwired/standalone callers wait for the original BashResult.
+    Cancelling before the bound preserves the ownership rules below; after
+    yielding the handle is background work. Persistent shells do not opt in.
+
+    `persistent=True` returns a read-only durable handle in saved POSIX sessions.
+    Keep its shell_id and use recover_shell(shell_id) after kernel restart.
+    Persistent awaits detach on cancellation; they never signal a saved PID.
+    Ordinary calls below retain their existing lifecycle and result semantics.
 
     `await bash(cmd)` is a one-shot: cancelling the await (e.g. an interrupt)
     kills the command's process group. `h = bash(cmd)` used as a background
@@ -968,8 +1052,39 @@ def bash(command: str) -> BashHandle:
     """
     if not isinstance(command, str) or not command:
         raise TypeError("command must be a non-empty str")
+    if yield_after is not None:
+        import math
+
+        if isinstance(yield_after, bool) or not isinstance(yield_after, (int, float)):
+            raise TypeError("yield_after must be a positive finite number or None")
+        if not math.isfinite(yield_after) or yield_after <= 0:
+            raise ValueError("yield_after must be a positive finite number or None")
+        if persistent:
+            raise ValueError("yield_after is only supported for ordinary bash commands")
+        yield_after = min(yield_after, 300.0)
+    if persistent:
+        from ._persistent_shell import start
+
+        return start(command)
     _install_shutdown_hook()
-    return BashHandle(command)
+    handle = BashHandle(command)
+    handle._yield_after = yield_after
+    repl = sys.modules.get("rlm.repl")
+    if repl is not None and repl.is_active() and repl.current_cell_completion_context() is not None:
+        repl.emit({
+            _BASH_COMMAND_MIME: {
+                "command": command[:_COMPLETION_NOTICE_COMMAND_CAP],
+                "lines": sum(1 for line in command.splitlines() if line.strip()),
+            }
+        })
+    return handle
+
+
+def recover_shell(shell_id: str) -> PersistentShellHandle:
+    """Recover an opted-in job in this saved session, never start it again."""
+    from ._persistent_shell import recover
+
+    return recover(shell_id)
 
 
 def _shell() -> str:

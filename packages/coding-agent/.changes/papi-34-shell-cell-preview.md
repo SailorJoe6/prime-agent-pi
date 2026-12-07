@@ -1,0 +1,1 @@
+- Changed collapsed shell-heavy Python cards to preview the first command actually launched and count additional commands.

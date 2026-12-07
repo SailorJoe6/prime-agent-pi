@@ -193,6 +193,7 @@ describe("IpythonKernelProvisioner", () => {
 			env: {
 				PYTHONPATH: join(runtime, "src"),
 				PRIME_AGENT_CODING_AGENT_DIR: tempDir,
+				PRIME_AGENT_FACTORY_SETTINGS_PATH: join(tempDir, "settings.json"),
 				PRIME_AGENT_MACHINES_DIR: join(tempDir, "machines"),
 				RLM_HARNESS_STATE_DIR: join(tempDir, "harness"),
 			},
@@ -368,7 +369,7 @@ await host_request("test_barrier")
 							[
 								"from rlm.machine_library import select_factory",
 								"from rlm.harness import HarnessState",
-								"print(select_factory('papi-14-personal-fixture', HarnessState())['states'][0]['id'])",
+								`print(select_factory('papi-14-personal-fixture', HarnessState(${JSON.stringify(join(tempDir, "harness", "state.json"))}))['states'][0]['id'])`,
 							].join("\n"),
 						),
 					).resolves.toEqual([{ type: "text", text: "fixture\n" }]);

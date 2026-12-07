@@ -29,10 +29,15 @@ Both use the same structured summary format and track file operations cumulative
 Auto-compaction triggers when:
 
 ```
-contextTokens > contextWindow - reserveTokens
+requested = contextWindow * thresholdPercent / 100
+retentionFloor = keepRecentTokens + 2 * reserveTokens + 1
+threshold = min(max(requested, retentionFloor), contextWindow - reserveTokens)
+contextTokens > threshold
 ```
 
-By default, `reserveTokens` is 16384 tokens (configurable in `~/.prime/agent/settings.json` or `<project-dir>/.prime/agent/settings.json`). This leaves room for the LLM's response.
+`compaction.thresholdPercent` defaults to `95`. Set a finite number from `1` through `100`; fractions are allowed. Invalid values are treated as unset, falling back to a valid global value or the default. Configure it in `~/.prime/agent/settings.json` or `<project-dir>/.prime/agent/settings.json`.
+
+The retention floor budgets for retained history and summaries. Actual provider usage can still exceed this estimate. After a compaction, the built-in automatic summarizer requires a cut that advances past the previous retained boundary and has new messages to summarize, so fresh usage alone cannot repeatedly summarize the same history. The `session_before_compact` hook can still provide its own summary and retained boundary when the built-in cut cannot advance. If the hook supplies no summary, the built-in no-progress check still applies. The ceiling preserves response headroom (`reserveTokens`, default 16384); it wins if the floor and ceiling conflict. Stale pre-compaction usage is ignored. These threshold checks do not change manual, overflow, or model-requested compaction, summary budgets, or extension hooks.
 
 You can also trigger manually with `/compact [instructions]`, where optional instructions focus the summary — for example `/compact focus on the auth refactor, remember the exact migration command`. The instructions are passed to the summarization prompt with high priority, persisted on the `CompactionEntry`, and shown on the `[compaction]` message in the TUI.
 
@@ -105,6 +110,8 @@ Split turn (one huge turn exceeds budget):
 For split turns, Prime Agent generates two summaries and merges them:
 1. **History summary**: Previous context (if any)
 2. **Turn prefix summary**: The early part of the split turn
+
+The prefix summary asks for outstanding work started in the discarded prefix and still in flight: subagents, background bash work, heartbeats, or the active goal. It asks for `(none)` when nothing qualifies, even when there is no separate history summary.
 
 ### Cut Point Rules
 
@@ -232,6 +239,12 @@ Both compaction and branch summarization use the same structured format:
 ### Blocked
 - [Issues, if any]
 
+## Outstanding Work
+- [Known in-flight children: name, task, status; rlm.list_subagents()]
+- [Pending background jobs: command, status, existing result or notification delivery path]
+- [Active goal or heartbeats: objective or schedule; goal.get() and rlm_heartbeat.list()]
+- [Or "(none)" if no outstanding work is known]
+
 ## Key Decisions
 - **[Decision]**: [Rationale]
 
@@ -250,6 +263,10 @@ path/to/file2.ts
 path/to/changed.ts
 </modified-files>
 ```
+
+The default initial, update, and branch summary requests ask for known outstanding work alongside ordinary progress. Update requests ask to retain still-pending items from the previous summary and update or remove them when newer evidence changes their status. Recovery context includes child lookup pointers, pending job result or notification delivery paths (such as a saved output path or the `[bash-done]` completion follow-up), and goal or heartbeat lookup pointers. A missing Python handle must not be treated as awaitable.
+
+This is guidance to the summarizing model, not a live inventory or a guarantee that every item will appear in its output. It does not restart work, replay jobs, or deliver results. Custom summary hooks and replacement branch instructions still control their own output.
 
 ### Message Serialization
 
@@ -383,6 +400,7 @@ Configure compaction in `~/.prime/agent/settings.json` or `<project-dir>/.prime/
 {
   "compaction": {
     "enabled": true,
+    "thresholdPercent": 95,
     "reserveTokens": 16384,
     "keepRecentTokens": 20000
   }
@@ -392,6 +410,7 @@ Configure compaction in `~/.prime/agent/settings.json` or `<project-dir>/.prime/
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `enabled` | `true` | Enable auto-compaction |
+| `thresholdPercent` | `95` | Automatic trigger percentage (1–100, fractions allowed), subject to the retention floor and headroom ceiling |
 | `reserveTokens` | `16384` | Tokens to reserve for LLM response |
 | `keepRecentTokens` | `20000` | Recent tokens to keep (not summarized) |
 

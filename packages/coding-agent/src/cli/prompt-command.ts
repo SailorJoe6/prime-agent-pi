@@ -1,8 +1,12 @@
 import { statSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { AuthStorage } from "../core/auth-storage.js";
 import { COMPACT_SKILL_NAME } from "../core/compaction/compaction.js";
 import { getLocalGenericMcpServers } from "../core/mcp/generic-servers.js";
+import { resolveModelPrompts } from "../core/model-prompts.js";
+import { ModelRegistry } from "../core/model-registry.js";
+import { resolveCliModel } from "../core/model-resolver.js";
 import { DefaultResourceLoader } from "../core/resource-loader.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { previewSystemPrompt } from "../core/system-prompt.js";
@@ -44,6 +48,25 @@ export async function runPromptCommand(args: string[]): Promise<void> {
 	const defaultModel = settings.getDefaultModel();
 	const defaultProvider = settings.getDefaultProvider();
 	const modelInput = model ?? (defaultModel && defaultProvider ? `${defaultProvider}/${defaultModel}` : undefined);
+	const customPrompt = loader.getSystemPrompt();
+	const resolved =
+		!customPrompt && model
+			? resolveCliModel({
+					cliModel: model,
+					modelRegistry: ModelRegistry.create(AuthStorage.inMemory(), join(agentDir, "models.json")),
+				})
+			: undefined;
+	const modelIdentity = model
+		? resolved?.model
+		: defaultProvider && defaultModel
+			? { provider: defaultProvider, id: defaultModel }
+			: undefined;
+	const additions = customPrompt
+		? { text: "", diagnostics: [] }
+		: resolveModelPrompts({ agentDir, model: modelIdentity });
+	for (const diagnostic of [resolved?.error, resolved?.warning, ...additions.diagnostics]) {
+		if (diagnostic) console.warn(diagnostic);
+	}
 	const { skills } = loader.getSkills();
 	const {
 		instructions,
@@ -51,7 +74,8 @@ export async function runPromptCommand(args: string[]): Promise<void> {
 		dynamic,
 	} = previewSystemPrompt({
 		cwd,
-		customPrompt: loader.getSystemPrompt(),
+		modelPromptAdditions: additions.text,
+		customPrompt,
 		appendSystemPrompt: loader.getAppendSystemPrompt().join("\n\n"),
 		contextFiles: loader.getAgentsFiles().agentsFiles,
 		skills: settings.getCompactionAgentCallable()

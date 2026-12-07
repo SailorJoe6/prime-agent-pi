@@ -14,6 +14,7 @@ import {
 	createCompactionSummaryMessage,
 	createCustomMessage,
 	HARNESS_DIGEST_CUSTOM_TYPE,
+	type LlmContextPolicy,
 } from "../messages.js";
 import { completeWithProviderRetry, type ProviderRetryPolicy } from "../provider-retry.js";
 import { buildSessionContext, type CompactionEntry, type SessionEntry } from "../session-manager.js";
@@ -120,12 +121,14 @@ export interface CompactionSettings {
 	enabled: boolean;
 	reserveTokens: number;
 	keepRecentTokens: number;
+	thresholdPercent?: number;
 }
 
 export const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = {
 	enabled: true,
 	reserveTokens: 16384,
 	keepRecentTokens: 20000,
+	thresholdPercent: 95,
 };
 /**
  * Calculate total context tokens from usage.
@@ -215,13 +218,22 @@ export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEst
 	};
 }
 
+/** Automatic compaction must fit retained history and summaries without consuming response headroom. */
+export function getCompactionThreshold(contextWindow: number, settings: CompactionSettings): number {
+	const value = settings.thresholdPercent;
+	const percent = typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 100 ? value : 95;
+	const requested = (contextWindow * percent) / 100;
+	const floor = settings.keepRecentTokens + 2 * settings.reserveTokens + 1;
+	return Math.min(Math.max(requested, floor), contextWindow - settings.reserveTokens);
+}
+
 /**
  * Check if compaction should trigger based on context usage.
  */
 export function shouldCompact(contextTokens: number, contextWindow: number, settings: CompactionSettings): boolean {
 	if (!settings.enabled) return false;
 	if (contextWindow <= 0) return false;
-	return contextTokens > contextWindow - settings.reserveTokens;
+	return contextTokens > getCompactionThreshold(contextWindow, settings);
 }
 /**
  * Estimate token count for a message using chars/4 heuristic.
@@ -452,6 +464,12 @@ Use this EXACT format:
 ### Blocked
 - [Issues preventing progress, if any]
 
+## Outstanding Work
+- [Known in-flight children: name / task / status (recovery pointer: rlm.list_subagents())]
+- [Pending background jobs: command / status / existing result or notification delivery path, such as a saved output path or the [bash-done] completion follow-up; do not assume a lost handle can be awaited]
+- [Active goal or heartbeats: objective / schedule (lookup pointers: goal.get() and rlm_heartbeat.list())]
+- [Or "(none)" if no outstanding work is known]
+
 ## Key Decisions
 - **[Decision]**: [Brief rationale]
 
@@ -474,6 +492,7 @@ Update the existing structured summary with new information. RULES:
 - ADD new progress, decisions, and context from the new messages
 - UPDATE the Progress section: move items from "In Progress" to "Done" when completed
 - UPDATE "Next Steps" based on what was accomplished
+- PRESERVE still-pending items in "Outstanding Work" from the previous summary; update or remove them when newer evidence changes their status
 - PRESERVE exact file paths, function names, and error messages
 - If something is no longer relevant, you may remove it
 
@@ -494,6 +513,12 @@ Use this EXACT format:
 
 ### Blocked
 - [Current blockers - remove if resolved]
+
+## Outstanding Work
+- [Known in-flight children: name / task / status (recovery pointer: rlm.list_subagents())]
+- [Pending background jobs: command / status / existing result or notification delivery path, such as a saved output path or the [bash-done] completion follow-up; do not assume a lost handle can be awaited]
+- [Active goal or heartbeats: objective / schedule (lookup pointers: goal.get() and rlm_heartbeat.list())]
+- [Or "(none)" if no outstanding work is known]
 
 ## Key Decisions
 - **[Decision]**: [Brief rationale] (preserve all previous, add new)
@@ -538,11 +563,12 @@ export async function generateSummary(
 	retry?: ProviderRetryPolicy,
 	sessionId?: string,
 	recentStateAnchor?: string,
+	contextPolicy?: LlmContextPolicy,
 ): Promise<SummarySlice> {
 	const maxTokens = historySummaryCompletionBudget(reserveTokens);
 
 	// Serialize before the LLM call so it summarizes rather than continues this conversation.
-	const conversationText = serializeConversation(convertToLlm(currentMessages));
+	const conversationText = serializeConversation(convertToLlm(currentMessages, contextPolicy));
 	const promptText = buildHistorySummaryPrompt(
 		conversationText,
 		previousSummary,
@@ -602,6 +628,21 @@ export interface CompactionPreparation {
 	fileOps: FileOperations;
 	/** Compaction settions from settings.jsonl	*/
 	settings: CompactionSettings;
+}
+
+/** Threshold compaction must advance past an existing retained boundary. */
+export function hasCompactionProgress(pathEntries: SessionEntry[], settings: CompactionSettings): boolean {
+	for (let i = pathEntries.length - 1; i >= 0; i--) {
+		const entry = pathEntries[i];
+		if (entry.type !== "compaction") continue;
+		const preparation = prepareCompaction(pathEntries, settings);
+		return (
+			preparation !== undefined &&
+			preparation.firstKeptEntryId !== entry.firstKeptEntryId &&
+			(preparation.messagesToSummarize.length > 0 || preparation.turnPrefixMessages.length > 0)
+		);
+	}
+	return true;
 }
 
 export function prepareCompaction(
@@ -734,6 +775,9 @@ Summarize the prefix to provide context for the retained suffix:
 ## Early Progress
 - [Key decisions and work done in the prefix]
 
+## Outstanding Work
+- [List any subagents, background bash work, heartbeats, and the active goal that were started in the discarded prefix and are still in flight. Write "(none)" if nothing qualifies.]
+
 ## Context for Suffix
 - [Information needed to understand the retained recent work]
 
@@ -811,6 +855,7 @@ export async function compact(
 	summaryCall: SummaryCallRunner = (call) => call(headers),
 	retry?: ProviderRetryPolicy,
 	sessionId?: string,
+	contextPolicy?: LlmContextPolicy,
 ): Promise<CompactionResult> {
 	const {
 		firstKeptEntryId,
@@ -844,6 +889,7 @@ export async function compact(
 							retry,
 							sessionId,
 							recentStateAnchor,
+							contextPolicy,
 						),
 					)
 				: Promise.resolve<SummarySlice>({ summary: "No prior history." }),
@@ -858,6 +904,7 @@ export async function compact(
 					thinkingLevel,
 					retry,
 					sessionId,
+					contextPolicy,
 				),
 			),
 		]);
@@ -878,6 +925,7 @@ export async function compact(
 				retry,
 				sessionId,
 				recentStateAnchor,
+				contextPolicy,
 			),
 		);
 		slices.push(result);
@@ -918,9 +966,10 @@ async function generateTurnPrefixSummary(
 	thinkingLevel?: ThinkingLevel,
 	retry?: ProviderRetryPolicy,
 	sessionId?: string,
+	contextPolicy?: LlmContextPolicy,
 ): Promise<SummarySlice> {
 	const maxTokens = turnPrefixSummaryCompletionBudget(reserveTokens);
-	const llmMessages = convertToLlm(messages);
+	const llmMessages = convertToLlm(messages, contextPolicy);
 	const conversationText = serializeConversation(llmMessages);
 	const promptText = buildTurnPrefixSummaryPrompt(conversationText);
 	const summarizationMessages = [
@@ -968,7 +1017,11 @@ async function generateTurnPrefixSummary(
  * The largest slice wins: routing must fit every request the compaction will
  * issue, not the average. 0 means no summary request is applicable.
  */
-export function estimateSummaryRequestTokens(preparation: CompactionPreparation, customInstructions?: string): number {
+export function estimateSummaryRequestTokens(
+	preparation: CompactionPreparation,
+	customInstructions?: string,
+	contextPolicy?: LlmContextPolicy,
+): number {
 	const { messagesToSummarize, turnPrefixMessages, isSplitTurn, previousSummary, recentStateAnchor, settings } =
 		preparation;
 	const systemPromptTokens = Math.ceil(SUMMARIZATION_SYSTEM_PROMPT.length / 4);
@@ -980,7 +1033,7 @@ export function estimateSummaryRequestTokens(preparation: CompactionPreparation,
 	const issuesHistoryCall = messagesToSummarize.length > 0 || !(isSplitTurn && turnPrefixMessages.length > 0);
 	if (issuesHistoryCall) {
 		const promptText = buildHistorySummaryPrompt(
-			serializeConversation(convertToLlm(messagesToSummarize)),
+			serializeConversation(convertToLlm(messagesToSummarize, contextPolicy)),
 			previousSummary,
 			recentStateAnchor,
 			customInstructions,
@@ -993,7 +1046,9 @@ export function estimateSummaryRequestTokens(preparation: CompactionPreparation,
 	// A split turn's prefix summary is a separate request with its own body and
 	// a smaller completion budget, so it can exceed the history slice.
 	if (turnPrefixMessages.length > 0) {
-		const promptText = buildTurnPrefixSummaryPrompt(serializeConversation(convertToLlm(turnPrefixMessages)));
+		const promptText = buildTurnPrefixSummaryPrompt(
+			serializeConversation(convertToLlm(turnPrefixMessages, contextPolicy)),
+		);
 		required = Math.max(
 			required,
 			systemPromptTokens +

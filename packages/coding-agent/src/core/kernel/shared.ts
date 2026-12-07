@@ -93,6 +93,7 @@ export const AGENT_MESSAGE_DISPLAY_MIME = "application/vnd.prime-agent.agent-mes
 
 /** Internal lifetime notices, consumed before user display rendering. */
 export const BASH_ACTIVITY_DISPLAY_MIME = "application/vnd.prime-agent.bash-activity+json";
+export const BASH_COMMAND_DISPLAY_MIME = "application/vnd.prime-agent.bash-command+json";
 
 /**
  * Hard ceiling on a single attachment's base64 payload, a defensive guard
@@ -132,6 +133,12 @@ export interface KernelSentAgentMessage {
 	};
 }
 
+export interface KernelBashCommands {
+	first: string;
+	count: number;
+	lines: number;
+}
+
 export interface ExecuteResult {
 	stdout: string;
 	stderr: string;
@@ -143,6 +150,7 @@ export interface ExecuteResult {
 	attachments?: KernelAttachment[];
 	/** Agent messages sent from this cell, in order. */
 	sentAgentMessages?: KernelSentAgentMessage[];
+	bashCommands?: KernelBashCommands;
 	/** Output that arrived without this cell's id (user threads, other cells' leftovers, raw fd writes). */
 	backgroundOutput?: string;
 	status: "ok" | "error" | "aborted";

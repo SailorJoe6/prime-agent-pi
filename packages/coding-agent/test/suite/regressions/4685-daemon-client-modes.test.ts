@@ -1,19 +1,29 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { ProcessTerminal } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCliSubprocessEnv, createCliSubprocessLaunchSpec } from "../../../src/cli/subprocess-launch.js";
 import { ENV_AGENT_DIR } from "../../../src/config.js";
+import { AuthStorage } from "../../../src/core/auth-storage.js";
 import type { AutonomousRuntimeState } from "../../../src/core/autonomous.js";
+import { ModelRegistry } from "../../../src/core/model-registry.js";
+import { readSessionInfo, SessionManager } from "../../../src/core/session-manager.js";
+import { SettingsManager } from "../../../src/core/settings-manager.js";
+import { runAgentsViewMode } from "../../../src/modes/agents-view/agents-view-mode.js";
 import type { DaemonSocketClient } from "../../../src/modes/daemon/active-session-state.js";
 import { DaemonClient } from "../../../src/modes/daemon/daemon-client.js";
+import type { SessionSummary } from "../../../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../../../src/modes/daemon/daemon-supervisor.js";
 import { waitForHeadlessCompletion } from "../../../src/modes/headless-completion.js";
 import { RpcClient } from "../../../src/modes/rpc/rpc-client.js";
 import { createRpcExtensionUiBridge } from "../../../src/modes/rpc/rpc-extension-ui-context.js";
 import { createHarness, getAssistantTexts, getUserTexts, type Harness } from "../harness.js";
+import { createDeferred } from "../scheduling.js";
 
 const fixturePath = resolve(__dirname, "../../fixtures/rpc-connection-mode-fixture.ts");
 const fauxExtensionPath = resolve(__dirname, "../../fixtures/eng-4600-faux-extension.ts");
@@ -66,11 +76,18 @@ interface CliResult {
 
 async function runCli(
 	args: string[],
-	options: { agentDir: string; stdin?: string; environment?: NodeJS.ProcessEnv },
+	options: {
+		agentDir: string;
+		cwd?: string;
+		stdin?: string;
+		baseEnvironment?: NodeJS.ProcessEnv;
+		environment?: NodeJS.ProcessEnv;
+	},
 ): Promise<CliResult> {
 	const child = spawn(process.execPath, [tsxPath, cliPath, ...args], {
+		cwd: options.cwd,
 		env: {
-			...process.env,
+			...(options.baseEnvironment ?? process.env),
 			TSX_TSCONFIG_PATH: repoTsconfigPath,
 			[ENV_AGENT_DIR]: options.agentDir,
 			PI_SKIP_VERSION_CHECK: "1",
@@ -108,6 +125,53 @@ async function runCli(
 	});
 	children.delete(child);
 	return { ...exit, stdout, stderr };
+}
+
+async function startPapi29Daemon() {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi29-")));
+	tempRoots.add(root);
+	const agentDir = join(root, "agent");
+	const socketPath = join(root, "daemon.sock");
+	daemonSockets.add(socketPath);
+	const boot = await runCli(
+		[
+			"--daemon-socket",
+			socketPath,
+			"--model",
+			"faux/faux",
+			"--extension",
+			fauxExtensionPath,
+			"--no-tools",
+			"--no-skills",
+			"--no-context-files",
+			"--print",
+		],
+		{ agentDir },
+	);
+	expect(boot, boot.stderr).toMatchObject({ code: 0 });
+
+	const config = {
+		agentDir,
+		cwd: root,
+		provider: "faux",
+		model: "faux",
+		extensions: [fauxExtensionPath],
+		noTools: true,
+		noSkills: true,
+		noContextFiles: true,
+		telemetryDisabled: true as const,
+	};
+	return { root, agentDir, socketPath, config };
+}
+
+async function expectFreshRoot(summary: SessionSummary, cwd: string) {
+	expect(summary).toMatchObject({ cwd, runtimeKind: "top-level", rlmDepth: 0, messageCount: 0 });
+	expect(summary.rosterParentSessionPath).toBeUndefined();
+	expect(summary.parentSessionPath).toBeUndefined();
+	expect(summary.rlmChildId).toBeUndefined();
+	const saved = await readSessionInfo(summary.sessionFile!);
+	expect(saved).toMatchObject({ id: summary.sessionId, cwd, messageCount: 0 });
+	expect(saved?.rosterParentSessionPath).toBeUndefined();
 }
 
 async function runRpc(
@@ -278,6 +342,324 @@ describe("ENG-4685 daemon-backed client modes", () => {
 		}
 		expect(existsSync(socketPath)).toBe(true);
 	}, 90_000);
+
+	it("PAPI-41 keeps fresh headless JSON inside --models and reports fallback on stderr", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi41-")));
+		tempRoots.add(root);
+		const agentDir = join(root, "agent");
+		const socketPath = join(root, "daemon.sock");
+		daemonSockets.add(socketPath);
+		mkdirSync(agentDir);
+		const modelId = "internal/papi-41-unavailable";
+		const unavailable = `prime-inference/${modelId}`;
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "prime-inference", defaultModel: modelId }),
+		);
+		const args = [
+			"--offline",
+			"--mode",
+			"json",
+			"--no-session",
+			"--daemon-socket",
+			socketPath,
+			"--no-extensions",
+			"--extension",
+			fauxExtensionPath,
+			"--no-tools",
+			"--no-skills",
+			"--no-prompt-templates",
+			"--no-themes",
+			"--no-context-files",
+		];
+		const options = {
+			agentDir,
+			cwd: root,
+			baseEnvironment: {
+				PATH: process.env.PATH,
+				SystemRoot: process.env.SystemRoot,
+				HOME: root,
+				USERPROFILE: root,
+				PI_OFFLINE: "1",
+			},
+		};
+
+		// No prompt here: even if the scope is dropped, no real provider can receive a request.
+		const empty = await runCli([...args, "--models", unavailable], options);
+		expect(empty, empty.stderr).toMatchObject({ code: 1, signal: null, stdout: "" });
+		expect(empty.stderr).toContain(`Configured model ${unavailable}`);
+
+		const success = await runCli([...args, "--models", `${unavailable},faux/faux`, "scoped prompt"], options);
+		expect(success, success.stderr).toMatchObject({ code: 0, signal: null });
+		expect(success.stderr).toContain(`Configured model ${unavailable}`);
+		expect(success.stderr).toContain("Using faux/faux");
+		const events = success.stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as object);
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				type: "message_end",
+				message: expect.objectContaining({
+					role: "assistant",
+					provider: "faux",
+					model: "faux",
+					content: [{ type: "text", text: "upgrade response 1" }],
+				}),
+			}),
+		);
+		expect(events.at(-1)).toMatchObject({ type: "agent_end" });
+	});
+
+	const keyedModel = "papi41-duplicate";
+	const keyedScope = `faux-keyed/${keyedModel}`;
+	const mixedKeyScope = `${keyedScope},faux-other/${keyedModel}`;
+	it.each([
+		{ name: "bootstraps a single qualified provider", scope: keyedScope, provider: "faux-keyed" },
+		{ name: "rejects a duplicate unqualified ID", scope: keyedModel },
+		{ name: "rejects a mixed scope without preexisting auth", scope: mixedKeyScope },
+		{ name: "keeps the authenticated provider in a mixed scope", scope: mixedKeyScope, provider: "faux-other" },
+	])("PAPI-41 --api-key with fresh --models: $name", async ({ scope, provider }) => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi41-key-")));
+		tempRoots.add(root);
+		const agentDir = join(root, "agent");
+		const socketPath = join(root, "daemon.sock");
+		daemonSockets.add(socketPath);
+		const extensionPath = join(root, "providers.ts");
+		const aiSource = resolve(__dirname, "../../../../ai/src/index.ts");
+		const key = "papi41-test-key";
+		mkdirSync(agentDir);
+		writeFileSync(
+			extensionPath,
+			`import { fauxAssistantMessage, getApiProvider, registerFauxProvider } from ${JSON.stringify(aiSource)};
+export default function(pi) {
+	for (const provider of ["faux-keyed", "faux-other"]) {
+		const faux = registerFauxProvider({ provider, models: [{ id: ${JSON.stringify(keyedModel)} }] });
+		faux.setResponses([(_context, options) => fauxAssistantMessage(
+			options?.apiKey === ${JSON.stringify(key)} ? "used CLI key" : "did not use CLI key",
+		)]);
+		const unavailable = () => { throw new Error("Fixture has no OAuth credentials"); };
+		pi.registerProvider(provider, {
+			api: faux.api,
+			baseUrl: faux.getModel().baseUrl,
+			models: faux.models,
+			streamSimple: getApiProvider(faux.api).streamSimple,
+			oauth: { name: provider, login: unavailable, refreshToken: unavailable, getApiKey: unavailable },
+		});
+	}
+}`,
+		);
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "faux-keyed", defaultModel: keyedModel }),
+		);
+		const args = [
+			"--offline",
+			"--mode",
+			"json",
+			"--no-session",
+			"--daemon-socket",
+			socketPath,
+			"--no-extensions",
+			"--extension",
+			extensionPath,
+			"--no-tools",
+			"--no-skills",
+			"--no-prompt-templates",
+			"--no-themes",
+			"--no-context-files",
+		];
+		const options = {
+			agentDir,
+			cwd: root,
+			baseEnvironment: {
+				PATH: process.env.PATH,
+				SystemRoot: process.env.SystemRoot,
+				HOME: root,
+				USERPROFILE: root,
+				PI_OFFLINE: "1",
+			},
+		};
+		if (provider === "faux-other") {
+			writeFileSync(
+				join(agentDir, "auth.json"),
+				JSON.stringify({ "faux-other": { type: "api_key", key: "existing" } }),
+			);
+		}
+		const result = await runCli([...args, "--models", scope, "--api-key", key, "keyed prompt"], options);
+		if (!provider) {
+			expect(result, result.stderr).toMatchObject({ code: 1, signal: null, stdout: "" });
+			expect(result.stderr).toContain("--api-key requires a model");
+			return;
+		}
+		expect(result, result.stderr).toMatchObject({ code: 0, signal: null });
+		const events = result.stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as object);
+		expect(events).toContainEqual(
+			expect.objectContaining({
+				type: "message_end",
+				message: expect.objectContaining({
+					role: "assistant",
+					provider,
+					model: keyedModel,
+					content: [{ type: "text", text: "used CLI key" }],
+				}),
+			}),
+		);
+		expect(events.at(-1)).toMatchObject({ type: "agent_end" });
+	});
+
+	it("PAPI-29 opens New in scope, restores Back, and keeps root New compatible", async () => {
+		const { root, agentDir, socketPath, config } = await startPapi29Daemon();
+		const scopeCwd = join(root, "scope");
+		mkdirSync(scopeCwd);
+		const client = new DaemonClient(socketPath);
+		try {
+			await client.connect();
+			const sessionDir = join(agentDir, "sessions");
+			const seed = async (label: string, rosterParentSession?: string) => {
+				const manager = SessionManager.create(scopeCwd, sessionDir);
+				if (rosterParentSession) manager.newSession({ rosterParentSession });
+				manager.appendMessage({ role: "user", content: label, timestamp: Date.now() });
+				manager.flushNow();
+				const result = await client.request({
+					type: "create",
+					config: { ...config, cwd: scopeCwd },
+					sessionPath: manager.getSessionFile()!,
+				});
+				if (!result.success) throw new Error(result.error);
+				return result.data as SessionSummary;
+			};
+			const scope = await seed("Scope A");
+			const other = await seed("matchonlyb", scope.sessionFile);
+			expect(other.rosterParentSessionPath).toBe(scope.sessionFile);
+			const services = {
+				settingsManager: SettingsManager.inMemory(),
+				modelRegistry: ModelRegistry.create(AuthStorage.inMemory()),
+				getInitialCwd: () => root,
+				getInitialSessionName: () => undefined,
+				getThemes: () => [],
+			};
+			const opened: SessionSummary[] = [];
+			const input: ((data: string) => void)[] = [];
+			const terminalStarted = Array.from({ length: 11 }, () => createDeferred());
+			const terminal = ProcessTerminal.prototype;
+			vi.spyOn(terminal, "start").mockImplementation((onInput) => {
+				input.push(onInput);
+				terminalStarted[input.length - 1]?.resolve();
+			});
+			vi.spyOn(terminal, "stop").mockImplementation(() => {});
+			for (const method of ["write", "setTitle", "hideCursor", "showCursor"] as const) {
+				vi.spyOn(terminal, method).mockImplementation(() => {});
+			}
+			vi.stubEnv(ENV_AGENT_DIR, agentDir);
+			vi.stubEnv("PI_SKIP_VERSION_CHECK", "1");
+			vi.spyOn(terminal, "drainInput").mockResolvedValue();
+			const view = runAgentsViewMode({
+				socketPath,
+				config,
+				uiServices: services,
+				initialSession: scope,
+				initialScopeKey: { sessionId: scope.sessionId },
+				createUiServicesForSession: async (session) => {
+					opened.push(session);
+					return services;
+				},
+			});
+			// Await the actual terminal mounts. Sending Enter with no movement on
+			// return proves which row is selected, not just which IDs are cached.
+			const send = async (mount: number, data: string) => {
+				await Promise.race([
+					terminalStarted[mount]!.promise,
+					view.then(() => {
+						throw new Error("Agents view ended early");
+					}),
+				]);
+				input[mount]!(data);
+			};
+			for (const key of "matchonlyb") await send(0, key);
+			await send(0, "\x0e"); // Ctrl+N with a search that matches only the other session.
+			await send(1, "\x1b[D"); // Back from the new chat.
+			await send(2, "\r"); // Reopen the restored selection.
+			await send(3, "\x1b[D");
+			await send(4, "\x15"); // Clear any search before testing Left out of the scope.
+			await send(4, "\x1b[D"); // Leave the restored scope; the backing chat must be A.
+			await send(5, "\x1b[D");
+			await send(6, "\x0e"); // Ctrl+N in the root roster.
+			await send(7, "\x1b[D"); // Leave the new root empty.
+			await send(8, "\r"); // The empty root must not replace a roster row.
+			await send(9, "\x1b[D");
+			await send(10, "\x04");
+			await view;
+			expect(opened).toHaveLength(5);
+			expect(opened[2]!.sessionId).toBe(scope.sessionId);
+			const created = opened[0]!;
+			expect(created.sessionId).not.toBe(scope.sessionId);
+			expect(created.sessionId).not.toBe(other.sessionId);
+			expect(
+				opened[1]!.sessionId,
+				`Back + Enter must reopen the new session, not the search match ${other.sessionId}`,
+			).toBe(created.sessionId);
+			expect(created).toMatchObject({
+				cwd: scopeCwd,
+				runtimeKind: "top-level",
+				rosterParentSessionPath: scope.sessionFile,
+				rlmDepth: 0,
+				messageCount: 0,
+			});
+			expect(created.rlmChildId).toBeUndefined();
+			expect(created.parentSessionPath).toBeUndefined();
+			expect(await readSessionInfo(created.sessionFile!)).toMatchObject({
+				id: created.sessionId,
+				cwd: scopeCwd,
+				rosterParentSessionPath: scope.sessionFile,
+				messageCount: 0,
+			});
+
+			const ordinary = opened[3]!;
+			expect(opened.slice(0, 3).map((session) => session.sessionId)).not.toContain(ordinary.sessionId);
+			expect([scope.sessionId, other.sessionId]).toContain(opened[4]!.sessionId);
+			await expectFreshRoot(ordinary, root);
+		} finally {
+			vi.restoreAllMocks();
+			vi.unstubAllEnvs();
+			client.close();
+		}
+	});
+
+	it("PAPI-29 accepts a schema-31 client create envelope as a fresh root", async () => {
+		const { root, socketPath, config } = await startPapi29Daemon();
+		// Freeze the protocol-7 / schema-31 client's create envelope. It does not
+		// know about scoped_session_create or send a roster parent.
+		const legacySocket = createConnection(socketPath);
+		const lines = createInterface({ input: legacySocket });
+		try {
+			const incoming = lines[Symbol.asyncIterator]();
+			const hello = JSON.parse((await incoming.next()).value!);
+			expect(hello).toMatchObject({
+				type: "daemon_hello",
+				serverCapabilities: expect.arrayContaining(["scoped_session_create"]),
+			});
+			legacySocket.write(
+				`${JSON.stringify({
+					type: "command",
+					id: "legacy-create",
+					clientId: "legacy-roster-client",
+					protocol: { name: "prime-agent.daemon", version: 7 },
+					command: { type: "create", config },
+				})}\n`,
+			);
+			const response = JSON.parse((await incoming.next()).value!);
+			expect(response).toMatchObject({ type: "response", id: "legacy-create", command: "create", success: true });
+			const legacy = response.data as SessionSummary;
+			await expectFreshRoot(legacy, root);
+		} finally {
+			lines.close();
+			legacySocket.destroy();
+		}
+	});
 
 	it("keeps the rollback frontend fully off the daemon path", async () => {
 		const root = mkdtempSync(join(tmpdir(), "prime-agent-4685-rollback-"));

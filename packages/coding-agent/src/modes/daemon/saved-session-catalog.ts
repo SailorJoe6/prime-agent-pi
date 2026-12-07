@@ -11,6 +11,8 @@ import type {
 	DaemonDeleteSavedSessionResult,
 	DaemonSavedSessionInfo,
 	DaemonSavedSessionListCommand,
+	DaemonSavedSessionPageOptions,
+	DaemonSavedSessionPage as DaemonSavedSessionWirePage,
 } from "./daemon-protocol.js";
 import { deserializeSavedSessionInfo } from "./saved-session-info.js";
 
@@ -28,12 +30,19 @@ export async function listDaemonSavedSessions(
 		"activeSessionId" in context
 			? { type: "list_saved_sessions", activeSessionId: context.activeSessionId, scope }
 			: { type: "list_saved_sessions", cwd: context.cwd, sessionDir: context.sessionDir, scope };
+	const deserialize = (session: DaemonSavedSessionInfo): AgentConnectionSavedSessionInfo =>
+		deserializeSavedSessionInfo({
+			...session,
+			retainedDeletedChildCost: client.supportsServerCapability?.("saved_deleted_child_cost")
+				? session.retainedDeletedChildCost
+				: undefined,
+		});
 	const response = await client.request(command, 30000, {
 		onProgress: (update) => {
 			if (update.type === "session_list_progress") {
 				callbacks?.onProgress?.(update.loaded, update.total);
 			} else {
-				callbacks?.onSession?.(deserializeSavedSessionInfo(update.session));
+				callbacks?.onSession?.(deserialize(update.session));
 			}
 		},
 	});
@@ -41,7 +50,48 @@ export async function listDaemonSavedSessions(
 		throw deserializeDaemonError(response);
 	}
 	const data = response.data as { sessions: DaemonSavedSessionInfo[] };
-	return data.sessions.map(deserializeSavedSessionInfo);
+	return data.sessions.map(deserialize);
+}
+
+export type { DaemonSavedSessionPageOptions } from "./daemon-protocol.js";
+
+export interface DaemonSavedSessionPage {
+	sessions: AgentConnectionSavedSessionInfo[];
+	nextOffset?: number;
+	total: number;
+	rollups?: DaemonSavedSessionWirePage["rollups"];
+}
+
+/** The optional page path never changes the existing unpaged catalog contract. */
+export async function listDaemonSavedSessionsPage(
+	client: DaemonTransportClient,
+	context: DaemonSavedSessionCatalogContext,
+	scope: AgentConnectionSavedSessionScope,
+	options: DaemonSavedSessionPageOptions = {},
+): Promise<DaemonSavedSessionPage> {
+	if (!client.supportsServerCapability("saved_session_pages")) {
+		throw new Error("The daemon does not support saved-session pages.");
+	}
+	const command: Extract<DaemonCommand, { type: "list_saved_sessions_page" }> = {
+		type: "list_saved_sessions_page",
+		...context,
+		scope,
+		...options,
+	};
+	const response = await client.request(command, 30000);
+	if (!response.success) throw deserializeDaemonError(response);
+	const data = response.data as DaemonSavedSessionWirePage;
+	return {
+		...data,
+		sessions: data.sessions.map((session) =>
+			deserializeSavedSessionInfo({
+				...session,
+				retainedDeletedChildCost: client.supportsServerCapability?.("saved_deleted_child_cost")
+					? session.retainedDeletedChildCost
+					: undefined,
+			}),
+		),
+	};
 }
 
 export async function renameDaemonSavedSession(

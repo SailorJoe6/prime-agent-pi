@@ -1,4 +1,5 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { type Component, Container, Image, Text, type TUI } from "@earendil-works/pi-tui";
 import type { ToolDefinition, ToolRenderContext, ToolRenderResultOptions } from "../../../core/extensions/types.js";
 import type { KernelSentAgentMessage } from "../../../core/kernel/index.js";
@@ -96,7 +97,8 @@ export class ToolExecutionComponent extends Container {
 	private builtInToolDefinition?: ToolDefinition<any, any>;
 	private ui: TUI;
 	private cwd: string;
-	private executionStarted = false;
+	private executionStartedAt?: number;
+	private interrupted?: ToolResultMessage["interrupted"];
 	private argsComplete = false;
 	private pendingSentAgentMessages: KernelSentAgentMessage[] = [];
 	private result?: {
@@ -205,7 +207,7 @@ export class ToolExecutionComponent extends Container {
 			lastComponent,
 			state: this.rendererState,
 			cwd: this.cwd,
-			executionStarted: this.executionStarted,
+			executionStarted: this.executionStartedAt !== undefined,
 			argsComplete: this.argsComplete,
 			isPartial: this.isPartial,
 			expanded: this.isBuiltInEditTool() ? this.editDiffsExpanded : this.expanded,
@@ -234,7 +236,7 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	markExecutionStarted(): void {
-		this.executionStarted = true;
+		this.executionStartedAt ??= performance.now();
 		this.updateDisplay();
 		this.ui.requestRender();
 	}
@@ -393,7 +395,7 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	private isStatusAnimating(): boolean {
-		if (!this.executionStarted) {
+		if (this.executionStartedAt === undefined) {
 			return false;
 		}
 		// Matches panelStatus(): animating until a non-partial or error result lands.
@@ -425,7 +427,9 @@ export class ToolExecutionComponent extends Container {
 					isError: this.result?.isError ?? false,
 					expanded: this.expanded,
 					editDiffsExpanded: this.editDiffsExpanded,
-					executionStarted: this.executionStarted,
+					executionStarted: this.executionStartedAt !== undefined,
+					executionStartedAt: this.executionStartedAt,
+					interruptedElapsedMs: this.interrupted?.elapsedMs,
 					argsComplete: this.argsComplete,
 					showExpandHint: this.showExpandHint,
 					showImages: this.showImages,
@@ -554,15 +558,29 @@ export class ToolExecutionComponent extends Container {
 		return `${theme.fg("muted", label)}${theme.fg("dim", " · ")}${this.panelStatus()}`;
 	}
 
+	showInterruption(interrupted: NonNullable<ToolResultMessage["interrupted"]>): void {
+		if (!Number.isFinite(interrupted.elapsedMs) || interrupted.elapsedMs < 0) return;
+		this.interrupted = interrupted;
+		this.updateDisplay();
+	}
+
+	private formatElapsed(elapsedMs: number): string {
+		return `${(elapsedMs / 1_000).toFixed(1)}s`;
+	}
+
 	private panelStatus(): string {
+		if (this.interrupted) return theme.fg("error", `aborted · ${this.formatElapsed(this.interrupted.elapsedMs)}`);
 		if (this.result && !this.isPartial) {
 			return this.result.isError ? theme.fg("error", "error") : theme.fg("success", "done");
 		}
 		if (this.result?.isError) {
 			return theme.fg("error", "error");
 		}
-		if (this.executionStarted) {
-			return theme.fg("bashMode", `${workingIconFrame(getWorkingPulseFrame())} running`);
+		if (this.executionStartedAt !== undefined) {
+			return theme.fg(
+				"bashMode",
+				`${workingIconFrame(getWorkingPulseFrame())} running · ${this.formatElapsed(performance.now() - this.executionStartedAt)}`,
+			);
 		}
 		return theme.fg("muted", "queued");
 	}

@@ -6,7 +6,7 @@ import type {
 	FactoryRunGraph,
 	FactoryRunsRead,
 } from "../../../core/kernel/shared.js";
-import { keyText } from "./keybinding-hints.js";
+import { formatKeyText, keyText } from "./keybinding-hints.js";
 
 interface FactoryPageOptions {
 	read(): Promise<FactoryRunsRead>;
@@ -29,6 +29,40 @@ const statusText = {
 	unsupported: "This session’s runtime does not support factory controls.",
 	unavailable: "Factory runs are unavailable. The page will retry the read.",
 };
+
+function factoryHint(action: "confirm" | "cancel"): string {
+	const keys = getKeybindings();
+	const primary = `tui.select.${action}` as const;
+	const alias = action === "cancel" ? "app.factory.back" : "app.factory.confirm";
+	const occupied = new Set(
+		(["up", "down", "pageUp", "pageDown", "confirm", "cancel"] as const).flatMap((id) =>
+			keys.getKeys(`tui.select.${id}`),
+		),
+	);
+	return [
+		keyText(primary),
+		...keys
+			.getKeys(alias)
+			.filter((key) => !occupied.has(key))
+			.map((key) => formatKeyText(key)),
+	]
+		.filter(Boolean)
+		.join("/");
+}
+
+export interface FactoryRunCounts {
+	running: number;
+	paused: number;
+}
+
+export function countFactoryRuns(runs: readonly FactoryRunGraph[]): FactoryRunCounts {
+	const counts = { running: 0, paused: 0 };
+	for (const run of runs) {
+		if (run.state === "paused") counts.paused++;
+		else counts.running++; // The read supplies only live graphs, including runs with active residents.
+	}
+	return counts;
+}
 
 export class FactoryPage implements Component {
 	private read: FactoryRunsRead | undefined;
@@ -131,14 +165,34 @@ export class FactoryPage implements Component {
 		}
 	}
 
+	private back(): void {
+		if (this.menu) this.menu = undefined;
+		else this.options.onClose();
+	}
+
+	private confirm(): void {
+		if (this.menu) void this.dispatch(this.menu);
+		else if (this.selected) {
+			this.notice = undefined;
+			this.menu = {
+				runId: this.selected.run_id,
+				action: this.selected.state === "paused" ? "resume" : "stop",
+			};
+		}
+	}
+
 	handleInput(data: string): void {
 		if (!this.isCurrent()) return;
 		const keys = getKeybindings();
-		if (keys.matches(data, "tui.select.cancel")) {
-			if (this.menu) this.menu = undefined;
-			else this.options.onClose();
+		const move = keys.matches(data, "tui.select.up") ? -1 : keys.matches(data, "tui.select.down") ? 1 : 0;
+		const pageUp = keys.matches(data, "tui.select.pageUp");
+		const pageDown = keys.matches(data, "tui.select.pageDown");
+		const confirm = keys.matches(data, "tui.select.confirm");
+		// The new aliases are fallbacks after the existing Factory controls.
+		const useAlias = move === 0 && !pageUp && !pageDown && !confirm;
+		if (keys.matches(data, "tui.select.cancel") || (useAlias && keys.matches(data, "app.factory.back"))) {
+			this.back();
 		} else if (!this.busy) {
-			const move = keys.matches(data, "tui.select.up") ? -1 : keys.matches(data, "tui.select.down") ? 1 : 0;
 			if (move !== 0) {
 				this.notice = undefined;
 				if (this.menu && this.selected?.state === "paused") {
@@ -148,19 +202,14 @@ export class FactoryPage implements Component {
 					this.selectedId = this.runs[(i + move + this.runs.length) % this.runs.length]?.run_id;
 					this.diagramOffset = 0;
 				}
-			} else if (keys.matches(data, "tui.select.confirm")) {
-				if (this.menu) void this.dispatch(this.menu);
-				else if (this.selected) {
-					this.notice = undefined;
-					this.menu = {
-						runId: this.selected.run_id,
-						action: this.selected.state === "paused" ? "resume" : "stop",
-					};
-				}
-			} else if (keys.matches(data, "tui.select.pageUp")) {
+			} else if (confirm) {
+				this.confirm();
+			} else if (pageUp) {
 				this.diagramOffset = Math.max(0, this.diagramOffset - this.diagramPageSize);
-			} else if (keys.matches(data, "tui.select.pageDown")) {
+			} else if (pageDown) {
 				this.diagramOffset += this.diagramPageSize;
+			} else if (keys.matches(data, "app.factory.confirm")) {
+				this.confirm();
 			}
 		}
 		if (!this.closed) this.options.requestRender();
@@ -175,7 +224,7 @@ export class FactoryPage implements Component {
 			this.menu && run
 				? `${run.state === "paused" ? `${this.menu.action === "resume" ? ">" : " "} Resume    ` : ""}${this.menu.action === "stop" ? ">" : " "} Stop`
 				: undefined;
-		const hint = `${keyText("tui.select.up")}/${keyText("tui.select.down")} move · ${keyText("tui.select.confirm")} ${this.menu ? "choose" : "actions"} · ${keyText("tui.select.cancel")} ${this.menu ? "back" : "close"}`;
+		const hint = `${keyText("tui.select.up")}/${keyText("tui.select.down")} move · ${factoryHint("confirm")} ${this.menu ? "choose" : "actions"} · ${factoryHint("cancel")} ${this.menu ? "back" : "close"}`;
 		if (run) {
 			const index = this.runs.indexOf(run);
 			const name = clean(run.name ?? "");

@@ -1,7 +1,7 @@
 // Tiny built-in MCP fallback plus schema validation for remote service catalogs.
 // The full catalog is fetched by the host from PrimeIntellect-ai/prime-agent-catalog
-// and cached on user devices. This package keeps only legacy built-ins that must
-// be available offline and whose ids stay reserved.
+// and cached on user devices. Compiled integrations remain available offline;
+// only the legacy built-ins reserve their ids.
 
 import { getOAuthProvider, registerOAuthProvider } from "../utils/oauth/index.js";
 import { createMcpOAuthProvider, type McpOAuthConfig } from "./oauth.js";
@@ -515,7 +515,7 @@ export function parseMcpServiceCatalogFile(data: unknown): CatalogFileShape {
 const FALLBACK_CATALOG_DATA = {
 	version: 2,
 	counts: {
-		entries: 2,
+		entries: 3,
 	},
 	entries: [
 		{
@@ -592,6 +592,25 @@ const FALLBACK_CATALOG_DATA = {
 			oauth: {
 				kind: "oauth",
 			},
+		},
+		{
+			server: "slack",
+			service: "slack",
+			label: "Slack",
+			url: "https://mcp.slack.com/mcp",
+			description: "Search Slack, read channels and threads, and work with messages, files, and canvases.",
+			category: "Productivity",
+			aliases: [],
+			publisher: "Slack",
+			transport: { type: "http", url: "https://mcp.slack.com/mcp" },
+			auth: { strategy: "oauth", clientRegistration: "pre-registered" },
+			setup: { status: "ready", readiness: "oauth-ready" },
+			verification: { status: "metadata-reviewed" },
+			legacyBuiltin: false,
+			provenance: [{ source: "prime" }],
+			homepage: "https://slack.com/",
+			docsUrl: "https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/",
+			oauth: { kind: "oauth" },
 		},
 	],
 } satisfies CatalogFileShape;

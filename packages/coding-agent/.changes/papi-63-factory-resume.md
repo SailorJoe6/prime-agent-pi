@@ -1,0 +1,5 @@
+- Fixed Factory Resume to retry the failed state in the selected run without restarting completed predecessors or replaying other items in a `foreach` state.
+- Fixed Factory validation to reject retries on resident states while keeping task retries available.
+- Fixed Factory run admission to honor the live global Harness refinements switch even when Factory is enabled.
+- Added owner-only Factory milestones, separate running and paused counts, and Factory child rows in Agents.
+- Added Left and Right aliases for Factory navigation without overriding configured controls.

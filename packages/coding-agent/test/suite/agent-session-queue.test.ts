@@ -10,7 +10,11 @@ import {
 	createAgentSessionMessagePrompt,
 } from "../../src/core/agent-messages.js";
 import { type AgentCronJob, shouldDeferHeartbeatCronJob } from "../../src/core/cron-jobs.js";
-import type { HostRequestHandlers, KernelSentAgentMessage } from "../../src/core/kernel/index.js";
+import {
+	type HostRequestHandlers,
+	type KernelSentAgentMessage,
+	ReplKernelManager,
+} from "../../src/core/kernel/index.js";
 import {
 	ASYNC_BASH_COMPLETION_CUSTOM_TYPE,
 	type CustomMessage,
@@ -1642,12 +1646,117 @@ function shellMessages(harness: Harness): unknown[] {
 	);
 }
 
+function factoryKernel(harness: Harness) {
+	const kernel = new ReplKernelManager({ hostHandlers: kernelHandlers(harness) });
+	const transport = kernel as unknown as {
+		handleEvent(event: Record<string, unknown>): void;
+		writeLine(frame: Record<string, unknown>): Promise<void>;
+	};
+	let nextId = 0;
+	return {
+		shutdown: () => kernel.shutdown(),
+		async notice(data: Record<string, unknown>): Promise<unknown> {
+			const reply = createDeferred<unknown>();
+			const write = vi.spyOn(transport, "writeLine").mockImplementation(async (frame) => reply.resolve(frame.data));
+			try {
+				transport.handleEvent({
+					event: "host_request",
+					id: `factory-test-${++nextId}`,
+					data: { type: "factory.progress", ...data },
+				});
+				return await reply.promise;
+			} finally {
+				write.mockRestore();
+			}
+		},
+	};
+}
+
 describe("AgentSession queue regressions", () => {
 	const harnesses: Harness[] = [];
 
 	afterEach(() => {
 		while (harnesses.length > 0) {
 			harnesses.pop()?.cleanup();
+		}
+	});
+
+	it("PAPI-63: Factory milestone frames wake or steer only their owning session", async () => {
+		const owner = await createHarness({ persistSession: true });
+		const other = await createHarness({ persistSession: true });
+		harnesses.push(owner, other);
+		owner.session.setSteeringMode("all");
+		const a = factoryKernel(owner);
+		const b = factoryKernel(other);
+		const handlingFirst = createDeferred<void>();
+		const releaseFirst = createDeferred<void>();
+		const ownerRequests: string[][] = [];
+		const otherRequests: string[][] = [];
+		const pause = { run_id: "Run-A", kind: "paused", detail: "Draft failed; fix the input and Resume." };
+		const repause = { ...pause, detail: "Draft failed again; fix the input and Resume." };
+		const failed = { run_id: "run-b", kind: "failed", detail: "Publish failed." };
+		const finished = { ...pause, kind: "finished", detail: "Run complete." };
+		const limit = { ...pause, kind: "paused", detail: "Budget reached; review the budget before Resume." };
+		const line = ({ run_id, kind, detail }: typeof pause) => `[factory-progress run:${run_id}] ${kind}: ${detail}`;
+		const notices = (messages: readonly unknown[]) =>
+			messages.map(getMessageText).filter((text) => text.startsWith("[factory-progress "));
+		const recorded = (harness: Harness) =>
+			harness.sessionManager
+				.getEntries()
+				.flatMap((entry) =>
+					entry.type === "custom_message" && entry.customType === "factory_progress_notice" && entry.display
+						? [entry.content]
+						: [],
+				);
+		const accepted = { status: "ok", result: {} };
+		owner.setResponses([
+			async (context) => {
+				ownerRequests.push(notices(context.messages));
+				handlingFirst.resolve();
+				await releaseFirst.promise;
+				return fauxAssistantMessage("First notice handled.");
+			},
+			(context) => {
+				ownerRequests.push(notices(context.messages));
+				return fauxAssistantMessage("Queued notices handled.");
+			},
+		]);
+		other.setResponses([
+			(context) => {
+				otherRequests.push(notices(context.messages));
+				return fauxAssistantMessage("Failure handled.");
+			},
+		]);
+		try {
+			for (const invalid of [
+				{ ...pause, target: "run-b" },
+				{ ...pause, kind: "running" },
+				{ ...pause, run_id: " " },
+				{ ...pause, detail: " " },
+			]) {
+				expect(await a.notice(invalid)).toMatchObject({
+					status: "error",
+					error: expect.stringContaining("factory.progress"),
+				});
+			}
+			expect(await a.notice(pause)).toEqual(accepted);
+			await handlingFirst.promise;
+			expect(await a.notice(repause)).toEqual(accepted);
+			expect(await a.notice(limit)).toEqual(accepted);
+			expect(await a.notice(finished)).toEqual(accepted);
+			expect(await b.notice(failed)).toEqual(accepted);
+			await other.session.waitForIdle();
+			// Other owner's idle turn completed while this owner was still busy.
+			expect(ownerRequests).toEqual([[line(pause)]]);
+			expect(otherRequests).toEqual([[line(failed)]]);
+			releaseFirst.resolve();
+			await owner.session.waitForIdle();
+			expect(ownerRequests).toEqual([[line(pause)], [line(pause), line(repause), line(limit), line(finished)]]);
+			expect(recorded(owner)).toEqual([line(pause), line(repause), line(limit), line(finished)]);
+			expect(recorded(other)).toEqual([line(failed)]);
+		} finally {
+			releaseFirst.resolve();
+			await Promise.all([a.shutdown(), b.shutdown()]);
 		}
 	});
 

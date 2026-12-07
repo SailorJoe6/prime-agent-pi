@@ -1,0 +1,3 @@
+- Added `compaction.thresholdPercent` to tune automatic compaction while preserving retained history and response headroom.
+- Fixed repeated automatic summaries when fresh provider usage exceeds the threshold without advancing the retained history boundary, while preserving custom compaction hooks.
+- Fixed cancellation during compaction hooks so an interrupted tool turn does not resume after the user aborts.

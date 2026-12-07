@@ -106,6 +106,7 @@ export function setBinaryVersion(directory, version) {
 	const path = join(directory, "package.json");
 	const metadata = JSON.parse(readFileSync(path, "utf8"));
 	metadata.version = version;
+	delete metadata.piRelease;
 	writeFileSync(path, `${JSON.stringify(metadata, null, 2)}\n`);
 }
 

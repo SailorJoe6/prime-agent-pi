@@ -3194,6 +3194,43 @@ describe("AgentSession RLM session dir", () => {
 		expect(env.RLM_GLOBAL_HARNESS_STATE_DIR).toBeDefined();
 	});
 
+	it.each([true, false])(
+		"PAPI-25 binds persistent shell storage only for saved sessions (persisted=%s)",
+		async (persisted) => {
+			const sessionManager = persisted
+				? SessionManager.create(tempDir, join(tempDir, "sessions"))
+				: SessionManager.inMemory(tempDir);
+			const previousRoot = process.env.PRIME_AGENT_PERSISTENT_SHELL_ROOT;
+			const previousSessionId = process.env.PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID;
+			process.env.PRIME_AGENT_PERSISTENT_SHELL_ROOT = "/foreign/persistent-shells";
+			process.env.PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID = "foreign-session";
+			try {
+				const root = createSession(sessionManager, undefined, undefined, false, join(tempDir, "assigned-rlm-dir"));
+				const tool = root.agent.state.tools.find((candidate) => candidate.name === "ipython");
+				expect(tool).toBeDefined();
+				const result = await tool!.execute("persistent-shell-binding", {
+					code: 'import json, os\nprint(json.dumps([os.environ["PRIME_AGENT_PERSISTENT_SHELL_ROOT"], os.environ["PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID"]]))',
+				});
+				const artifactDir = sessionManager.getSessionArtifactDir();
+				const output = result.content
+					.filter((item): item is TextContent => item.type === "text")
+					.map((item) => item.text)
+					.join("");
+				expect(JSON.parse(output)).toEqual([
+					artifactDir ? join(artifactDir, "persistent-shells") : "",
+					persisted ? sessionManager.getSessionId() : "",
+				]);
+			} finally {
+				await session?.disposeAsync();
+				session = undefined;
+				if (previousRoot === undefined) delete process.env.PRIME_AGENT_PERSISTENT_SHELL_ROOT;
+				else process.env.PRIME_AGENT_PERSISTENT_SHELL_ROOT = previousRoot;
+				if (previousSessionId === undefined) delete process.env.PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID;
+				else process.env.PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID = previousSessionId;
+			}
+		},
+	);
+
 	it("loads the ephemeral RLM harness path into the session-start harness digest", () => {
 		const ephemeralDir = join(tempDir, "ephemeral-rlm");
 		mkdirSync(join(ephemeralDir, "harness"), { recursive: true });

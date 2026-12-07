@@ -1,4 +1,4 @@
-import type { Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extractWWWAuthenticateParams, selectClientAuthMethod } from "@modelcontextprotocol/sdk/client/auth.js";
 import {
 	OAuthClientInformationFullSchema,
@@ -74,6 +74,8 @@ export interface McpOAuthConfig {
 	url: string;
 	/** Pre-registered client id (servers without DCR, e.g. Slack). */
 	clientId?: string;
+	/** Exact registered HTTP loopback callback URI; requires a pre-registered client id. */
+	redirectUri?: string;
 	/** Requested OAuth scopes; defaults to the protected-resource metadata's advertised scopes. */
 	scopes?: string;
 	/** Advisory registration capability from the service catalog; shapes error guidance only. */
@@ -577,13 +579,37 @@ async function registerClient(
 
 type CallbackResult = { code: string; state: string } | null;
 
-async function startCallbackServer(label: string): Promise<{
+interface FixedCallback {
+	uri: string;
+	host: string;
+	port: number;
+	path: string;
+}
+
+function configuredCallback(config: McpOAuthConfig, label: string): FixedCallback | undefined {
+	const uri = config.redirectUri;
+	if (uri === undefined) return undefined;
+	if (!config.clientId?.trim()) throw new Error(`${label} fixed OAuth callback requires a pre-registered client id`);
+	const match =
+		typeof uri === "string" ? /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):(\d+)(\/[^\s?#\\]*)?$/i.exec(uri) : null;
+	const port = Number(match?.[2]);
+	if (!match || match[0] !== uri || !(port > 0 && port <= 65535)) {
+		throw new Error(
+			`${label} fixed OAuth callback must be an HTTP loopback URI with an explicit port and no query or fragment`,
+		);
+	}
+	return { uri, port, host: match[1] === "[::1]" ? "::1" : "127.0.0.1", path: new URL(uri).pathname };
+}
+
+async function startCallbackServer(
+	label: string,
+	fixed?: FixedCallback,
+): Promise<{
 	server: Server;
 	redirectUri: string;
 	cancel: () => void;
 	waitForCode: () => Promise<CallbackResult>;
 }> {
-	const { createServer } = await import("node:http");
 	let settle: ((value: CallbackResult) => void) | undefined;
 	const waitPromise = new Promise<CallbackResult>((resolve) => {
 		let settled = false;
@@ -595,9 +621,9 @@ async function startCallbackServer(label: string): Promise<{
 		};
 	});
 
-	const handler = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {
-		const url = new URL(req.url || "", "http://localhost");
-		if (url.pathname !== CALLBACK_PATH) {
+	const handler = (req: IncomingMessage, res: ServerResponse) => {
+		const url = req.url?.startsWith("/") ? new URL(`http://localhost${req.url}`) : undefined;
+		if (url?.pathname !== (fixed?.path ?? CALLBACK_PATH)) {
 			res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
 			res.end(oauthErrorHtml("Callback route not found."));
 			return;
@@ -623,33 +649,39 @@ async function startCallbackServer(label: string): Promise<{
 	// Try each candidate port with a FRESH server (a server that failed to listen
 	// can't be reused), so a leaked/concurrent login can't block us with EADDRINUSE.
 	let lastError: unknown;
-	for (const port of CALLBACK_PORTS) {
+	for (const port of fixed ? [fixed.port] : CALLBACK_PORTS) {
 		const server = createServer(handler);
 		// Persistent handler so a post-bind 'error' is never an unhandled crash.
 		let bindErr: ((err: unknown) => void) | undefined;
 		server.on("error", (err) => bindErr?.(err));
 		try {
-			const bound = await new Promise<boolean>((resolve) => {
-				bindErr = () => resolve(false);
-				server.listen(port, CALLBACK_HOST, () => {
+			await new Promise<void>((resolve, reject) => {
+				bindErr = reject;
+				server.listen(port, fixed?.host ?? CALLBACK_HOST, () => {
 					bindErr = undefined;
-					resolve(true);
+					resolve();
 				});
 			});
-			if (bound) {
-				return {
-					server,
-					redirectUri: redirectUriFor(port),
-					cancel: () => settle?.(null),
-					waitForCode: () => waitPromise,
-				};
-			}
-			lastError = `port ${port} in use`;
-			server.close();
+			return {
+				server,
+				redirectUri: fixed?.uri ?? redirectUriFor(port),
+				cancel: () => settle?.(null),
+				waitForCode: () => waitPromise,
+			};
 		} catch (err) {
 			lastError = err;
 			server.close();
 		}
+	}
+	if (fixed) {
+		if ((lastError as NodeJS.ErrnoException | undefined)?.code === "EADDRINUSE") {
+			throw new Error(
+				`${label} registered OAuth callback port ${fixed.port} is already in use. Free that port and retry.`,
+			);
+		}
+		throw new Error(`${label} could not listen on registered OAuth callback port ${fixed.port}`, {
+			cause: lastError,
+		});
 	}
 	throw new Error(
 		`Could not start the OAuth callback server: ports ${CALLBACK_PORT_BASE}-${
@@ -780,6 +812,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): OAuthProviderInt
 
 	async function login(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials> {
 		if (callbacks.signal?.aborted) throw new Error("Login cancelled");
+		const fixed = configuredCallback(config, label);
 		// Fail fast on a misconfigured secret before any network request.
 		const configSecret = configuredSecret(config, label);
 		const discovery = await discover(config.url, callbacks.signal);
@@ -800,7 +833,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): OAuthProviderInt
 		// `state` must be independent of the PKCE verifier — the verifier is the
 		// secret used at token exchange, while `state` is echoed on the redirect URL.
 		const state = randomState();
-		const cb = await startCallbackServer(label);
+		const cb = await startCallbackServer(label, fixed);
 		const abort = () => cb.cancel();
 		callbacks.signal?.addEventListener("abort", abort, { once: true });
 		try {

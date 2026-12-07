@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from collections import deque
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
         self.settings = self.directory / "settings.json"
         self.enterContext(patch.dict(os.environ, {
             "PRIME_AGENT_CODING_AGENT_DIR": str(self.directory),
+            "PRIME_AGENT_FACTORY_SETTINGS_PATH": str(self.settings),
             "RLM_HARNESS_STATE_DIR": str(self.directory / "harness"),
         }))
 
@@ -94,6 +96,59 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "no usable subagent"):
                 await rlm.factory.run("unresolved")
             host.assert_not_called()
+
+    async def test_papi_63_disabled_run_never_looks_up_stored_or_library_definitions(self):
+        await self.assert_factory_run_preflight_refusal(
+            {"factory": {"enabled": False}, "harnessRefinements": True}, "factory is disabled",
+        )
+
+    async def test_papi_63_live_harness_refinements_off_refuses_stored_and_library_runs(self):
+        await self.assert_factory_run_preflight_refusal(
+            {"factory": {"enabled": True}, "harnessRefinements": False}, "Harness refinements are disabled",
+        )
+
+    async def assert_factory_run_preflight_refusal(self, disabled_settings, error):
+        self.settings.write_text('{"factory":{"enabled":true},"harnessRefinements":true}')
+        self.enterContext(patch.dict(os.environ, {"PRIME_AGENT_MACHINES_DIR": str(self.directory / "machines")}))
+        spec = {"nodes": [{"id": "draft", "subagent": {"prompt": "Read draft"}}]}
+        rlm.harness.save_factory("stored-draft", spec)
+        machine = self.directory / "machines" / "library-draft" / "MACHINE.md"
+        machine.parent.mkdir(parents=True)
+        machine.write_text(f"---\nname: library-draft\ndescription: Fixture\n---\n"
+                           f"```machine-spec\n{json.dumps(spec)}\n```\n")
+
+        def stored_bytes():
+            return {file: file.read_bytes() for file in self.directory.rglob("*")
+                    if file.is_file() and file != self.settings}
+
+        self.settings.write_text(json.dumps(disabled_settings))
+        settings_before = self.settings.read_bytes()
+        before = stored_bytes()
+        with (patch.object(type(rlm.harness), "_resolve", side_effect=AssertionError("resolved harness")),
+              patch("rlm.factory.select_factory", side_effect=AssertionError("looked up definition")),
+              patch("rlm.host_request") as host):
+            for name in ("stored-draft", "library-draft"):
+                with self.assertRaisesRegex(ValueError, error):
+                    await rlm.factory.run(name)
+            host.assert_not_called()
+        self.assertEqual(stored_bytes(), before)
+        self.assertEqual(self.settings.read_bytes(), settings_before)
+
+        async def host(kind, data):
+            if kind == "rlm.run":
+                return {"rlm_child_id": data["kwargs"]["name"], "name": data["kwargs"]["name"],
+                        "session_dir": str(self.directory), "model": "fake"}
+            self.assertEqual(kind, "rlm.collect")
+            child, = data["targets"]
+            return {"results": [{"rlm_child_id": child, "settled": True, "status": "done"}]}
+
+        self.settings.write_text('{"factory":{"enabled":true},"harnessRefinements":true}')
+        self.assertEqual(await rlm.factory.graph(), {"runs": []})
+        with patch("rlm.host_request", side_effect=host):
+            for name in ("stored-draft", "library-draft"):
+                run = (await rlm.factory.run(name))["run_id"]
+                self.assertEqual((await rlm.factory.watch(run, timeout=2))["state"], "done")
+        self.assertEqual(stored_bytes(), before)
 
     async def test_overlapping_named_runs_pass_only_their_own_declared_text(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
@@ -536,8 +591,12 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
         labels = {}
         spawns = {label: [] for label in scripts}
         answers = {}
+        notices = asyncio.Queue()
 
         async def host(kind, data):
+            if kind == "factory.progress":
+                notices.put_nowait((data["run_id"], data["kind"], data["detail"]))
+                return {}
             if kind == "rlm.run":
                 name = data["kwargs"]["name"]
                 _, run_id, _ = name.split("-")
@@ -580,6 +639,15 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                              ["review", "edit", "label", "review", "edit", "label"])
             self.assertEqual([len(spawns[label]) for label in scripts], [7, 3])
             self.assertFalse(answers)
+            async with asyncio.timeout(2):
+                delivered = [await notices.get() for _ in range(4)]
+            self.assertTrue(notices.empty())
+            self.assertCountEqual(delivered, [
+                (atlas, "paused", "max_transitions exceeded"),
+                (garden, "paused", "max_transitions exceeded"),
+                (atlas, "paused", "max_children exceeded"),
+                (atlas, "finished", "Run finished"),
+            ])
 
     async def test_papi_13_parallel_documents_settle_join_and_stop_exact_children(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
@@ -1084,7 +1152,56 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 await rlm.factory.stop(run_id)
 
-    async def test_papi_13_document_failure_policies_scope_resume_and_cancellation(self):
+    async def test_papi_63_run_milestones_do_not_require_polling(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        outcomes = {
+            "review": deque(["unavailable", "still unavailable", None]),
+            "catalog": deque(["catalog offline"]),
+        }
+        for label in outcomes:
+            rlm.harness.save_factory(label, {
+                "run": {"failure_policy": "escalate" if label == "review" else "fail_fast"},
+                "nodes": [{"id": "draft", "subagent": {"prompt": label}}],
+            })
+        notices = asyncio.Queue()
+        children = {}
+
+        async def host(kind, data):
+            if kind == "factory.progress":
+                notices.put_nowait(data)
+                return {}
+            if kind == "rlm.run":
+                self.assertIs(data.get("factory_child"), True)
+                child = f"child-{len(children)}"
+                children[child] = data["prompt"]
+                return {"rlm_child_id": child, "name": data["kwargs"]["name"],
+                        "session_dir": str(self.directory), "model": "fake"}
+            self.assertEqual(kind, "rlm.collect")
+            child, = data["targets"]
+            error = outcomes[children[child]].popleft()
+            return {"results": [{"rlm_child_id": child, "settled": True,
+                                 "status": "error" if error else "done", "error": error}]}
+
+        with patch("rlm.host_request", side_effect=host), self.subTest("detached feedback"):
+            async with asyncio.timeout(1):
+                review = (await rlm.factory.run("review"))["run_id"]
+                catalog = (await rlm.factory.run("catalog"))["run_id"]
+                first = [await notices.get(), await notices.get()]
+                self.assertCountEqual(first, [
+                    {"run_id": review, "kind": "paused", "detail": "draft: unavailable"},
+                    {"run_id": catalog, "kind": "failed", "detail": "draft: catalog offline"},
+                ])
+                await rlm.factory.resume(review)
+                self.assertEqual(await notices.get(),
+                                 {"run_id": review, "kind": "paused", "detail": "draft: still unavailable"})
+                await rlm.factory.resume(review)
+                done = await notices.get()
+                self.assertEqual((done["run_id"], done["kind"]), (review, "finished"))
+                self.assertTrue(notices.empty())
+                self.assertEqual((await rlm.factory.status(review))["state"], "done")
+                self.assertEqual((await rlm.factory.status(catalog))["state"], "error")
+
+    async def test_papi_63_document_failure_policies_scope_resume_and_cancellation(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
         for mode in ("escalate", "continue", "fail_fast", "stop_during_fail_fast", "override"):
             with self.subTest(mode=mode):
@@ -1160,6 +1277,10 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                         async with asyncio.timeout(3):
                             a, draft, style = await start()
                             b, other_draft, other_style = await start()
+                            if mode == "escalate":
+                                release(style)
+                                predecessor = await rlm.factory.watch(a, timeout=2)
+                                self.assertIn(("style", "done"), [(n["state_id"], n["status"]) for n in predecessor["nodes"]])
                             release(draft, status="error", error="draft unavailable", factory_answer_preview="not a valid title")
                             initial = await rlm.factory.watch(a, timeout=2)
                             self.assertIn("draft unavailable", initial["error"])
@@ -1190,31 +1311,51 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                             else:
                                 if mode == "escalate":
                                     self.assertEqual(initial["state"], "paused")
-                                    self.assertEqual(initial["active_nodes"], ["style"])
+                                    self.assertEqual(initial["active_nodes"], [])
+                                    self.assertEqual(initial["run_id"], a)
+                                    self.assertEqual(initial["pause_reason"].partition(":")[0], "draft")
                                     self.assertIn("draft unavailable", initial["pause_reason"])
+                                    other = await rlm.factory.status(b)
+                                    self.assertEqual((other["run_id"], other["state"], other["pause_reason"]),
+                                                     (b, "running", None))
                                     self.assertEqual(initial["last_fired"], [])
                                     self.assertEqual(deleted, [])
                                     self.assertTrue(started.empty())
                                     with self.assertRaisesRegex(ValueError, "not paused"):
                                         await rlm.factory.resume(b)
                                     await rlm.factory.resume(a)
-                                    bind_failure = await rlm.factory.watch(a, timeout=2)
-                                    self.assertEqual(bind_failure["state"], "paused")
-                                    self.assertIn("draft.title", bind_failure["pause_reason"])
+                                    retried = await next_child(a, "Read draft")
+                                    release(retried, status="error", error="draft still unavailable")
+                                    paused_again = await rlm.factory.watch(a, timeout=2)
+                                    self.assertEqual(paused_again["state"], "paused")
+                                    self.assertIn("draft still unavailable", paused_again["pause_reason"])
+                                    self.assertEqual(paused_again["last_fired"], [])
+                                    self.assertEqual((await rlm.factory.status(b))["children"],
+                                                     {"draft": other_draft, "style": other_style})
                                     await rlm.factory.resume(a)
+                                    recovered = await next_child(a, "Read draft")
+                                    release(recovered, factory_answer_preview="New title")
+                                    successors = {"Catalog New title", "Note missing draft New title", "Use approved draft"}
+                                    for _ in range(3):
+                                        child, prompt = await started.get()
+                                        successors.remove(prompt)
+                                        self.assertIn(f"-{a}-", children[child][0])
+                                        release(child)
+                                    finished = await rlm.factory.watch(a, timeout=2)
+                                    self.assertEqual((finished["state"], finished["error"]), ("done", None))
                                 else:
                                     self.assertEqual(initial["state"], "running")
+                                    self.assertTrue(started.empty())
+                                    release(style)
+                                    note = await next_child(a, "Note missing draft None")
+                                    release(note)
+                                    finished = await rlm.factory.watch(a, timeout=2)
+                                    self.assertEqual(finished["state"], "error")
+                                    self.assertEqual([edge["to"] for edge in finished["last_fired"]], ["note", "catalog"])
+                                    self.assertEqual({node["state_id"]: node["status"] for node in finished["nodes"]},
+                                                     {"draft": "error", "catalog": "error", "style": "done",
+                                                      "note": "done", "approved": "pending"})
                                 self.assertEqual(deleted, [])
-                                self.assertTrue(started.empty())
-                                release(style)
-                                note = await next_child(a, "Note missing draft None")
-                                release(note)
-                                finished = await rlm.factory.watch(a, timeout=2)
-                                self.assertEqual(finished["state"], "error")
-                                self.assertEqual([edge["to"] for edge in finished["last_fired"]], ["note", "catalog"])
-                                self.assertEqual({node["state_id"]: node["status"] for node in finished["nodes"]},
-                                                 {"draft": "error", "catalog": "error", "style": "done",
-                                                  "note": "done", "approved": "pending"})
                             with self.assertRaisesRegex(ValueError, "not paused"):
                                 await rlm.factory.resume(a)
                             self.assertEqual((await rlm.factory.status(b))["children"],
@@ -1229,7 +1370,8 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                                 stopped.cancel()
                                 await asyncio.gather(stopped, return_exceptions=True)
                             self.assertCountEqual(deleted, [other_draft, other_style] + ([style] if mode in ("fail_fast", "stop_during_fail_fast") else []))
-                            self.assertEqual(len(children), 4 if mode in ("fail_fast", "stop_during_fail_fast") else 5)
+                            expected_count = {"escalate": 9, "fail_fast": 4, "stop_during_fail_fast": 4}
+                            self.assertEqual(len(children), expected_count.get(mode, 5))
                             self.assertTrue(started.empty())
                     finally:
                         release_delete.set()
@@ -1238,6 +1380,81 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                                 response.set_result({"settled": False, "status": "running"})
                         async with asyncio.timeout(3):
                             await asyncio.gather(*(rlm.factory.stop(run) for run in runs))
+
+    async def test_papi_63_foreach_resume_preserves_completed_live_and_pending_items(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        rlm.harness.save_factory("resume-index", {
+            "run": {"max_parallel": 2, "failure_policy": "escalate"},
+            "nodes": [
+                {"id": "list", "subagent": {"prompt": "List chapters"},
+                 "outputs": [{"name": "chapters", "type": "json"}]},
+                {"id": "index", "subagent": {"prompt": "Index {chapter}"},
+                 "inputs": [{"name": "chapter", "type": "json", "from": "list.chapters"}],
+                 "foreach": {"over": "chapter", "max": 4},
+                 "outputs": [{"name": "index", "type": "text"}]},
+                {"id": "publish", "subagent": {"prompt": "Publish {index}"},
+                 "inputs": [{"name": "index", "type": "text", "from": "index.index"}]},
+            ],
+        })
+        started = asyncio.Queue()
+        prompts = []
+        gates = {}
+
+        async def host(kind, data):
+            if kind == "rlm.run":
+                prompt = data["prompt"]
+                prompts.append(prompt)
+                child = f"chapter-{len(prompts)}"
+                gates[child] = asyncio.get_running_loop().create_future()
+                started.put_nowait((child, prompt))
+                return {"rlm_child_id": child, "name": data["kwargs"]["name"],
+                        "session_dir": str(self.directory), "model": "fake"}
+            if kind == "rlm.collect":
+                child, = data["targets"]
+                return {"results": [{"rlm_child_id": child, "settled": True, **await gates[child]}]}
+            self.assertEqual(kind, "rlm.delete_subagent")
+            return {"subagent": {"rlm_child_id": data["target"], "status": "running"}}
+
+        async def next_child(expected):
+            child, prompt = await started.get()
+            self.assertEqual(prompt, expected)
+            return child
+
+        def release(child, output="", *, status="done"):
+            gates[child].set_result({"status": status, "factory_answer_preview": output})
+
+        with patch("rlm.host_request", side_effect=host):
+            run = (await rlm.factory.run("resume-index"))["run_id"]
+            try:
+                async with asyncio.timeout(3):
+                    release(await next_child("List chapters"), '{"chapters":["preface","body","notes","appendix"]}')
+                    completed = await next_child("Index preface")
+                    failed = await next_child("Index body")
+                    release(completed, "Preface output")
+                    active = await next_child("Index notes")
+                    release(failed, status="error")
+                    paused = await rlm.factory.watch(run, timeout=2)
+                    self.assertEqual(paused["state"], "paused")
+                    self.assertEqual(paused["active_children"], {"index": [active]})
+
+                    await rlm.factory.resume(run)
+                    retried = await next_child("Index body")
+                    resumed = await rlm.factory.watch(run)
+                    self.assertEqual(resumed["active_children"], {"index": [active, retried]})
+                    self.assertEqual(resumed["queued"], {"index": 1})
+                    release(retried, "Body output")
+                    release(await next_child("Index appendix"), "Appendix output")
+                    release(active, "Original notes output")
+                    publish = await next_child("Publish Preface output\n\nBody output\n\nOriginal notes output\n\nAppendix output")
+                    release(publish)
+                    done = await rlm.factory.watch(run, timeout=2)
+                    self.assertEqual(done["state"], "done")
+                    self.assertEqual(len(prompts), 7)
+            finally:
+                for gate in gates.values():
+                    if not gate.done():
+                        gate.set_result({"status": "done"})
+                await rlm.factory.stop(run)
 
     async def test_papi_13_failed_foreach_admission_drops_pending_items_and_partial_outputs(self):
         self.settings.write_text('{"factory":{"enabled":true}}')

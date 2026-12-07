@@ -43,6 +43,94 @@ describe("McpManager", () => {
 		expect(status?.enabled).toBe(true);
 	});
 
+	it("PAPI-78 discovers exactly one eligible Slack connector by default without a credential", async () => {
+		const manager = new McpManager({
+			authStorage,
+			connectionStore: McpConnectionStore.open(join(tempDir, "mcp-connections.json")),
+			noBackgroundVerification: true,
+		});
+		const handlers = manager.hostHandlers();
+		const listed = (await handlers["mcp.list_plugins"]({ limit: 200 })) as {
+			plugins: Array<{ serviceId: string; connectable: boolean; connectionStatus: string }>;
+		};
+		const found = (await handlers["mcp.search_plugins"]({ query: "SLACK" })) as {
+			plugins: Array<{ serviceId: string; connectable: boolean; connectionStatus: string }>;
+		};
+		expect(listed.plugins.filter((plugin) => plugin.serviceId === "slack")).toEqual(found.plugins);
+		expect(found.plugins).toHaveLength(1);
+		expect(found.plugins[0]).toMatchObject({
+			serviceId: "slack",
+			connectable: true,
+			connectionStatus: "not_connected",
+		});
+		expect(await handlers["mcp.config"]({ server: "slack" })).toEqual({});
+		expect(authStorage.get("mcp:slack")).toBeUndefined();
+	});
+
+	it.each([
+		{ serviceId: "slack", endpoint: "https://mcp.slack.com/mcp" },
+		{ serviceId: "slack", endpoint: "https://custom-slack.test/mcp" },
+		{ serviceId: "acme", endpoint: "https://custom-acme.test/mcp" },
+	])(
+		"PAPI-78 lists one user-owned $serviceId at $endpoint without hiding other accounts",
+		async ({ serviceId, endpoint }) => {
+			const store = McpConnectionStore.open(join(tempDir, "mcp-connections.json"));
+			const catalogEndpoint = serviceId === "slack" ? "https://mcp.slack.com/mcp" : "https://mcp.acme.test/mcp";
+			const accountId = `${serviceId}-2`;
+			const aliasId = `${serviceId}-work`;
+			authStorage.set(`mcp:${serviceId}`, grant("primary", endpoint));
+			authStorage.set(`mcp:${accountId}`, grant("second", catalogEndpoint));
+			authStorage.set(`mcp:${aliasId}`, grant("alias", endpoint));
+			store.upsert({
+				connectionId: accountId,
+				serviceId,
+				endpoint: catalogEndpoint,
+				label: accountId,
+				status: "connected",
+				verifiedAt: Date.now(),
+				createdAt: Date.now(),
+				updatedAt: Date.now(),
+			});
+			await store.flush();
+			const savedCredential = authStorage.get(`mcp:${serviceId}`);
+			const manager = new McpManager({
+				authStorage,
+				connectionStore: store,
+				noBackgroundVerification: true,
+				...(serviceId === "acme" ? { getServiceCatalog: () => [CATALOG_SERVICE, ...LEGACY_CATALOG] } : {}),
+				getUserServers: () => ({
+					[serviceId]: { type: "http", url: endpoint, oauth: true },
+					[aliasId]: { type: "http", url: endpoint, oauth: true },
+					linear: { type: "http", url: "https://shadow.test/mcp", oauth: true },
+					notion: { type: "http", url: "https://mcp.notion.com/mcp", oauth: true },
+				}),
+			});
+			const handlers = manager.hostHandlers();
+			const result = (await handlers["mcp.list_connections"]({})) as {
+				connections: Array<{ connectionId: string; source: string; status: string }>;
+			};
+			expect(
+				result.connections.map(({ connectionId, source, status }) => `${connectionId}:${source}:${status}`),
+			).toEqual(
+				[
+					"linear:catalog:error",
+					`${serviceId}:user:pending`,
+					`${accountId}:catalog:connected`,
+					`${aliasId}:user:pending`,
+				].sort((left, right) => left.split(":")[0].localeCompare(right.split(":")[0])),
+			);
+			expect(await handlers["mcp.config"]({ server: serviceId })).toEqual({
+				type: "http",
+				url: endpoint,
+				oauth: true,
+			});
+			expect(await handlers["mcp.config"]({ server: accountId })).toMatchObject({ url: catalogEndpoint });
+			expect(await handlers["mcp.config"]({ server: aliasId })).toMatchObject({ url: endpoint });
+			expect(authStorage.get(`mcp:${serviceId}`)).toEqual(savedCredential);
+			expect(store.get(serviceId)).toBeUndefined();
+		},
+	);
+
 	it("registers an OAuth provider per built-in integration", () => {
 		new McpManager({ authStorage });
 		expect(getOAuthProvider("mcp:linear")).toBeDefined();

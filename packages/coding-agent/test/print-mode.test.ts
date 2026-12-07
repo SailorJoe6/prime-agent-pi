@@ -1,6 +1,9 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
+import { type FauxResponseFactory, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createAgentSessionMessage, isAgentSessionMessage } from "../src/core/agent-messages.js";
+import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
 import type { AgentAutonomousStatus } from "../src/core/autonomous.js";
 import {
 	createCompactionOutcomeMessage,
@@ -12,6 +15,7 @@ import {
 import type { SessionShutdownEvent } from "../src/index.js";
 import { selectHeadlessTerminalResult } from "../src/modes/headless-completion.js";
 import { runPrintMode } from "../src/modes/print-mode.js";
+import { createHarness, type Harness } from "./suite/harness.js";
 
 const output = vi.hoisted(() => ({ write: vi.fn(), flush: vi.fn(async () => {}) }));
 vi.mock("../src/core/output-guard.js", () => ({
@@ -33,6 +37,7 @@ type FakeSession = {
 	sessionManager: { getHeader: () => object | undefined };
 	agent: { waitForIdle: ReturnType<typeof vi.fn<() => Promise<void>>> };
 	waitForIdle: ReturnType<typeof vi.fn<() => Promise<void>>>;
+	waitForRlmQuiescence: ReturnType<typeof vi.fn<() => Promise<void>>>;
 	waitForHeadlessIdle: ReturnType<typeof vi.fn<() => Promise<void>>>;
 	state: { messages: AgentMessage[] };
 	messages: AgentMessage[];
@@ -105,6 +110,7 @@ function createRuntimeHost(
 		sessionManager: { getHeader: () => undefined },
 		agent: { waitForIdle: vi.fn(async () => {}) },
 		waitForIdle,
+		waitForRlmQuiescence: waitForIdle,
 		waitForHeadlessIdle: waitForIdle,
 		state,
 		messages: state.messages,
@@ -523,5 +529,150 @@ describe("runPrintMode autonomous gate loop", () => {
 		expect(session.prompt).toHaveBeenCalledTimes(1);
 		expect(session.waitForIdle).toHaveBeenCalledTimes(3);
 		expect(errorSpy).not.toHaveBeenCalledWith("provider down");
+	});
+});
+
+describe("PAPI-40 print completion with real sessions", () => {
+	function deferred() {
+		let resolve!: () => void;
+		const promise = new Promise<void>((done) => {
+			resolve = done;
+		});
+		return { promise, resolve };
+	}
+
+	function print(harness: Harness) {
+		return runPrintMode(
+			{
+				session: harness.session,
+				setRebindSession: () => {},
+				dispose: async () => {},
+			} as AgentSessionRuntime,
+			{ mode: "text", initialMessage: "Summarize" },
+		);
+	}
+
+	it("prints a childless answer with recursion disabled", async () => {
+		const root = await createHarness({ rlmDepth: 0, rlmMaxDepth: 0 });
+		try {
+			await expect(root.session.runRlmChild("unexpected delegation")).rejects.toThrow(/recursion depth limit/i);
+			root.setResponses([fauxAssistantMessage("ordinary answer")]);
+			output.write.mockClear();
+			await expect(print(root)).resolves.toBe(0);
+			expect(output.write.mock.calls).toEqual([["ordinary answer\n"]]);
+		} finally {
+			root.cleanup();
+		}
+	});
+
+	it("prints the replies of both late children, including one retasked after settlement", async () => {
+		const markers = ["cobalt", "ochre", "vermilion"];
+		const releases = markers.map(() => deferred());
+		const initial = deferred();
+		const firstReply = deferred();
+		const retask = deferred();
+		const harnesses: Harness[] = [];
+		let root: Harness;
+		let running: Promise<number> | undefined;
+		try {
+			async function deliver(from: Harness, to: Harness, relationship: "parent" | "child", text: string) {
+				const target = { activeSessionId: to.session.sessionId, sessionId: to.session.sessionId };
+				const message = createAgentSessionMessage({
+					id: `fixture:${text}`,
+					source: "agent_message",
+					message: text,
+					from: { sessionId: from.session.sessionId, activeSessionId: from.session.sessionId },
+					fromRelationship: relationship,
+					target,
+				});
+				await to.session.acceptAgentMessagePrompt(message.content as string, { customMessage: message });
+			}
+
+			const makeChild = async (turnIndexes: number[]) => {
+				const child = await createHarness({ rlmDepth: 1, rlmMaxDepth: 1 });
+				harnesses.push(child);
+				child.setResponses(
+					turnIndexes.map((index) => async () => {
+						await releases[index].promise;
+						await deliver(child, root, "child", markers[index]);
+						return fauxAssistantMessage("reported");
+					}),
+				);
+				return child;
+			};
+			const childA = await makeChild([0, 2]);
+			const childB = await makeChild([1]);
+			const children = [childA, childB];
+			root = await createHarness({
+				rlmDepth: 0,
+				rlmMaxDepth: 1,
+				subagentRuntimeHost: {
+					createRlmSubagentRuntime: async () => {
+						const next = children.shift();
+						if (!next) throw new Error("Unexpected child creation");
+						return { session: next.session };
+					},
+					deleteRlmSubagentRuntime: async () => {},
+				},
+			});
+			harnesses.unshift(root);
+			let retasked = false;
+			const summarize: FauxResponseFactory = async () => {
+				const replies = root.session.messages
+					.filter(isAgentSessionMessage)
+					.filter((message) => message.details.fromRelationship === "child")
+					.map((message) => message.details.message);
+				if (!retasked && replies.includes(markers[1])) {
+					await childA.session.waitForHeadlessIdle();
+					await deliver(root, childA, "parent", "Check one more source");
+					retasked = true;
+				}
+				root.appendResponses([summarize]);
+				return fauxAssistantMessage(`Sources: ${replies.join(", ")}`);
+			};
+			root.setResponses([
+				async () => {
+					await root.session.runRlmChild("Check the first source", { name: "first" });
+					await root.session.runRlmChild("Check the second source", { name: "second" });
+					return fauxAssistantMessage("Sources: pending");
+				},
+				summarize,
+			]);
+			let ended = 0;
+			const unsubscribe = root.session.subscribe((event) => {
+				if (event.type !== "agent_end") return;
+				if (++ended === 1) initial.resolve();
+				if (root.session.getLastAssistantText() === "Sources: cobalt") firstReply.resolve();
+				if (retasked) retask.resolve();
+			});
+			try {
+				output.write.mockClear();
+				running = print(root);
+				const waitForTurn = (event: Promise<void>) =>
+					Promise.race([
+						event,
+						running?.then(() => {
+							throw new Error(`Print exited early: ${JSON.stringify(output.write.mock.calls)}`);
+						}),
+					]);
+				await waitForTurn(initial.promise);
+				await root.session.waitForHeadlessIdle();
+				releases[0].resolve();
+				await waitForTurn(firstReply.promise);
+				await root.session.waitForHeadlessIdle();
+				releases[1].resolve();
+				await waitForTurn(retask.promise);
+				await root.session.waitForHeadlessIdle();
+				releases[2].resolve();
+				await expect(running).resolves.toBe(0);
+				expect(output.write.mock.calls).toEqual([["Sources: cobalt, ochre, vermilion\n"]]);
+			} finally {
+				unsubscribe();
+			}
+		} finally {
+			for (const gate of releases) gate.resolve();
+			for (const harness of harnesses) harness.cleanup();
+			await running;
+		}
 	});
 });

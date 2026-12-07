@@ -142,9 +142,13 @@ Pass a run ID to inspect that run, even if it has aged out of the list.
 
 ## Run a named machine from Python
 
-With `factory.enabled` set to `true`, `run` first checks the harness and then
-looks in the machine library. It does not edit either definition. This run path
-accepts one-shot DAGs and explicit task machines with text and JSON ports.
+To start a run, enable Factory (`factory.enabled: true`) and leave the separate
+global **Harness refinements** setting on (the default). `run` checks both live
+settings before resolving the harness or looking up a stored or library
+definition. Turning either setting off blocks new runs without starting children
+or changing files. The Harness refinements switch does not stop existing runs
+or block inspecting or stopping them. `run` does not edit either definition.
+It accepts one-shot DAGs and explicit task machines with text and JSON ports.
 Independent task entries can run together. `run.max_parallel` bounds active
 children per run (default `8`; set `1` to run serially). Both DAGs and explicit
 machines pause before exceeding `max_children`. Only successful admissions count,
@@ -207,21 +211,24 @@ Set `run.failure_policy` to choose what happens, or set `failure_policy` on
 an individual state to override it:
 
 - `escalate` (default): pause the run without cancelling admitted siblings.
-  Resume that run by ID to process the failure and continue without replay.
+  Resume that run by ID to retry the failed entry, without replaying settled
+  predecessor states or affecting other runs. If the entry fails again, the
+  run pauses again. In a `foreach` entry, only the failed item is retried.
+  Completed outputs, active children, and queued items are kept.
 - `continue`: keep processing eligible work without pausing or cancelling
   siblings. The run finishes with `state: "error"` if any entry failed.
 - `fail_fast`: end the run with `state: "error"`, without starting downstream
   work, and cancel only its remaining active children.
 
 A failed entry has no outputs. Unguarded transitions and joins can use its
-settlement after `continue` or resume, but a required input from that failure
+settlement under `continue`, but a required input from that failure
 fails the dependent before admission. Optional inputs use the usual missing
 value. Failed `foreach` entries do not admit more items or publish partial outputs.
 
-Set `retries` on a state to allow extra attempts after a child settles with
+Set `retries` on a task state to allow extra attempts after a child settles with
 an error or is cancelled. Each retry uses a fresh child and counts toward
 `run.max_children`, but it uses the same rendered prompt and graph entry.
-For `foreach`, only the failed item is retried. Input binding and admission
+Resident states cannot enable retries. For `foreach`, only the failed item is retried. Input binding and admission
 errors are not retried. Once attempts are exhausted, the entry’s failure
 policy applies.
 
@@ -267,8 +274,14 @@ its state, and its diagram, with active states marked `*`. An unnamed run
 uses the factory spec ID as its label. The selection follows
 the run ID as runs update. With the default picker bindings, Up/Down changes the
 selection, Page Up/Page Down scrolls the diagram, Enter opens the run actions
-or confirms one, and Esc backs out of actions or returns to chat. The page
-shows the configured keys if you remapped them.
+or confirms one, and Esc backs out of actions or returns to chat. Right and
+Left also confirm and go back unless a configured binding already handles the
+key. The page shows the configured keys if you remapped them.
+
+Activity reports running and paused Factory runs separately. Agents shows the
+actual Factory child sessions under their owning session. The session that
+launched a run receives a quiet notice when it finishes, fails, or pauses
+(including a run limit or a new pause after Resume). No polling is required.
 
 Choose Stop to stop the selected live run, or Resume to continue the selected
 paused run. If the run changes before confirmation, Pi rechecks the selected

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
 	type AutocompleteProvider,
 	CombinedAutocompleteProvider,
@@ -50,8 +51,10 @@ import { resolveAttachModelFallbackMessage, type SessionSummary } from "../daemo
 import { listDaemonHeartbeats } from "../daemon/heartbeat-catalog.js";
 import {
 	type DaemonSavedSessionCatalogContext,
+	type DaemonSavedSessionPage,
 	deleteDaemonSavedSession,
 	listDaemonSavedSessions,
+	listDaemonSavedSessionsPage,
 	renameDaemonSavedSession,
 } from "../daemon/saved-session-catalog.js";
 import { CustomEditor } from "../interactive/components/custom-editor.js";
@@ -95,6 +98,7 @@ import {
 	getAgentsViewSummaryIdentity as getSummaryIdentity,
 	getUnifiedSessionAncestorSessionIds,
 	hasUnifiedSessionChildren,
+	isSubagentSummary,
 	migrateAgentsViewIdentitySet,
 	reconcileUnifiedSessions,
 	resolveAgentsViewLeftResult,
@@ -122,6 +126,7 @@ import { matchesSearchText } from "./session-view-search.js";
 
 const HEARTBEAT_POLL_INTERVAL_MS = 15000;
 const SAVED_CATALOG_RECONCILE_INTERVAL_MS = 75;
+const SAVED_SESSION_PAGE_SIZE = 200;
 const RECONNECT_TIMEOUT_MS = 120000;
 const RECONNECT_RETRY_MS = 1000;
 const EXIT_HINT_DURATION_MS = 2000;
@@ -194,6 +199,9 @@ export type AgentsViewPersistentState = {
 	savedSessions?: AgentConnectionSavedSessionInfo[];
 	lastSuccessfulSavedSessions?: AgentConnectionSavedSessionInfo[];
 	savedCatalogLoaded?: boolean;
+	savedSessionWindow?: number;
+	savedSessionPage?: { query: string; scopeSessionId?: string; nextOffset?: number; total: number; anchors: string[] };
+	savedSessionRollups?: NonNullable<DaemonSavedSessionPage["rollups"]>;
 	lastSuccessfulLiveSummaries?: SessionSummary[];
 	savedCatalogGeneration?: number;
 	heartbeats?: AgentConnectionHeartbeat[];
@@ -877,6 +885,7 @@ export class AgentsViewMode implements Component, Focusable {
 	private scopeKey: AgentsViewScopeKey | undefined;
 	private scopeRootSummary: SessionSummary | undefined;
 	private savedCatalogReady = false;
+	private hiddenSavedSessionCount = 0;
 	private savedCatalogGeneration = 0;
 	private heartbeatCatalogGeneration = 0;
 	private savedCatalogRefreshPending = false;
@@ -909,6 +918,9 @@ export class AgentsViewMode implements Component, Focusable {
 	private rosterStore: AgentsViewRosterStore | undefined;
 	private unsubscribeRosterUpdate: (() => void) | undefined;
 	private savedSearchFetchStarted = false;
+	private savedPageNavigationPending = false;
+	private savedPageAnchorsKey: string | undefined;
+	private readonly savedSubtreeFetches = new Set<string>();
 	private statusMessage: string | undefined;
 	private statusMessageTone: "muted" | "error" | "warning" = "muted";
 	private statusMessageSticky = false;
@@ -935,7 +947,8 @@ export class AgentsViewMode implements Component, Focusable {
 		this.lastListedSummaries = persistentState.lastSuccessfulLiveSummaries ?? [];
 		this.savedSessions = persistentState.savedSessions ?? [];
 		this.lastSuccessfulSavedSessions = persistentState.lastSuccessfulSavedSessions ?? this.savedSessions;
-		this.savedCatalogReady = persistentState.savedCatalogLoaded === true;
+		this.savedCatalogReady =
+			persistentState.savedCatalogLoaded === true && persistentState.savedSessionPage?.nextOffset === undefined;
 		this.heartbeats = persistentState.heartbeats ?? [];
 		this.savedCatalogGeneration = persistentState.savedCatalogGeneration ?? 0;
 		this.expandedSubagentParents = persistentState.expandedSubagentParents ?? new Set();
@@ -1003,10 +1016,11 @@ export class AgentsViewMode implements Component, Focusable {
 			if (result && scopeRoot) {
 				this.finish({
 					...result,
-					hasChildren: hasUnifiedSessionChildren(
+					hasChildren: hasAgentsViewSessionChildren(
 						this.unifiedRecords,
-						getAgentsViewSelectionKey(scopeRoot),
+						scopeRoot,
 						this.unifiedIndex,
+						this.persistentState.savedSessionRollups,
 					),
 				});
 			}
@@ -1025,10 +1039,11 @@ export class AgentsViewMode implements Component, Focusable {
 						? {
 								type: "open",
 								summary: backSession,
-								hasChildren: hasUnifiedSessionChildren(
+								hasChildren: hasAgentsViewSessionChildren(
 									this.unifiedRecords,
-									getAgentsViewSelectionKey(backSession),
+									backSession,
 									this.unifiedIndex,
+									this.persistentState.savedSessionRollups,
 								),
 							}
 						: { type: "exit" },
@@ -1180,7 +1195,13 @@ export class AgentsViewMode implements Component, Focusable {
 		if (!this.replyTarget && this.editor.getText().length === 0) {
 			if (this.keybindings.matches(data, "app.agents.expand")) {
 				const row = this.rows[this.selectedIndex];
-				if (row && (row.kind === "subagent-summary" || row.descendantCount > 0)) this.toggleSubagentList(row);
+				if (
+					row &&
+					(row.kind === "subagent-summary" ||
+						row.descendantCount > 0 ||
+						getSavedSessionPageRollup(row.record, this.persistentState.savedSessionRollups)?.hasChildren)
+				)
+					this.toggleSubagentList(row);
 				return;
 			}
 		}
@@ -1473,14 +1494,34 @@ export class AgentsViewMode implements Component, Focusable {
 	}
 
 	private moveSelection(delta: number): void {
-		const selectableIndexes = this.getSelectableRowIndexes();
+		let selectableIndexes = this.getSelectableRowIndexes();
+		let revealedIndex: number | undefined;
+		if (
+			delta > 0 &&
+			this.hiddenSavedSessionCount > 0 &&
+			selectableIndexes.indexOf(this.selectedIndex) + delta >= selectableIndexes.length
+		) {
+			if (this.client?.supportsServerCapability?.("saved_session_pages")) {
+				void this.loadNextSavedSessionPage();
+				return;
+			}
+			const previousIdentities = new Set(this.rows.map((row) => row.identity));
+			this.persistentState.savedSessionWindow =
+				(this.persistentState.savedSessionWindow ?? SAVED_SESSION_PAGE_SIZE) + SAVED_SESSION_PAGE_SIZE;
+			this.rebuildRows();
+			selectableIndexes = this.getSelectableRowIndexes();
+			revealedIndex = selectableIndexes.find((index) => !previousIdentities.has(this.rows[index]!.identity));
+		}
 		if (selectableIndexes.length === 0) {
 			return;
 		}
 		const currentPosition = selectableIndexes.includes(this.selectedIndex)
 			? selectableIndexes.indexOf(this.selectedIndex)
 			: 0;
-		const nextPosition = Math.max(0, Math.min(selectableIndexes.length - 1, currentPosition + delta));
+		const nextPosition =
+			revealedIndex !== undefined
+				? selectableIndexes.indexOf(revealedIndex)
+				: Math.max(0, Math.min(selectableIndexes.length - 1, currentPosition + delta));
 		this.selectedIndex = selectableIndexes[nextPosition] ?? 0;
 		this.syncSelectedRowState();
 		this.clearDeleteConfirmation({ render: false });
@@ -1532,8 +1573,22 @@ export class AgentsViewMode implements Component, Focusable {
 
 	private armSavedSearchFetch(options: { duringReconnect?: boolean } = {}): void {
 		// The inactive section is catalog-fed, so no query gate: load on view open.
-		if (this.savedSearchFetchStarted || this.persistentState.savedCatalogLoaded === true) {
-			return;
+		if (this.savedSearchFetchStarted) return;
+		if (this.persistentState.savedCatalogLoaded === true) {
+			const supportsPages = this.client?.supportsServerCapability?.("saved_session_pages") === true;
+			const page = this.persistentState.savedSessionPage;
+			if (!supportsPages && !page) return;
+			if (
+				supportsPages &&
+				page &&
+				page.query === this.editor.getText() &&
+				page.scopeSessionId === this.scopeKey?.sessionId &&
+				this.getSavedSessionPageAnchors(false).every((anchor) => page.anchors.includes(anchor))
+			) {
+				this.savedSearchFetchStarted = true;
+				this.savedPageAnchorsKey = JSON.stringify(this.getSavedSessionPageAnchors(false));
+				return;
+			}
 		}
 		this.savedSearchFetchStarted = true;
 		void this.refreshSavedSessions({ ...options, preserveStatusOnError: true });
@@ -1541,7 +1596,11 @@ export class AgentsViewMode implements Component, Focusable {
 
 	private queryChanged(): void {
 		this.persistentState.query = this.editor.getText();
-		this.armSavedSearchFetch();
+		if (this.client?.supportsServerCapability?.("saved_session_pages")) {
+			void this.refreshSavedSessions({ preserveStatusOnError: true });
+		} else {
+			this.armSavedSearchFetch();
+		}
 		this.rebuildRows();
 		// Searching is explicit user intent: claim the visible row as the new
 		// anchor even if a remembered one is still waiting for its catalog row.
@@ -1557,9 +1616,38 @@ export class AgentsViewMode implements Component, Focusable {
 			...this.heartbeats.map((heartbeat) => heartbeat.job.sessionId),
 		]);
 		const records = filterEmptyAgentsViewSessions(this.scopedRecords, preservedSessionIds, this.unifiedIndex);
-		return query.trim()
-			? filterUnifiedSessions(records, (text) => matchesSearchText(text, query), this.unifiedIndex)
-			: records;
+		const page = this.persistentState.savedSessionPage;
+		this.hiddenSavedSessionCount = page?.nextOffset === undefined ? 0 : page.total - page.nextOffset;
+		if (query.trim()) {
+			return filterUnifiedSessions(records, (text) => matchesSearchText(text, query), this.unifiedIndex);
+		}
+		if (page) return records;
+		// Only project membership here: the complete catalog still owns scope,
+		// ancestry, recursive totals and search on legacy daemon connections.
+		const saved = records.filter((record) => record.saved && !record.daemon);
+		saved.sort((a, b) => {
+			const modified = b.saved!.modified.getTime() - a.saved!.modified.getTime();
+			return modified || (a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0);
+		});
+		const retained = new Set(saved.slice(0, this.persistentState.savedSessionWindow ?? SAVED_SESSION_PAGE_SIZE));
+		const selectedKey = this.selectedSessionKey ?? this.persistentState.selectedSessionKey;
+		const selected =
+			this.unifiedIndex.byKey.get(this.selectedRowIdentity ?? this.persistentState.selectedRowIdentity ?? "") ??
+			(selectedKey ? this.unifiedIndex.byKey.get(`session:${selectedKey.sessionId}`) : undefined);
+		if (selected) retained.add(selected);
+		const parents = new Map<UnifiedSessionRecord, UnifiedSessionRecord>();
+		for (const [parent, children] of this.unifiedIndex.childrenByParent) {
+			for (const child of children) parents.set(child, parent);
+		}
+		for (const record of records) {
+			if (record.daemon || record.heartbeat || record.saved?.id === this.scopeKey?.sessionId) retained.add(record);
+		}
+		for (const record of retained) {
+			const parent = parents.get(record);
+			if (parent) retained.add(parent);
+		}
+		this.hiddenSavedSessionCount = saved.filter((record) => !retained.has(record)).length;
+		return records.filter((record) => retained.has(record));
 	}
 
 	/** Rebuild rows from the last fetched summaries, keeping selection on the same row. */
@@ -1667,10 +1755,11 @@ export class AgentsViewMode implements Component, Focusable {
 		this.finish({
 			type: "open",
 			summary: row.summary,
-			hasChildren: hasUnifiedSessionChildren(
+			hasChildren: hasAgentsViewSessionChildren(
 				this.unifiedRecords,
-				getAgentsViewSelectionKey(row.summary),
+				row.summary,
 				this.unifiedIndex,
+				this.persistentState.savedSessionRollups,
 			),
 		});
 	}
@@ -1682,6 +1771,10 @@ export class AgentsViewMode implements Component, Focusable {
 			this.programShownParents.delete(target);
 		} else {
 			this.expandedSubagentParents.add(target);
+			if (this.client?.supportsServerCapability?.("saved_session_pages") && row.record?.saved) {
+				const rollup = getSavedSessionPageRollup(row.record, this.persistentState.savedSessionRollups);
+				if (rollup?.hasChildren) void this.loadSavedSessionSubtree(row.summary.sessionId);
+			}
 		}
 		this.rebuildRows();
 		this.syncSelectedRowState();
@@ -1741,10 +1834,11 @@ export class AgentsViewMode implements Component, Focusable {
 				type: "open",
 				summary: row.summary,
 				expandedAncestorSessionIds,
-				hasChildren: hasUnifiedSessionChildren(
+				hasChildren: hasAgentsViewSessionChildren(
 					this.unifiedRecords,
-					getAgentsViewSelectionKey(row.summary),
+					row.summary,
 					this.unifiedIndex,
+					this.persistentState.savedSessionRollups,
 				),
 			});
 			return;
@@ -1759,7 +1853,12 @@ export class AgentsViewMode implements Component, Focusable {
 				row.summary,
 				root.summary,
 				expandedAncestorSessionIds,
-				hasUnifiedSessionChildren(this.unifiedRecords, getAgentsViewSelectionKey(root.summary), this.unifiedIndex),
+				hasAgentsViewSessionChildren(
+					this.unifiedRecords,
+					root.summary,
+					this.unifiedIndex,
+					this.persistentState.savedSessionRollups,
+				),
 			),
 		);
 	}
@@ -2028,6 +2127,7 @@ export class AgentsViewMode implements Component, Focusable {
 	private async createNewSession(): Promise<boolean> {
 		if (this.creatingNewSession || this.stopped) return false;
 		this.creatingNewSession = true;
+		const rosterParentSession = this.scopeRootSummary?.sessionFile;
 		try {
 			const client = await this.connectDedicatedClient();
 			try {
@@ -2036,6 +2136,7 @@ export class AgentsViewMode implements Component, Focusable {
 					type: "create",
 					config: this.options.config,
 					env: collectDaemonClientEnv(),
+					...(rosterParentSession ? { rosterParentSession } : {}),
 				});
 				const created = expectSessionSummary(requireDaemonData(response));
 				// The view can finish mid-create; kill the fresh session instead of orphaning it.
@@ -2047,6 +2148,8 @@ export class AgentsViewMode implements Component, Focusable {
 					}
 					return false;
 				}
+				// A previous search can hide the new row when Back restores this scope.
+				if (rosterParentSession) this.persistentState.query = "";
 				this.selectSummary(created);
 				this.finish({ type: "open", summary: created });
 				return true;
@@ -2392,6 +2495,7 @@ export class AgentsViewMode implements Component, Focusable {
 	private onRosterUpdate(): void {
 		if (this.stopped || !this.rosterStore) return;
 		this.applySessionList(this.rosterStore.summaries(), true);
+		this.refreshSavedSessionPageAnchors();
 		this.resolveMissingSelectionAnchor();
 	}
 
@@ -2418,7 +2522,11 @@ export class AgentsViewMode implements Component, Focusable {
 		this.lastVisibleSummaries = this.withPendingDeleteSession(visibleSessions);
 		this.unifiedRecords = reconcileUnifiedSessions(this.lastVisibleSummaries, this.savedSessions, this.heartbeats);
 		this.unifiedIndex = buildUnifiedSessionIndex(this.unifiedRecords);
-		this.recursiveRollups = computeRecursiveRollups(this.unifiedRecords, this.unifiedIndex);
+		this.recursiveRollups = computeRecursiveRollups(
+			this.unifiedRecords,
+			this.unifiedIndex,
+			this.persistentState.savedSessionRollups,
+		);
 		migrateAgentsViewIdentitySet(this.expandedSubagentParents, this.unifiedIndex.byKey);
 		migrateAgentsViewIdentitySet(this.programShownParents, this.unifiedIndex.byKey);
 
@@ -2446,6 +2554,14 @@ export class AgentsViewMode implements Component, Focusable {
 		this.applyPendingAncestorExpansion();
 		this.restoreSelection();
 		this.ui.requestRender();
+		if (
+			resolution.droppedFrames > 0 &&
+			this.savedCatalogReady &&
+			this.client?.supportsServerCapability?.("saved_session_pages") &&
+			this.persistentState.savedSessionPage?.scopeSessionId !== this.scopeKey?.sessionId
+		) {
+			void this.refreshSavedSessions({ preserveStatusOnError: true });
+		}
 	}
 
 	private rearmSavedSearchFetch(): void {
@@ -2459,6 +2575,11 @@ export class AgentsViewMode implements Component, Focusable {
 			this.rearmSavedSearchFetch();
 			return false;
 		}
+		if (this.client?.supportsServerCapability?.("saved_session_pages")) {
+			return this.refreshSavedSessionPage(options);
+		}
+		this.persistentState.savedSessionPage = undefined;
+		this.persistentState.savedSessionRollups = undefined;
 		const generation = ++this.savedCatalogGeneration;
 		this.persistentState.savedCatalogGeneration = generation;
 		if (this.savedCatalogReconcileTimer) {
@@ -2528,6 +2649,199 @@ export class AgentsViewMode implements Component, Focusable {
 		}
 	}
 
+	private getSavedSessionPageAnchors(includeSelection = true): string[] {
+		return [
+			...new Set([
+				...(this.anchorSessionId ? [this.anchorSessionId] : []),
+				...(includeSelection && this.selectedSessionKey ? [this.selectedSessionKey.sessionId] : []),
+				...(this.persistentState.scopeFrames ?? []).map((frame) => frame.scope.sessionId),
+				...(this.persistentState.pendingExpandedAncestorSessionIds ?? []),
+				...this.heartbeats.map((heartbeat) => heartbeat.job.sessionId),
+				...this.lastListedSummaries.flatMap((session) =>
+					[session.sessionId, session.parentSessionPath, session.rosterParentSessionPath].filter(
+						(id): id is string => id !== undefined,
+					),
+				),
+			]),
+		].sort();
+	}
+
+	private refreshSavedSessionPageAnchors(): void {
+		if (!this.client?.supportsServerCapability?.("saved_session_pages") || !this.savedSearchFetchStarted) return;
+		const key = JSON.stringify(this.getSavedSessionPageAnchors(false));
+		if (key !== this.savedPageAnchorsKey) void this.refreshSavedSessions({ preserveStatusOnError: true });
+	}
+
+	private async refreshSavedSessionPage(
+		options: { preserveStatusOnError?: boolean; append?: boolean } = {},
+	): Promise<boolean> {
+		const previousPage = this.persistentState.savedSessionPage;
+		const offset = options.append ? previousPage?.nextOffset : 0;
+		if (offset === undefined || this.stopped) return false;
+		const generation = ++this.savedCatalogGeneration;
+		this.persistentState.savedCatalogGeneration = generation;
+		this.savedCatalogRefreshPending = true;
+		this.savedCatalogReady = false;
+		const query = this.replyTarget || this.renameTarget ? (this.actionModeSearchQuery ?? "") : this.editor.getText();
+		const anchors = options.append ? previousPage!.anchors : this.getSavedSessionPageAnchors();
+		this.savedPageAnchorsKey = JSON.stringify(this.getSavedSessionPageAnchors(false));
+		try {
+			const frames = this.persistentState.scopeFrames ?? [];
+			let frameIndex = frames.length - 1;
+			let scope = this.scopeKey;
+			let page: DaemonSavedSessionPage;
+			while (true) {
+				page = await listDaemonSavedSessionsPage(
+					this.requireClient(),
+					this.getSavedSessionCatalogContext(),
+					"all",
+					{
+						offset,
+						limit: SAVED_SESSION_PAGE_SIZE,
+						query,
+						anchors,
+						scopeSessionId: scope?.sessionId,
+					},
+				);
+				if (generation !== this.savedCatalogGeneration) return false;
+				if (options.append || page.nextOffset !== undefined || !scope) break;
+				// Scoped pages anchor their root even when the query does not match it.
+				// An absent root says nothing about parents outside that page's subtree.
+				const records = reconcileUnifiedSessions(
+					this.lastListedSummaries.filter((summary) =>
+						shouldShowAgentsViewSession(summary, this.inactiveAgentIdentities.has(getSummaryIdentity(summary))),
+					),
+					page.sessions,
+				);
+				if (resolveAgentsViewScopeFrames(records, [{ scope }]).root) break;
+				scope = frames[--frameIndex]?.scope;
+			}
+			if (frameIndex < frames.length - 1) {
+				this.persistentState.scopeFrames = frames.slice(0, frameIndex + 1);
+				this.scopeKey = scope;
+				this.scopeRootSummary = undefined;
+				this.persistentState.scopeRootSummary = undefined;
+				const destination = scope ? "the nearest available parent" : "the global view";
+				this.setStatusMessage(`Scope is no longer available; returned to ${destination}`, { render: false });
+			}
+			const sessions = new Map(
+				(options.append ? this.savedSessions : []).map((session) => [
+					resolvePath(canonicalizePath(session.path)),
+					session,
+				]),
+			);
+			for (const session of page.sessions) sessions.set(resolvePath(canonicalizePath(session.path)), session);
+			this.savedSessions = [...sessions.values()];
+			this.lastSuccessfulSavedSessions = this.savedSessions;
+			this.persistentState.savedSessions = this.savedSessions;
+			this.persistentState.lastSuccessfulSavedSessions = this.savedSessions;
+			this.persistentState.savedSessionRollups = {
+				...(options.append ? this.persistentState.savedSessionRollups : {}),
+				...page.rollups,
+			};
+			this.persistentState.savedSessionPage = {
+				query,
+				scopeSessionId: scope?.sessionId,
+				nextOffset: page.nextOffset,
+				total: page.total,
+				anchors,
+			};
+			this.persistentState.savedCatalogLoaded = true;
+			this.savedCatalogReady = page.nextOffset === undefined;
+			this.reconcileCatalogs();
+			if (generation !== this.savedCatalogGeneration) return false;
+			if (!this.selectedSessionKey) this.syncSelectedRowState();
+			return true;
+		} catch (error) {
+			if (generation === this.savedCatalogGeneration) {
+				// Keep the last usable page and its cursor so navigation can retry.
+				this.savedCatalogReady = previousPage !== undefined && previousPage.nextOffset === undefined;
+				this.rearmSavedSearchFetch();
+				if (!options.preserveStatusOnError && !this.reconnectPromise && !this.daemonShutdownReceived) {
+					this.setStatusMessage(formatError("Failed to load saved sessions", error));
+				}
+			}
+			return false;
+		} finally {
+			if (generation === this.savedCatalogGeneration) {
+				this.savedCatalogRefreshPending = false;
+				this.resolveMissingSelectionAnchor();
+				this.ui.requestRender();
+			}
+		}
+	}
+
+	private async loadSavedSessionSubtree(sessionId: string): Promise<void> {
+		if (
+			this.savedSubtreeFetches.has(sessionId) ||
+			this.stopped ||
+			this.reconnectPromise ||
+			this.daemonShutdownReceived
+		)
+			return;
+		this.savedSubtreeFetches.add(sessionId);
+		const generation = this.savedCatalogGeneration;
+		try {
+			const page = await listDaemonSavedSessionsPage(
+				this.requireClient(),
+				this.getSavedSessionCatalogContext(),
+				"all",
+				{
+					offset: 0,
+					limit: SAVED_SESSION_PAGE_SIZE,
+					scopeSessionId: sessionId,
+					anchors: [sessionId],
+				},
+			);
+			if (generation !== this.savedCatalogGeneration || this.stopped) return;
+			const sessions = new Map(
+				this.savedSessions.map((session) => [resolvePath(canonicalizePath(session.path)), session]),
+			);
+			for (const session of page.sessions) sessions.set(resolvePath(canonicalizePath(session.path)), session);
+			this.savedSessions = [...sessions.values()];
+			this.lastSuccessfulSavedSessions = this.savedSessions;
+			this.persistentState.savedSessions = this.savedSessions;
+			this.persistentState.lastSuccessfulSavedSessions = this.savedSessions;
+			this.persistentState.savedSessionRollups = { ...this.persistentState.savedSessionRollups, ...page.rollups };
+			this.reconcileCatalogs();
+			if (page.nextOffset !== undefined)
+				this.setStatusMessage("More saved descendants are available in this agent's scoped view");
+		} catch (error) {
+			if (generation === this.savedCatalogGeneration && !this.stopped)
+				this.setStatusMessage(formatError("Failed to load saved descendants", error));
+		} finally {
+			this.savedSubtreeFetches.delete(sessionId);
+		}
+	}
+
+	private async loadNextSavedSessionPage(): Promise<void> {
+		if (
+			this.savedCatalogRefreshPending ||
+			this.savedPageNavigationPending ||
+			this.reconnectPromise ||
+			this.daemonShutdownReceived
+		)
+			return;
+		const page = this.persistentState.savedSessionPage;
+		const query = this.replyTarget || this.renameTarget ? (this.actionModeSearchQuery ?? "") : this.editor.getText();
+		if (!page || page.query !== query || page.scopeSessionId !== this.scopeKey?.sessionId) return;
+		this.savedPageNavigationPending = true;
+		const selected = this.rows[this.selectedIndex]?.identity;
+		const previousIdentities = new Set(this.rows.map((row) => row.identity));
+		try {
+			if (!(await this.refreshSavedSessionPage({ append: true }))) return;
+			if (selected !== this.rows[this.selectedIndex]?.identity) return;
+			const nextIndex = this.rows.findIndex((row) => row.selectable && !previousIdentities.has(row.identity));
+			if (nextIndex >= 0) {
+				this.selectedIndex = nextIndex;
+				this.syncSelectedRowState();
+			}
+			this.ui.requestRender();
+		} finally {
+			this.savedPageNavigationPending = false;
+		}
+	}
+
 	private async refreshHeartbeats(options: { duringReconnect?: boolean } = {}): Promise<boolean> {
 		if ((!options.duringReconnect && this.reconnectPromise) || this.daemonShutdownReceived) return false;
 		const generation = ++this.heartbeatCatalogGeneration;
@@ -2537,6 +2851,7 @@ export class AgentsViewMode implements Component, Focusable {
 			this.heartbeats = heartbeats;
 			this.persistentState.heartbeats = heartbeats;
 			this.reconcileCatalogs();
+			this.refreshSavedSessionPageAnchors();
 			return true;
 		} catch (error) {
 			if (generation === this.heartbeatCatalogGeneration && !this.reconnectPromise) {
@@ -2732,7 +3047,11 @@ export class AgentsViewMode implements Component, Focusable {
 				this.reconnectTimedOut = false;
 				this.setStatusMessage("Daemon reconnected", { render: false });
 				this.applySessionList(sessions, true);
-				this.armSavedSearchFetch({ duringReconnect: true });
+				if (client.supportsServerCapability?.("saved_session_pages") || this.persistentState?.savedSessionPage) {
+					void this.refreshSavedSessions({ duringReconnect: true, preserveStatusOnError: true });
+				} else {
+					this.armSavedSearchFetch({ duringReconnect: true });
+				}
 				return;
 			} catch (error) {
 				lastError = error;
@@ -2785,12 +3104,40 @@ export class AgentsViewMode implements Component, Focusable {
 		if (displayItems.length === 0) {
 			const query =
 				this.replyTarget || this.renameTarget ? (this.actionModeSearchQuery ?? "") : this.editor.getText();
-			return [theme.fg("dim", query.trim() ? "No sessions match your search." : "No sessions yet.")];
+			return [
+				theme.fg(
+					"dim",
+					this.savedCatalogRefreshPending
+						? query.trim()
+							? "Searching saved sessions…"
+							: "Loading saved sessions…"
+						: query.trim()
+							? "No sessions match your search."
+							: "No sessions yet.",
+				),
+			];
 		}
 		// Reserve the column header and its spacer, leaving at least one session row visible.
 		const headerRows = Math.min(2, maxRows - 1);
-		const visibleRows = maxRows - headerRows;
-		const selectedIdentity = this.rows[this.selectedIndex]?.identity;
+		const selected = this.rows[this.selectedIndex];
+		const selectedIdentity = selected?.identity;
+		const note =
+			selected?.selectable &&
+			(selected.kind === "agent" || selected.kind === "subagent") &&
+			selected.section === "running" &&
+			isSubagentSummary(selected.summary)
+				? selected.summary.progressNote
+				: undefined;
+		const availableRows = maxRows - headerRows;
+		const indent = " ".repeat(Math.min(width - 1, 2 * ((selected?.depth ?? 0) + 1)));
+		const text =
+			note &&
+			stripVTControlCharacters(note)
+				.replace(/[\p{Cc}\s]+/gu, " ")
+				.trim();
+		const noteLines =
+			text && availableRows > 1 ? wrapTextWithAnsi(text, width - indent.length).slice(0, availableRows - 1) : [];
+		const visibleRows = availableRows - noteLines.length;
 		const selectedDisplayIndex = displayItems.findIndex(
 			(item) => item.type === "row" && item.row.identity === selectedIdentity,
 		);
@@ -2802,13 +3149,20 @@ export class AgentsViewMode implements Component, Focusable {
 		const showTrailingEllipsis = start + visibleRows < displayItems.length && visibleRows > 2;
 		const contentRows = visibleRows - Number(showLeadingEllipsis) - Number(showTrailingEllipsis);
 		const sliceStart = selectedDisplayIndex >= start + contentRows ? selectedDisplayIndex - contentRows + 1 : start;
-		const lines = displayItems.slice(sliceStart, sliceStart + contentRows).map((item) => {
-			if (item.type === "spacer") return "";
-			if (item.type === "heading") {
-				return theme.fg("muted", truncateToWidth(`${sectionTitle(item.section)} (${counts[item.section]})`, width));
+		const lines: string[] = [];
+		for (const item of displayItems.slice(sliceStart, sliceStart + contentRows)) {
+			if (item.type === "spacer") lines.push("");
+			else if (item.type === "heading") {
+				lines.push(
+					theme.fg("muted", truncateToWidth(`${sectionTitle(item.section)} (${counts[item.section]})`, width)),
+				);
+			} else {
+				lines.push(this.renderRow(item.row, width, layout));
+				if (item.row.identity === selectedIdentity) {
+					for (const line of noteLines) lines.push(theme.fg("dim", indent + line));
+				}
 			}
-			return this.renderRow(item.row, width, layout);
-		});
+		}
 		if (showLeadingEllipsis) lines.unshift(theme.fg("dim", "  ..."));
 		if (showTrailingEllipsis) lines.push(theme.fg("dim", "  ..."));
 		if (headerRows > 1) lines.unshift("");
@@ -2953,6 +3307,9 @@ export class AgentsViewMode implements Component, Focusable {
 			`${keyText("tui.select.up")}/${keyText("tui.select.down")} navigate`,
 			`${keyText("tui.select.confirm")}/${keyText("app.agents.open")} ${rightAction}`,
 			this.scopeRootSummary ? `${keyText("app.agents.back")} parent` : undefined,
+			this.hiddenSavedSessionCount > 0
+				? `${this.hiddenSavedSessionCount} older saved · navigate to end for more`
+				: undefined,
 			`${keyText("app.agents.new")} new`,
 		]
 			.filter((hint): hint is string => hint !== undefined)
@@ -3019,6 +3376,29 @@ export class AgentsViewMode implements Component, Focusable {
 			}
 		}
 	}
+}
+
+function getSavedSessionPageRollup(
+	record: UnifiedSessionRecord | undefined,
+	rollups: AgentsViewPersistentState["savedSessionRollups"],
+) {
+	if (!record || !rollups) return undefined;
+	for (const key of [record.identity, ...record.identityAliases]) {
+		if (rollups[key]) return rollups[key];
+	}
+	return undefined;
+}
+
+function hasAgentsViewSessionChildren(
+	records: readonly UnifiedSessionRecord[],
+	summary: SessionSummary,
+	index: UnifiedSessionIndex,
+	rollups: AgentsViewPersistentState["savedSessionRollups"],
+): boolean {
+	return (
+		hasUnifiedSessionChildren(records, getAgentsViewSelectionKey(summary), index) ||
+		getSavedSessionPageRollup(index.byKey.get(getSummaryIdentity(summary)), rollups)?.hasChildren === true
+	);
 }
 
 type DisplayItem =

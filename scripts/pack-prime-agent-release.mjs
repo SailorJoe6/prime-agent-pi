@@ -196,6 +196,7 @@ export function createReleasePackageJson(sourcePackage, packageName, releaseVers
 		scripts: releaseScripts(sourcePackage.scripts),
 	};
 
+	delete packageJson.piRelease;
 	delete packageJson.devDependencies;
 	delete packageJson.overrides;
 	delete packageJson.private;

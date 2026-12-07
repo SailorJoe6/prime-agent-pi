@@ -130,6 +130,7 @@ export interface AgentConnectionSavedSessionInfo {
 	name?: string;
 	state?: AgentConnectionSavedSessionState;
 	parentSessionPath?: string;
+	rosterParentSessionPath?: string;
 	rlmDepth?: number;
 	created: Date;
 	modified: Date;
@@ -138,6 +139,8 @@ export interface AgentConnectionSavedSessionInfo {
 	allMessagesText: string;
 	agentStatus?: AgentConnectionAgentStatus;
 	usage?: SessionUsageSummary;
+	/** Deleted descendant spend retained separately from this session's own usage. */
+	retainedDeletedChildCost?: number;
 	/** Last recorded provider/model selector; absent for sessions that never ran a model. */
 	model?: { provider: string; modelId: string };
 }
@@ -740,6 +743,8 @@ export interface AgentConnection {
 	respondToExtensionUiRequest(requestId: string, response: AgentConnectionExtensionUiResponse): Promise<void>;
 	subscribeAgentRoster?(listener: () => void): Promise<{ summaries(): SessionSummary[]; dispose(): Promise<void> }>;
 	supportsAcpMcpServers?(): boolean;
+	/** Whether optional tool-result interruption metadata may be used for presentation. */
+	supportsToolResultInterruption?(): boolean;
 	replaceAcpMcpServers?(servers: readonly AcpMcpServerConfig[], ownerId: string): Promise<void>;
 	releaseAcpMcpServers?(ownerId: string, serverNames: readonly string[]): Promise<void>;
 

@@ -1,0 +1,1 @@
+- Added explicit saved-session Python shell persistence with read-only recovery by shell ID after a kernel or daemon restart on POSIX.

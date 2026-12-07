@@ -45,6 +45,7 @@ import type { DaemonCommand, DaemonResponse } from "../src/modes/daemon/daemon-p
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import type { DaemonWorkerRosterOutbound } from "../src/modes/daemon/daemon-worker-protocol.js";
 import {
+	createRlmLedgerRegistrySeedSource,
 	RLM_LEDGER_MAX_BYTES,
 	RLM_LEDGER_MAX_RECORDS,
 	type RlmLedgerDeleteReason,
@@ -77,6 +78,50 @@ function makeChildSession(root: string, dir: string, parentFile: string, depth: 
 }
 
 describe("rlm spawn ledger", () => {
+	it("PAPI-74 omits invalid header rows without replacing their identity or hiding valid rows", async () => {
+		const root = mkdtempSync(join(tmpdir(), "papi74-family-"));
+		try {
+			const { sessionsDir, parent } = makeRoots(root);
+			writeFileSync(join(sessionsDir, "bad.jsonl"), `${JSON.stringify({ type: "session", id: "../outside" })}\n`);
+			const ledger = new RlmSpawnLedger(root, sessionsDir);
+			for (const artifact of [undefined, "scheduled-jobs.json"]) {
+				const rows = await ledger.family(artifact);
+				expect(rows.map((row) => row.id)).toEqual([parent.getSessionId()]);
+			}
+			expect(await ledger.siblings(join(sessionsDir, "bad.jsonl"))).toEqual([]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("PAPI-74 real registry seeding keeps valid family edges beside an invalid header", async () => {
+		const root = mkdtempSync(join(tmpdir(), "papi74-seed-"));
+		try {
+			const { sessionsDir, parent, parentFile } = makeRoots(root);
+			writeFileSync(
+				join(sessionsDir, "000-bad.jsonl"),
+				`${JSON.stringify({ type: "session", id: "../outside" })}\n`,
+			);
+			const artifact = parent.getSessionArtifactDir();
+			if (!artifact) throw new Error("Missing artifact dir");
+			const child = makeChildSession(root, join(artifact, "sub-1234abcd"), parentFile, 1, "valid child");
+			mkdirSync(artifact, { recursive: true });
+			writeFileSync(
+				join(artifact, "rlm-subagents.jsonl"),
+				`${JSON.stringify({ type: "rlm_subagent", childId: "sub-1234abcd", sessionName: "valid child", sessionFile: child.file, rlmDepth: 1, status: "completed" })}\n`,
+			);
+			const ledger = new RlmSpawnLedger(root, sessionsDir, createRlmLedgerRegistrySeedSource());
+			expect(await ledger.edges()).toMatchObject([
+				{ childId: "sub-1234abcd", child: canonicalSessionPath(child.file) },
+			]);
+			expect((await ledger.family()).map((row) => row.id)).toEqual([
+				parent.getSessionId(),
+				child.manager.getSessionId(),
+			]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
 	it("replays spawn, rename, and delete records last-writer-wins", async () => {
 		const root = mkdtempSync(join(tmpdir(), "prime-rlm-ledger-"));
 		try {

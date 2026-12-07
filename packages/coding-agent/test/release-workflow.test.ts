@@ -1,7 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	cpSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { transformSync } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { NATIVE_PLATFORMS } from "../src/utils/native-installation.js";
@@ -451,6 +462,126 @@ describe("release manifest schemas", () => {
 				.join("\n");
 			expect(readFileSync(join(directory, "SHA256SUMS"), "utf8")).toBe(`${expectedChecksums}\n`);
 		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("release package staging", () => {
+	it("PAPI-67 keeps a selected legacy CLI version and an explicitly staged Pi public identity", () => {
+		const directory = realpathSync(mkdtempSync(join(tmpdir(), "prime-release-staging-")));
+		let piArtifacts: string | undefined;
+		try {
+			const env = {
+				PATH: process.env.PATH,
+				SystemRoot: process.env.SystemRoot,
+				HOME: directory,
+				USERPROFILE: directory,
+				TMPDIR: directory,
+				TEMP: directory,
+				TMP: directory,
+				DO_NOT_TRACK: "1",
+				GIT_OPTIONAL_LOCKS: "0",
+				TSX_TSCONFIG_PATH: join(repository, "tsconfig.json"),
+			};
+			const run = (command: string, args: string[], cwd = directory) => {
+				const result = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 20_000 });
+				expect(result.error, result.stderr).toBeUndefined();
+				expect(result.status, result.stderr).toBe(0);
+				return `${result.stdout}${result.stderr}`.trim();
+			};
+			const node = (...args: string[]) => run(process.execPath, args);
+			for (const path of [
+				"scripts/pack-prime-agent-release.mjs",
+				"scripts/pack-prime-agent-pi-local.mjs",
+				"scripts/assemble-release-archives.mjs",
+				"scripts/release-platforms.mjs",
+				"packages/coding-agent/scripts/copy-binary-assets.mjs",
+				"packages/coding-agent/scripts/catalog-assets.mjs",
+				"LICENSE",
+			]) {
+				mkdirSync(dirname(join(directory, path)), { recursive: true });
+				cpSync(join(repository, path), join(directory, path));
+			}
+			for (const name of ["ai", "tui", "agent", "coding-agent"]) {
+				const target = join(directory, "packages", name);
+				mkdirSync(join(target, "dist"), { recursive: true });
+				writeFileSync(
+					join(target, "package.json"),
+					JSON.stringify({
+						name: `fixture-${name}`,
+						version: "0.9.8",
+						type: "module",
+						files: ["dist"],
+						piConfig: { name: "prime-agent", configDir: ".prime/agent" },
+						piRelease: { publicVersion: "0.10.0.2" },
+					}),
+				);
+			}
+			const source = join(directory, "packages/coding-agent");
+			// Run the real CLI from the packed tree through tsx, without building or substituting VERSION.
+			cpSync(join(repository, "packages/coding-agent/src"), join(source, "dist"), { recursive: true });
+			const versionSource = readFileSync(join(source, "dist/utils/pi-release-version.ts"), "utf8");
+			writeFileSync(
+				join(source, "dist/utils/pi-release-version.js"),
+				transformSync(versionSource, { loader: "ts", format: "esm" }).code,
+			);
+			node(
+				join(directory, "packages/coding-agent/scripts/catalog-assets.mjs"),
+				"--fixture",
+				"--out",
+				join(source, "dist"),
+			);
+			// The Pi packer reads Git provenance; it does not write repository state.
+			const gitDir = run("git", ["rev-parse", "--absolute-git-dir"], repository);
+			writeFileSync(join(directory, ".git"), `gitdir: ${gitDir}\n`);
+			const artifacts = join(directory, "artifacts");
+			mkdirSync(artifacts);
+			node(
+				"--input-type=module",
+				"-e",
+				`import { readFileSync } from "node:fs";
+import { copyPackageContents, createReleasePackageJson, packTarball } from ${JSON.stringify(join(directory, "scripts/pack-prime-agent-release.mjs"))};
+const source = ${JSON.stringify(source)};
+const staged = ${JSON.stringify(join(directory, "legacy"))};
+const pkg = createReleasePackageJson(JSON.parse(readFileSync(source + "/package.json", "utf8")), "prime-agent", "9.8.7", new Map());
+copyPackageContents(source, staged, pkg);
+packTarball(staged, ${JSON.stringify(artifacts)}, "prime-agent", "legacy.tgz", ["--ignore-scripts", "--offline"]);`,
+			);
+			const checkCli = (archive: string, label: string, expected: string) => {
+				const unpacked = join(directory, label);
+				mkdirSync(unpacked);
+				run("tar", ["-xzf", archive, "-C", unpacked]);
+				const pkg = join(unpacked, "package");
+				symlinkSync(join(repository, "node_modules"), join(pkg, "node_modules"), "junction");
+				expect(
+					node(
+						"--import",
+						join(repository, "node_modules/tsx/dist/loader.mjs"),
+						join(pkg, "dist/cli.ts"),
+						"--version",
+					),
+				).toBe(expected);
+				return JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+			};
+			const legacy = checkCli(join(artifacts, "legacy.tgz"), "legacy-extracted", "9.8.7");
+			expect(legacy.version).toBe("9.8.7");
+			expect(legacy.piRelease).toBeUndefined();
+			piArtifacts = node(
+				join(directory, "scripts/pack-prime-agent-pi-local.mjs"),
+				"0.10.0.4",
+				"--preview-sequence",
+				"3",
+			);
+			const pi = checkCli(
+				join(piArtifacts, "prime-agent-pi-0.10.0.4-preview.3.tgz"),
+				"pi-extracted",
+				"0.10.0.4-preview.3",
+			);
+			expect(pi.version).toBe("0.10.0-preview.3+pi.4");
+			expect(pi.piRelease).toMatchObject({ publicVersion: "0.10.0.4", previewSequence: 3, channel: "preview" });
+		} finally {
+			if (piArtifacts) rmSync(dirname(piArtifacts), { recursive: true, force: true });
 			rmSync(directory, { recursive: true, force: true });
 		}
 	});

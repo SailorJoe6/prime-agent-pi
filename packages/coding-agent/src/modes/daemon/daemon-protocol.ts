@@ -69,8 +69,15 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 29 adds the capability-gated abort_and_send_queued command.
 // Revision 30 adds structured update_restarting failure info for opens fenced by an update restart.
 // Revision 31 adds capability-gated, attached-session factory run reads and actions.
-export const DAEMON_SCHEMA_REVISION = 31;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-31-d3dc76604ade";
+// Revision 32 adds capability-gated scoped session creation and optional roster-only parent metadata.
+// Revision 33 adds optional bounded saved-session pages with full-catalog search.
+// The release branch also used revision 33 for optional retained deleted-child spend.
+// Revision 34 adds optional interruption timing to tool results in session events and snapshots.
+// Revision 35 adds a capability-gated progressNote to running RLM child summaries.
+// Revision 36 combines retained deleted-child spend with the newer optional features.
+export const DAEMON_SCHEMA_REVISION = 36;
+// Startup fingerprint is unchanged: revisions 35 and 36 add optional metadata only.
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
@@ -117,7 +124,12 @@ export type DaemonServerCapability =
 	| "acp_mcp_servers"
 	| "direct_peer_transport"
 	| "abort_and_send_queued"
-	| "factory_runs";
+	| "factory_runs"
+	| "scoped_session_create"
+	| "saved_session_pages"
+	| "tool_result_interruption"
+	| "roster_child_progress_notes"
+	| "saved_deleted_child_cost";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -164,6 +176,11 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"acp_mcp_servers",
 	"abort_and_send_queued",
 	"factory_runs",
+	"scoped_session_create",
+	"saved_session_pages",
+	"tool_result_interruption",
+	"roster_child_progress_notes",
+	"saved_deleted_child_cost",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -384,6 +401,35 @@ export type DaemonSavedSessionListCommand =
 			scope: AgentConnectionSavedSessionScope;
 	  };
 
+export interface DaemonSavedSessionPageOptions {
+	offset?: number;
+	limit?: number;
+	query?: string;
+	/** Session IDs, paths, or file:/session: identity aliases to prioritize, including ancestors. */
+	anchors?: string[];
+	scopeSessionId?: string;
+}
+
+export type DaemonSavedSessionPageCommand = (
+	| { id?: string; type: "list_saved_sessions_page"; activeSessionId: string; scope: AgentConnectionSavedSessionScope }
+	| {
+			id?: string;
+			type: "list_saved_sessions_page";
+			cwd: string;
+			sessionDir?: string;
+			scope: AgentConnectionSavedSessionScope;
+	  }
+) &
+	DaemonSavedSessionPageOptions;
+
+export interface DaemonSavedSessionPage {
+	sessions: DaemonSavedSessionInfo[];
+	/** Full saved-lineage totals, bounded to identities returned in this page. */
+	rollups?: Record<string, { descendantCount: number; cost: number; hasChildren: boolean }>;
+	total: number;
+	nextOffset?: number;
+}
+
 export type DaemonCommand =
 	| {
 			id?: string;
@@ -394,6 +440,7 @@ export type DaemonCommand =
 			includeClientOwned?: boolean;
 	  }
 	| DaemonSavedSessionListCommand
+	| DaemonSavedSessionPageCommand
 	| { id?: string; type: "list_agent_peers"; workerToken: string }
 	| { id?: string; type: "get_direct_worker_transport"; activeSessionId: string }
 	| { id?: string; type: "roster_subscribe" }
@@ -402,6 +449,7 @@ export type DaemonCommand =
 			id?: string;
 			type: "create";
 			sessionPath?: string;
+			rosterParentSession?: string;
 			continueRecent?: boolean;
 			noSession?: boolean;
 			name?: string;
@@ -746,7 +794,9 @@ const DIRECT_PEER_TRANSPORT_COMMAND = {
 export const DAEMON_COMMAND_COMPATIBILITY = {
 	ack_result: LEGACY_DAEMON_COMMAND,
 	list: LEGACY_DAEMON_COMMAND,
+	// Retained cost is optional saved_deleted_child_cost metadata; the legacy command stays supported.
 	list_saved_sessions: LEGACY_DAEMON_COMMAND,
+	list_saved_sessions_page: { minProtocol: 7, minSchemaRevision: 33, capability: "saved_session_pages" },
 	list_agent_peers: AGENT_PEER_LIST_COMMAND,
 	get_direct_worker_transport: DIRECT_PEER_TRANSPORT_COMMAND,
 	create: LEGACY_DAEMON_COMMAND,
@@ -886,6 +936,7 @@ export const DAEMON_COMMAND_PLANE = {
 	ack_result: "control",
 	list: "control",
 	list_saved_sessions: "control",
+	list_saved_sessions_page: "control",
 	list_agent_peers: "control",
 	get_direct_worker_transport: "control",
 	create: "control",
@@ -1016,6 +1067,9 @@ export function getDaemonCommandCompatibilities(command: DaemonCommand): readonl
 	if (command.type === "cancel_prompt_admission" && command.cancelOwned === true) {
 		requirements.push(OWNED_PROMPT_CANCELLATION_COMMAND);
 	}
+	if (command.type === "create" && command.rosterParentSession !== undefined) {
+		requirements.push({ minProtocol: 7, minSchemaRevision: 32, capability: "scoped_session_create" });
+	}
 	return [...requirements, DAEMON_COMMAND_COMPATIBILITY[command.type]];
 }
 
@@ -1095,6 +1149,7 @@ export interface DaemonSavedSessionInfo {
 	name?: string;
 	state?: AgentConnectionSavedSessionState;
 	parentSessionPath?: string;
+	rosterParentSessionPath?: string;
 	rlmDepth?: number;
 	created: string;
 	modified: string;
@@ -1103,6 +1158,8 @@ export interface DaemonSavedSessionInfo {
 	allMessagesText: string;
 	agentStatus?: AgentConnectionAgentStatus;
 	usage?: SessionUsageSummary;
+	/** Deleted descendant spend retained separately from this session's own usage. */
+	retainedDeletedChildCost?: number;
 	/** Last recorded provider/model selector; absent for sessions that never ran a model. */
 	model?: { provider: string; modelId: string };
 }
@@ -1214,9 +1271,16 @@ export type DaemonOutbound =
 	  };
 
 // Compile-time only: forces every DaemonOutbound type to declare its compatibility.
+// The enclosing events and attach responses are unchanged; only reliance on this field is gated.
+export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
+	"toolResult.interrupted": { minProtocol: 7, minSchemaRevision: 34, capability: "tool_result_interruption" },
+	"sessionSummary.progressNote": { minProtocol: 7, minSchemaRevision: 35, capability: "roster_child_progress_notes" },
+} as const satisfies Record<string, DaemonCommandCompatibility>;
+
 const _DAEMON_OUTBOUND_COMPATIBILITY = {
 	response: LEGACY_DAEMON_COMMAND,
 	session_list_progress: LEGACY_DAEMON_COMMAND,
+	// Retained cost is optional capability-gated metadata, not a new required event shape.
 	session_list_item: LEGACY_DAEMON_COMMAND,
 	daemon_hello: LEGACY_DAEMON_COMMAND,
 	daemon_closing: LEGACY_DAEMON_COMMAND,
@@ -1320,6 +1384,7 @@ const READ_ONLY_DAEMON_COMMANDS: ReadonlySet<DaemonCommand["type"]> = new Set([
 	"ack_result",
 	"list",
 	"list_saved_sessions",
+	"list_saved_sessions_page",
 	"list_agent_peers",
 	"get_direct_worker_transport",
 	"attach",

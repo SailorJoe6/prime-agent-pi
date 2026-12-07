@@ -176,6 +176,8 @@ import {
 	withPassiveRlmDescendantInfos,
 } from "./rlm-ledger.js";
 import { serializeSavedSessionInfo } from "./saved-session-info.js";
+import { savedSessionPage } from "./saved-session-page.js";
+import { resolveRosterCreateScope } from "./scoped-session-create.js";
 import { SNAPSHOT_TARGET_CHUNK_BYTES, SnapshotTranscriptCache } from "./snapshot-transcript-cache.js";
 import { WorkerRecoveryJournal } from "./worker-recovery-journal.js";
 
@@ -2248,6 +2250,7 @@ export class DaemonSupervisor {
 				return responseWithId(response, command.id);
 			}
 			case "list_saved_sessions":
+			case "list_saved_sessions_page":
 				return this.handleSavedSessionList(client, command);
 			case "create": {
 				const worker = await this.createOrReuseWorker(this.protocolClientId(client), command);
@@ -3101,7 +3104,7 @@ export class DaemonSupervisor {
 
 	private async handleSavedSessionList(
 		client: DaemonSocketClient,
-		command: Extract<DaemonCommand, { type: "list_saved_sessions" }>,
+		command: Extract<DaemonCommand, { type: "list_saved_sessions" | "list_saved_sessions_page" }>,
 	): Promise<DaemonResponse> {
 		let cwd: string;
 		let sessionDir: string | undefined;
@@ -3115,33 +3118,36 @@ export class DaemonSupervisor {
 			cwd = resolve(command.cwd);
 			sessionDir = command.sessionDir;
 		}
-		const callbacks = command.id
-			? {
-					onProgress: (loaded: number, total: number) =>
-						this.write(client, {
-							id: command.id,
-							type: "session_list_progress",
-							command: "list_saved_sessions",
-							...(activeSessionId ? { activeSessionId } : {}),
-							loaded,
-							total,
-						}),
-					onSession: (session: SessionInfo) =>
-						this.write(client, {
-							id: command.id,
-							type: "session_list_item",
-							command: "list_saved_sessions",
-							...(activeSessionId ? { activeSessionId } : {}),
-							session: serializeSavedSessionInfo(session),
-						}),
-				}
-			: undefined;
+		const callbacks =
+			command.type === "list_saved_sessions" && command.id
+				? {
+						onProgress: (loaded: number, total: number) =>
+							this.write(client, {
+								id: command.id,
+								type: "session_list_progress",
+								command: "list_saved_sessions",
+								...(activeSessionId ? { activeSessionId } : {}),
+								loaded,
+								total,
+							}),
+						onSession: (session: SessionInfo) =>
+							this.write(client, {
+								id: command.id,
+								type: "session_list_item",
+								command: "list_saved_sessions",
+								...(activeSessionId ? { activeSessionId } : {}),
+								session: serializeSavedSessionInfo(session),
+							}),
+					}
+				: undefined;
 		const saved = await this.catalog.list(command.scope === "current" ? cwd : undefined, sessionDir, callbacks);
 		const sessions = await withPassiveRlmDescendantInfos(saved, this.rlmSpawnLedgerFor(sessionDir), {
 			...(command.scope === "current" ? { cwd } : {}),
 			...(callbacks ? { onSession: callbacks.onSession } : {}),
 			log: (message) => this.log(message),
 		});
+		if (command.type === "list_saved_sessions_page")
+			return success(command.id, command.type, savedSessionPage(sessions, command));
 		return success(command.id, "list_saved_sessions", { sessions: sessions.map(serializeSavedSessionInfo) });
 	}
 
@@ -3154,6 +3160,8 @@ export class DaemonSupervisor {
 			}
 			createCommand = { ...command, name: normalizedName };
 		}
+		const scope = await resolveRosterCreateScope(command);
+		if (scope) createCommand = { ...createCommand, config: { ...command.config, cwd: scope.cwd } };
 		const ownerClientId = command.lifecycle === "client_owned" ? clientId : undefined;
 		if (command.sessionPath) {
 			const activeMatches = this.matchWorkers(command.sessionPath);

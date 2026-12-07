@@ -40,6 +40,77 @@ Run the focused tests from `packages/coding-agent`:
 npx tsx ../../node_modules/vitest/dist/cli.js --run test/pi-release-version.test.ts
 ```
 
+## Source runtime identity (PAPI-67)
+
+The Builder advances `piRelease.publicVersion` in
+`packages/coding-agent/package.json` when the approved Pi product version
+changes. Source currently identifies itself as `0.10.0.3`. This is separate
+from the inherited lockstep workspace npm versions, which remain `0.9.8`.
+Do not put a raw four-component public version into npm workspace metadata or
+use npm precedence to compare repair revisions.
+
+Runtime `VERSION`, including `--version` and `update --check`, reads
+`piRelease.publicVersion` plus an optional `-preview.N` suffix from that package
+manifest. Staged Pi packages replace the source identity with their exact
+release identity, so a staged stable or preview does not inherit the source
+version. Legacy staging explicitly clears the source Pi identity and continues
+to use its staged package version.
+
+Native Pi archives also use the encoded npm version in `package.json.version`.
+Their `piRelease` object and `pi-release.json` carry the public version and the
+encoding separately. The installer, local-archive updater and installed-target
+rollback validator check that encoding while keeping public versions in release
+directories, executable probes and update comparisons. Legacy archives continue
+to use their package version without Pi metadata.
+
+Exact packaged candidate checks and source dogfood remain separate evidence;
+the source field alone is not a parity, publication or activation claim. Release
+stays on hold until normal review, an authorized nonpublishing merge, and Joe's
+source dogfood confirmation. This work does not update Joe's checkout or running
+service, tag or publish a release, install on a live host, or restart anything.
+The DGX Spark distribution check is separate from these version checks.
+
+For a nonpublishing candidate, use the native build and extraction smoke below
+with public version `0.10.0.2`. Require a clean source checkout and the pinned
+catalog. Retain the receipt, archive and executable hashes, extracted package
+metadata and the checkout-local `--version` output. The receipt must name the
+exact reviewed source commit, `sourceDirty: false`, and that catalog commit.
+Run `update --check` against deterministic older (`0.10.0.1`), equal
+(`0.10.0.2`) and newer (`0.10.0.10`) feeds through both entry points. A test
+preload may replace fetch with metadata-only fixture responses; it must not
+replace runtime version resolution or comparison logic. Record that isolation
+rather than claiming live-release discovery or install coverage.
+
+After review and an explicitly authorized nonpublishing fast-forward of main,
+Joe can dogfood the source without changing the running service. From his clean
+source checkout (not the Episode worktree):
+
+```sh
+git status --short                       # Stop if not clean.
+git fetch origin main
+reviewed=<exact-reviewed-main-commit>    # Supplied with the candidate evidence.
+git merge --ff-only "$reviewed"
+test "$(git rev-parse HEAD)" = "$reviewed"
+./prime-agent.sh --version               # Must report 0.10.0.2.
+./prime-agent.sh update --check           # Live metadata check; see limits below.
+```
+
+These are post-authorization instructions, not commands run by this Episode.
+The source launcher uses the checkout's existing dependencies. `--version`
+reports the checkout identity without release metadata. The live `update --check`
+prints `Current: 0.10.0.2` only after it finds valid release metadata; it can
+otherwise fail without printing `Current`. Record that result and the selected
+channel/feed, rather than treating missing metadata as a version mismatch. Use
+the deterministic isolated feeds above to prove version comparisons. Neither
+check installs or restarts anything. Confirm source dogfood separately; do not
+treat it as permission to publish or activate a runtime.
+
+Run the runtime regressions from `packages/coding-agent`:
+
+```sh
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/config.test.ts test/assemble-release-archives.test.ts
+```
+
 ## Local pack and install smoke (PAPI-61)
 
 From the repository root on macOS, with the project dependencies installed in
@@ -139,6 +210,7 @@ and a clean checkout of the real catalog next to the source:
 ```sh
 npm ci
 catalog=../prime-agent-catalog
+npm run catalog:assets -- --catalog-dir "$catalog"
 out="$(mktemp -d)/native"
 node_modules/.bin/tsx scripts/build-pi-native-archive.mjs \
   darwin-arm64 "$catalog" "$out" 0.10.2.10 3
@@ -256,7 +328,17 @@ or deliberately choose a preview tag. From a new empty directory:
 )
 ```
 
-Startup checks only release metadata. `prime-agent update` and `/update`
+Startup checks only release metadata. To check on demand, run `prime-agent update --check`.
+When valid release metadata is available, it prints the running version,
+selected channel, latest valid release version, and whether an update is
+available. The check uses the saved channel (stable
+by default); `--preview` (or `--nightly`) and `--stable` override it for that
+invocation only. It works from source as well as from a managed install. It does
+not download installers or archives, save settings, or restart anything. If no
+valid release metadata is available, the command exits nonzero instead of
+reporting that no update is available.
+
+`prime-agent update` and `/update`
 use the same tagged feed for managed native installs. Stable is the default;
 `--preview` opts in (`--nightly` is a compatibility alias). After the existing
 confirmation path, the updater checks the tagged installer's actual SHA-256
@@ -273,6 +355,31 @@ verified bytes alongside the active release for offline `update --rollback`.
 Existing local managed legacy targets remain supported for intentional rollback;
 source or unmanaged installs use their original explicit setup route. Pi checks
 and managed forward updates do not fall back to a legacy mirror or npm registry.
+
+The exact-tag Pi discovery helper queries the canonical GitHub release by tag
+and validates that tag’s manifest and asset listing using the same checks as
+channel discovery. It does not list releases, choose a fallback, or download
+installer or archive bytes. Installer verification and capability checks remain
+the caller’s responsibility.
+
+`prime-agent update --archive PATH --source https://github.com/SailorJoe6/prime-agent-pi/releases`
+uses the published archive filename to select one exact Pi tag and checks the
+asset for the installed platform. It does not check for a newer channel release,
+update capability packages, or change the stable/preview preference. Do not
+combine it with a channel, rollback, check, or package target.
+
+The updater verifies the tagged installer and requires its local-archive
+capability marker. It copies the archive into private staging, checks the
+manifest digest, and compares the embedded Pi and package metadata with the
+tagged manifest before invoking the installer. The installer receives
+`--local-archive <absolute-path> <version>`, `PRIME_AGENT_PI_TAG`,
+`PRIME_AGENT_EXPECTED_SHA256`, `PRIME_AGENT_EXPECTED_CURRENT`, and
+`PRIME_AGENT_EXPECTED_PLATFORM`. It rejects a mismatch between the verified
+archive platform and the platform it detects, before staging or probing the
+archive. Under its lock, it checks the current release and verifies its staged
+copy before extracting it. The previous release remains available for rollback.
+No archive or checksum inventory is downloaded; an incompatible tagged installer
+fails without falling back to the online install path.
 
 For local integration validation, run `npm run check` from the repository root
 and the focused suites from `packages/coding-agent`:

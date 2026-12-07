@@ -75,6 +75,46 @@ function heartbeat(id: string, nextRunAt?: string, activeSessionId = "child", st
 }
 
 describe("agents view state", () => {
+	test.each(["live", "saved"] as const)("PAPI-29: %s user New is a direct row in its roster scope", (source) => {
+		const root = makeSummary({ sessionFile: "/tmp/scope-root.jsonl", rlmDepth: 2 });
+		const path = "/tmp/scoped-new.jsonl";
+		const child = {
+			sessionFile: path,
+			rosterParentSessionPath: root.sessionFile,
+			rlmDepth: 0,
+			messageCount: 0,
+		};
+		const records = reconcileUnifiedSessions(
+			source === "live"
+				? [
+						root,
+						makeSummary({
+							...child,
+							id: "new-active",
+							activeSessionId: "new-active",
+							sessionId: "new",
+							runtimeKind: "top-level",
+						}),
+					]
+				: [root],
+			source === "saved"
+				? [
+						{
+							...makeSessionInfo({ path, id: "new", messageCount: 0, firstMessage: "", allMessagesText: "" }),
+							rosterParentSessionPath: child.rosterParentSessionPath,
+						},
+					]
+				: [],
+		);
+		const scope = { sessionId: root.sessionId };
+		const visible = filterEmptyAgentsViewSessions(scopeToSessionSubtree(records, scope));
+		const rows = buildAgentsViewRows(visible, new Set(), new Set(), scope);
+		expect(rows.map((row) => [row.summary.sessionId, row.kind, row.depth, row.summary.runtimeKind])).toEqual([
+			["new", "agent", 0, "top-level"],
+		]);
+		expect(computeRecursiveRollups(records).get(records[0]!)?.descendantCount).toBe(0);
+	});
+
 	describe("session identity caches", () => {
 		let root: string;
 
@@ -1969,6 +2009,7 @@ describe("#502 agents view catalog refresh races", () => {
 			persistentState,
 			applySessionList: vi.fn(),
 			reconcileCatalogs: vi.fn(),
+			refreshSavedSessionPageAnchors: vi.fn(),
 			resolveMissingSelectionAnchor: vi.fn(),
 			setStatusMessage: vi.fn(),
 			startClientReconnect: vi.fn(),
@@ -2120,7 +2161,7 @@ describe("#502 agents view catalog refresh races", () => {
 			let heartbeatAttempts = 0;
 			const client = {
 				hello: { protocol: { version: 3 } },
-				supportsServerCapability: () => true,
+				supportsServerCapability: (capability: string) => capability !== "saved_session_pages",
 				reconnect: vi.fn(async () => {}),
 				request: vi.fn(async (command: { type: string }) => {
 					if (command.type === "list") return { success: true, data: { sessions: [live] } };
@@ -2187,7 +2228,7 @@ describe("#502 agents view catalog refresh races", () => {
 		const recoverDaemon = vi.fn(async () => undefined);
 		const client = {
 			hello: { protocol: { version: 3 } },
-			supportsServerCapability: () => true,
+			supportsServerCapability: (capability: string) => capability !== "saved_session_pages",
 			reconnect: vi.fn(async () => {}),
 		};
 		const harness = {

@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -12,10 +12,11 @@ import {
 	HARNESS_DIGEST_PREFIX,
 	HARNESS_DIGEST_SUFFIX,
 } from "../../src/core/messages.js";
+import * as modelPrompts from "../../src/core/model-prompts.js";
 import type { PromptTemplate } from "../../src/core/prompt-templates.js";
 import { getLocalHarnessStateDir, loadHarnessState, saveHarnessState } from "../../src/core/refinement/index.js";
 import { createSyntheticSourceInfo } from "../../src/core/source-info.js";
-import { createTestResourceLoader } from "../utilities.js";
+import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.js";
 import { createHarness, getAssistantTexts, getMessageText, getUserTexts, type Harness } from "./harness.js";
 import { createDeferred, createWaitingHarness } from "./scheduling.js";
 
@@ -1108,5 +1109,366 @@ describe("Harness digest at cold boundaries", () => {
 		harnesses.push(replaced);
 		expect(digestMessages(replaced)).toHaveLength(1);
 		expect(replaced.session.messages[0]).toMatchObject({ role: "compactionSummary", harnessDigest: undefined });
+	});
+});
+
+describe("PAPI-19 model prompt request integration", () => {
+	const harnesses: Harness[] = [];
+	const tempDirs: string[] = [];
+
+	afterEach(() => {
+		for (const harness of harnesses.splice(0)) harness.cleanup();
+		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
+		for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	});
+
+	function configure(map: string): string {
+		const agentDir = mkdtempSync(join(tmpdir(), "pi-model-prompts-"));
+		tempDirs.push(agentDir);
+		vi.stubEnv("PRIME_AGENT_CODING_AGENT_DIR", agentDir);
+		writeFileSync(join(agentDir, "model-prompts.toml"), map);
+		writeFileSync(join(agentDir, "first.md"), "PAPI19_FIRST");
+		writeFileSync(join(agentDir, "second.md"), "PAPI19_SECOND");
+		return agentDir;
+	}
+
+	it("orders additions once with user precedence and rebuilds for changed/unmatched models", async () => {
+		configure(`[[rule]]
+match = ["ALPHA"]
+files = ["./first.md", "second.md", "first.md"]
+[[rule]]
+match = ["beta"]
+files = ["second.md"]`);
+		// The shipped defaults are empty; supply a shipped fixture while retaining real resolution and file IO.
+		const resolve = modelPrompts.resolveModelPrompts;
+		vi.spyOn(modelPrompts, "resolveModelPrompts").mockImplementation((options) =>
+			resolve({
+				...options,
+				shippedMap: '[[rule]]\nmatch = ["faux/internal/alpha"]\nfiles = ["first.md"]',
+				shippedFiles: { "first.md": "PAPI19_SHIPPED" },
+			}),
+		);
+		const harness = await createHarness({
+			models: [{ id: "internal/alpha" }, { id: "beta" }, { id: "unmatched" }],
+			resourceLoader: { ...createTestResourceLoader(), getAppendSystemPrompt: () => ["PAPI19_APPEND"] },
+		});
+		harnesses.push(harness);
+		const requests: Array<{ prompt: string; model: string }> = [];
+		const capture = (
+			context: { systemPrompt?: string },
+			_options: unknown,
+			_state: unknown,
+			model: { id: string },
+		) => {
+			requests.push({ prompt: context.systemPrompt ?? "", model: model.id });
+			return fauxAssistantMessage("usable");
+		};
+		harness.setResponses([capture, capture, capture, capture, capture]);
+		await harness.session.prompt("initial");
+		harness.session.setActiveToolsByName([]);
+		await harness.session.prompt("rebuilt");
+		await harness.session.cycleModel();
+		await harness.session.prompt("changed");
+		await harness.session.setModel(harness.getModel("unmatched")!);
+		await harness.session.prompt("unmatched");
+		await harness.session.setModel(harness.getModel("internal/alpha")!);
+		await harness.session.prompt("back");
+
+		expect(requests.map((request) => request.model)).toEqual([
+			"internal/alpha",
+			"internal/alpha",
+			"beta",
+			"unmatched",
+			"internal/alpha",
+		]);
+		for (const index of [0, 1, 4]) {
+			const prompt = requests[index]!.prompt;
+			expect(prompt.split("PAPI19_FIRST")).toHaveLength(2);
+			expect(prompt.split("PAPI19_SECOND")).toHaveLength(2);
+			expect(prompt.indexOf("PAPI19_FIRST")).toBeLessThan(prompt.indexOf("PAPI19_SECOND"));
+			expect(prompt.indexOf("PAPI19_SECOND")).toBeLessThan(prompt.indexOf("PAPI19_APPEND"));
+		}
+		expect(requests[2]!.prompt).not.toContain("PAPI19_FIRST");
+		expect(requests[2]!.prompt).toContain("PAPI19_SECOND");
+		expect(requests[3]!.prompt).not.toContain("PAPI19_FIRST");
+		expect(requests[3]!.prompt).not.toContain("PAPI19_SECOND");
+		for (const request of requests) {
+			expect(request.prompt).not.toContain("PAPI19_SHIPPED");
+			expect(request.prompt.split("PAPI19_APPEND")).toHaveLength(2);
+		}
+		expect(getAssistantTexts(harness)).toEqual(Array(5).fill("usable"));
+	});
+
+	it("PAPI-19 keeps serving-model additions when setModel runs during a pending tool", async () => {
+		configure('[[rule]]\nmatch = ["alpha"]\nfiles = ["first.md"]\n[[rule]]\nmatch = ["beta"]\nfiles = ["second.md"]');
+		const reached = createDeferred();
+		const release = createDeferred();
+		const extensionsResult = await createTestExtensionsResult([
+			(pi) => {
+				pi.on("before_agent_start", (event) => ({ systemPrompt: `${event.systemPrompt}\nPAPI19_HOOK` }));
+			},
+		]);
+		const harness = await createHarness({
+			models: [{ id: "alpha" }, { id: "beta" }],
+			tools: [
+				{
+					name: "wait",
+					label: "Wait",
+					description: "Wait for model selection",
+					parameters: Type.Object({}),
+					execute: async () => {
+						reached.resolve();
+						await release.promise;
+						return { content: [{ type: "text", text: "released" }], details: {} };
+					},
+				},
+			],
+			resourceLoader: {
+				...createTestResourceLoader({ extensionsResult }),
+				getAppendSystemPrompt: () => ["PAPI19_APPEND"],
+			},
+		});
+		harnesses.push(harness);
+		const requests: Array<{ model: string; first: number; second: number }> = [];
+		const prompts: string[] = [];
+		harness.setResponses(
+			[0, 1, 2].map((index) => (context, _options, _state, model) => {
+				const prompt = context.systemPrompt ?? "";
+				prompts.push(prompt);
+				requests.push({
+					model: model.id,
+					first: prompt.split("PAPI19_FIRST").length - 1,
+					second: prompt.split("PAPI19_SECOND").length - 1,
+				});
+				return index === 0
+					? fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" })
+					: fauxAssistantMessage("usable");
+			}),
+		);
+		const running = harness.session.prompt("start on alpha");
+		try {
+			await reached.promise;
+			await harness.session.setModel(harness.getModel("beta")!);
+			expect(harness.session.model?.id).toBe("beta");
+			expect(harness.session.isStreaming).toBe(true);
+		} finally {
+			release.resolve();
+			await running;
+		}
+		await harness.session.prompt("next on beta");
+		expect(requests).toEqual([
+			{ model: "alpha", first: 1, second: 0 },
+			{ model: "alpha", first: 1, second: 0 },
+			{ model: "beta", first: 0, second: 1 },
+		]);
+		for (const prompt of prompts) {
+			expect(prompt.split("PAPI19_APPEND")).toHaveLength(2);
+			expect(prompt.split("PAPI19_HOOK")).toHaveLength(2);
+		}
+		expect(getAssistantTexts(harness).slice(-2)).toEqual(["usable", "usable"]);
+	});
+
+	it.each([
+		{ label: "invalid map", map: "rule = 7", detail: "model-prompts.toml" },
+		{ label: "missing file", map: '[[rule]]\nmatch = ["*"]\nfiles = ["missing.md"]', detail: "missing.md" },
+	])("keeps requests usable after $label and reports only outside model context", async ({ map, detail }) => {
+		const agentDir = configure('[[rule]]\nmatch = ["*"]\nfiles = ["first.md"]');
+		const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const stdout = vi.spyOn(console, "log").mockImplementation(() => {});
+		const harness = await createHarness();
+		harnesses.push(harness);
+		const contexts: string[] = [];
+		harness.setResponses(
+			[0, 1].map(() => (context) => {
+				contexts.push(JSON.stringify(context));
+				return fauxAssistantMessage("still usable");
+			}),
+		);
+		await harness.session.prompt("valid");
+		writeFileSync(join(agentDir, "model-prompts.toml"), map);
+		harness.session.setActiveToolsByName([]);
+		await harness.session.prompt("invalid configuration");
+
+		expect(contexts).toHaveLength(2);
+		expect(contexts[0]).toContain("PAPI19_FIRST");
+		expect(contexts[1]).not.toContain("PAPI19_FIRST");
+		expect(contexts[1]).not.toContain("Model prompt additions disabled");
+		expect(contexts[1]).not.toContain(detail);
+		expect(warning.mock.calls.flat().join("\n")).toContain("Model prompt additions disabled");
+		expect(warning.mock.calls.flat().join("\n")).toContain(detail);
+		expect(stdout).not.toHaveBeenCalled();
+		expect(getAssistantTexts(harness)).toEqual(["still usable", "still usable"]);
+	});
+
+	it.each([false, true])("preserves custom replacement=%s and extension prompt overrides", async (custom) => {
+		configure('[[rule]]\nmatch = ["*"]\nfiles = ["first.md"]');
+		const hookInputs: string[] = [];
+		let replace = false;
+		const extensionsResult = await createTestExtensionsResult([
+			(pi) => {
+				pi.on("before_agent_start", (event) => {
+					hookInputs.push(event.systemPrompt);
+					return { systemPrompt: replace ? "PAPI19_OVERRIDE" : `${event.systemPrompt}\nPAPI19_HOOK` };
+				});
+			},
+		]);
+		const harness = await createHarness({
+			resourceLoader: {
+				...createTestResourceLoader({ extensionsResult }),
+				getSystemPrompt: () => (custom ? "PAPI19_CUSTOM" : undefined),
+				getAppendSystemPrompt: () => ["PAPI19_APPEND"],
+			},
+		});
+		harnesses.push(harness);
+		const requests: string[] = [];
+		harness.setResponses(
+			[0, 1].map(() => (context) => {
+				requests.push(context.systemPrompt ?? "");
+				return fauxAssistantMessage("ok");
+			}),
+		);
+		await harness.session.prompt("append hook");
+		replace = true;
+		await harness.session.prompt("replace hook");
+
+		expect(hookInputs).toHaveLength(2);
+		for (const prompt of hookInputs) {
+			expect(prompt).toContain("PAPI19_APPEND");
+			if (custom) {
+				expect(prompt).toContain("PAPI19_CUSTOM");
+				expect(prompt).not.toContain("PAPI19_FIRST");
+			} else {
+				expect(prompt.split("PAPI19_FIRST")).toHaveLength(2);
+			}
+		}
+		expect(requests[0]).toContain("PAPI19_HOOK");
+		expect(requests[1]).toBe("PAPI19_OVERRIDE");
+	});
+
+	it("refreshes a model switch inside before_agent_start without losing its prompt wrapper", async () => {
+		configure(
+			'[[rule]]\nmatch = ["first"]\nfiles = ["first.md"]\n[[rule]]\nmatch = ["second"]\nfiles = ["second.md"]',
+		);
+		let harness: Harness;
+		const extensionsResult = await createTestExtensionsResult([
+			(pi) => {
+				pi.on("before_agent_start", async (event) => {
+					await harness.session.setModel(harness.getModel("second")!);
+					return { systemPrompt: `${event.systemPrompt}\nPAPI19_SWITCH_HOOK` };
+				});
+			},
+		]);
+		harness = await createHarness({
+			models: [{ id: "first" }, { id: "second" }],
+			resourceLoader: createTestResourceLoader({ extensionsResult }),
+		});
+		harnesses.push(harness);
+		let request = "";
+		harness.setResponses([
+			(context) => {
+				request = context.systemPrompt ?? "";
+				return fauxAssistantMessage("ok");
+			},
+		]);
+		await harness.session.prompt("switch inside hook");
+		expect(request).not.toContain("PAPI19_FIRST");
+		expect(request.split("PAPI19_SECOND")).toHaveLength(2);
+		expect(request).toContain("PAPI19_SWITCH_HOOK");
+		expect(harness.session.model?.id).toBe("second");
+	});
+
+	it.each(["direct", "hook"])(
+		"uses the serving image model for %s images, then restores text additions",
+		async (source) => {
+			configure(
+				'[[rule]]\nmatch = ["text-only"]\nfiles = ["first.md"]\n[[rule]]\nmatch = ["vision"]\nfiles = ["second.md"]',
+			);
+			const image = { type: "image" as const, mimeType: "image/png", data: "aGk=" };
+			let first = true;
+			const extensionsResult = await createTestExtensionsResult([
+				(pi) => {
+					pi.on("before_agent_start", (event) => {
+						const inject = first && source === "hook";
+						first = false;
+						return {
+							systemPrompt: `${event.systemPrompt}\nPAPI19_IMAGE_HOOK`,
+							...(inject ? { message: { customType: "image", content: [image], display: false } } : {}),
+						};
+					});
+				},
+			]);
+			const harness = await createHarness({
+				models: [
+					{ id: "text-only", input: ["text"] },
+					{ id: "vision", input: ["text", "image"] },
+				],
+				settings: { imageModel: "faux/vision" },
+				resourceLoader: createTestResourceLoader({ extensionsResult }),
+			});
+			harnesses.push(harness);
+			const requests: Array<{ prompt: string; model: string }> = [];
+			harness.setResponses(
+				[0, 1].map(() => (context, _options, _state, model) => {
+					requests.push({ prompt: context.systemPrompt ?? "", model: model.id });
+					return fauxAssistantMessage("ok");
+				}),
+			);
+			await harness.session.prompt("image", source === "direct" ? { images: [image] } : undefined);
+			await harness.session.prompt("text only now");
+
+			expect(requests.map((request) => request.model)).toEqual(["vision", "text-only"]);
+			expect(requests[0]!.prompt).not.toContain("PAPI19_FIRST");
+			expect(requests[0]!.prompt.split("PAPI19_SECOND")).toHaveLength(2);
+			expect(requests[1]!.prompt.split("PAPI19_FIRST")).toHaveLength(2);
+			expect(requests[1]!.prompt).not.toContain("PAPI19_SECOND");
+			for (const request of requests) expect(request.prompt).toContain("PAPI19_IMAGE_HOOK");
+			expect(harness.session.model?.id).toBe("text-only");
+		},
+	);
+
+	it("recomputes additions for backup requests and returns to the primary", async () => {
+		configure(
+			'[[rule]]\nmatch = ["primary"]\nfiles = ["first.md"]\n[[rule]]\nmatch = ["backup"]\nfiles = ["second.md"]',
+		);
+		const harness = await createHarness({
+			models: [{ id: "primary" }, { id: "backup" }],
+			settings: {
+				providerBackupModel: "faux/backup",
+				retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 },
+			},
+		});
+		harnesses.push(harness);
+		const requests: Array<{ prompt: string; model: string }> = [];
+		harness.setResponses(
+			[0, 1, 2].map((index) => (context, _options, _state, model) => {
+				requests.push({ prompt: context.systemPrompt ?? "", model: model.id });
+				return index === 0
+					? {
+							...fauxAssistantMessage("", {
+								stopReason: "error",
+								errorMessage: "429 You have hit your ChatGPT usage limit",
+							}),
+							diagnostics: [
+								{
+									type: "provider_stream_failure",
+									timestamp: Date.now(),
+									details: { kind: "rate_limit", status: 429 },
+								},
+							],
+						}
+					: fauxAssistantMessage("ok");
+			}),
+		);
+		await harness.session.prompt("use backup");
+		await harness.session.prompt("primary again");
+
+		expect(requests.map((request) => request.model)).toEqual(["primary", "backup", "primary"]);
+		expect(requests[1]!.prompt).not.toContain("PAPI19_FIRST");
+		expect(requests[1]!.prompt.split("PAPI19_SECOND")).toHaveLength(2);
+		for (const index of [0, 2]) {
+			expect(requests[index]!.prompt.split("PAPI19_FIRST")).toHaveLength(2);
+			expect(requests[index]!.prompt).not.toContain("PAPI19_SECOND");
+		}
 	});
 });

@@ -29,6 +29,21 @@ def formatting_machine():
 
 
 class FactorySpecTests(unittest.TestCase):
+    def test_papi_63_resident_retries_are_rejected_in_machines_and_dags(self):
+        for form, noun in (("states", "state"), ("nodes", "node")):
+            with self.subTest(form=form):
+                worker = {"id": "watcher", "subagent": {"prompt": "Watch"},
+                          "lifecycle": "resident", "retries": 1}
+                spec = {form: [worker]}
+                if form == "states":
+                    worker["entry"] = True
+                    spec["transitions"] = []
+                self.assertEqual(validate_factory_spec(spec), [f"resident {noun} watcher cannot declare retries"])
+                worker["retries"] = 0
+                self.assertEqual(validate_factory_spec(spec), [])
+                worker.update(lifecycle="task", retries=1)
+                self.assertEqual(validate_factory_spec(spec), [])
+
     def test_papi_12_validation_preserves_authored_machine(self):
         spec = formatting_machine()
         snapshot = copy.deepcopy(spec)

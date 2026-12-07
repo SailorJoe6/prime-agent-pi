@@ -15,18 +15,19 @@ import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { type Api, fauxAssistantMessage, type Model, registerFauxProvider } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ENV_AGENT_DIR } from "../src/config.js";
+import { CONFIG_DIR_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import { AGENT_FAMILY_REACH_ERROR, type AgentSessionMessageController } from "../src/core/agent-messages.js";
 import type { AgentObserveController } from "../src/core/agent-observe.js";
 import { type CreateAgentSessionRuntimeFactory, rlmSubagentRuntimeSpec } from "../src/core/agent-session-runtime.js";
 import { installAgentTraceUpload } from "../src/core/agent-traces.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { type AgentCronJob, AgentCronJobStore } from "../src/core/cron-jobs.js";
+import { ModelRegistry } from "../src/core/model-registry.js";
 import { PRIME_AGENT_TRACES_PROVIDER_ID } from "../src/core/prime-inference-auth.js";
 import type { CreateRlmSubagentRuntimeOptions, SubagentRuntimeHost } from "../src/core/rlm-runtime.js";
 import { canonicalSessionPath } from "../src/core/session-lease.js";
@@ -68,7 +69,7 @@ import {
 import { type PrivateFrame, PrivateFrameDecoder } from "../src/modes/session-worker/private-framing.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
-describe("PAPI-7 daemon model admission", () => {
+describe("daemon startup and model admission", () => {
 	const first = "faux-first";
 	const second = "faux-second";
 	const blocked = "faux-blocked";
@@ -134,17 +135,300 @@ describe("PAPI-7 daemon model admission", () => {
 		});
 		return {
 			provider,
+			fixtureModels: faux.models,
 			settingsPath,
 			writeSettings: (settings: object) => writeFileSync(settingsPath, JSON.stringify(settings)),
 			start: (model: string, noSession = true) =>
 				daemon.createRuntime({ type: "create", noSession, config: { provider, model } }),
 			setResponses: faux.setResponses,
-			command: (command: Extract<DaemonCommand, { type: "set_model" | "cycle_model" }>) =>
+			command: (command: Extract<DaemonCommand, { type: "set_model" | "cycle_model" | "get_connection_state" }>) =>
 				daemon.handleCommand(makeClient("papi7-client", command.activeSessionId), command),
+			control: (command: DaemonCommand) => daemon.handleCommand(makeClient("papi29-client", ""), command),
 			createSavedSession: () => SessionManager.create(tempDir, sessionDir),
 			restore: (sessionPath: string) => daemon.createRuntime({ type: "create", sessionPath }),
 		};
 	}
+
+	it.each([
+		["interactive", "grant", undefined],
+		["interactive", "grant", "fixture-cli-key"],
+		["interactive", "denied", undefined],
+		["interactive", "deadline", undefined],
+		["interactive", "empty", undefined],
+		["json", "grant", undefined],
+		["json", "denied", undefined],
+		["json", "empty", undefined],
+	] as const)(
+		"PAPI-41 reports and saves the scoped daemon startup outcome (%s, %s, key=%s)",
+		async (executionMode, outcome, apiKey) => {
+			const fixture = setup();
+			const fallback = fixture.fixtureModels.find(({ id }) => id === first)!;
+			const decoy = fixture.fixtureModels.find(({ id }) => id === blocked)!;
+			const preferred = { ...fallback, provider: "prime-inference", id: "internal/daemon-default" };
+			fixture.writeSettings({ defaultProvider: preferred.provider, defaultModel: preferred.id });
+			let available: Model<Api>[] = [decoy, fallback];
+			let beginWait!: () => void;
+			let finishWait!: (settled: boolean) => void;
+			const waiting = new Promise<void>((resolve) => {
+				beginWait = resolve;
+			});
+			const readiness = new Promise<boolean>((resolve) => {
+				finishWait = resolve;
+			});
+			const refresh = vi
+				.spyOn(ModelRegistry.prototype, "refreshAvailableModels")
+				.mockImplementation(async () => available);
+			const read = vi.spyOn(ModelRegistry.prototype, "getAvailable").mockImplementation(() => available);
+			const wait = vi.spyOn(ModelRegistry.prototype, "waitForPendingModelRefreshes").mockImplementation(() => {
+				beginWait();
+				return readiness;
+			});
+			const models =
+				outcome === "empty"
+					? [`${preferred.provider}/internal/*`]
+					: [`${fixture.provider}/${first}`, `${preferred.provider}/internal/*`];
+			const bindKey = vi.spyOn(AuthStorage.prototype, "setRuntimeApiKey");
+			const opening = fixture.control({ type: "create", config: { models, executionMode, apiKey } });
+			try {
+				expect(await Promise.race([waiting.then(() => "waiting"), opening.then(() => "opened")])).toBe("waiting");
+				if (apiKey) {
+					expect(bindKey.mock.calls).toEqual([[fixture.provider, apiKey]]);
+				}
+				if (outcome === "grant") available = [...available, preferred];
+				finishWait(outcome !== "deadline");
+				const result = await opening;
+				expect(result).toMatchObject({ success: true });
+				const summary = (result?.success ? result.data : undefined) as SessionSummary;
+				const expected = outcome === "grant" ? preferred : outcome === "empty" ? undefined : fallback;
+				expect(summary.model?.id ?? "unknown").toBe(expected?.id ?? "unknown");
+				if (outcome === "grant") {
+					expect(summary.modelFallbackMessage).toBeUndefined();
+				} else {
+					expect(summary.modelFallbackMessage).toContain(preferred.id);
+					expect(summary.modelFallbackMessage).not.toContain(decoy.id);
+					expect(summary.modelFallbackMessage).toMatch(/not available/);
+					if (outcome === "deadline") {
+						expect(summary.modelFallbackMessage).toMatch(/stopped waiting/);
+						expect(summary.modelFallbackMessage).not.toMatch(/pending/);
+					}
+					if (executionMode === "json" && expected) {
+						expect(summary.diagnostics).toContainEqual({
+							type: "warning",
+							message: summary.modelFallbackMessage,
+						});
+					}
+				}
+				const state = await fixture.command({ type: "get_connection_state", activeSessionId: summary.id });
+				const expectedScope = outcome === "empty" ? [] : outcome === "grant" ? [fallback, preferred] : [fallback];
+				expect(state).toMatchObject({
+					success: true,
+					data: { scopedModels: expectedScope.map(({ provider, id }) => ({ model: { provider, id } })) },
+				});
+				const saved = SessionManager.open(summary.sessionFile!);
+				expect(saved.buildSessionContext().model?.modelId).toBe(expected?.id);
+				const reasons = saved
+					.getEntries()
+					.filter((entry) => entry.type === "custom" && entry.customType === "startup-model-fallback");
+				if (outcome === "grant") {
+					expect(reasons).toEqual([]);
+				} else {
+					expect(reasons).toHaveLength(1);
+					const reason = reasons[0];
+					expect(reason).toMatchObject({ data: { reason: expect.stringContaining(preferred.id) } });
+					if (reason.type !== "custom") throw new Error("Expected a custom fallback entry");
+					expect(summary.modelFallbackMessage).toContain((reason.data as { reason: string }).reason);
+				}
+			} finally {
+				finishWait(true);
+				await opening.catch(() => undefined);
+				bindKey.mockRestore();
+				wait.mockRestore();
+				read.mockRestore();
+				refresh.mockRestore();
+			}
+		},
+	);
+
+	it.each(["delayed grant", "no grant"] as const)(
+		"PAPI-41 opening interactive state combines existing diagnostics with only final scope warnings (%s)",
+		async (outcome) => {
+			const fixture = setup();
+			const fallback = fixture.fixtureModels.find(({ id }) => id === first)!;
+			const preferred = { ...fallback, provider: "prime-inference", id: "internal/daemon-default" };
+			fixture.writeSettings({ defaultProvider: preferred.provider, defaultModel: preferred.id });
+			const projectConfig = join(dirname(fixture.settingsPath), CONFIG_DIR_NAME);
+			mkdirSync(projectConfig, { recursive: true });
+			writeFileSync(join(projectConfig, "settings.json"), "{");
+
+			const invalid = `${fixture.provider}/${first}:not-a-level`;
+			const unmatched = `${fixture.provider}/never-available-*`;
+			const pending = `${preferred.provider}/internal/*`;
+			let available: Model<Api>[] = [fallback];
+			let signalWaiting!: () => void;
+			const waiting = new Promise<void>((resolve) => {
+				signalWaiting = resolve;
+			});
+			let finishReadiness!: (settled: boolean) => void;
+			const readiness = new Promise<boolean>((resolve) => {
+				finishReadiness = resolve;
+			});
+			const refresh = vi
+				.spyOn(ModelRegistry.prototype, "refreshAvailableModels")
+				.mockImplementation(async () => available);
+			const read = vi.spyOn(ModelRegistry.prototype, "getAvailable").mockImplementation(() => available);
+			const wait = vi.spyOn(ModelRegistry.prototype, "waitForPendingModelRefreshes").mockImplementation(() => {
+				signalWaiting();
+				return readiness;
+			});
+			const opening = fixture.control({
+				type: "create",
+				config: { executionMode: "interactive", models: [invalid, unmatched, pending] },
+			});
+			try {
+				expect(await Promise.race([waiting.then(() => "waiting"), opening.then(() => "opened")])).toBe("waiting");
+				if (outcome === "delayed grant") available = [...available, preferred];
+				finishReadiness(true);
+
+				const created = await opening;
+				if (!created?.success) throw new Error(`Daemon create failed: ${JSON.stringify(created)}`);
+				const { id } = created.data as SessionSummary;
+				const state = await fixture.control({ type: "get_state", activeSessionId: id });
+				if (!state?.success) throw new Error(`Daemon get_state failed: ${JSON.stringify(state)}`);
+				const summary = state.data as SessionSummary;
+				expect(summary.model?.id).toBe(outcome === "delayed grant" ? preferred.id : fallback.id);
+				const warn = (fragment: string) => ({ type: "warning", message: expect.stringContaining(fragment) });
+				expect(summary.diagnostics).toContainEqual(warn("project settings"));
+				const scopeDiagnostics = summary.diagnostics?.filter(
+					({ message }) => !message.includes("project settings"),
+				);
+				const expected = [warn(invalid), warn(unmatched)];
+				if (outcome === "no grant") expected.push(warn(pending));
+				expect(scopeDiagnostics).toEqual(expect.arrayContaining(expected));
+				expect(scopeDiagnostics).toHaveLength(expected.length);
+			} finally {
+				finishReadiness(true);
+				await opening.catch(() => undefined);
+				wait.mockRestore();
+				read.mockRestore();
+				refresh.mockRestore();
+			}
+		},
+	);
+
+	it.each(["explicit", "saved"] as const)("PAPI-41 preserves %s model precedence on daemon create", async (source) => {
+		const fixture = setup();
+		const models = [`${fixture.provider}/${first}`, "prime-inference/internal/*"];
+		fixture.writeSettings({
+			enabledModels: models,
+			defaultProvider: "prime-inference",
+			defaultModel: "internal/preferred",
+		});
+		const wait = vi.spyOn(ModelRegistry.prototype, "waitForPendingModelRefreshes");
+		try {
+			const saved = fixture.createSavedSession();
+			saved.appendModelChange(fixture.provider, second);
+			saved.appendMessage({ role: "user", content: "saved prompt", timestamp: 1 });
+			saved.appendMessage({ ...fauxAssistantMessage("saved reply"), provider: fixture.provider, model: second });
+			const result = await fixture.control(
+				source === "explicit"
+					? { type: "create", config: { models, provider: fixture.provider, model: second } }
+					: { type: "create", sessionPath: saved.getSessionFile()! },
+			);
+			expect(result).toMatchObject({ success: true, data: { model: { id: second } } });
+			const summary = (result?.success ? result.data : undefined) as SessionSummary;
+			expect(summary.modelFallbackMessage).toBeUndefined();
+			expect(wait).not.toHaveBeenCalled();
+		} finally {
+			wait.mockRestore();
+		}
+	});
+
+	it("PAPI-29 creates a fresh user session in the saved scope cwd and reports its roster parent", async () => {
+		const fixture = setup();
+		const parent = fixture.createSavedSession();
+		const scopeCwd = join(parent.getCwd(), "scope");
+		mkdirSync(scopeCwd);
+		const scopedParent = SessionManager.create(scopeCwd, parent.getSessionDir());
+		scopedParent.flushNow();
+		const parentPath = scopedParent.getSessionFile()!;
+
+		const result = await fixture.control({ type: "create", rosterParentSession: parentPath });
+		expect(result).toMatchObject({
+			success: true,
+			data: {
+				cwd: scopeCwd,
+				runtimeKind: "top-level",
+				rlmDepth: 0,
+				rosterParentSessionPath: parentPath,
+				messageCount: 0,
+			},
+		});
+		const created = (result?.success ? result.data : undefined) as SessionSummary;
+		expect(created.sessionFile).not.toBe(parentPath);
+		expect(created.parentSessionPath).toBeUndefined();
+		expect(created.rlmChildId).toBeUndefined();
+		expect(await readSessionInfo(created.sessionFile!)).toMatchObject({
+			id: created.sessionId,
+			cwd: scopeCwd,
+			rosterParentSessionPath: parentPath,
+			rlmDepth: 0,
+			messageCount: 0,
+		});
+		const unscoped = await fixture.control({ type: "create" });
+		expect(unscoped).toMatchObject({
+			success: true,
+			data: { cwd: parent.getCwd(), runtimeKind: "top-level", rlmDepth: 0 },
+		});
+		expect(
+			((unscoped?.success ? unscoped.data : undefined) as SessionSummary).rosterParentSessionPath,
+		).toBeUndefined();
+	});
+
+	it("PAPI-31 standalone saved-session paging shares the bounded full-search contract", async () => {
+		const fixture = setup();
+		const paths: string[] = [];
+		const manager = fixture.createSavedSession();
+		const cwd = manager.getCwd();
+		const sessionDir = manager.getSessionDir();
+		for (let i = 0; i < 205; i++) {
+			const id = `page-${i}`;
+			const timestamp = new Date(1700000000000 + i).toISOString();
+			const path = join(sessionDir, `${id}.jsonl`);
+			writeFileSync(
+				path,
+				[
+					JSON.stringify({ type: "session", version: 3, id, timestamp, cwd, rlmDepth: 0 }),
+					JSON.stringify({
+						type: "message",
+						id: "message",
+						parentId: null,
+						timestamp,
+						message: {
+							role: "user",
+							content: i === 0 ? "buried standalone phrase" : `entry ${i}`,
+							timestamp: 1700000000000 + i,
+						},
+					}),
+					"",
+				].join("\n"),
+			);
+			paths.push(path);
+		}
+		const result = await fixture.control({ type: "list_saved_sessions_page", cwd, sessionDir, scope: "current" });
+		expect(result).toMatchObject({ success: true, data: { total: 205, nextOffset: 200 } });
+		if (!result?.success) throw new Error("Paging failed");
+		expect((result.data as { sessions: { path: string }[] }).sessions.map((row) => row.path)).toEqual(
+			paths.slice(5).reverse(),
+		);
+		const search = await fixture.control({
+			type: "list_saved_sessions_page",
+			cwd,
+			sessionDir,
+			scope: "all",
+			query: '"buried standalone phrase"',
+		});
+		expect(search).toMatchObject({ success: true, data: { total: 1, sessions: [{ path: paths[0] }] } });
+	});
 
 	it("admits a case-folded bare exact match on startup but refuses an explicit model outside the allowlist", async () => {
 		const fixture = setup();

@@ -160,6 +160,32 @@ function setStreaming(harness: Harness, streaming: boolean): void {
 	(harness.session.agent.state as { isStreaming: boolean }).isStreaming = streaming;
 }
 
+function expectOutstandingWorkInstructions(instructions: string): void {
+	expect(instructions).toContain("## Outstanding Work");
+	const outstandingWork = instructions.split("## Outstanding Work")[1].split(/\n## /)[0];
+	for (const pattern of [
+		/\(none\)[^\n]*no[^\n]*outstanding/i,
+		/do not assume[^\n]*lost handle[^\n]*await/i,
+		/in.flight|running|pending/i,
+		/subagents?|child(?:ren)?/i,
+		/known/i,
+		/name/i,
+		/task/i,
+		/status/i,
+		/rlm\.list_subagents\(\)/,
+		/(?:pending|background|async).*jobs?|jobs?.*(?:pending|background|async)/is,
+		/existing[^\n]*(?:result|notification)[^\n]*(?:delivery|path)/i,
+		/results?/i,
+		/notifications?|delivery|follow.up/i,
+		/goals?/i,
+		/heartbeats?/i,
+		/goal\.get\(\)/,
+		/rlm_heartbeat\.list\(\)/,
+	]) {
+		expect(outstandingWork).toMatch(pattern);
+	}
+}
+
 describe("AgentSession compaction", () => {
 	const harnesses: Harness[] = [];
 	const tempDirs: string[] = [];
@@ -202,6 +228,79 @@ describe("AgentSession compaction", () => {
 		};
 	}
 
+	it("PAPI-16: requests outstanding work in initial and update compactions without losing focus or ordinary sections", async () => {
+		const harness = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+		});
+		harnesses.push(harness);
+		const requests: string[] = [];
+		const workState = [
+			"Finished the request parser investigation in src/request.ts; the error path still needs review.",
+			"Child reviewer-child is running the task: review src/request.ts error handling; refresh with rlm.list_subagents().",
+			"Background job capture-7 runs the focused request test and is pending; output is saved at /tmp/capture-7.log and arrives through [bash-done].",
+			"Active goal: finish request capture coverage (goal.get()); heartbeat review-watch checks reviewer-child on its scheduled interval (rlm_heartbeat.list()).",
+		].join("\n");
+		const previousSummary =
+			"Still pending: reviewer-child checks src/request.ts; job capture-7 awaits its result notification.";
+		const capture = (context: { messages: unknown[] }) => {
+			const text = context.messages.map(getMessageText).join("\n");
+			if (text.includes("Use this EXACT format:")) requests.push(text);
+			return fauxAssistantMessage(previousSummary);
+		};
+		harness.setResponses([
+			fauxAssistantMessage(workState),
+			fauxAssistantMessage("Continue implementing the error path regression."),
+			capture,
+			capture,
+		]);
+		await harness.session.prompt("Implement the request capture regression.");
+		await harness.session.prompt("Continue the current work.");
+		const focus = "Preserve the src/request.ts investigation and its file paths.";
+		await harness.session.compact(focus);
+		harness.setResponses([
+			fauxAssistantMessage("New evidence: capture-7 finished; reviewer-child is still running."),
+			capture,
+			capture,
+		]);
+		await harness.session.prompt("Update the investigation.");
+		await harness.session.compact(focus);
+
+		expect(requests).toHaveLength(2);
+		expect(requests[0]).not.toContain("<previous-summary>");
+		const initialConversation = requests[0].split("<conversation>")[1].split("</conversation>")[0];
+		expect(initialConversation).toContain(workState);
+		expect(requests[1]).toContain(`<previous-summary>\n${previousSummary}`);
+		for (const request of requests) {
+			const instructions = request.slice(request.lastIndexOf("</conversation>") + "</conversation>".length);
+			for (const section of [
+				"## Goal",
+				"## Constraints & Preferences",
+				"## Progress",
+				"### Done",
+				"### In Progress",
+				"### Blocked",
+				"## Key Decisions",
+				"## Next Steps",
+				"## Critical Context",
+			]) {
+				expect(instructions).toContain(section);
+			}
+			expect(instructions).toContain(`<user-instructions>`);
+			expect(instructions).toContain(focus);
+			expect(instructions).toContain("Python kernel keeps running");
+			expectOutstandingWorkInstructions(instructions);
+		}
+		const updateInstructions = requests[1].slice(
+			requests[1].lastIndexOf("</previous-summary>") + "</previous-summary>".length,
+		);
+		expect(updateInstructions).toMatch(
+			/(?:preserve|retain|carry)[^\n]*(?:pending|outstanding)[^\n]*(?:previous|prior)|(?:previous|prior)[^\n]*(?:pending|outstanding)[^\n]*(?:preserve|retain|carry)/i,
+		);
+		expect(updateInstructions).toMatch(
+			/(?:update|remove)[^\n]*(?:newer|new|latest)[^\n]*(?:evidence|information)|(?:newer|new|latest)[^\n]*(?:evidence|information)[^\n]*(?:update|remove)/i,
+		);
+	});
+
 	it("manually compacts using an extension-provided summary", async () => {
 		const harness = await createHarness({
 			settings: { compaction: { keepRecentTokens: 1 } },
@@ -211,8 +310,10 @@ describe("AgentSession compaction", () => {
 
 		await harness.session.prompt("one");
 		await harness.session.prompt("two");
+		const providerCallsBefore = harness.faux.state.callCount;
 		const result = await harness.session.compact();
 
+		expect(harness.faux.state.callCount).toBe(providerCallsBefore);
 		expect(result.summary).toBe("summary from extension");
 		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
 		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
@@ -504,6 +605,367 @@ describe("AgentSession compaction", () => {
 		harness.session.abortCompaction();
 
 		await expect(compactPromise).rejects.toThrow("Compaction cancelled");
+	});
+
+	it.each([
+		{ thresholdPercent: 50, inputTokens: 6_000, reserveTokens: 1_000, compacted: true },
+		{ thresholdPercent: 95, inputTokens: 6_000, reserveTokens: 1_000, compacted: false },
+		{ thresholdPercent: 100, inputTokens: 11_000, reserveTokens: 5_000, compacted: true },
+	])(
+		"PAPI-15: applies $thresholdPercent percent with $reserveTokens output headroom after a response",
+		async ({ thresholdPercent, inputTokens, reserveTokens, compacted }) => {
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 20_000 }],
+				settings: { compaction: { thresholdPercent, reserveTokens, keepRecentTokens: 1 } },
+				extensionFactories: [extensionCompaction("percentage summary")],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("first response"),
+				fauxAssistantMessage("second response"),
+				fauxAssistantMessage("fresh response"),
+			]);
+
+			await harness.session.prompt("first");
+			await harness.session.prompt("x".repeat(inputTokens * 4));
+
+			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(
+				compacted ? ["threshold"] : [],
+			);
+			expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(
+				compacted ? 1 : 0,
+			);
+			if (compacted) {
+				expect(harness.session.messages[0]).toMatchObject({
+					role: "compactionSummary",
+					summary: "percentage summary",
+				});
+			}
+
+			// The pre-prompt check must not compact unchanged, already summarized history again.
+			await harness.session.prompt("continue");
+			expect(harness.eventsOfType("compaction_start")).toHaveLength(compacted ? 1 : 0);
+			expect(getMessageText(harness.session.messages.at(-1))).toBe("fresh response");
+		},
+	);
+
+	it.each([
+		{ thresholdPercent: 20, compacted: true },
+		{ thresholdPercent: 95, compacted: false },
+	])(
+		"PAPI-15: applies $thresholdPercent percent before the next tool-loop request",
+		async ({ thresholdPercent, compacted }) => {
+			const callsAtCompaction: number[] = [];
+			let harness: Harness;
+			harness = await createHarness({
+				tools: [bigTool],
+				models: [{ id: "faux-1", contextWindow: 40_000 }],
+				settings: { compaction: { thresholdPercent, reserveTokens: 1_000, keepRecentTokens: 1 } },
+				extensionFactories: [
+					extensionCompaction(),
+					(pi) => {
+						pi.on("session_before_compact", () => {
+							callsAtCompaction.push(harness.faux.state.callCount);
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("big", {}), { stopReason: "toolUse" }),
+				fauxAssistantMessage("finished after tool"),
+			]);
+
+			await harness.session.prompt("run the tool");
+			await harness.session.waitForHeadlessIdle();
+
+			expect(callsAtCompaction).toEqual(compacted ? [1] : []);
+			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(
+				compacted ? ["threshold"] : [],
+			);
+			expect(getMessageText(harness.session.messages.at(-1))).toBe("finished after tool");
+			expect(harness.getPendingResponseCount()).toBe(0);
+		},
+	);
+
+	it("PAPI-15: keeps a low percentage above retained context and summary headroom", async () => {
+		const harness = await createHarness({
+			models: [{ id: "faux-1", contextWindow: 20_000 }],
+			settings: { compaction: { thresholdPercent: 1, reserveTokens: 1_000, keepRecentTokens: 5_000 } },
+			extensionFactories: [extensionCompaction()],
+		});
+		harnesses.push(harness);
+		harness.setResponses([
+			fauxAssistantMessage("below retention floor"),
+			fauxAssistantMessage("x".repeat(24_000)),
+			fauxAssistantMessage("fresh context"),
+		]);
+
+		await harness.session.prompt("x".repeat(800));
+		expect(harness.eventsOfType("compaction_start")).toEqual([]);
+		await harness.session.prompt("second");
+		expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(["threshold"]);
+		await harness.session.prompt("continue");
+		expect(harness.eventsOfType("compaction_start")).toHaveLength(1);
+		expect(getMessageText(harness.session.messages.at(-1))).toBe("fresh context");
+	});
+
+	it("PAPI-15: does not re-summarize an unchanged retained boundary through prompt", async () => {
+		const systemPrompt = "PAPI-15 compaction regression assistant.";
+		const harness = await createHarness({
+			systemPrompt,
+			models: [{ id: "faux-1", contextWindow: 20_000 }],
+			settings: { compaction: { thresholdPercent: 1, reserveTokens: 1_000, keepRecentTokens: 5_000 } },
+		});
+		harnesses.push(harness);
+		let summaryRequests = 0;
+		let conversationRequests = 0;
+		harness.setResponses(
+			Array.from({ length: 20 }, () => (context) => {
+				if (context.systemPrompt !== harness.session.systemPrompt) {
+					summaryRequests++;
+					return fauxAssistantMessage("Built-in summary of earlier history.");
+				}
+				conversationRequests++;
+				return fauxAssistantMessage(`Response ${conversationRequests}`);
+			}),
+		);
+
+		const summaryCounts: number[] = [];
+		const retainedBoundaries: Array<string | undefined> = [];
+		for (const prompt of ["x".repeat(800), "x".repeat(32_000), "continue", "continue again", "y".repeat(32_000)]) {
+			await harness.session.prompt(prompt);
+			summaryCounts.push(summaryRequests);
+			retainedBoundaries.push(
+				harness.sessionManager
+					.getEntries()
+					.filter((entry) => entry.type === "compaction")
+					.at(-1)?.firstKeptEntryId,
+			);
+		}
+
+		// Short turns leave the oversized retained user message at the cut point.
+		// A later large user message moves that boundary and must compact again.
+		expect(summaryCounts).toEqual([0, 1, 1, 1, 2]);
+		expect(retainedBoundaries[0]).toBeUndefined();
+		expect(retainedBoundaries[1]).toBeTruthy();
+		expect(retainedBoundaries.slice(1, 4)).toEqual(Array(3).fill(retainedBoundaries[1]));
+		expect(retainedBoundaries[4]).not.toBe(retainedBoundaries[1]);
+		const compactions = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		expect(compactions).toHaveLength(2);
+		expect(compactions.every((entry) => entry.fromHook === false)).toBe(true);
+		expect(conversationRequests).toBe(5);
+		expect(getMessageText(harness.session.messages.at(-1))).toBe("Response 5");
+	});
+
+	it("PAPI-15: offers threshold compaction to an advancing hook when the built-in cut cannot advance", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+		const hookBoundaries: string[] = [];
+		const harness = await createHarness({
+			systemPrompt: "PAPI-15 hook compaction regression assistant.",
+			models: [{ id: "faux-1", contextWindow: 100_000 }],
+			settings: { compaction: { thresholdPercent: 16, reserveTokens: 1_000, keepRecentTokens: 5_000 } },
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_before_compact", (event) => {
+						const latestUser = event.branchEntries
+							.filter((entry) => entry.type === "message" && entry.message.role === "user")
+							.at(-1);
+						if (!latestUser) throw new Error("Expected a user boundary for hook compaction");
+						hookBoundaries.push(latestUser.id);
+						return {
+							compaction: {
+								summary: "Hook summary of earlier history.",
+								firstKeptEntryId: latestUser.id,
+								tokensBefore: event.preparation.tokensBefore,
+							},
+						};
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		harness.setResponses([
+			() => fauxAssistantMessage("First response"),
+			() => fauxAssistantMessage("Large turn response"),
+			() => fauxAssistantMessage("Continued response"),
+			() => fauxAssistantMessage("Fresh response"),
+		]);
+
+		vi.setSystemTime(Date.now() + 1_000);
+		await harness.session.prompt("first");
+		vi.setSystemTime(Date.now() + 1_000);
+		await harness.session.prompt("x".repeat(68_000));
+		expect(hookBoundaries).toHaveLength(1);
+		const oversizedBoundary = hookBoundaries[0];
+		vi.setSystemTime(Date.now() + 1_000);
+		await harness.session.prompt("continue");
+
+		const compactions = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		expect(compactions).toHaveLength(2);
+		expect(hookBoundaries).toHaveLength(2);
+		expect(compactions.map((entry) => entry.firstKeptEntryId)).toEqual(hookBoundaries);
+		expect(compactions.every((entry) => entry.fromHook === true)).toBe(true);
+		expect(hookBoundaries[1]).not.toBe(oversizedBoundary);
+		expect(harness.session.messages.filter((message) => message.role === "user").map(getMessageText)).toEqual([
+			"continue",
+		]);
+		expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(["threshold", "threshold"]);
+
+		vi.setSystemTime(Date.now() + 1_000);
+		await harness.session.prompt("fresh turn");
+		expect(hookBoundaries).toHaveLength(2);
+		expect(getMessageText(harness.session.messages.at(-1))).toBe("Fresh response");
+		expect(harness.getPendingResponseCount()).toBe(0);
+	});
+
+	it("PAPI-15: does not repeat built-in summaries when a registered hook supplies no summary", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+		const harness = await createHarness({
+			systemPrompt: "PAPI-15 fallback compaction regression assistant.",
+			models: [{ id: "faux-1", contextWindow: 100_000 }],
+			settings: { compaction: { thresholdPercent: 16, reserveTokens: 1_000, keepRecentTokens: 5_000 } },
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_before_compact", () => undefined);
+				},
+			],
+		});
+		harnesses.push(harness);
+		let summaryRequests = 0;
+		let conversationRequests = 0;
+		harness.setResponses(
+			Array.from({ length: 20 }, () => (context) => {
+				if (context.systemPrompt !== harness.session.systemPrompt) {
+					summaryRequests++;
+					return fauxAssistantMessage("Built-in fallback summary.");
+				}
+				conversationRequests++;
+				return fauxAssistantMessage(`Response ${conversationRequests}`);
+			}),
+		);
+
+		const summaryCounts: number[] = [];
+		const retainedBoundaries: Array<string | undefined> = [];
+		for (const prompt of ["first", "x".repeat(68_000), "continue", "continue again", "y".repeat(68_000)]) {
+			vi.setSystemTime(Date.now() + 1_000);
+			await harness.session.prompt(prompt);
+			summaryCounts.push(summaryRequests);
+			retainedBoundaries.push(
+				harness.sessionManager
+					.getEntries()
+					.filter((entry) => entry.type === "compaction")
+					.at(-1)?.firstKeptEntryId,
+			);
+		}
+
+		expect(summaryCounts).toEqual([0, 1, 1, 1, 2]);
+		expect(retainedBoundaries[0]).toBeUndefined();
+		expect(retainedBoundaries[1]).toBeTruthy();
+		expect(retainedBoundaries.slice(1, 4)).toEqual(Array(3).fill(retainedBoundaries[1]));
+		expect(retainedBoundaries[4]).not.toBe(retainedBoundaries[1]);
+		const compactions = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		expect(compactions).toHaveLength(2);
+		expect(compactions.every((entry) => entry.fromHook === false)).toBe(true);
+		expect(conversationRequests).toBe(5);
+		expect(getMessageText(harness.session.messages.at(-1))).toBe("Response 5");
+	});
+
+	it.each([
+		{ cancel: false, outcome: "resumes without cancellation" },
+		{ cancel: true, outcome: "does not resume after user abort" },
+	])("PAPI-15: declining no-progress hook $outcome", async ({ cancel }) => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+		const hookStarted = createDeferred();
+		const hookRelease = createDeferred();
+		const abortObserved = createDeferred();
+		let toolExecuted = false;
+		const harness = await createHarness({
+			systemPrompt: "PAPI-15 cancellation regression assistant.",
+			models: [{ id: "faux-1", contextWindow: 100_000 }],
+			settings: { compaction: { thresholdPercent: 16, reserveTokens: 1_000, keepRecentTokens: 5_000 } },
+			tools: [
+				{
+					name: "probe",
+					label: "probe",
+					description: "returns a small tool result",
+					parameters: Type.Object({}),
+					execute: async () => {
+						toolExecuted = true;
+						return { content: [{ type: "text" as const, text: "probe result" }], details: {} };
+					},
+				},
+			],
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_before_compact", async (event) => {
+						if (!toolExecuted) return;
+						event.signal.addEventListener("abort", () => abortObserved.resolve(), { once: true });
+						hookStarted.resolve();
+						await hookRelease.promise;
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		let summaryRequests = 0;
+		let conversationRequests = 0;
+		harness.setResponses(
+			Array.from({ length: 12 }, () => (context) => {
+				if (context.systemPrompt !== harness.session.systemPrompt) {
+					summaryRequests++;
+					return fauxAssistantMessage("Built-in summary of earlier history.");
+				}
+				conversationRequests++;
+				return conversationRequests === 3
+					? fauxAssistantMessage(fauxToolCall("probe", {}), { stopReason: "toolUse" })
+					: fauxAssistantMessage(`Response ${conversationRequests}`);
+			}),
+		);
+		vi.setSystemTime(Date.now() + 1_000);
+		await harness.session.prompt("first");
+		vi.setSystemTime(Date.now() + 1_000);
+		await harness.session.prompt("x".repeat(68_000));
+		expect(summaryRequests).toBe(1);
+		const compactionsBefore = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		expect(compactionsBefore).toHaveLength(1);
+
+		vi.setSystemTime(Date.now() + 1_000);
+		const prompt = harness.session.prompt("run the probe then finish");
+		let abort: Promise<void> | undefined;
+		try {
+			await hookStarted.promise;
+			expect(conversationRequests).toBe(3);
+			if (cancel) {
+				abort = harness.session.abort();
+				await abortObserved.promise;
+			}
+		} finally {
+			hookRelease.resolve();
+			await prompt;
+			await abort;
+			await harness.session.waitForHeadlessIdle();
+		}
+
+		expect(conversationRequests).toBe(cancel ? 3 : 4);
+		expect(summaryRequests).toBe(1);
+		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toEqual(
+			compactionsBefore,
+		);
+		if (cancel) {
+			expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({ reason: "threshold", aborted: true });
+			expect(
+				harness.session.messages.filter((message) => message.role === "assistant").map(getMessageText),
+			).not.toContain("Response 4");
+		} else {
+			expect(harness.eventsOfType("compaction_end").at(-1)?.errorMessage).toContain("skipped");
+			expect(getMessageText(harness.session.messages.filter((message) => message.role === "assistant").at(-1))).toBe(
+				"Response 4",
+			);
+		}
 	});
 
 	// Threshold decision matrix: which assistant messages trigger auto-compaction.

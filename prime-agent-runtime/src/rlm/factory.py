@@ -5,7 +5,6 @@ Copyright (c) 2025-2026 Prime Intellect Ltd.; distributed under the MIT license.
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import json
 import os
@@ -22,6 +21,8 @@ from .harness import HarnessState, _agent_dir, _strip_scope_prefix
 from .machine_library import select_factory
 
 if TYPE_CHECKING:
+    import asyncio
+
     from . import RLMChildResult, RLMSpawnHandle, RLMSubagent
 
 
@@ -60,16 +61,18 @@ Opt in by adding {"factory": {"enabled": true}} to your agent settings.json.
 Use await rlm.factory.graph(name) to inspect a saved definition without
 starting children. Call graph() without a reference to list live runs and
 recent terminal runs. Library files can be validated with rlm.machine_library.
+Starting a run also requires the global Harness refinements setting to be on.
 Run a machine or DAG with await rlm.factory.run(name) and inspect its
 returned run_id with await rlm.factory.status(run_id). Use
 await rlm.factory.watch(run_id, timeout=5) to wait for its graph to change,
 await rlm.factory.resume(run_id) to continue a paused run, and
 await rlm.factory.stop(run_id) to stop it permanently. Resident children can
-outlive graph completion; stop the run to retire them.
+outlive graph completion; stop the run to retire them. The owning session
+receives quiet notices when the run pauses, fails, or finishes.
 """
 
 
-def require_factory_enabled() -> None:
+def require_factory_enabled(*, for_run: bool = False) -> None:
     settings_path = os.environ.get("PRIME_AGENT_FACTORY_SETTINGS_PATH")
     path = Path(settings_path) if settings_path else _agent_dir() / "settings.json"
     try:
@@ -79,6 +82,8 @@ def require_factory_enabled() -> None:
     factory = document.get("factory") if isinstance(document, dict) else None
     if not isinstance(factory, dict) or factory.get("enabled") is not True:
         raise ValueError(FACTORY_DISABLED_MESSAGE)
+    if for_run and document.get("harnessRefinements") is False:
+        raise ValueError("Harness refinements are disabled. Enable Harness refinements in /settings to run a factory.")
 
 
 def definition_graph(harness: HarnessState, ref: str | None) -> dict[str, Any]:
@@ -174,6 +179,14 @@ class _Entry:
         self.answers = [""] * self.remaining
 
 
+def _new_run_event() -> asyncio.Event:
+    # Bind before any run can use asyncio; package import stays pre-ready lean.
+    global asyncio
+    import asyncio
+
+    return asyncio.Event()
+
+
 @dataclass
 class _Run:
     run_id: str
@@ -191,10 +204,10 @@ class _Run:
     ready: deque[str] = field(default_factory=deque)
     pending: deque[tuple[_Entry, int, int]] = field(default_factory=deque)
     worker: asyncio.Task[list[str]] | None = None
-    changed: asyncio.Event = field(default_factory=asyncio.Event)
+    changed: asyncio.Event = field(default_factory=_new_run_event)
     error: str | None = None
     pause_reason: str | None = None
-    pause_released: asyncio.Event = field(default_factory=asyncio.Event)
+    pause_released: asyncio.Event = field(default_factory=_new_run_event)
 
     def notify(self) -> None:
         event, self.changed = self.changed, asyncio.Event()
@@ -389,6 +402,22 @@ def _prepare_machine(spec: dict[str, Any], harness: HarnessState) -> tuple[list[
 class FactoryRuns:
     def __init__(self) -> None:
         self._runs: dict[str, _Run] = {}
+        self._notices: set[asyncio.Task[None]] = set()
+
+    def _milestone(self, run: _Run, kind: str, detail: str) -> None:
+        async def deliver() -> None:
+            from . import host_request
+
+            try:
+                await host_request("factory.progress", {"run_id": run.run_id, "kind": kind, "detail": detail})
+            except Exception:
+                # Older or disconnected hosts cannot accept the notice. Run state remains available.
+                pass
+
+        # Notice admission must not gate execution, Resume, or Stop.
+        task = asyncio.create_task(deliver())
+        self._notices.add(task)
+        task.add_done_callback(self._notices.discard)
 
     def start(
         self, harness: HarnessState, spec_id: str, name: str | None, *,
@@ -546,6 +575,7 @@ class FactoryRuns:
         run.pause_released.clear()
         run.state = "paused"
         run.pause_reason = reason
+        self._milestone(run, "paused", reason)
         run.notify()
         await run.pause_released.wait()
 
@@ -664,24 +694,35 @@ class FactoryRuns:
                 ready.append(target)
                 run.notify()
 
-        async def fail(entry: _Entry, reason: str) -> None:
+        async def fail(entry: _Entry, reason: str) -> bool:
             nonlocal retire
             if entry.failed or run.state != "running":
-                return
+                return False
             entry.failed = True
             if latest[entry.key] == entry.sequence:
                 run.nodes[entry.key] = "error"
             detail = f"{entry.key}: {reason}"
-            run.error = run.error or detail
+            prior_error = run.error
+            run.error = prior_error or detail
             policy = by_id[entry.key].get("failure_policy", run.machine["run"]["failure_policy"])
             if policy == "fail_fast":
                 retire = True
                 run.state = "error"
-                return
+                return False
             if policy == "escalate":
                 await self._pause(run, detail)
-            if run.state == "running":
+                if run.state == "running":
+                    run.error = prior_error
+                    return True
+            elif run.state == "running":
                 await settle(entry)
+            return False
+
+        async def fail_admission(entry: _Entry, item: int, reason: str) -> None:
+            if await fail(entry, reason):
+                # Other items keep their answers, active handles, and queue positions.
+                entry.failed = False
+                pending.appendleft((entry, item, 1))
 
         try:
             while (ready or pending or run.active) and run.state == "running":
@@ -696,10 +737,15 @@ class FactoryRuns:
                         state = by_id[current]
                         sequence += 1
                         latest[current] = sequence
-                        try:
-                            entry = _Entry(sequence, current, _entry_prompts(state, outputs))
-                        except ValueError as exc:
-                            await fail(_Entry(sequence, current, []), str(exc))
+                        entry = None
+                        while run.state == "running":
+                            try:
+                                entry = _Entry(sequence, current, _entry_prompts(state, outputs))
+                                break
+                            except ValueError as exc:
+                                if not await fail(_Entry(sequence, current, []), str(exc)):
+                                    break
+                        if entry is None:
                             continue
                         if not entry.prompts:
                             run.children.pop(current, None)
@@ -726,7 +772,7 @@ class FactoryRuns:
                                              model=subagent.get("model"), thinking=subagent.get("thinking"))
                     except Exception as exc:
                         pending.popleft()
-                        await fail(entry, str(exc))
+                        await fail_admission(entry, item, str(exc))
                         continue
                     pending.popleft()
                     admitted += 1
@@ -785,12 +831,12 @@ class FactoryRuns:
                         # Retry this rendered item, not its graph entry or its siblings.
                         pending.appendleft((entry, item, attempt + 1))
                     else:
-                        await fail(entry, result.error or f"child settled with status {result.status!r}")
+                        await fail_admission(entry, item, result.error or f"child settled with status {result.status!r}")
                     continue
                 state_budget_ms = by_id[current].get("budget_ms")
                 elapsed_ms = (observed_at - admitted_at) * 1000
                 if state_budget_ms is not None and elapsed_ms > state_budget_ms:
-                    await fail(entry, f"state budget_ms {state_budget_ms} exceeded ({int(elapsed_ms)}ms)")
+                    await fail_admission(entry, item, f"state budget_ms {state_budget_ms} exceeded ({int(elapsed_ms)}ms)")
                     continue
                 entry.answers[item] = result.answer_preview or ""
                 entry.remaining -= 1
@@ -812,9 +858,13 @@ class FactoryRuns:
             if polls:
                 await asyncio.gather(*polls.values(), return_exceptions=True)
 
-        if run.state == "stopping" or retire:
-            return await self._retire_children(run)
         if run.state == "running":
             run.state = "error" if run.error else "done"
+        if run.state == "error":
+            self._milestone(run, "failed", run.error or "Run failed")
+        elif run.state == "done":
+            self._milestone(run, "finished", "Run finished")
+        if run.state == "stopping" or retire:
+            return await self._retire_children(run)
         run.notify()
         return []

@@ -5,8 +5,10 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import stripAnsi from "strip-ansi";
 import { formatAgentMessageParticipant } from "../../../core/agent-messages.js";
-import { previewIpythonCode, pythonStatementLines } from "../../../core/tools/code-preview.js";
+import type { KernelBashCommands } from "../../../core/kernel/index.js";
+import { previewBashCommand, previewIpythonCode, pythonStatementLines } from "../../../core/tools/code-preview.js";
 import { generateDiffString } from "../../../core/tools/edit-diff.js";
 import { parseIpythonBashCell } from "../../../core/tools/ipython-cell-code.js";
 import { getLanguageFromPath, highlightCode, theme } from "../theme/theme.js";
@@ -37,6 +39,8 @@ export interface IPythonCellState {
 	editDiffsExpanded?: boolean;
 	showExpandHint?: boolean;
 	executionStarted?: boolean;
+	executionStartedAt?: number;
+	interruptedElapsedMs?: number;
 	argsComplete?: boolean;
 	showImages?: boolean;
 	/** Session cwd — edit paths nested under it render relative, else absolute. */
@@ -72,6 +76,7 @@ interface IpythonDetails {
 	backgroundOutput?: string;
 	diffs?: DiffDisplay[];
 	sentAgentMessages?: SentAgentMessageDisplay[];
+	bashCommands?: KernelBashCommands;
 	error?: IpythonErrorDetails;
 }
 
@@ -153,8 +158,32 @@ function readDetails(details: unknown): IpythonDetails {
 		backgroundOutput: typeof record.backgroundOutput === "string" ? record.backgroundOutput : undefined,
 		diffs: readDiffDisplays(record.diffs),
 		sentAgentMessages: readSentAgentMessages(record.sentAgentMessages),
+		bashCommands: readBashCommands(record.bashCommands),
 		error,
 	};
+}
+
+function readBashCommands(value: unknown): KernelBashCommands | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const { first, count, lines } = value as Partial<KernelBashCommands>;
+	if (
+		typeof first !== "string" ||
+		!first ||
+		first.length > 2000 ||
+		typeof count !== "number" ||
+		!Number.isSafeInteger(count) ||
+		count < 1 ||
+		typeof lines !== "number" ||
+		!Number.isSafeInteger(lines) ||
+		lines < 0
+	)
+		return undefined;
+	return { first, count, lines };
+}
+
+function inputLineCount(code: string): number {
+	const body = parseIpythonBashCell(code)?.body ?? code;
+	return body.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
 }
 
 function readSentAgentMessages(value: unknown): SentAgentMessageDisplay[] | undefined {
@@ -339,6 +368,7 @@ export class IPythonCellComponent implements Component {
 	private readonly renderCache = new VersionedRenderCache();
 	private state: IPythonCellState;
 	private stateVersion = 0;
+	private cachedTimingStatus?: string;
 
 	constructor(state: IPythonCellState) {
 		this.state = state;
@@ -356,6 +386,12 @@ export class IPythonCellComponent implements Component {
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, width);
 		const details = readDetails(this.state.details);
+		const timingStatus = this.timingStatus(details);
+		// Elapsed time can change even when the pulse glyph wraps to the same frame.
+		if (timingStatus !== this.cachedTimingStatus) {
+			this.renderCache.invalidate();
+			this.cachedTimingStatus = timingStatus;
+		}
 		// Fold the animation frame into the cache key while running (offset within
 		// a stateVersion slot so it never collides with another version).
 		const frames = WORKING_ICON_FRAMES.length;
@@ -372,7 +408,7 @@ export class IPythonCellComponent implements Component {
 		// counts, duration, and expand hint — so toggling never shifts the layout
 		// or indentation; expanding only attaches code and output below it.
 		// Cached by state version so unrelated repaints don't re-render (flicker).
-		const lines = [truncateToWidth(` ${this.collapsedLine(details)}`, safeWidth, "")];
+		const lines = [truncateToWidth(` ${this.collapsedLine(details, timingStatus)}`, safeWidth, "")];
 
 		const hasCode = this.state.expanded ? this.renderCode(lines, safeWidth) : false;
 		if ((details.diffs?.length ?? 0) > 0) {
@@ -390,12 +426,30 @@ export class IPythonCellComponent implements Component {
 		return this.renderCache.set(safeWidth, cacheVersion, lines);
 	}
 
-	private collapsedLine(details: IpythonDetails): string {
+	private timingStatus(details: IpythonDetails): string | undefined {
+		if (this.state.interruptedElapsedMs !== undefined) {
+			return `aborted · ${(this.state.interruptedElapsedMs / 1000).toFixed(1)}s`;
+		}
+		const start = this.state.executionStartedAt;
+		if (start !== undefined && this.state.isPartial && this.statusKind(details) === "running") {
+			return `running · ${((performance.now() - start) / 1000).toFixed(1)}s`;
+		}
+		return undefined;
+	}
+
+	private collapsedLine(details: IpythonDetails, timingStatus: string | undefined): string {
 		const code = this.state.code.trimEnd();
 		const isBashCell = parseIpythonBashCell(code) !== undefined;
-		const preview = previewIpythonCode(code);
-		const languageLabel = isBashCell && preview.language !== "bash" ? `bash · ${preview.language}` : preview.language;
+		const bash = details.bashCommands;
+		const dominant = bash && bash.lines * 2 >= inputLineCount(code) ? bash : undefined;
+		const preview = dominant ? previewBashCommand(stripAnsi(dominant.first)) : previewIpythonCode(code);
+		const languageLabel = dominant
+			? "bash"
+			: isBashCell && preview.language !== "bash"
+				? `bash · ${preview.language}`
+				: preview.language;
 		const parts = [`${this.marker(details)} ${theme.fg("muted", languageLabel)}`];
+		if (timingStatus) parts.push(theme.fg("dim", timingStatus));
 
 		if (preview.text) {
 			// Collapsed preview stays plain and dim so the one-line summary reads as
@@ -405,13 +459,15 @@ export class IPythonCellComponent implements Component {
 			parts.push(theme.fg("dim", "waiting for code"));
 		}
 
+		if (dominant && dominant.count > 1) parts.push(theme.fg("dim", `+${dominant.count - 1} more`));
+
 		const counts = this.lineCounts(details);
 		if (counts) {
 			parts.push(theme.fg("dim", counts));
 		}
 
 		const duration = formatDuration(details.durationMs);
-		if (duration) {
+		if (!timingStatus && duration) {
 			parts.push(
 				theme.fg("dim", this.state.backgroundShell || this.state.shellCompletion ? `cell ${duration}` : duration),
 			);
@@ -448,9 +504,7 @@ export class IPythonCellComponent implements Component {
 	// `↑in ↓out lines` — the "lines" unit disambiguates from the token counts on
 	// the activity line. Output is omitted for edits (the diff shows on expand).
 	private lineCounts(details: IpythonDetails): string | undefined {
-		const bashCell = parseIpythonBashCell(this.state.code);
-		const body = (bashCell?.body ?? this.state.code).split(/\r?\n/);
-		const input = body.filter((line) => line.trim().length > 0).length;
+		const input = inputLineCount(this.state.code);
 
 		const hasDiffs = (details.diffs?.length ?? 0) > 0;
 		const sentMessages = details.sentAgentMessages ?? [];
@@ -474,6 +528,7 @@ export class IPythonCellComponent implements Component {
 	}
 
 	private statusKind(details: IpythonDetails): "error" | "aborted" | "running" | "queued" | "done" {
+		if (this.state.interruptedElapsedMs !== undefined) return "aborted";
 		const status = details.status;
 		if (this.state.shellCompletionAmbiguous) return "queued";
 		if ((this.state.backgroundShell || this.state.shellCompletion) && !this.state.isPartial) {

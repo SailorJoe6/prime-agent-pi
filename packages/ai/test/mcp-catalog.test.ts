@@ -12,12 +12,19 @@ import {
 import { getOAuthProvider, resetOAuthProviders } from "../src/utils/oauth/index.js";
 
 describe("MCP fallback service catalog", () => {
-	it("ships only the tiny legacy fallback catalog", () => {
-		expect(SERVICE_CATALOG.map((entry) => entry.server)).toEqual(["linear", "notion"]);
+	it("PAPI-78 ships Slack beside the reserved legacy fallback catalog", () => {
+		expect(SERVICE_CATALOG.map((entry) => entry.server)).toEqual(["linear", "notion", "slack"]);
 		expect(BUILTIN_MCP_CATALOG.map((entry) => entry.server)).toEqual(["linear", "notion"]);
 		expect(getCatalogEntry("linear")?.url).toBe("https://mcp.linear.app/mcp");
 		expect(getServiceCatalogEntry("notion")?.url).toBe("https://mcp.notion.com/mcp");
 		expect(listServiceCatalog()).toBe(SERVICE_CATALOG);
+		expect(getServiceCatalogEntry("slack")).toMatchObject({
+			url: "https://mcp.slack.com/mcp",
+			auth: { strategy: "oauth", clientRegistration: "pre-registered" },
+			setup: { status: "ready" },
+			legacyBuiltin: false,
+		});
+		expect(getCatalogEntry("slack")).toBeUndefined();
 	});
 
 	it("registers fallback OAuth providers idempotently", () => {

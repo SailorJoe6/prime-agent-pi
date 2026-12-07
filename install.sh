@@ -1,5 +1,6 @@
 #!/bin/sh
 # prime-agent-native-recovery-v1
+# prime-agent-native-local-archive-v2
 
 set -eu
 
@@ -60,12 +61,27 @@ prime_agent_screen_detail=
 prime_agent_screen_question=
 prime_agent_animation_frame=0
 prime_agent_native_stage=
+prime_agent_local_archive=
 prime_agent_native_lock=
 prime_agent_allow_insecure_http=0
 # Tests point platform detection at a fake /proc and /lib without needing a container.
 prime_agent_native_sysroot="${PRIME_AGENT_NATIVE_SYSROOT_FOR_TESTS:-}"
 
 main() {
+	# Internal input from a caller that verified the exact Pi tag manifest.
+	if [ "${1:-}" = --local-archive ]; then
+		native_expected_digest="${PRIME_AGENT_EXPECTED_SHA256:-}"
+		case "$native_expected_digest" in *[!0123456789abcdef]*) native_expected_digest= ;; esac
+		if [ "$#" -ne 3 ] || ! prime_agent_pi_valid_version "$3" || [ "${PRIME_AGENT_PI_TAG:-}" != "pi-v$3" ] ||
+			[ -z "${PRIME_AGENT_EXPECTED_CURRENT:-}" ] || [ "${#native_expected_digest}" -ne 64 ]; then
+			printf 'error: local Pi update needs an exact tag, manifest digest and current release target.\n' >&2
+			exit 1
+		fi
+		case "$2" in /*) ;; *) printf 'error: local Pi archive needs an absolute path.\n' >&2; exit 1 ;; esac
+		[ -f "$2" ] || { printf 'error: local Pi archive must be a regular file.\n' >&2; exit 1; }
+		prime_agent_local_archive="$2"
+		shift 2
+	fi
 	if [ "${1:-}" = --rollback ]; then
 		prime_agent_native_rollback
 		return
@@ -82,6 +98,10 @@ main() {
 		esac
 		if ! native_platform=$(prime_agent_native_platform); then
 			printf 'error: no compatible Prime Agent Pi archive is available for this platform; see the Pi source setup instructions.\n' >&2
+			exit 1
+		fi
+		if [ -n "$prime_agent_local_archive" ] && [ "${PRIME_AGENT_EXPECTED_PLATFORM:-}" != "$native_platform" ]; then
+			printf 'error: local Pi archive platform mismatch (verified: %s; detected: %s).\n' "${PRIME_AGENT_EXPECTED_PLATFORM:-unset}" "$native_platform" >&2
 			exit 1
 		fi
 		prime_agent_install_native "$native_platform" "$1"
@@ -1992,11 +2012,23 @@ prime_agent_native_validate_release_metadata() {
 	done
 	[ "$(cat "$native_metadata_dir/.archive-sha256")" = "$native_metadata_digest" ] || return 1
 	native_metadata_package_version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$native_metadata_dir/package.json")
-	[ "$native_metadata_package_version" = "$native_metadata_version" ] || return 1
+	native_metadata_expected_package_version="$native_metadata_version"
 	native_metadata_source=$(cat "$native_metadata_dir/.install-source")
 	if [ "$native_metadata_source" = "$prime_agent_pi_repo" ]; then
 		prime_agent_native_validate_asset "$native_metadata_dir" pi-release.json || return 1
+		prime_agent_pi_valid_version "$native_metadata_version" || return 1
+		native_metadata_public_version=${native_metadata_version%-preview.*}
+		native_metadata_preview=${native_metadata_version#"$native_metadata_public_version"}
+		case "$native_metadata_public_version" in
+			*.*.*.*)
+				native_metadata_revision=${native_metadata_public_version##*.}
+				native_metadata_expected_package_version="${native_metadata_public_version%.*}$native_metadata_preview+pi.$native_metadata_revision"
+				;;
+		esac
+		native_metadata_pi_package_version=$(sed -n 's/.*"packageVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$native_metadata_dir/pi-release.json")
+		[ "$native_metadata_pi_package_version" = "$native_metadata_expected_package_version" ] || return 1
 	fi
+	[ "$native_metadata_package_version" = "$native_metadata_expected_package_version" ] || return 1
 	case "$native_metadata_source" in http://*|https://*) ;; *) return 1 ;; esac
 }
 
@@ -2268,25 +2300,27 @@ prime_agent_install_native() {
 		native_file="prime-agent-$native_version-$native_platform.tar.gz"
 		if [ "${PRIME_AGENT_INSTALL_METHOD:-auto}" = auto ]; then native_allow_node_fallback=1; fi
 	fi
-	# Select the release format before touching native-owned installation paths.
-	prime_agent_download_dir=$(create_temp_dir)
-	native_checksums="$prime_agent_download_dir/SHA256SUMS"
-	prime_agent_run_quiet_with_animation "Downloading Prime Agent" "Downloading release checksums" "Prime Agent v$native_version" \
-		prime_agent_curl_download -fsSL --connect-timeout 10 --max-time 120 "$native_download_url/SHA256SUMS" -o "$native_checksums"
-	awk -v file="$native_file" '$2 == file { count++; hash=$1; fields=NF } END { if (count != 1 || fields != 2 || length(hash) != 64 || hash ~ /[^0-9a-fA-F]/) exit 1; print tolower(hash) "  " file }' \
-		"$native_checksums" >"$prime_agent_download_dir/selected.sha256" || {
-		if [ "$native_allow_node_fallback" = 1 ] &&
-			prime_agent_release_is_node_only "$native_checksums" "$prime_agent_package-$native_version.tgz"; then
-			rm -rf "$prime_agent_download_dir"
-			prime_agent_download_dir=
-			printf 'This release only provides npm packages; using the Node installation.\n' >&2
-			prime_agent_install_node "$native_version"
-			return
+	if [ -z "$prime_agent_local_archive" ]; then
+		# Select the release format before touching native-owned installation paths.
+		prime_agent_download_dir=$(create_temp_dir)
+		native_checksums="$prime_agent_download_dir/SHA256SUMS"
+		prime_agent_run_quiet_with_animation "Downloading Prime Agent" "Downloading release checksums" "Prime Agent v$native_version" \
+			prime_agent_curl_download -fsSL --connect-timeout 10 --max-time 120 "$native_download_url/SHA256SUMS" -o "$native_checksums"
+		awk -v file="$native_file" '$2 == file { count++; hash=$1; fields=NF } END { if (count != 1 || fields != 2 || length(hash) != 64 || hash ~ /[^0-9a-fA-F]/) exit 1; print tolower(hash) "  " file }' \
+			"$native_checksums" >"$prime_agent_download_dir/selected.sha256" || {
+			if [ "$native_allow_node_fallback" = 1 ] &&
+				prime_agent_release_is_node_only "$native_checksums" "$prime_agent_package-$native_version.tgz"; then
+				rm -rf "$prime_agent_download_dir"
+				prime_agent_download_dir=
+				printf 'This release only provides npm packages; using the Node installation.\n' >&2
+				prime_agent_install_node "$native_version"
+				return
+			fi
+			printf 'error: expected one valid checksum for %s.\n' "$native_file" >&2; exit 1;
+		}
+		if [ -n "${PRIME_AGENT_EXPECTED_SHA256:-}" ] && [ "$(awk '{print $1}' "$prime_agent_download_dir/selected.sha256")" != "$PRIME_AGENT_EXPECTED_SHA256" ]; then
+			printf 'error: release manifest and checksum inventory disagree.\n' >&2; exit 1
 		fi
-		printf 'error: expected one valid checksum for %s.\n' "$native_file" >&2; exit 1;
-	}
-	if [ -n "${PRIME_AGENT_EXPECTED_SHA256:-}" ] && [ "$(awk '{print $1}' "$prime_agent_download_dir/selected.sha256")" != "$PRIME_AGENT_EXPECTED_SHA256" ]; then
-		printf 'error: release manifest and checksum inventory disagree.\n' >&2; exit 1
 	fi
 	if [ "${PRIME_AGENT_INSTALLER_NONINTERACTIVE:-0}" != 1 ]; then
 		if prime_agent_prompt_yes_no "Install Prime Agent v$native_version?" "Downloads and verifies the compiled application." "Install? [Y/n]"; then
@@ -2297,14 +2331,20 @@ prime_agent_install_native() {
 		fi
 	fi
 	prime_agent_native_prepare_root
-	mv "$prime_agent_download_dir/selected.sha256" "$prime_agent_native_stage/selected.sha256"
-	rm -rf "$prime_agent_download_dir"
-	prime_agent_download_dir=
 	native_archive="$prime_agent_native_stage/$native_file"
-	prime_agent_run_quiet_with_animation "Downloading Prime Agent" "Downloading compiled Prime Agent" "$native_platform" \
-		prime_agent_curl_download -fsSL --connect-timeout 10 --max-time 300 "$native_download_url/$native_file" -o "$native_archive"
+	if [ -n "$prime_agent_local_archive" ]; then
+		prime_agent_native_verify_release_target "$PRIME_AGENT_EXPECTED_CURRENT" current || exit 1
+		printf '%s  %s\n' "$PRIME_AGENT_EXPECTED_SHA256" "$native_file" >"$prime_agent_native_stage/selected.sha256"
+		cp "$prime_agent_local_archive" "$native_archive"
+	else
+		mv "$prime_agent_download_dir/selected.sha256" "$prime_agent_native_stage/selected.sha256"
+		rm -rf "$prime_agent_download_dir"
+		prime_agent_download_dir=
+		prime_agent_run_quiet_with_animation "Downloading Prime Agent" "Downloading compiled Prime Agent" "$native_platform" \
+			prime_agent_curl_download -fsSL --connect-timeout 10 --max-time 300 "$native_download_url/$native_file" -o "$native_archive"
+	fi
 	if command -v sha256sum >/dev/null 2>&1; then native_checker=sha256sum; else native_checker=shasum; fi
-	prime_agent_run_quiet_with_animation "Verifying Prime Agent" "Verifying SHA-256" "Checking the downloaded archive." \
+	prime_agent_run_quiet_with_animation "Verifying Prime Agent" "Verifying SHA-256" "Checking the staged archive." \
 		prime_agent_run_checksum_check "$prime_agent_native_stage" selected.sha256 "$native_checker"
 	prime_agent_native_validate_archive
 	mkdir "$prime_agent_native_stage/application"
@@ -2392,7 +2432,7 @@ prime_agent_install_native() {
 	fi
 	# Keep an existing release active if creating the public command loses a race.
 	if [ -n "$native_previous" ]; then
-		if prime_agent_native_verify_release_target "$native_previous" current >/dev/null 2>&1; then
+		if [ -n "$prime_agent_local_archive" ] || prime_agent_native_verify_release_target "$native_previous" current >/dev/null 2>&1; then
 			prime_agent_native_activate "$native_target" "$native_previous"
 		else
 			prime_agent_native_atomic_link "$native_target" "$native_root/bin/prime-agent" || exit 1

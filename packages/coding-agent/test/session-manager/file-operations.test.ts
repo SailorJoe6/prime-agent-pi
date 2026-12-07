@@ -2,8 +2,10 @@ import {
 	appendFileSync,
 	chmodSync,
 	closeSync,
+	existsSync,
 	lstatSync,
 	mkdirSync,
+	mkdtempSync,
 	openSync,
 	readFileSync,
 	renameSync,
@@ -34,8 +36,11 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 import { computeOwnAndTotalUsage } from "../../src/core/context-tree.js";
+import { readSemanticEdgeLedger, SemanticEdgeRecorder, semanticEdgeLedgerPath } from "../../src/core/semantic-edges.js";
 import {
 	type FileEntry,
+	getSessionArtifactPath,
+	loadEntriesFromBuffer,
 	loadEntriesFromFile,
 	loadEntriesFromFileAsync,
 	migrateSessionEntries,
@@ -44,6 +49,123 @@ import {
 	SessionManager,
 } from "../../src/core/session-manager.js";
 import { sessionUsageSummaryFrom } from "../../src/core/usage.js";
+
+describe("PAPI-74 saved-session artifact boundary", () => {
+	it("keeps the active transcript after a rejected session switch and subsequent real append", () => {
+		const root = mkdtempSync(join(tmpdir(), "papi74-switch-"));
+		try {
+			const manager = SessionManager.create(root, join(root, "sessions"));
+			manager.flushNow();
+			const originalFile = manager.getSessionFile();
+			if (!originalFile) throw new Error("Missing original file");
+			const originalId = manager.getSessionId();
+			const rejected = join(root, "rejected.jsonl");
+			const content = `${JSON.stringify({ type: "session", version: 3, id: "../outside", cwd: root })}\n`;
+			writeFileSync(rejected, content);
+			expect(() => manager.setSessionFile(rejected)).toThrow(/Invalid session ID/);
+			manager.appendSessionInfo("still original");
+			expect(manager.getSessionFile()).toBe(originalFile);
+			expect(manager.getSessionId()).toBe(originalId);
+			expect(SessionManager.open(originalFile).getSessionName()).toBe("still original");
+			expect(readFileSync(rejected, "utf8")).toBe(content);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+	it.each(["", ".", "/abs/outside", "nested/session", "..\\outside", "nul\0id", null, 7, undefined])(
+		"rejects malformed ID %j without replacing its transcript",
+		async (id) => {
+			const root = mkdtempSync(join(tmpdir(), "papi74-malformed-"));
+			try {
+				const file = join(root, "saved.jsonl");
+				const content = `${JSON.stringify({ type: "session", version: 3, id, cwd: root })}\n`;
+				writeFileSync(file, content);
+				expect(() => loadEntriesFromFile(file)).toThrow(/Invalid session ID/);
+				expect(() => SessionManager.open(file)).toThrow(/Invalid session ID/);
+				await expect(SessionManager.openAsync(file)).rejects.toThrow(/Invalid session ID/);
+				expect(await readSessionInfo(file)).toBeNull();
+				expect(readFileSync(file, "utf8")).toBe(content);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+	it.each(["../outside", ".."])(
+		"rejects %s before a real recorder can write outside the artifact root",
+		async (id) => {
+			const root = mkdtempSync(join(tmpdir(), "papi74-"));
+			try {
+				const sessions = join(root, "sessions");
+				mkdirSync(sessions);
+				const file = join(sessions, "saved.jsonl");
+				const content = `${JSON.stringify({ type: "session", version: 3, id, cwd: root, timestamp: "2026-01-01T00:00:00Z" })}\n`;
+				writeFileSync(file, content);
+				const write = () => {
+					const manager = SessionManager.open(file);
+					new SemanticEdgeRecorder({
+						sessionId: manager.getSessionId(),
+						ledgerPath: semanticEdgeLedgerPath({ sessionArtifactDir: manager.getSessionArtifactDir() }),
+					});
+				};
+				let failure: unknown;
+				try {
+					write();
+				} catch (error) {
+					failure = error;
+				}
+				const escaped = join(root, id === ".." ? "semantic-edges.jsonl" : "outside/semantic-edges.jsonl");
+				expect(existsSync(escaped)).toBe(false);
+				expect(failure).toBeInstanceOf(Error);
+				expect(write).toThrow(/Invalid session ID/);
+				expect(() => loadEntriesFromFile(file)).toThrow(/Invalid session ID/);
+				expect(() => loadEntriesFromBuffer(Buffer.from(content))).toThrow(/Invalid session ID/);
+				await expect(loadEntriesFromFileAsync(file)).rejects.toThrow(/Invalid session ID/);
+				await expect(loadEntriesFromFileAsync(file, { streamThresholdBytes: 0 })).rejects.toThrow(
+					/Invalid session ID/,
+				);
+				await expect(SessionManager.openAsync(file)).rejects.toThrow(/Invalid session ID/);
+				expect(await readSessionInfo(file)).toBeNull();
+				expect(await SessionManager.list(root, sessions)).toEqual([]);
+				expect(await SessionManager.listAll(undefined, sessions)).toEqual([]);
+				expect(() => getSessionArtifactPath(sessions, id)).toThrow(/Invalid session ID/);
+				expect(readFileSync(file, "utf8")).toBe(content);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+
+	it.each(["019b93a4-fb85-7000-8000-000000000001", "historic session_1.é"])(
+		"preserves %s through loaders, listing and real recorder writes",
+		async (id) => {
+			const root = mkdtempSync(join(tmpdir(), "papi74-valid-"));
+			try {
+				const sessions = join(root, "sessions");
+				mkdirSync(sessions);
+				const file = join(sessions, "saved.jsonl");
+				const content = `${JSON.stringify({ type: "session", version: 3, id, cwd: root, timestamp: "2026-01-01T00:00:00Z" })}\n`;
+				writeFileSync(file, content);
+				const expected = loadEntriesFromFile(file);
+				expect(loadEntriesFromBuffer(Buffer.from(content))).toEqual(expected);
+				expect(await loadEntriesFromFileAsync(file)).toEqual(expected);
+				expect(await loadEntriesFromFileAsync(file, { streamThresholdBytes: 0 })).toEqual(expected);
+				expect(await SessionManager.list(root, sessions)).toMatchObject([{ id }]);
+				expect(await SessionManager.listAll(undefined, sessions)).toMatchObject([{ id }]);
+				for (const manager of [SessionManager.open(file), await SessionManager.openAsync(file)]) {
+					expect(manager.getSessionId()).toBe(id);
+					expect(manager.getSessionArtifactDir()).toBe(join(root, "session-artifacts", id));
+					const ledgerPath = semanticEdgeLedgerPath({ sessionArtifactDir: manager.getSessionArtifactDir() });
+					if (!ledgerPath) throw new Error("Missing ledger path");
+					new SemanticEdgeRecorder({ sessionId: id, ledgerPath });
+					expect(readSemanticEdgeLedger(ledgerPath)).toEqual([{ type: "session_registered", session_id: id }]);
+				}
+				expect(readFileSync(file, "utf8")).toBe(content);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+});
 
 describe("loadEntriesFromFile", () => {
 	let tempDir: string;
@@ -190,6 +312,40 @@ describe("session tree metadata", () => {
 	function headerOf(file: string): Record<string, unknown> {
 		return JSON.parse(readFileSync(file, "utf8").split("\n")[0] ?? "{}");
 	}
+
+	it("PAPI-29 persists a roster scope parent without inheriting RLM depth or the parent's conversation", async () => {
+		vi.stubEnv("RLM_DEPTH", "0");
+		const scopeCwd = join(tempDir, "scope");
+		mkdirSync(scopeCwd);
+		const parent = SessionManager.create(scopeCwd, tempDir);
+		parent.newSession({ rlmDepth: 2 });
+		parent.appendMessage({ role: "user", content: "parent only", timestamp: 1 });
+		parent.flushNow();
+		const parentFile = parent.getSessionFile();
+		if (!parentFile) throw new Error("Missing parent session file");
+
+		const scoped = SessionManager.create(scopeCwd, tempDir);
+		scoped.newSession({ rosterParentSession: parentFile });
+		scoped.flushNow();
+		const scopedFile = scoped.getSessionFile();
+		if (!scopedFile) throw new Error("Missing scoped session file");
+
+		expect(scopedFile).not.toBe(parentFile);
+		expect(headerOf(scopedFile)).not.toHaveProperty("parentSession");
+		expect(await readSessionInfo(scopedFile)).toMatchObject({
+			cwd: scopeCwd,
+			rosterParentSessionPath: parentFile,
+			parentSessionPath: undefined,
+			rlmDepth: 0,
+			messageCount: 0,
+		});
+
+		const unscoped = SessionManager.create(tempDir, tempDir);
+		unscoped.flushNow();
+		const unscopedFile = unscoped.getSessionFile();
+		if (!unscopedFile) throw new Error("Missing unscoped session file");
+		expect(headerOf(unscopedFile)).not.toHaveProperty("rosterParentSession");
+	});
 
 	it.each(["2.5", "2oops", "9007199254740993"])("rejects invalid RLM_DEPTH value %s", (value) => {
 		vi.stubEnv("RLM_DEPTH", value);

@@ -87,10 +87,12 @@ function isAlias(id: string): boolean {
  * Supports either a bare model id or a canonical provider/modelId reference.
  * When matching by bare id, ambiguous matches across providers are rejected.
  */
-export function findExactModelReferenceMatch(
+type ScopeModelReference = Pick<Model<Api>, "provider" | "id" | "name">;
+
+export function findExactModelReferenceMatch<T extends ScopeModelReference>(
 	modelReference: string,
-	availableModels: Model<Api>[],
-): Model<Api> | undefined {
+	availableModels: T[],
+): T | undefined {
 	const trimmedReference = modelReference.trim();
 	if (!trimmedReference) {
 		return undefined;
@@ -135,7 +137,7 @@ export function findExactModelReferenceMatch(
  * Try to match a pattern to a model from the available models list.
  * Returns the matched model or undefined if no match found.
  */
-function tryMatchModel(modelPattern: string, availableModels: Model<Api>[]): Model<Api> | undefined {
+function tryMatchModel<T extends ScopeModelReference>(modelPattern: string, availableModels: T[]): T | undefined {
 	const exactMatch = findExactModelReferenceMatch(modelPattern, availableModels);
 	if (exactMatch) {
 		return exactMatch;
@@ -161,8 +163,8 @@ function tryMatchModel(modelPattern: string, availableModels: Model<Api>[]): Mod
 	}
 }
 
-interface ParsedModelResult {
-	model: Model<Api> | undefined;
+interface ParsedModelResult<T> {
+	model: T | undefined;
 	/** Thinking level if explicitly specified in pattern, undefined otherwise */
 	thinkingLevel?: ThinkingLevel;
 	warning: string | undefined;
@@ -232,11 +234,11 @@ function findPreferredDefaultModel(availableModels: Model<Api>[], preferredId?: 
  *    - If suffix is valid thinking level, use it and recurse on prefix
  *    - If suffix is invalid, warn and recurse on prefix with "off"
  */
-function parseModelPattern(
+function parseModelPattern<T extends ScopeModelReference>(
 	pattern: string,
-	availableModels: Model<Api>[],
+	availableModels: T[],
 	options?: { allowInvalidThinkingLevelFallback?: boolean },
-): ParsedModelResult {
+): ParsedModelResult<T> {
 	const exactMatch = tryMatchModel(pattern, availableModels);
 	if (exactMatch) {
 		return { model: exactMatch, thinkingLevel: undefined, warning: undefined };
@@ -290,7 +292,22 @@ function parseModelPattern(
  * strips colon-suffixes to find a match.
  */
 export function resolveModelScopeFromModels(patterns: string[], availableModels: Model<Api>[]): ScopedModel[] {
-	const scopedModels: ScopedModel[] = [];
+	return resolveScope(patterns, availableModels, reportScopeWarning);
+}
+
+function reportScopeWarning(message: string, pattern: string): void {
+	log.warn(message, { pattern });
+	console.warn(chalk.yellow(`Warning: ${message}`));
+}
+
+function resolveScope<T extends ScopeModelReference>(
+	patterns: string[],
+	availableModels: T[],
+	warn?: (message: string, pattern: string) => void,
+) {
+	const scopedModels: Array<{ model: T; thinkingLevel?: ThinkingLevel }> = [];
+	const alreadyScoped = (model: T) =>
+		scopedModels.some((entry) => entry.model.provider === model.provider && entry.model.id === model.id);
 
 	for (const pattern of patterns) {
 		if (pattern.includes("*") || pattern.includes("?") || pattern.includes("[")) {
@@ -312,13 +329,12 @@ export function resolveModelScopeFromModels(patterns: string[], availableModels:
 			});
 
 			if (matchingModels.length === 0) {
-				log.warn("no models match pattern", { pattern });
-				console.warn(chalk.yellow(`Warning: No models match pattern "${pattern}"`));
+				warn?.(`No models match pattern "${pattern}"`, pattern);
 				continue;
 			}
 
 			for (const model of matchingModels) {
-				if (!scopedModels.find((sm) => modelsAreEqual(sm.model, model))) {
+				if (!alreadyScoped(model)) {
 					scopedModels.push({ model, thinkingLevel });
 				}
 			}
@@ -327,17 +343,13 @@ export function resolveModelScopeFromModels(patterns: string[], availableModels:
 
 		const { model, thinkingLevel, warning } = parseModelPattern(pattern, availableModels);
 
-		if (warning) {
-			log.warn(warning, { pattern });
-			console.warn(chalk.yellow(`Warning: ${warning}`));
-		}
+		if (warning) warn?.(warning, pattern);
 
 		if (!model) {
-			log.warn("no models match pattern", { pattern });
-			console.warn(chalk.yellow(`Warning: No models match pattern "${pattern}"`));
+			warn?.(`No models match pattern "${pattern}"`, pattern);
 			continue;
 		}
-		if (!scopedModels.find((sm) => modelsAreEqual(sm.model, model))) {
+		if (!alreadyScoped(model)) {
 			scopedModels.push({ model, thinkingLevel });
 		}
 	}
@@ -345,9 +357,75 @@ export function resolveModelScopeFromModels(patterns: string[], availableModels:
 	return scopedModels;
 }
 
-export async function resolveModelScope(patterns: string[], modelRegistry: ModelRegistry): Promise<ScopedModel[]> {
+/** Select from the authenticated catalog, not from a synthesized private model. */
+export async function resolveFreshScopedModel(options: {
+	patterns: string[];
+	modelRegistry: ModelRegistry;
+	defaultProvider?: string;
+	defaultModelId?: string;
+}): Promise<{ selected?: ScopedModel; scopedModels: ScopedModel[]; warnings: string[]; fallbackMessage?: string }> {
+	const { patterns, modelRegistry, defaultProvider, defaultModelId } = options;
+	let available = await modelRegistry.refreshAvailableModels();
+	const warnings: string[] = [];
+	const resolveAvailableScope = () => {
+		warnings.length = 0;
+		return resolveScope(patterns, available, (message) => warnings.push(message));
+	};
+	let scopedModels = resolveAvailableScope();
+	if (!defaultProvider || !defaultModelId) {
+		return { selected: scopedModels[0], scopedModels, warnings };
+	}
+
+	const isDefault = (model: ScopeModelReference) => model.provider === defaultProvider && model.id === defaultModelId;
+	const defaultModel = available.find(isDefault);
+	if (defaultModel || !isPrivatePrimeInferenceModel({ provider: defaultProvider, id: defaultModelId })) {
+		return {
+			selected: scopedModels.find(({ model }) => isDefault(model)) ?? scopedModels[0],
+			scopedModels,
+			warnings,
+		};
+	}
+
+	// The reference only tests intent. It is never offered as a selectable model.
+	const reference = modelRegistry.find(defaultProvider, defaultModelId) ?? {
+		provider: defaultProvider,
+		id: defaultModelId,
+		name: defaultModelId,
+	};
+	// A bare ID can be ambiguous while the catalog is refreshing. It is
+	// sufficient to wait, but the post-wait scope still has to resolve it.
+	const bareIntent = patterns.some((pattern) => {
+		const normalized = pattern.trim().toLowerCase();
+		const id = defaultModelId.toLowerCase();
+		return (
+			normalized === id || (normalized.startsWith(`${id}:`) && isValidThinkingLevel(normalized.slice(id.length + 1)))
+		);
+	});
+	if (!bareIntent && !resolveScope(patterns, [...available, reference]).some(({ model }) => isDefault(model))) {
+		return { selected: scopedModels[0], scopedModels, warnings };
+	}
+
+	const settled = await modelRegistry.waitForPendingModelRefreshes(SESSION_MODEL_RESTORE_READINESS_TIMEOUT_MS);
+	available = modelRegistry.getAvailable();
+	scopedModels = resolveAvailableScope();
+	const granted = scopedModels.find(({ model }) => isDefault(model));
+	if (granted) return { selected: granted, scopedModels, warnings };
+	const selected = scopedModels[0];
+	return {
+		selected,
+		scopedModels,
+		warnings,
+		fallbackMessage: `Configured model ${defaultProvider}/${defaultModelId} ${settled ? "was not available in the requested scope at startup" : "was not available in the requested scope when startup stopped waiting"}.${selected ? ` Using ${selected.model.provider}/${selected.model.id}.` : ""}`,
+	};
+}
+
+export async function resolveModelScope(
+	patterns: string[],
+	modelRegistry: ModelRegistry,
+	warn = true,
+): Promise<ScopedModel[]> {
 	const availableModels = await modelRegistry.refreshAvailableModels();
-	return resolveModelScopeFromModels(patterns, availableModels);
+	return resolveScope(patterns, availableModels, warn ? reportScopeWarning : undefined);
 }
 
 export interface ResolveCliModelResult {

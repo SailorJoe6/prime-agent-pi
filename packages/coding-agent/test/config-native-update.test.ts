@@ -18,6 +18,7 @@ describe("compiled update instructions", () => {
 					"utils/child-process.ts",
 					"utils/daemon-socket-path.ts",
 					"utils/native-installation.ts",
+					"utils/pi-release-version.ts",
 				])
 					copyFileSync(resolve(__dirname, "../src", file), join(virtual, file));
 				const managed = join(root, "managed");

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, StopReason } from "@earendil-works/pi-ai";
 import { VERSION } from "../../config.js";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
@@ -109,6 +109,7 @@ interface AcpPendingTerminal {
 	abort: AbortController;
 	status?: AgentAutonomousStatus;
 	turnFailure?: ModelTurnFailure;
+	assistantStopReason?: StopReason;
 	failure?: string;
 	task?: Promise<void>;
 }
@@ -517,7 +518,7 @@ function harnessPromptError(details: string): acp.RequestError {
 }
 
 /**
- * Failure from an assistant message this turn produced.
+ * Latest assistant message this turn produced, excluding earlier turns.
  *
  * `promptAndWait` resolves for a failed turn just as it does for a successful
  * one, so the outcome has to be read off the transcript. Only messages that were
@@ -528,16 +529,17 @@ function harnessPromptError(details: string): acp.RequestError {
  * A transcript read that fails is not treated as success — that would restore
  * the silent-success behavior this exists to prevent.
  */
-async function turnFailure(connection: AgentConnection, boundary: TurnBoundary): Promise<ModelTurnFailure | undefined> {
+async function turnAssistantMessage(
+	connection: AgentConnection,
+	boundary: TurnBoundary,
+): Promise<AssistantMessage | undefined> {
 	const messages = await connection.getMessages();
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
 		if (message?.role !== "assistant") continue;
 		// The newest assistant message predates the turn, so the turn appended none.
 		if (isPreTurn(message, boundary)) return undefined;
-		const assistant = message as AssistantMessage;
-		if (assistant.stopReason !== "error") return undefined;
-		return modelTurnFailure(assistant);
+		return message;
 	}
 	return undefined;
 }
@@ -739,7 +741,8 @@ export async function runAcpModeWithConnection(
 			while (true) {
 				const status = await connection.waitForHeadlessCompletion({ waitForRlmQuiescence: true });
 				if (pending.abort.signal.aborted || session !== entry || entry.pendingTerminal !== pending) return;
-				const finalFailure = await turnFailure(connection, pending.boundary);
+				const assistant = await turnAssistantMessage(connection, pending.boundary);
+				const finalFailure = assistant?.stopReason === "error" ? modelTurnFailure(assistant) : undefined;
 				if (pending.abort.signal.aborted || session !== entry || entry.pendingTerminal !== pending) return;
 				const liveChildren = await connection.getRlmChildSnapshots();
 				if (pending.abort.signal.aborted || session !== entry || entry.pendingTerminal !== pending) return;
@@ -747,6 +750,7 @@ export async function runAcpModeWithConnection(
 				if (terminalQuiescence.outstandingSubagents !== 0) continue;
 				pending.status = status;
 				pending.turnFailure = finalFailure;
+				pending.assistantStopReason = assistant?.stopReason;
 
 				entry.producer.sealTerminal(pending.promptTurnId);
 				const autonomous = autonomousMeta(status);
@@ -1063,7 +1067,8 @@ export async function runAcpModeWithConnection(
 					await entry.producer.drain();
 					return { stopReason: "cancelled" satisfies AcpStopReason };
 				}
-				const failure = await turnFailure(connection, priorMessages);
+				const assistant = await turnAssistantMessage(connection, priorMessages);
+				const failure = assistant?.stopReason === "error" ? modelTurnFailure(assistant) : undefined;
 				if (abort.signal.aborted) {
 					await entry.producer.drain();
 					return { stopReason: "cancelled" satisfies AcpStopReason };
@@ -1076,6 +1081,7 @@ export async function runAcpModeWithConnection(
 				}
 				const outcome = failure ? "error" : "result";
 				let terminalStatus = status;
+				let assistantStopReason = assistant?.stopReason;
 				const observedQuiescence = quiescenceMeta(status, liveChildren);
 				// The roster is telemetry at the response cut, not proof of terminality:
 				// a child can publish a terminal status before its result reaches the parent.
@@ -1115,12 +1121,14 @@ export async function runAcpModeWithConnection(
 						throw modelPromptError(pending.turnFailure);
 					}
 					terminalStatus = pending.status ?? status;
+					assistantStopReason = pending.assistantStopReason;
 				}
 				if (failure) throw modelPromptError(failure);
 				return {
 					stopReason: acpStopReason({
 						cancelled: terminalSettlementCancelled,
 						autonomous: terminalStatus,
+						assistantStopReason,
 					}),
 				};
 			} catch (error) {

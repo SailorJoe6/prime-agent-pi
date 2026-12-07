@@ -138,6 +138,10 @@ DO_NOT_TRACK=1 prime-agent
 prime-agent --offline
 ```
 
+Use `prime-agent telemetry` (or `prime-agent telemetry status`) to see effective telemetry for the current directory. `prime-agent telemetry on` and `prime-agent telemetry off` save only the global `telemetry.enabled` preference and report the effective state separately. They do not start a session, send events, or change the local mirror.
+
+`--offline` (or `PI_OFFLINE`) takes priority, followed by `DO_NOT_TRACK`, then a valid `PRIME_AGENT_TELEMETRY` value, then Pi settings (enabled by default). In the settings fallback, a project opt-out still wins over a saved global `on`. The command does not reconfigure running sessions.
+
 `PRIME_AGENT_TELEMETRY_ENDPOINT` overrides the ingestion endpoint for development and self-hosted deployments.
 
 To inspect the events locally, set `"telemetry": { "localMirror": true }` in your global settings. Unlike upstream v0.10.0, Pi leaves the mirror off until you opt in. Only the JSON boolean `true` enables it; project settings cannot opt in. New telemetry clients pick up changes to this setting. The mirror does not change remote delivery settings. If telemetry is effectively disabled, the mirror does not write even events that were already queued.
@@ -163,6 +167,7 @@ The configured agent directory contains `telemetry.jsonl`, with one UTF-8 JSON r
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `compaction.enabled` | boolean | `true` | Enable auto-compaction |
+| `compaction.thresholdPercent` | number | `95` | Automatic trigger percentage (1–100, fractions allowed); bounded by retention and response headroom |
 | `compaction.reserveTokens` | number | `16384` | Tokens reserved for LLM response |
 | `compaction.keepRecentTokens` | number | `20000` | Recent tokens to keep (not summarized) |
 
@@ -170,11 +175,22 @@ The configured agent directory contains `telemetry.jsonl`, with one UTF-8 JSON r
 {
   "compaction": {
     "enabled": true,
+    "thresholdPercent": 95,
     "reserveTokens": 16384,
     "keepRecentTokens": 20000
   }
 }
 ```
+
+The effective threshold is the requested percentage of the model window, raised to `keepRecentTokens + 2 * reserveTokens + 1` and capped at `contextWindow - reserveTokens`. The headroom cap wins when the bounds conflict. Invalid percentages are treated as unset; a valid project value overrides global, otherwise the valid global value or `95` applies. See [Compaction](compaction.md#when-it-triggers).
+
+### Harness refinements
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `harnessRefinements` | boolean | `true` | Global-only master switch for refinement generation, application, and context injection |
+
+Use **Harness refinements** in `/settings` or set `"harnessRefinements": false` in `~/.prime/agent/settings.json` to disable refinements. Project settings cannot override this choice. Running sessions, including existing attached-daemon workers, read the persisted global switch at refinement and context gates; no session restart is needed. Disabling it keeps existing harness entries and `autoRefine` preferences intact. Saved harness entries, including memory, skills, and subagent entries, are omitted from the context digest while disabled. Typed refinement notices retained in history are also omitted from newly assembled model requests. This does not erase earlier assistant prose or requests already sent to a provider. Re-enabling it makes the saved entries and preferences available again. Direct harness CRUD and native bundled tools remain available.
 
 ### Branch Summary
 
@@ -470,6 +486,7 @@ See [packages.md](packages.md) for package management details.
   "theme": "dark",
   "compaction": {
     "enabled": true,
+    "thresholdPercent": 95,
     "reserveTokens": 16384,
     "keepRecentTokens": 20000
   },

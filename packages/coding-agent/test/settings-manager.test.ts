@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
-import { SettingsManager } from "../src/core/settings-manager.js";
+import { InMemorySettingsStorage, SettingsManager } from "../src/core/settings-manager.js";
 
 describe("SettingsManager", () => {
 	const testDir = join(tmpdir(), `prime-settings-${randomUUID()}`);
@@ -147,6 +147,168 @@ describe("SettingsManager", () => {
 			await manager.flush();
 
 			expect(existsSync(projectPath)).toBe(true);
+		});
+	});
+
+	describe("PAPI-15 compaction threshold settings", () => {
+		it.each([1, 100, 72.5, 95])("preserves valid threshold %s and project precedence", (thresholdPercent) => {
+			writeSettings(globalPath, { compaction: { thresholdPercent, reserveTokens: 2048 } });
+			const global = SettingsManager.create(projectDir, agentDir);
+			expect(global.getCompactionSettings()).toEqual({
+				enabled: true,
+				reserveTokens: 2048,
+				keepRecentTokens: 20000,
+				thresholdPercent,
+			});
+
+			writeSettings(projectPath, { compaction: { thresholdPercent, keepRecentTokens: 4096 } });
+			writeSettings(globalPath, { compaction: { thresholdPercent: 80, reserveTokens: 2048 } });
+			const project = SettingsManager.create(projectDir, agentDir);
+			expect(project.getCompactionSettings()).toEqual({
+				enabled: true,
+				reserveTokens: 2048,
+				keepRecentTokens: 4096,
+				thresholdPercent,
+			});
+		});
+
+		it.each([undefined, null, "80", true, [], {}, 0, -1, 0.5, 100.5, Number.NaN, Infinity, -Infinity])(
+			"treats invalid threshold %j as unset before scope precedence",
+			(thresholdPercent) => {
+				writeSettings(globalPath, { compaction: { thresholdPercent } });
+				expect(SettingsManager.create(projectDir, agentDir).getCompactionThresholdPercent()).toBe(95);
+
+				writeSettings(globalPath, { compaction: { thresholdPercent: 82.5 } });
+				writeSettings(projectPath, { compaction: { thresholdPercent } });
+				const manager = SettingsManager.create(projectDir, agentDir);
+				expect(manager.getCompactionThresholdPercent()).toBe(82.5);
+				// Overrides can contain non-finite numbers that JSON files cannot encode.
+				manager.applyOverrides({ compaction: { thresholdPercent: thresholdPercent as number } });
+				expect(manager.getCompactionThresholdPercent()).toBe(82.5);
+			},
+		);
+
+		it("defaults legacy settings and reloads threshold edits without rewriting other compaction fields", async () => {
+			writeSettings(globalPath, { compaction: { enabled: false, reserveTokens: 1024, agentCallable: false } });
+			const manager = SettingsManager.create(projectDir, agentDir);
+			expect(manager.getCompactionThresholdPercent()).toBe(95);
+			writeSettings(globalPath, { compaction: { thresholdPercent: 90.25, reserveTokens: 1024 } });
+			await manager.reload();
+			expect(manager.getCompactionThresholdPercent()).toBe(90.25);
+			manager.setCompactionEnabled(false);
+			await manager.flush();
+			expect(readSettings(globalPath)).toEqual({
+				compaction: { thresholdPercent: 90.25, reserveTokens: 1024, enabled: false },
+			});
+		});
+	});
+
+	describe("PAPI-17 global harness refinements", () => {
+		it.each([undefined, true, false, null, "false", 0, {}, []])(
+			"uses only the global boolean preference (%j)",
+			(harnessRefinements) => {
+				writeSettings(globalPath, { harnessRefinements });
+				writeSettings(projectPath, { harnessRefinements: harnessRefinements === false });
+				const manager = SettingsManager.create(projectDir, agentDir);
+				manager.applyOverrides({ harnessRefinements: harnessRefinements === false });
+				expect(manager.getHarnessRefinementsEnabled()).toBe(harnessRefinements !== false);
+			},
+		);
+
+		it("PAPI-17 observes persisted off/on in an existing worker without reloading its other settings", async () => {
+			const autoRefine = { enabled: false, turnInterval: 7, compact: false, cooldownMs: 1234 };
+			writeSettings(globalPath, { autoRefine, theme: "dark" });
+			writeSettings(projectPath, { harnessRefinements: true });
+			const worker = SettingsManager.create(projectDir, agentDir);
+			const ui = SettingsManager.create(projectDir, agentDir);
+			expect(worker.getHarnessRefinementsEnabled()).toBe(true);
+
+			for (const enabled of [false, true]) {
+				ui.setHarnessRefinementsEnabled(enabled);
+				expect(ui.getHarnessRefinementsEnabled()).toBe(enabled);
+				await ui.flush();
+				expect(worker.getHarnessRefinementsEnabled()).toBe(enabled);
+				expect(worker.getAutoRefineSettings()).toEqual(autoRefine);
+				expect(readSettings(globalPath)).toEqual({ autoRefine, theme: "dark", harnessRefinements: enabled });
+				expect(readSettings(projectPath)).toEqual({ harnessRefinements: true });
+			}
+
+			ui.setHarnessRefinementsEnabled(false);
+			await ui.flush();
+			worker.setTheme("light");
+			await worker.flush();
+			expect(worker.getHarnessRefinementsEnabled()).toBe(false);
+			expect(readSettings(globalPath)).toEqual({ autoRefine, theme: "light", harnessRefinements: false });
+		});
+
+		it("PAPI-17 retains the last readable switch on invalid storage and recovers without reload", async () => {
+			const worker = SettingsManager.create(projectDir, agentDir);
+			const ui = SettingsManager.create(projectDir, agentDir);
+			ui.setHarnessRefinementsEnabled(false);
+			await ui.flush();
+			expect(worker.getHarnessRefinementsEnabled()).toBe(false);
+			writeFileSync(globalPath, "{ invalid json");
+			expect(worker.getHarnessRefinementsEnabled()).toBe(false);
+			writeSettings(globalPath, { harnessRefinements: true });
+			expect(worker.getHarnessRefinementsEnabled()).toBe(true);
+		});
+
+		it("PAPI-17 keeps the latest local switch until its own queued write completes", async () => {
+			const storage = new InMemorySettingsStorage();
+			let themeWritten!: () => void;
+			let enabledWritten!: () => void;
+			const themeWrite = new Promise<void>((resolve) => {
+				themeWritten = resolve;
+			});
+			const enabledWrite = new Promise<void>((resolve) => {
+				enabledWritten = resolve;
+			});
+			const manager = SettingsManager.fromStorage({
+				withLock(scope, fn) {
+					let written: string | undefined;
+					storage.withLock(scope, (current) => {
+						written = fn(current);
+						return written;
+					});
+					if (scope === "global" && written !== undefined) {
+						const settings = JSON.parse(written);
+						if (settings.harnessRefinements === undefined) themeWritten();
+						if (settings.harnessRefinements === true) enabledWritten();
+					}
+				},
+			});
+			manager.setTheme("light");
+			manager.setHarnessRefinementsEnabled(true);
+			manager.setHarnessRefinementsEnabled(false);
+			await themeWrite;
+			expect(manager.getHarnessRefinementsEnabled()).toBe(false);
+			await enabledWrite;
+			expect(manager.getHarnessRefinementsEnabled()).toBe(false);
+			await manager.flush();
+			expect(SettingsManager.fromStorage(storage).getHarnessRefinementsEnabled()).toBe(false);
+		});
+
+		it("round-trips the master switch without changing autoRefine preferences or project settings", async () => {
+			const autoRefine = { enabled: false, turnInterval: 7, compact: false, cooldownMs: 1234 };
+			writeSettings(globalPath, { autoRefine, theme: "dark" });
+			writeSettings(projectPath, { harnessRefinements: true });
+			const manager = SettingsManager.create(projectDir, agentDir);
+			expect(manager.getHarnessRefinementsEnabled()).toBe(true);
+
+			for (const enabled of [false, true]) {
+				manager.setHarnessRefinementsEnabled(enabled);
+				expect(manager.getHarnessRefinementsEnabled()).toBe(enabled);
+				await manager.flush();
+				const restored = SettingsManager.create(projectDir, agentDir);
+				expect(restored.getHarnessRefinementsEnabled()).toBe(enabled);
+				expect(restored.getAutoRefineSettings()).toEqual(autoRefine);
+				expect(readSettings(globalPath)).toEqual({ autoRefine, theme: "dark", harnessRefinements: enabled });
+				expect(readSettings(projectPath)).toEqual({ harnessRefinements: true });
+			}
+
+			writeSettings(globalPath, { autoRefine, harnessRefinements: false });
+			await manager.reload();
+			expect(manager.getHarnessRefinementsEnabled()).toBe(false);
 		});
 	});
 

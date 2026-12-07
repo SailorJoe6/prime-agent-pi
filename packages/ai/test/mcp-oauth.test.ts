@@ -1,10 +1,39 @@
-import { createServer } from "node:http";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createMcpOAuthProvider,
 	tokenAuthMethodsSupportConfiguredClient,
 	tokenAuthMethodsSupportPublicClient,
 } from "../src/mcp/oauth.js";
+
+const createCallbackServer = vi.hoisted(() => vi.fn());
+vi.mock("node:http", () => ({ createServer: createCallbackServer }));
+
+function stubCallbackServer(busyPorts: number[] = []) {
+	const attempts = vi.fn<(port: number, host: string) => void>();
+	const close = vi.fn();
+	const request = (url: string): number => {
+		const writeHead = vi.fn();
+		const handler = createCallbackServer.mock.lastCall?.[0];
+		handler({ url }, { writeHead, end: vi.fn() });
+		return writeHead.mock.lastCall?.[0];
+	};
+	createCallbackServer.mockImplementation(() => {
+		const server = new EventEmitter();
+		return Object.assign(server, {
+			listen: (port: number, host: string, ready: () => void) => {
+				attempts(port, host);
+				queueMicrotask(() => {
+					if (busyPorts.includes(port))
+						server.emit("error", Object.assign(new Error("busy"), { code: "EADDRINUSE" }));
+					else ready();
+				});
+			},
+			close,
+		});
+	});
+	return { attempts, close, request };
+}
 
 function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>): Response {
 	return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -108,6 +137,26 @@ async function loginWithManualCode(
 	return { creds, authUrl };
 }
 
+function stubCallbackFlow() {
+	const exchangeRedirect = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: unknown, init?: RequestInit) => {
+			const missing = absentPrm(input);
+			if (missing) return missing;
+			const url = urlOf(input);
+			if (url === "https://srv.test/.well-known/oauth-authorization-server") return jsonResponse(ORIGIN_META);
+			if (url === ORIGIN_META.registration_endpoint) return jsonResponse(dcrEcho("c"));
+			if (url === ORIGIN_CODE_EXCHANGE) {
+				exchangeRedirect(new URLSearchParams(String(init?.body)).get("redirect_uri"));
+				return jsonResponse(tokenResponse("a"));
+			}
+			throw new Error(`unexpected fetch: ${url}`);
+		}),
+	);
+	return exchangeRedirect;
+}
+
 /** Notion-shaped offline server: pathful endpoint, PRM at root well-known, DCR, public client. */
 function notionFetchMock(overrides?: Record<string, (url: string, init?: RequestInit) => Response>) {
 	return vi.fn(async (input: unknown, init?: RequestInit): Promise<Response> => {
@@ -129,6 +178,11 @@ function notionFetchMock(overrides?: Record<string, (url: string, init?: Request
 }
 
 describe.sequential("MCP OAuth provider", () => {
+	beforeEach(() => {
+		createCallbackServer.mockReset();
+		stubCallbackServer();
+	});
+
 	afterEach(() => {
 		vi.unstubAllGlobals();
 	});
@@ -494,33 +548,79 @@ describe.sequential("MCP OAuth provider", () => {
 			}),
 		).rejects.toThrow(/do not match current protected-resource metadata|does not match the configured endpoint/);
 	});
-	it("falls back to the next callback port when the base port is occupied", async () => {
-		const blocker = createServer();
-		const blockerBound = await new Promise<boolean>((resolve) => {
-			blocker.once("error", () => resolve(false));
-			blocker.listen(53700, "127.0.0.1", () => resolve(true));
+	it("PAPI-48: uses the exact fixed redirect and the configured loopback route", async () => {
+		const redirectUri = "http://[::1]:03118/slack/oauth/callback";
+		const { attempts, close, request } = stubCallbackServer();
+		const exchange = stubCallbackFlow();
+		const creds = await createMcpOAuthProvider({
+			server: "slack",
+			url: ORIGIN_URL,
+			clientId: "fake-client",
+			redirectUri,
+		}).login({
+			onAuth: ({ url }) => {
+				const params = new URL(url).searchParams;
+				expect(params.get("redirect_uri")).toBe(redirectUri);
+				const callbackQuery = `?code=fixture-code&state=${params.get("state")}`;
+				expect(request(`/callback${callbackQuery}`)).toBe(404);
+				expect(request(`/slack/oauth/callback${callbackQuery}`)).toBe(200);
+			},
+			onPrompt: async () => "",
 		});
-		try {
-			vi.stubGlobal(
-				"fetch",
-				vi.fn(async (input: unknown): Promise<Response> => {
-					const missing = absentPrm(input);
-					if (missing) return missing;
-					const url = urlOf(input);
-					if (url === "https://srv.test/.well-known/oauth-authorization-server") return jsonResponse(ORIGIN_META);
-					if (url === ORIGIN_META.registration_endpoint) return jsonResponse(dcrEcho("c"));
-					if (url === ORIGIN_META.token_endpoint) return jsonResponse(tokenResponse("a", { expires_in: 60 }));
-					throw new Error(`unexpected fetch: ${url}`);
-				}),
-			);
-			const { authUrl } = await loginWithManualCode(createMcpOAuthProvider({ server: "demo", url: ORIGIN_URL }));
-			const redirect = new URL(authUrl).searchParams.get("redirect_uri") ?? "";
-			expect(redirect).not.toContain(":53700/");
-			expect(redirect).toContain(":5370");
-		} finally {
-			if (blockerBound) await new Promise<void>((resolve) => blocker.close(() => resolve()));
-		}
+		expect(creds.access).toBe("a");
+		expect(exchange).toHaveBeenCalledWith(redirectUri);
+		expect(attempts.mock.calls).toEqual([[3118, "::1"]]);
+		expect(close).toHaveBeenCalledTimes(1);
 	});
+
+	it("PAPI-48: reports a busy registered port without attempting any other port", async () => {
+		const { attempts, close } = stubCallbackServer([3118]);
+		const exchange = stubCallbackFlow();
+		const onAuth = vi.fn(() => {
+			throw new Error("authorization unexpectedly started");
+		});
+		const provider = createMcpOAuthProvider({
+			server: "slack",
+			url: ORIGIN_URL,
+			clientId: "fake-client",
+			redirectUri: "http://localhost:3118/callback",
+		});
+		await expect(provider.login({ onAuth, onPrompt: async () => "" })).rejects.toThrow(
+			/registered OAuth callback port 3118.*in use/,
+		);
+		expect(attempts.mock.calls).toEqual([[3118, "127.0.0.1"]]);
+		expect(close).toHaveBeenCalledTimes(1);
+		expect(onAuth).not.toHaveBeenCalled();
+		expect(exchange).not.toHaveBeenCalled();
+	});
+
+	it("PAPI-48: preserves dynamic registration and advances when the base port is busy", async () => {
+		const { attempts } = stubCallbackServer([53700]);
+		const exchange = stubCallbackFlow();
+		const { authUrl } = await loginWithManualCode(createMcpOAuthProvider({ server: "demo", url: ORIGIN_URL }));
+		const redirect = new URL(authUrl).searchParams.get("redirect_uri");
+		expect(redirect).toBe("http://localhost:53701/callback");
+		expect(exchange).toHaveBeenCalledWith(redirect);
+		expect(attempts.mock.calls.map(([port]) => port)).toEqual([53700, 53701]);
+	});
+
+	it.each([
+		{ redirectUri: "", clientId: "fixture", message: /HTTP loopback URI/ },
+		{ redirectUri: "http://example.test:3118/callback", clientId: "fixture", message: /HTTP loopback URI/ },
+		{ redirectUri: "http://localhost/callback", clientId: "fixture", message: /explicit port/ },
+		{ redirectUri: "http://localhost:3118/callback?x=1", clientId: "fixture", message: /no query or fragment/ },
+		{ redirectUri: "http://localhost:3118/callback", clientId: undefined, message: /pre-registered client id/ },
+	])(
+		"PAPI-48: fails before discovery for invalid fixed config ($redirectUri, $clientId)",
+		async ({ redirectUri, clientId, message }) => {
+			const network = vi.fn();
+			vi.stubGlobal("fetch", network);
+			const provider = createMcpOAuthProvider({ server: "demo", url: ORIGIN_URL, clientId, redirectUri });
+			await expect(provider.login({ onAuth: vi.fn(), onPrompt: async () => "" })).rejects.toThrow(message);
+			expect(network).not.toHaveBeenCalled();
+			expect(createCallbackServer).not.toHaveBeenCalled();
+		},
+	);
 
 	it("fails clearly when dynamic client registration is unavailable", async () => {
 		vi.stubGlobal(

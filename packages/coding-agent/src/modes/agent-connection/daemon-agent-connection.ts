@@ -34,6 +34,7 @@ import { deserializeDaemonError } from "../daemon/daemon-errors.js";
 import {
 	collectDaemonClientEnv,
 	collectDaemonLaunchEnv,
+	DAEMON_MESSAGE_FIELD_COMPATIBILITY,
 	type DaemonAttachResult,
 	type DaemonClosingReason,
 	type DaemonCommand,
@@ -44,6 +45,7 @@ import {
 	type DaemonSessionSnapshot,
 	isDaemonDialogExtensionUiRequest,
 	isUnknownDaemonCommandError,
+	meetsDaemonCommandCompatibility,
 } from "../daemon/daemon-protocol.js";
 import {
 	createDaemonSessionTransport,
@@ -843,6 +845,13 @@ export class DaemonAgentConnection implements AgentConnection {
 			type: "get_resource_snapshot",
 			activeSessionId: this.activeSessionId,
 		});
+	}
+
+	supportsToolResultInterruption(): boolean {
+		const hello = this.client instanceof DaemonRoutedClient ? this.client.attachedSessionHello : this.client.hello;
+		return (
+			!!hello && meetsDaemonCommandCompatibility(hello, DAEMON_MESSAGE_FIELD_COMPATIBILITY["toolResult.interrupted"])
+		);
 	}
 
 	supportsAcpMcpServers(): boolean {

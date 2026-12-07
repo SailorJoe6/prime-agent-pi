@@ -1,8 +1,13 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setKeybindings } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
+import { readSessionInfo, SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
 import type { AgentConnectionSavedSessionInfo } from "../src/modes/agent-connection/types.js";
@@ -21,9 +26,15 @@ import {
 	type UnifiedSessionRecord,
 } from "../src/modes/agents-view/agents-view-state.js";
 import { DaemonSessionRecoveringError, DaemonUpdateRestartingError } from "../src/modes/daemon/daemon-errors.js";
+import type { DaemonCommand, DaemonResponse, DaemonSavedSessionInfo } from "../src/modes/daemon/daemon-protocol.js";
 import { DaemonControlPlaneTransportError } from "../src/modes/daemon/daemon-routed-client.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
+import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
+import { RlmSpawnLedger } from "../src/modes/daemon/rlm-ledger.js";
+import type { DaemonSavedSessionPage } from "../src/modes/daemon/saved-session-catalog.js";
 import * as savedSessionCatalog from "../src/modes/daemon/saved-session-catalog.js";
+import { deserializeSavedSessionInfo } from "../src/modes/daemon/saved-session-info.js";
+import { savedSessionPage } from "../src/modes/daemon/saved-session-page.js";
 import type { InteractiveModeUiServices } from "../src/modes/interactive/interactive-mode-services.js";
 import { initTheme, stopThemeWatcher } from "../src/modes/interactive/theme/theme.js";
 import { WORKING_ICON_INTERVAL_MS } from "../src/modes/interactive/theme/working-icon.js";
@@ -237,6 +248,287 @@ const settingsManager = {
 	getEditorPaddingX: () => 0,
 	getAutocompleteMaxVisible: () => 5,
 };
+
+describe("PAPI-76 saved agents-view spend", () => {
+	function paidSession(root: string, dir: string, name: string, cost: number, parent?: string, depth = 0) {
+		const manager = SessionManager.create(root, dir);
+		manager.newSession({ rlmDepth: depth, ...(parent ? { parentSession: parent } : {}) });
+		manager.appendSessionInfo(name);
+		manager.appendMessage({ role: "user", content: "synthetic saved accounting fixture", timestamp: 1 });
+		manager.appendMessage({
+			role: "assistant",
+			content: [{ type: "text", text: "fixture answer" }],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "fixture",
+			stopReason: "stop",
+			timestamp: 2,
+			usage: {
+				input: 1,
+				output: 1,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 2,
+				cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+			},
+		});
+		manager.flushNow();
+		const file = manager.getSessionFile();
+		if (!file) throw new Error("Missing fixture transcript");
+		return { manager, file };
+	}
+
+	async function savedCatalog(root: string, sessionsDir: string, discoveries: string[] = []) {
+		const supervisor = new DaemonSupervisor(join(root, "fixture.sock"), {
+			defaultSessionConfig: { agentDir: root, cwd: root, sessionDir: sessionsDir },
+			descriptorDir: join(root, "workers"),
+		}) as unknown as {
+			catalog: object;
+			handleCommand(client: object, command: object): Promise<DaemonResponse | undefined>;
+		};
+		// Real disk catalog and supervisor command, without starting IPC or workers.
+		Object.assign(supervisor.catalog, {
+			list: (cwd: string, dir: string, callbacks: Parameters<typeof SessionManager.list>[2]) =>
+				SessionManager.list(cwd, dir, callbacks),
+		});
+		const client = {
+			socket: {
+				destroyed: false,
+				write: (line: string) => {
+					const frame = JSON.parse(line) as { type: string; id: string; session?: DaemonSavedSessionInfo };
+					if (frame.type === "session_list_item") {
+						expect(frame.id).toBe("papi76-catalog");
+						if (!frame.session) throw new Error("Missing streamed session");
+						discoveries.push(frame.session.id);
+					}
+					return true;
+				},
+			},
+		};
+		const response = await supervisor.handleCommand(client, {
+			id: "papi76-catalog",
+			type: "list_saved_sessions",
+			cwd: root,
+			sessionDir: sessionsDir,
+			scope: "current",
+		});
+		if (!response?.success) throw new Error("Fixture saved catalog failed");
+		return (response.data as { sessions: DaemonSavedSessionInfo[] }).sessions.map(deserializeSavedSessionInfo);
+	}
+
+	function rendered(saved: AgentConnectionSavedSessionInfo[], live: SessionSummary[] = []) {
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			{
+				savedSessions: saved,
+				lastSuccessfulSavedSessions: saved,
+				savedCatalogLoaded: true,
+			},
+		);
+		Reflect.set(view, "lastListedSummaries", live);
+		invoke("reconcileCatalogs", view);
+		const expanded = Reflect.get(view, "expandedSubagentParents") as Set<string>;
+		for (const record of Reflect.get(view, "unifiedRecords") as UnifiedSessionRecord[]) expanded.add(record.identity);
+		invoke("rebuildRows", view);
+		return stripAnsi(view.render(160).join("\n"));
+	}
+
+	it("retains $0.30 in the actual rendered parent after durable deletion and reload without showing the child", async () => {
+		const root = mkdtempSync(join(tmpdir(), "papi76-render-"));
+		try {
+			setKeybindings(new KeybindingsManager());
+			const sessionsDir = join(root, "sessions");
+			const parent = paidSession(root, sessionsDir, "cost-parent", 0);
+			const control = paidSession(root, sessionsDir, "no-child-control", 0.2);
+			const child = paidSession(
+				root,
+				join(parent.manager.getSessionArtifactDir()!, "sub-11111111"),
+				"hidden-worker",
+				0.3,
+				parent.file,
+				1,
+			);
+			const ledger = new RlmSpawnLedger(root, sessionsDir);
+			await ledger.appendSpawn({
+				childId: "sub-11111111",
+				parent: parent.file,
+				child: child.file,
+				depth: 1,
+				name: "hidden-worker",
+			});
+			const initialCatalog = await savedCatalog(root, sessionsDir);
+			const before = rendered(initialCatalog);
+			expect(before.split("\n").find((line) => line.includes("cost-parent"))).toContain("$0.30");
+			expect(before.split("\n").find((line) => line.includes("hidden-worker"))).toContain("$0.30");
+			expect(before.split("\n").find((line) => line.includes("no-child-control"))).toContain("$0.20");
+			const liveParent = summary({
+				id: "live-parent",
+				activeSessionId: "live-parent",
+				sessionId: parent.manager.getSessionId(),
+				sessionFile: parent.file,
+				sessionName: "cost-parent",
+				rlmDepth: 0,
+				usage: { inputTokens: 1, outputTokens: 1, cost: 0.11 },
+			});
+			const liveChild = summary({
+				id: "live-child",
+				activeSessionId: "live-child",
+				sessionId: child.manager.getSessionId(),
+				sessionFile: child.file,
+				sessionName: "hidden-worker",
+				parentSessionPath: parent.file,
+				runtimeKind: "subagent",
+				rlmDepth: 1,
+				usage: { inputTokens: 1, outputTokens: 1, cost: 0.3 },
+			});
+			expect(
+				rendered(initialCatalog, [liveParent, liveChild])
+					.split("\n")
+					.find((line) => line.includes("cost-parent")),
+			).toContain("$0.41");
+			const transcript = readFileSync(child.file, "utf8");
+			await ledger.appendDelete({ childId: "sub-11111111", child: child.file, reason: "user" });
+			const freshLedger = new RlmSpawnLedger(root, sessionsDir);
+			expect(await freshLedger.edges()).toEqual([]);
+			expect(await freshLedger.edges(true)).toMatchObject([{ deleted: "user" }]);
+			expect(readFileSync(child.file, "utf8")).toBe(transcript);
+			const discoveries: string[] = [];
+			const reloaded = await savedCatalog(root, sessionsDir, discoveries);
+			expect(reloaded.map((row) => row.id).sort()).toEqual(
+				[parent.manager.getSessionId(), control.manager.getSessionId()].sort(),
+			);
+			const after = rendered(reloaded);
+			expect(after).not.toContain("hidden-worker");
+			expect(after.split("\n").find((line) => line.includes("no-child-control"))).toContain("$0.20");
+			expect(after.split("\n").find((line) => line.includes("cost-parent"))).toContain("$0.30");
+			expect(discoveries.sort()).toEqual(reloaded.map((row) => row.id).sort());
+			const reopened = SessionManager.open(parent.file);
+			expect(reopened.getSessionId()).toBe(parent.manager.getSessionId());
+			const live = summary({
+				id: "reopened",
+				activeSessionId: "reopened",
+				sessionId: reopened.getSessionId(),
+				sessionFile: parent.file,
+				sessionName: "cost-parent",
+				rlmDepth: 0,
+				usage: { inputTokens: 1, outputTokens: 1, cost: 0.11 },
+			});
+			expect(
+				rendered(reloaded, [live])
+					.split("\n")
+					.find((line) => line.includes("cost-parent")),
+			).toContain("$0.41");
+			expect((await readSessionInfo(child.file))?.usage?.cost).toBe(0.3);
+		} finally {
+			stopThemeWatcher();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+	it.each(["leaf-first", "middle-first"])(
+		"keeps nested spend and single discoveries through %s deletion and reload",
+		async (order) => {
+			const root = mkdtempSync(join(tmpdir(), "papi76-nested-"));
+			try {
+				setKeybindings(new KeybindingsManager());
+				const sessionsDir = join(root, "sessions");
+				const usage = (cost: number) => ({
+					input: 1,
+					output: 1,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 2,
+					cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+				});
+				const parent = paidSession(root, sessionsDir, "nested-parent", 0.1);
+				const child = paidSession(
+					root,
+					join(parent.manager.getSessionArtifactDir()!, "sub-11111111"),
+					"deleted-child",
+					0.2,
+					parent.file,
+					1,
+				);
+				const grandchild = paidSession(
+					root,
+					join(child.manager.getSessionArtifactDir()!, "sub-22222222"),
+					"deleted-grandchild",
+					0.3,
+					child.file,
+					2,
+				);
+				const sibling = paidSession(
+					root,
+					join(parent.manager.getSessionArtifactDir()!, "sub-33333333"),
+					"normal-sibling",
+					0.4,
+					parent.file,
+					1,
+				);
+				child.manager.appendChildUsageAttribution(child.manager.getLeafId()!, usage(0.3), usage(0.5));
+				child.manager.flushNow();
+				parent.manager.appendChildUsageAttribution(parent.manager.getLeafId()!, usage(0.5), usage(0.6));
+				parent.manager.flushNow();
+				const ledger = new RlmSpawnLedger(root, sessionsDir);
+				for (const [node, childId, ancestor, depth] of [
+					[child, "sub-11111111", parent, 1],
+					[grandchild, "sub-22222222", child, 2],
+					[sibling, "sub-33333333", parent, 1],
+				] as const)
+					await ledger.appendSpawn({
+						childId,
+						child: node.file,
+						parent: ancestor.file,
+						depth,
+						name: node.manager.getSessionName()!,
+					});
+				const before = rendered(await savedCatalog(root, sessionsDir));
+				expect(before.split("\n").find((line) => line.includes("nested-parent"))).toContain("$1.00");
+				expect(before.split("\n").find((line) => line.includes("normal-sibling"))).toContain("$0.40");
+				const leafFirst = order === "leaf-first";
+				await ledger.appendDelete({
+					childId: leafFirst ? "sub-22222222" : "sub-11111111",
+					child: leafFirst ? grandchild.file : child.file,
+					reason: "user",
+				});
+				const discoveries: string[] = [];
+				const intermediate = await savedCatalog(root, sessionsDir, discoveries);
+				const oneDeleted = rendered(intermediate);
+				expect(oneDeleted.split("\n").find((line) => line.includes("nested-parent"))).toContain("$1.00");
+				expect(
+					oneDeleted.split("\n").find((line) => line.includes(leafFirst ? "deleted-child" : "deleted-grandchild")),
+				).toContain(leafFirst ? "$0.50" : "$0.30");
+				expect(intermediate.map((row) => row.id)).not.toContain(
+					leafFirst ? grandchild.manager.getSessionId() : child.manager.getSessionId(),
+				);
+				expect((await readSessionInfo(grandchild.file))?.parentSessionPath).toBe(child.file);
+				expect(discoveries.sort()).toEqual(intermediate.map((row) => row.id).sort());
+				const intermediateReload = rendered(await savedCatalog(root, sessionsDir));
+				expect(intermediateReload.split("\n").find((line) => line.includes("nested-parent"))).toContain("$1.00");
+				await ledger.appendDelete({
+					childId: leafFirst ? "sub-11111111" : "sub-22222222",
+					child: leafFirst ? child.file : grandchild.file,
+					reason: "user",
+				});
+				for (const saved of [await savedCatalog(root, sessionsDir), await savedCatalog(root, sessionsDir)]) {
+					const display = rendered(saved);
+					expect(display.split("\n").find((line) => line.includes("nested-parent"))).toContain("$1.00");
+					expect(display.split("\n").find((line) => line.includes("normal-sibling"))).toContain("$0.40");
+					expect(display).not.toContain("deleted-child");
+					expect(display).not.toContain("deleted-grandchild");
+					expect(saved).toHaveLength(2);
+				}
+				expect((await readSessionInfo(parent.file))?.usage?.cost).toBeCloseTo(0.1);
+				expect((await readSessionInfo(child.file))?.usage?.cost).toBeCloseTo(0.2);
+				expect(
+					(await new RlmSpawnLedger(root, sessionsDir).edges(true)).filter((edge) => edge.deleted),
+				).toHaveLength(2);
+			} finally {
+				stopThemeWatcher();
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+});
 
 describe("AgentsViewMode", () => {
 	beforeAll(() => setKeybindings(new KeybindingsManager()));
@@ -664,6 +956,182 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+describe("AgentsViewMode scoped roster", () => {
+	it("PAPI-63 renders real roster children from two Factory runs only under their owner", () => {
+		initTheme("dark");
+		const root = summary();
+		const other = summary({
+			id: "other",
+			activeSessionId: "other",
+			sessionId: "other",
+			sessionFile: "/tmp/other.jsonl",
+		});
+		const child = (id: string, name: string, parent: SessionSummary) =>
+			summary({
+				id,
+				activeSessionId: id,
+				sessionId: id,
+				sessionFile: `/tmp/${id}.jsonl`,
+				sessionName: name,
+				parentActiveSessionId: parent.activeSessionId,
+				runtimeKind: "subagent",
+				rlmChildId: id,
+				rosterStatus: "running",
+			});
+		const first = child("first-child", "draft-run_a-1", root);
+		const second = child("second-child", "factory-run_b-1", root);
+		const foreign = child("foreign-child", "review-run_c-1", other);
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			createInitialAgentsViewPersistentState({
+				initialScopeKey: { sessionId: root.sessionId, activeSessionId: root.activeSessionId },
+				initialSession: root,
+			}),
+		);
+		Object.defineProperty(Reflect.get(view, "ui").terminal, "rows", { get: () => 24 });
+		try {
+			invoke("applySessionList", view, [root, other, first, second, foreign], true);
+			const rendered = view.render(100).map(stripAnsi).join("\n");
+			expect(rendered).toContain("draft-run_a-1");
+			expect(rendered).toContain("factory-run_b-1");
+			expect(rendered).not.toContain("review-run_c-1");
+		} finally {
+			invoke("finish", view, { type: "exit" });
+			stopThemeWatcher();
+		}
+	});
+});
+
+describe("AgentsViewMode selected child progress", () => {
+	it("PAPI-57: hides a running child's note when arrow navigation selects its subagents expander", () => {
+		initTheme("dark");
+		const root = summary();
+		const progressNote = "Scoped child progress";
+		const child = summary({
+			id: "child",
+			activeSessionId: "child",
+			sessionId: "child",
+			sessionFile: "/tmp/child.jsonl",
+			sessionName: "Scoped child",
+			parentActiveSessionId: root.activeSessionId,
+			runtimeKind: "subagent",
+			rlmChildId: "child",
+			rosterStatus: "running",
+			progressNote,
+		});
+		const grandchild = summary({
+			id: "grandchild",
+			activeSessionId: "grandchild",
+			sessionId: "grandchild",
+			sessionFile: "/tmp/grandchild.jsonl",
+			parentActiveSessionId: child.activeSessionId,
+			runtimeKind: "subagent",
+			rlmChildId: "grandchild",
+			rosterStatus: "running",
+		});
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			createInitialAgentsViewPersistentState({
+				initialScopeKey: { sessionId: root.sessionId, activeSessionId: root.activeSessionId },
+				initialSession: root,
+			}),
+		);
+		const request = vi.fn();
+		Reflect.set(view, "client", { request });
+		Reflect.set(view, "savedCatalogReady", true);
+		Object.defineProperty(Reflect.get(view, "ui").terminal, "rows", { get: () => 24 });
+		const render = () => view.render(80).map(stripAnsi).join("\n");
+		try {
+			invoke("applySessionList", view, [root, child, grandchild], true);
+			expect(render()).toContain(progressNote);
+			view.handleInput("\x1b[B");
+			const expanderSelected = render();
+			view.handleInput("\x1b[A");
+			expect(render()).toContain(progressNote);
+			expect(request).not.toHaveBeenCalled();
+			expect(expanderSelected).not.toContain(progressNote);
+		} finally {
+			invoke("finish", view, { type: "exit" });
+			stopThemeWatcher();
+		}
+	});
+
+	it("PAPI-57: wraps only the selected running child's latest note without sending work", () => {
+		initTheme("dark");
+		const root = summary();
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			createInitialAgentsViewPersistentState({
+				initialScopeKey: { sessionId: root.sessionId, activeSessionId: root.activeSessionId },
+				initialSession: root,
+			}),
+		);
+		const request = vi.fn();
+		Reflect.set(view, "client", { request });
+		Reflect.set(view, "savedCatalogReady", true);
+		let terminalRows = 24;
+		Object.defineProperty(Reflect.get(view, "ui").terminal, "rows", { get: () => terminalRows });
+		const child = (id: string, progressNote: string) => ({
+			...summary({
+				id,
+				activeSessionId: id,
+				sessionId: id,
+				sessionFile: `/tmp/${id}.jsonl`,
+				sessionName: id,
+				parentActiveSessionId: root.activeSessionId,
+				runtimeKind: "subagent",
+				rlmChildId: id,
+				rosterStatus: "running",
+			}),
+			progressNote,
+		});
+		const alpha = child("alpha", "Alpha-start checking source files with wide 字字 characters Alpha-end");
+		const bravo = child("bravo", "Bravo-original");
+		const apply = (children: SessionSummary[]) => invoke("applySessionList", view, [root, ...children], true);
+		const render = () => view.render(36).map((line) => stripAnsi(line).trimEnd());
+		try {
+			apply([alpha, bravo]);
+			const first = render();
+			const alphaIndex = first.findIndex((line) => line.includes("alpha"));
+			expect(alphaIndex).toBeGreaterThanOrEqual(0);
+			expect(first[alphaIndex + 1]).toContain("Alpha-start");
+			expect(first[alphaIndex + 2]).toContain("字字");
+			expect(first.join("\n")).toContain("Alpha-end");
+			expect(first.join("\n")).not.toContain("Bravo-original");
+
+			view.handleInput("\x1b[B");
+			const second = render();
+			const bravoIndex = second.findIndex((line) => line.includes("bravo"));
+			expect(bravoIndex).toBeGreaterThanOrEqual(0);
+			expect(second[bravoIndex + 1]).toContain("Bravo-original");
+			expect(second.join("\n")).not.toContain("Alpha-start");
+
+			apply([alpha, { ...bravo, progressNote: "Bravo-updated" }]);
+			expect(render().join("\n")).toContain("Bravo-updated");
+			expect(render().join("\n")).not.toContain("Bravo-original");
+			apply([alpha, { ...bravo, progressNote: " \t\n " }]);
+			expect(render().join("\n")).not.toMatch(/Bravo-(original|updated)/);
+			apply([alpha, { ...bravo, rosterStatus: "idle" }]);
+			expect(render().join("\n")).not.toContain("Bravo-original");
+			view.handleInput("\x1b[A");
+			expect(render().join("\n")).toContain("Alpha-start");
+
+			terminalRows = 16;
+			apply([{ ...alpha, progressNote: `Alpha-start ${"still running ".repeat(80)}Alpha-end` }, bravo]);
+			const short = render();
+			const selected = short.findIndex((line) => line.includes("alpha"));
+			expect(selected).toBeGreaterThanOrEqual(0);
+			expect(short[selected + 1]).toContain("Alpha-start");
+			expect(short.join("\n")).not.toContain("Alpha-end");
+
+			expect(request).not.toHaveBeenCalled();
+		} finally {
+			invoke("finish", view, { type: "exit" });
+			stopThemeWatcher();
+		}
+	});
+});
+
 describe("AgentsViewMode persistent catalog state", () => {
 	it("applies an initial handoff scope from the first pushed roster refresh", async () => {
 		const root = summary();
@@ -859,6 +1327,1047 @@ describe("AgentsViewMode persistent catalog state", () => {
 		});
 
 		expect(runs).toBe(2);
+	});
+});
+
+describe("AgentsViewMode local saved paging", () => {
+	function fixtures(): AgentConnectionSavedSessionInfo[] {
+		return Array.from({ length: 600 }, (_, index) => ({
+			...savedSession(`paged-${String(index).padStart(3, "0")}`),
+			modified: new Date(1_000_000 - Math.floor(index / 3) * 1000),
+			allMessagesText: index === 599 ? "oldestonlyneedle" : "ordinary session",
+		})).reverse();
+	}
+	function rows(view: AgentsViewMode): AgentsViewRow[] {
+		return Reflect.get(view, "rows") as AgentsViewRow[];
+	}
+	function savedIds(view: AgentsViewMode): string[] {
+		return rows(view)
+			.filter((row) => row.kind === "agent" && !row.record?.daemon)
+			.map((row) => row.summary.sessionId);
+	}
+	function state(saved = fixtures()): AgentsViewPersistentState {
+		return { savedSessions: saved, lastSuccessfulSavedSessions: saved, savedCatalogLoaded: true };
+	}
+	function goToEnd(view: AgentsViewMode): void {
+		const remaining = rows(view).length - 1 - (Reflect.get(view, "selectedIndex") as number);
+		for (let index = 0; index < remaining; index++) view.handleInput("\x1b[B");
+	}
+
+	it("PAPI-31: exposes newest 200 with path ties and reveals the next 200 at the navigation boundary", () => {
+		const persistent = state();
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		try {
+			invoke("reconcileCatalogs", view);
+			const expected = Array.from({ length: 600 }, (_, index) => `paged-${String(index).padStart(3, "0")}`);
+			expect(savedIds(view)).toEqual(expected.slice(0, 200));
+			expect(Reflect.get(view, "unifiedRecords")).toHaveLength(600);
+			expect(stripAnsi(invoke("renderHints", view, 200) as string)).toContain("400 older saved");
+			goToEnd(view);
+			expect(savedIds(view)).toHaveLength(200);
+			view.handleInput("\x1b[B");
+			expect(savedIds(view)).toEqual(expected.slice(0, 400));
+			expect(rows(view)[Reflect.get(view, "selectedIndex") as number]?.summary.sessionId).toBe("paged-200");
+			goToEnd(view);
+			view.handleInput("\x1b[B");
+			expect(savedIds(view)).toEqual(expected);
+			expect(new Set(rows(view).map((row) => row.identity)).size).toBe(rows(view).length);
+			expect(stripAnsi(invoke("renderHints", view, 200) as string)).not.toContain("older saved");
+			const remount = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+			invoke("reconcileCatalogs", remount);
+			expect(savedIds(remount)).toEqual(expected);
+		} finally {
+			stopThemeWatcher();
+		}
+	});
+
+	it("PAPI-31: searches the oldest catalog entry and preserves its anchor, live overlap and detached rows on clear/refresh", () => {
+		const persistent = state();
+		const overlap = summary({
+			id: "overlap",
+			activeSessionId: "overlap",
+			sessionId: "paged-598",
+			sessionFile: "/tmp/paged-598.jsonl",
+		});
+		const detached = summary({
+			id: "detached",
+			activeSessionId: "detached",
+			sessionId: "detached",
+			sessionFile: undefined,
+		});
+		persistent.lastSuccessfulLiveSummaries = [overlap, detached];
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		try {
+			invoke("reconcileCatalogs", view);
+			expect(savedIds(view)).toHaveLength(200);
+			expect(rows(view).filter((row) => row.summary.sessionId === overlap.sessionId)).toHaveLength(1);
+			expect(rows(view).some((row) => row.summary.sessionId === detached.sessionId)).toBe(true);
+			invoke("setSearchQuery", view, "oldestonlyneedle");
+			expect(savedIds(view)).toEqual(["paged-599"]);
+			expect(persistent.selectedSessionKey?.sessionId).toBe("paged-599");
+			invoke("setSearchQuery", view, "");
+			expect(savedIds(view)).toHaveLength(201);
+			expect(rows(view)[Reflect.get(view, "selectedIndex") as number]?.summary.sessionId).toBe("paged-599");
+			Reflect.set(view, "savedSessions", [...persistent.savedSessions!].reverse());
+			invoke("applySessionList", view, [detached, overlap], true);
+			expect(rows(view)[Reflect.get(view, "selectedIndex") as number]?.summary.sessionId).toBe("paged-599");
+			expect(savedIds(view)).toHaveLength(201);
+			expect(rows(view).filter((row) => row.summary.sessionId === overlap.sessionId)).toHaveLength(1);
+			expect(rows(view).some((row) => row.summary.sessionId === detached.sessionId)).toBe(true);
+			const remount = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+			invoke("reconcileCatalogs", remount);
+			expect(rows(remount)[Reflect.get(remount, "selectedIndex") as number]?.summary.sessionId).toBe("paged-599");
+			remount.handleInput("\x1b[B");
+			expect(rows(remount)[Reflect.get(remount, "selectedIndex") as number]?.summary.sessionId).toBe("paged-200");
+		} finally {
+			stopThemeWatcher();
+		}
+	});
+
+	it("PAPI-31: keeps an old ancestor for a live child and resolves an old saved scope from the full catalog", () => {
+		const persistent = state();
+		persistent.lastSuccessfulLiveSummaries = [
+			summary({
+				id: "child",
+				activeSessionId: "child",
+				sessionId: "child",
+				sessionFile: "/tmp/child.jsonl",
+				runtimeKind: "subagent",
+				parentSessionPath: "/tmp/paged-599.jsonl",
+				rlmDepth: 1,
+			}),
+		];
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		try {
+			invoke("reconcileCatalogs", view);
+			const parent = rows(view).find((row) => row.summary.sessionId === "paged-599" && row.kind === "agent");
+			expect(parent).toMatchObject({ descendantCount: 1 });
+			invoke("toggleSubagentList", view, parent);
+			expect(rows(view).find((row) => row.summary.sessionId === "child")).toMatchObject({
+				kind: "subagent",
+				parentIdentity: parent!.identity,
+			});
+			persistent.scopeFrames = [{ scope: { sessionId: "paged-599" } }];
+			const scoped = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+			invoke("reconcileCatalogs", scoped);
+			expect(persistent.scopeFrames).toHaveLength(1);
+			expect(persistent.scopeRootSummary?.sessionId).toBe("paged-599");
+			expect(rows(scoped).some((row) => row.summary.sessionId === "child")).toBe(true);
+		} finally {
+			stopThemeWatcher();
+		}
+	});
+
+	it("PAPI-31: ranks unordered progressive batches and keeps searching until the catalog settles", async () => {
+		vi.useFakeTimers();
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, state([]));
+		Reflect.set(view, "client", {});
+		const catalog = deferredSavedCatalog();
+		const refresh = invoke("refreshSavedSessions", view) as Promise<boolean>;
+		try {
+			invoke("setSearchQuery", view, "oldestonlyneedle");
+			expect(stripAnsi((invoke("renderSessionRows", view, 160, 10) as string[]).join("\n"))).toContain("Searching");
+			const saved = fixtures();
+			for (const session of saved.slice(1)) catalog.emit(session);
+			await vi.advanceTimersByTimeAsync(75);
+			expect(rows(view)).toEqual([]);
+			invoke("setSearchQuery", view, "");
+			expect(savedIds(view)).toEqual(
+				Array.from({ length: 200 }, (_, index) => `paged-${String(index).padStart(3, "0")}`),
+			);
+			invoke("setSearchQuery", view, "oldestonlyneedle");
+			catalog.emit(saved[0]!);
+			catalog.resolve(saved);
+			await expect(refresh).resolves.toBe(true);
+			expect(savedIds(view)).toEqual(["paged-599"]);
+		} finally {
+			catalog.resolve(fixtures());
+			await refresh;
+			vi.useRealTimers();
+			stopThemeWatcher();
+		}
+	});
+});
+
+describe("AgentsViewMode negotiated saved paging", () => {
+	type PageCommand = Extract<DaemonCommand, { type: "list_saved_sessions_page" }>;
+	function setup(
+		handle: (command: PageCommand) => Promise<DaemonSavedSessionPage>,
+		persistent: AgentsViewPersistentState = {},
+	) {
+		const request = vi.fn(async (command: PageCommand) => {
+			const page = await handle(command);
+			return {
+				success: true,
+				data: {
+					...page,
+					sessions: page.sessions.map((session) => ({
+						...session,
+						created: session.created.toISOString(),
+						modified: session.modified.toISOString(),
+					})),
+				},
+			};
+		});
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		Reflect.set(view, "client", {
+			supportsServerCapability: (capability: string) => capability === "saved_session_pages",
+			request,
+		});
+		const refresh = vi.spyOn(
+			view as unknown as { refreshSavedSessionPage: () => Promise<boolean> },
+			"refreshSavedSessionPage",
+		);
+		return {
+			view,
+			request,
+			persistent,
+			settled: async () => {
+				await refresh.mock.results.at(-1)!.value;
+			},
+		};
+	}
+	function rows(view: AgentsViewMode): AgentsViewRow[] {
+		return Reflect.get(view, "rows") as AgentsViewRow[];
+	}
+	function ids(view: AgentsViewMode): string[] {
+		return rows(view)
+			.filter((row) => row.kind === "agent")
+			.map((row) => row.summary.sessionId);
+	}
+	function end(view: AgentsViewMode): void {
+		const remaining = rows(view).length - 1 - (Reflect.get(view, "selectedIndex") as number);
+		for (let index = 0; index < remaining; index++) view.handleInput("\x1b[B");
+	}
+
+	it("PAPI-31: requests only one bounded wire page until navigation crosses its end, with stable anchors", async () => {
+		const saved = Array.from({ length: 601 }, (_, index) => ({
+			...savedSession(`wire-${String(index).padStart(3, "0")}`),
+			modified: new Date(10000 - index),
+		}));
+		let fail = false;
+		const h = setup(async (command) => {
+			if (fail) throw new Error("page unavailable");
+			const offset = command.offset ?? 0;
+			return {
+				sessions: saved.slice(offset, offset + 200),
+				total: saved.length,
+				nextOffset: offset + 200 < saved.length ? offset + 200 : undefined,
+			};
+		});
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(ids(h.view)).toEqual(saved.slice(0, 200).map((session) => session.id));
+			expect(h.request).toHaveBeenCalledTimes(1);
+			expect(h.request.mock.calls[0]![0]).toMatchObject({ type: "list_saved_sessions_page", offset: 0, limit: 200 });
+			end(h.view);
+			expect(h.request).toHaveBeenCalledTimes(1);
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(ids(h.view)).toEqual(saved.slice(0, 400).map((session) => session.id));
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("wire-200");
+			expect(h.request.mock.calls[1]![0]).toMatchObject({
+				offset: 200,
+				anchors: h.request.mock.calls[0]![0].anchors,
+			});
+			end(h.view);
+			fail = true;
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(ids(h.view)).toHaveLength(400);
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("wire-399");
+			h.view.handleInput("\x1b[A");
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("wire-398");
+			h.view.handleInput("\x1b[B");
+			fail = false;
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(ids(h.view)).toHaveLength(600);
+			expect(h.request.mock.calls[3]![0].offset).toBe(400);
+			expect(new Set(ids(h.view)).size).toBe(600);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: searches the remote corpus and fences late query and refresh responses while preserving live and selected rows", async () => {
+		const oldest = { ...savedSession("oldest"), allMessagesText: "remoteonlyneedle" };
+		let resolveOld!: (value: { sessions: AgentConnectionSavedSessionInfo[]; total: number }) => void;
+		const oldRequest = new Promise<{ sessions: AgentConnectionSavedSessionInfo[]; total: number }>((resolve) => {
+			resolveOld = resolve;
+		});
+		const live = summary({ sessionId: "live", sessionFile: undefined });
+		const overlap = summary({
+			id: "overlap",
+			activeSessionId: "overlap",
+			sessionId: "recent",
+			sessionFile: "/tmp/recent.jsonl",
+		});
+		const h = setup(
+			async (command) => {
+				if (command.query === "obsolete") return oldRequest;
+				if (command.query === "remoteonlyneedle") return { sessions: [oldest], total: 1 };
+				return {
+					sessions: [savedSession("recent"), ...(command.anchors?.includes("oldest") ? [oldest] : [])],
+					total: 2,
+				};
+			},
+			{ lastSuccessfulLiveSummaries: [live, overlap] },
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			invoke("setSearchQuery", h.view, "obsolete");
+			const obsoleteRefresh = h.settled();
+			invoke("setSearchQuery", h.view, "remoteonlyneedle");
+			await h.settled();
+			expect(ids(h.view)).toEqual(["oldest"]);
+			expect(h.persistent.selectedSessionKey?.sessionId).toBe("oldest");
+			invoke("setSearchQuery", h.view, "");
+			await h.settled();
+			resolveOld({ sessions: [savedSession("stale")], total: 1 });
+			await obsoleteRefresh;
+			expect(ids(h.view).sort()).toEqual(["live", "oldest", "recent"]);
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("oldest");
+			expect(h.request.mock.calls.at(-1)![0].anchors).toContain("oldest");
+			expect(ids(h.view)).not.toContain("stale");
+		} finally {
+			resolveOld({ sessions: [], total: 0 });
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it.each([
+		{ relation: "RLM", descendantCount: 1, cost: 7, kind: "subagent" },
+		{ relation: "same-depth fork", descendantCount: 0, cost: 1, kind: "agent" },
+	] as const)(
+		"PAPI-31: discovers an old unloaded $relation child and fetches a bounded subtree on expand",
+		async ({ relation, descendantCount, cost, kind }) => {
+			const parent = {
+				...savedSession("newest-parent"),
+				modified: new Date(10000),
+				usage: { inputTokens: 0, outputTokens: 0, cost: 1 },
+			};
+			const child = {
+				...savedSession("old-child"),
+				...(relation === "RLM"
+					? { parentSessionPath: parent.path, rlmDepth: 1 }
+					: { rosterParentSessionPath: parent.path }),
+				usage: { inputTokens: 0, outputTokens: 0, cost: 6 },
+			};
+			const firstPage = [parent, ...Array.from({ length: 199 }, (_, index) => savedSession(`unrelated-${index}`))];
+			const rollups = { [`file:${parent.path}`]: { descendantCount, cost, hasChildren: true } };
+			const h = setup(async (command) =>
+				command.scopeSessionId === parent.id
+					? { sessions: [parent, child], total: 2, rollups }
+					: { sessions: firstPage, total: 201, nextOffset: 200, rollups },
+			);
+			const subtree = vi.spyOn(
+				h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+				"loadSavedSessionSubtree",
+			);
+			const finish = vi
+				.spyOn(h.view as unknown as { finish: (result: unknown) => void }, "finish")
+				.mockImplementation(() => undefined);
+			try {
+				await invoke("refreshSavedSessions", h.view);
+				const cursor = h.persistent.savedSessionPage;
+				expect(rows(h.view)[0]).toMatchObject({
+					summary: { sessionId: parent.id },
+					descendantCount,
+					recursiveCost: cost,
+				});
+				h.view.handleInput("\r");
+				expect(finish).toHaveBeenCalledWith(
+					expect.objectContaining({
+						type: "open",
+						summary: expect.objectContaining({ sessionId: parent.id }),
+						hasChildren: true,
+					}),
+				);
+				h.view.handleInput("\x1b[1;3C");
+				await subtree.mock.results[0]!.value;
+				expect(h.request).toHaveBeenCalledTimes(2);
+				expect(h.request.mock.calls[1]![0]).toMatchObject({
+					type: "list_saved_sessions_page",
+					scopeSessionId: parent.id,
+					offset: 0,
+					limit: 200,
+				});
+				expect(h.persistent.savedSessionPage).toBe(cursor);
+				expect(rows(h.view).find((row) => row.summary.sessionId === child.id)).toMatchObject({
+					kind,
+					...(relation === "RLM" ? { parentIdentity: `file:${parent.path}` } : {}),
+				});
+				expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe(parent.id);
+				expect(rows(h.view)[0]).toMatchObject({ descendantCount, recursiveCost: cost });
+			} finally {
+				finish.mockRestore();
+				invoke("finish", h.view, { type: "exit" });
+			}
+		},
+	);
+
+	it.each([
+		{ label: "live parent", parentLive: true, liveCost: 2, expected: 8 },
+		{ label: "archived parent with live child", parentLive: false, liveCost: 20, expected: 26 },
+	])("PAPI-31: renders additive hidden saved cost for $label", async ({ parentLive, liveCost, expected }) => {
+		const usage = (cost: number) => ({ inputTokens: 0, outputTokens: 0, cost });
+		const parent = { ...savedSession("cost-parent"), usage: usage(parentLive ? 1 : 0) };
+		const hidden = {
+			...savedSession("hidden-cost-child"),
+			parentSessionPath: parent.path,
+			rlmDepth: 1,
+			usage: usage(6),
+		};
+		const snapshot = {
+			...savedSession("cost-live-child"),
+			parentSessionPath: parent.path,
+			rlmDepth: 1,
+			usage: usage(1),
+		};
+		const live = summary({
+			id: "cost-runtime",
+			activeSessionId: "cost-runtime",
+			sessionId: parentLive ? parent.id : snapshot.id,
+			sessionFile: parentLive ? "/tmp/./cost-parent.jsonl" : "/tmp/./cost-live-child.jsonl",
+			sessionName: parentLive ? "cost-parent" : "cost-live-child",
+			runtimeKind: "subagent",
+			rlmChildId: "cost-child-runtime",
+			...(parentLive ? {} : { parentSessionPath: parent.path, rlmDepth: 1 }),
+			usage: usage(liveCost),
+		});
+		const saved = parentLive ? [parent, hidden] : [parent, snapshot, hidden];
+		const rollups = {
+			[`file:${parent.path}`]: {
+				descendantCount: parentLive ? 1 : 2,
+				cost: 7,
+				hasChildren: true,
+			},
+		};
+		const h = setup(
+			async (command) => ({
+				sessions: command.scopeSessionId ? saved : parentLive ? [parent] : [parent, snapshot],
+				total: saved.length,
+				rollups,
+			}),
+			{ lastSuccessfulLiveSummaries: [live] },
+		);
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		const renderedParent = () =>
+			stripAnsi(h.view.render(200).join("\n"))
+				.split("\n")
+				.find((line) => line.includes("cost-parent"));
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(renderedParent()).toContain(`$${expected.toFixed(2)}`);
+			expect(stripAnsi(h.view.render(200).join("\n"))).not.toContain("hidden-cost-child");
+			h.view.handleInput("\x1b[1;3C");
+			await subtree.mock.results[0]!.value;
+			expect(stripAnsi(h.view.render(200).join("\n"))).toContain("hidden-cost-child");
+			expect(renderedParent()).toContain(`$${expected.toFixed(2)}`);
+			expect(
+				rows(h.view).filter(
+					(row) => (row.kind === "agent" || row.kind === "subagent") && row.summary.sessionId === live.sessionId,
+				),
+			).toHaveLength(1);
+			invoke("applySessionList", h.view, [{ ...live, usage: usage(liveCost + 3) }], true);
+			expect(renderedParent()).toContain(`$${(expected + 3).toFixed(2)}`);
+			expect(h.request).toHaveBeenCalledTimes(2);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-76: combines paged hidden and retained spend once through expansion and live usage", async () => {
+		const usage = (cost: number) => ({ inputTokens: 0, outputTokens: 0, cost });
+		const parent = {
+			...savedSession("retained-page-parent"),
+			rlmDepth: 0,
+			modified: new Date(3000),
+			usage: usage(0.1),
+			retainedDeletedChildCost: 0.2,
+		};
+		const child = {
+			...savedSession("retained-page-child"),
+			parentSessionPath: parent.path,
+			rlmDepth: 1,
+			modified: new Date(2000),
+			usage: usage(0.3),
+			retainedDeletedChildCost: 0.4,
+		};
+		const hidden = {
+			...savedSession("unloaded-page-child"),
+			parentSessionPath: parent.path,
+			rlmDepth: 1,
+			modified: new Date(1000),
+			usage: usage(0.6),
+		};
+		const saved = [parent, child, hidden];
+		const liveParent = summary({
+			id: "retained-page-parent-runtime",
+			activeSessionId: "retained-page-parent-runtime",
+			sessionId: parent.id,
+			sessionFile: parent.path,
+			sessionName: parent.id,
+			rlmDepth: 0,
+			usage: usage(0.5),
+		});
+		const liveChild = summary({
+			id: "retained-page-child-runtime",
+			activeSessionId: "retained-page-child-runtime",
+			sessionId: child.id,
+			sessionFile: child.path,
+			sessionName: child.id,
+			parentSessionPath: parent.path,
+			runtimeKind: "subagent",
+			rlmChildId: "retained-page-child-runtime",
+			rlmDepth: 1,
+			usage: usage(0.8),
+		});
+		const h = setup(async (command) => {
+			const page = savedSessionPage(saved, { ...command, limit: command.scopeSessionId ? 200 : 2 });
+			return { ...page, sessions: page.sessions.map(deserializeSavedSessionInfo) };
+		});
+		Reflect.set(h.view, "client", {
+			supportsServerCapability: (capability: string) =>
+				capability === "saved_session_pages" || capability === "saved_deleted_child_cost",
+			request: h.request,
+		});
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		const totals: Array<{ live: SessionSummary[]; cost: string }> = [
+			{ live: [], cost: "$1.60" },
+			{ live: [liveParent], cost: "$2.00" },
+			{ live: [liveChild], cost: "$2.10" },
+			{ live: [liveParent, liveChild], cost: "$2.50" },
+		];
+		const checkTotals = () => {
+			for (const { live, cost } of totals) {
+				invoke("applySessionList", h.view, live, true);
+				const parentLine = stripAnsi(h.view.render(200).join("\n"))
+					.split("\n")
+					.find((line) => line.includes(parent.id));
+				expect(parentLine).toContain(cost);
+			}
+		};
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			checkTotals();
+			expect(stripAnsi(h.view.render(200).join("\n"))).not.toContain(hidden.id);
+			h.view.handleInput("\x1b[1;3C");
+			await subtree.mock.results[0]!.value;
+			expect(stripAnsi(h.view.render(200).join("\n"))).toContain(hidden.id);
+			checkTotals();
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: refetches the resolved global view once when an exhausted scope has truly vanished", async () => {
+		const vanished = savedSession("vanished-scope");
+		const other = savedSession("usable-saved-row");
+		const frames = [{ scope: { sessionId: vanished.id } }];
+		let resolveLate!: (page: DaemonSavedSessionPage) => void;
+		const late = new Promise<DaemonSavedSessionPage>((resolve) => {
+			resolveLate = resolve;
+		});
+		let calls = 0;
+		const h = setup(
+			async (command) => {
+				if (++calls === 1) return late;
+				if (command.scopeSessionId === vanished.id) {
+					return command.offset === 200
+						? { sessions: [], total: 200 }
+						: { sessions: [savedSession("unrelated-context")], total: 201, nextOffset: 200 };
+				}
+				return { sessions: [other], total: 1 };
+			},
+			{ scopeFrames: frames, query: "usable" },
+		);
+		const obsolete = invoke("refreshSavedSessions", h.view) as Promise<boolean>;
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(h.persistent.scopeFrames).toEqual(frames);
+			expect(stripAnsi(h.view.render(200).join("\n"))).not.toContain("usable-saved-row");
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(h.request).toHaveBeenCalledTimes(4);
+			expect(h.request.mock.calls[3]![0]).toMatchObject({ offset: 0, query: "usable" });
+			expect(h.request.mock.calls[3]![0].scopeSessionId).toBeUndefined();
+			await h.settled();
+			resolveLate({ sessions: [vanished, savedSession("late-obsolete-row")], total: 2 });
+			await expect(obsolete).resolves.toBe(false);
+			const rendered = stripAnsi(h.view.render(200).join("\n"));
+			expect(rendered).toContain("usable-saved-row");
+			expect(rendered).not.toContain("late-obsolete-row");
+			expect(h.persistent.scopeFrames).toHaveLength(0);
+			h.view.handleInput("\x1b[B");
+			h.view.handleInput("\x1b[A");
+			expect(rows(h.view)[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe(other.id);
+			expect(h.request).toHaveBeenCalledTimes(4);
+		} finally {
+			resolveLate({ sessions: [], total: 0 });
+			await obsolete;
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it.each([
+		{ destination: "global", destinationCount: 205, hasParent: false },
+		{ destination: "saved-only parent", destinationCount: 205, hasParent: true },
+		{ destination: "saved-only parent", destinationCount: 1, hasParent: true },
+	])(
+		"PAPI-31: paginated fallback destination recovers $destination ($destinationCount rows) and continues keyboard paging",
+		async ({ destinationCount, hasParent }) => {
+			setKeybindings(new KeybindingsManager());
+			const dir = await mkdtemp(join(tmpdir(), "agents-saved-parent-"));
+			const paths = Object.fromEntries(
+				[
+					"saved-parent-A",
+					"vanishing-B",
+					"usable-B-child",
+					...Array.from(
+						{ length: destinationCount },
+						(_, index) => `usable-destination-${String(index).padStart(3, "0")}`,
+					),
+				].map((id) => [id, join(dir, `${id}.jsonl`)]),
+			);
+			const writeSession = async (id: string, parent?: string) => {
+				const timestamp = id === "vanishing-B" ? "2026-01-02T00:00:00.000Z" : "2026-01-01T00:00:00.000Z";
+				await writeFile(
+					paths[id]!,
+					`${[
+						{
+							type: "session",
+							version: 3,
+							id,
+							timestamp,
+							cwd: dir,
+							...(parent ? { rosterParentSession: paths[parent] } : {}),
+						},
+						{ type: "session_info", id: `${id}-name`, parentId: null, timestamp, name: id },
+						{
+							type: "message",
+							id: `${id}-message`,
+							parentId: `${id}-name`,
+							timestamp,
+							message: { role: "user", content: [{ type: "text", text: id }], timestamp: 0 },
+						},
+					]
+						.map((entry) => JSON.stringify(entry))
+						.join("\n")}\n`,
+				);
+			};
+			const b = summary({
+				id: "B-active",
+				activeSessionId: "B-active",
+				sessionId: "vanishing-B",
+				sessionFile: paths["vanishing-B"],
+				sessionName: "vanishing-B",
+				cwd: dir,
+			});
+			const request = vi.fn(async (command: PageCommand) => ({
+				success: true,
+				data: savedSessionPage(await SessionManager.list(dir, dir), command),
+			}));
+			let mounts = 0;
+			const views: AgentsViewMode[] = [];
+			try {
+				if (hasParent) await writeSession("saved-parent-A");
+				await writeSession("vanishing-B", hasParent ? "saved-parent-A" : undefined);
+				await Promise.all(
+					Object.keys(paths)
+						.filter((id) => id.startsWith("usable-destination-"))
+						.map((id) => writeSession(id, hasParent ? "saved-parent-A" : undefined)),
+				);
+				await writeSession("usable-B-child", "vanishing-B");
+				modeMocks.clientRequest.mockResolvedValue({ success: true, data: b });
+				modeMocks.interactiveRun.mockResolvedValue({ type: "scoped_agents_view", source: b } as never);
+				vi.spyOn(AgentsViewMode.prototype, "run").mockImplementation(async function (this: AgentsViewMode) {
+					views.push(this);
+					mounts += 1;
+					Reflect.set(this, "client", { supportsServerCapability: () => true, request });
+					const refresh = vi.spyOn(
+						this as unknown as { refreshSavedSessionPage: () => Promise<boolean> },
+						"refreshSavedSessionPage",
+					);
+					await invoke("refreshSavedSessions", this);
+					invoke("applySessionList", this, [], true);
+					const persistent = Reflect.get(this, "persistentState") as AgentsViewPersistentState;
+					if (mounts === 1) {
+						if (hasParent) expect(stripAnsi(this.render(200).join("\n"))).toContain("saved-parent-A › subagents");
+						const index = rows(this).findIndex((row) => row.summary.sessionId === b.sessionId);
+						expect(index).toBeGreaterThanOrEqual(0);
+						for (let i = 0; i < index; i++) this.handleInput("\x1b[B");
+						const opened = new Promise<Awaited<ReturnType<AgentsViewMode["run"]>>>((resolve) =>
+							Reflect.set(this, "resolveRun", resolve),
+						);
+						this.handleInput("\r");
+						return opened;
+					}
+					expect(mounts).toBe(2);
+					expect(persistent.scopeFrames?.map((frame) => frame.scope.sessionId)).toEqual(
+						hasParent ? ["saved-parent-A", "vanishing-B"] : ["vanishing-B"],
+					);
+					this.handleInput("usable");
+					await refresh.mock.results.at(-1)!.value;
+					expect(stripAnsi(this.render(200).join("\n"))).toContain("vanishing-B › subagents");
+					expect(stripAnsi(this.render(200).join("\n"))).toContain("usable-B-child");
+					await rm(paths["vanishing-B"]!);
+					await rm(paths["usable-B-child"]!);
+					await invoke("refreshSavedSessions", this);
+					await refresh.mock.results.at(-1)!.value;
+					const rendered = stripAnsi(this.render(200).join("\n"));
+					if (hasParent) expect(rendered).toContain("saved-parent-A › subagents");
+					expect(rendered).toContain("usable-destination-000");
+					expect(rendered).not.toContain("vanishing-B › subagents");
+					expect(rendered).not.toContain("usable-B-child");
+					const destinationScope = hasParent ? "saved-parent-A" : undefined;
+					const firstDestinationRequest = request.mock.calls.at(-1)![0];
+					expect(firstDestinationRequest).toMatchObject({ offset: 0, limit: 200, query: "usable" });
+					expect(firstDestinationRequest.scopeSessionId).toBe(destinationScope);
+					expect(persistent.savedSessionPage?.nextOffset).toBe(destinationCount > 200 ? 200 : undefined);
+					expect(persistent.scopeFrames?.map((frame) => frame.scope.sessionId)).toEqual(
+						hasParent ? ["saved-parent-A"] : [],
+					);
+					expect(persistent.query).toBe("usable");
+					const firstIds = ids(this);
+					expect(firstIds.filter((id) => id.startsWith("usable-destination-"))).toHaveLength(
+						Math.min(destinationCount, hasParent ? 199 : 200),
+					);
+					expect(new Set(firstIds).size).toBe(firstIds.length);
+					const callsBeforeNavigation = request.mock.calls.length;
+					end(this);
+					expect(request).toHaveBeenCalledTimes(callsBeforeNavigation);
+					if (destinationCount > 200) {
+						this.handleInput("\x1b[B");
+						await refresh.mock.results.at(-1)!.value;
+						expect(request).toHaveBeenCalledTimes(callsBeforeNavigation + 1);
+						expect(request.mock.calls.at(-1)![0]).toMatchObject({ offset: 200, query: "usable" });
+						expect(request.mock.calls.at(-1)![0].scopeSessionId).toBe(destinationScope);
+						expect(persistent.query).toBe("usable");
+					} else {
+						this.handleInput("\x1b[B");
+						expect(request).toHaveBeenCalledTimes(callsBeforeNavigation);
+					}
+					expect(persistent.query).toBe("usable");
+					expect(
+						ids(this)
+							.filter((id) => id.startsWith("usable-destination-"))
+							.sort(),
+					).toEqual(
+						Object.keys(paths)
+							.filter((id) => id.startsWith("usable-destination-"))
+							.sort(),
+					);
+					expect(new Set(ids(this)).size).toBe(ids(this).length);
+					expect(ids(this)).not.toContain("vanishing-B");
+					expect(ids(this)).not.toContain("usable-B-child");
+					const callsBeforeTerminalNavigation = request.mock.calls.length;
+					end(this);
+					expect(request).toHaveBeenCalledTimes(callsBeforeTerminalNavigation);
+					expect(stripAnsi(this.render(200).join("\n"))).toContain(
+						`usable-destination-${String(destinationCount - 1).padStart(3, "0")}`,
+					);
+					return { type: "exit" };
+				});
+				await runAgentsViewMode({
+					config: { cwd: dir, sessionDir: dir },
+					socketPath: join(dir, "daemon.sock"),
+					initialScopeKey: hasParent ? { sessionId: "saved-parent-A" } : undefined,
+					uiServices: createUiServices(),
+				});
+				expect(mounts).toBe(2);
+			} finally {
+				for (const view of views) invoke("finish", view, { type: "exit" });
+				await rm(dir, { recursive: true, force: true });
+				stopThemeWatcher();
+			}
+		},
+	);
+	it("PAPI-31: uses canonical-file rollup aliases for live subagent child discovery without overriding live cost", async () => {
+		const saved = { ...savedSession("live-parent"), usage: { inputTokens: 0, outputTokens: 0, cost: 0 } };
+		const live = summary({
+			sessionId: saved.id,
+			sessionFile: saved.path,
+			runtimeKind: "subagent",
+			rlmChildId: "parent-child",
+			usage: { inputTokens: 0, outputTokens: 0, cost: 20 },
+		});
+		const child = {
+			...savedSession("old-live-child"),
+			parentSessionPath: saved.path,
+			rlmDepth: 1,
+			usage: { inputTokens: 0, outputTokens: 0, cost: 7 },
+		};
+		const h = setup(
+			async (command) => ({
+				sessions: command.scopeSessionId ? [saved, child] : [saved],
+				total: 2,
+				rollups: { [`file:${saved.path}`]: { descendantCount: 1, cost: 7, hasChildren: true } },
+			}),
+			{ lastSuccessfulLiveSummaries: [live] },
+		);
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		const finish = vi
+			.spyOn(h.view as unknown as { finish: (result: unknown) => void }, "finish")
+			.mockImplementation(() => undefined);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(rows(h.view)[0]?.record?.identity).toMatch(/^agent:/);
+			expect(rows(h.view)[0]?.recursiveCost).toBe(27);
+			h.view.handleInput("\r");
+			expect(finish).toHaveBeenCalledWith(expect.objectContaining({ hasChildren: true }));
+			h.view.handleInput("\x1b[1;3C");
+			await subtree.mock.results[0]!.value;
+			expect(rows(h.view).some((row) => row.summary.sessionId === child.id)).toBe(true);
+			expect(h.request.mock.calls[1]![0].scopeSessionId).toBe(saved.id);
+		} finally {
+			finish.mockRestore();
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: expands partially loaded same-depth forks with one bounded subtree request", async () => {
+		const parent = { ...savedSession("fork-parent"), modified: new Date(10000) };
+		const loaded = { ...savedSession("loaded-fork"), rosterParentSessionPath: parent.path };
+		const unloaded = { ...savedSession("old-fork"), rosterParentSessionPath: parent.path };
+		const rollups = { [`file:${parent.path}`]: { descendantCount: 0, cost: 1, hasChildren: true } };
+		const h = setup(async (command) => ({
+			sessions: command.scopeSessionId ? [parent, loaded, unloaded] : [parent, loaded],
+			total: 3,
+			rollups,
+		}));
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(rows(h.view)[0]).toMatchObject({ descendantCount: 0 });
+			h.view.handleInput("\x1b[1;3C");
+			await subtree.mock.results[0]!.value;
+			expect(h.request).toHaveBeenCalledTimes(2);
+			expect(rows(h.view).some((row) => row.summary.sessionId === unloaded.id)).toBe(true);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: adds hidden saved-only cost to an inactive parent with a live-only child", async () => {
+		const parent = { ...savedSession("inactive-parent"), usage: { inputTokens: 0, outputTokens: 0, cost: 0 } };
+		const live = summary({
+			sessionId: "live-child",
+			sessionFile: "/tmp/live-child.jsonl",
+			parentSessionPath: parent.path,
+			runtimeKind: "subagent",
+			rlmDepth: 1,
+			usage: { inputTokens: 0, outputTokens: 0, cost: 20 },
+		});
+		const h = setup(
+			async () => ({
+				sessions: [parent],
+				total: 1,
+				rollups: { [`file:${parent.path}`]: { descendantCount: 1, cost: 7, hasChildren: true } },
+			}),
+			{ lastSuccessfulLiveSummaries: [live] },
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(rows(h.view)[0]).toMatchObject({ summary: { sessionId: parent.id }, recursiveCost: 27 });
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: fences a late subtree and resets its rollups after a new query page", async () => {
+		const parent = savedSession("parent");
+		const child = { ...savedSession("child"), parentSessionPath: parent.path, rlmDepth: 1 };
+		const fresh = savedSession("fresh-query");
+		let resolve!: (page: DaemonSavedSessionPage) => void;
+		const pending = new Promise<DaemonSavedSessionPage>((res) => {
+			resolve = res;
+		});
+		const h = setup(async (command) =>
+			command.scopeSessionId
+				? pending
+				: command.query === "fresh-query"
+					? {
+							sessions: [fresh],
+							total: 1,
+							rollups: { [`file:${fresh.path}`]: { descendantCount: 0, cost: 2, hasChildren: false } },
+						}
+					: {
+							sessions: [parent],
+							total: 2,
+							nextOffset: 1,
+							rollups: { [`file:${parent.path}`]: { descendantCount: 1, cost: 7, hasChildren: true } },
+						},
+		);
+		const subtree = vi.spyOn(
+			h.view as unknown as { loadSavedSessionSubtree: (sessionId: string) => Promise<void> },
+			"loadSavedSessionSubtree",
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			h.view.handleInput("\x1b[1;3C");
+			const old = subtree.mock.results[0]!.value;
+			invoke("setSearchQuery", h.view, "fresh-query");
+			await h.settled();
+			resolve({
+				sessions: [parent, child],
+				total: 2,
+				rollups: { [`file:${parent.path}`]: { descendantCount: 1, cost: 999, hasChildren: true } },
+			});
+			await old;
+			expect(ids(h.view)).toEqual([fresh.id]);
+			expect(h.persistent.savedSessionRollups).toEqual({
+				[`file:${fresh.path}`]: { descendantCount: 0, cost: 2, hasChildren: false },
+			});
+		} finally {
+			resolve({ sessions: [], total: 0 });
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: fetches the legacy catalog when a paged cache meets an unsupported daemon", async () => {
+		const cached = savedSession("cached");
+		const request = vi.fn(async () => ({
+			success: true,
+			data: {
+				sessions: [cached, savedSession("legacy-only")].map((session) => ({
+					...session,
+					created: session.created.toISOString(),
+					modified: session.modified.toISOString(),
+				})),
+			},
+		}));
+		const persistent: AgentsViewPersistentState = {
+			savedSessions: [cached],
+			savedCatalogLoaded: true,
+			savedSessionPage: { query: "", total: 2, nextOffset: 1, anchors: [] },
+		};
+		const view = new AgentsViewMode({ config: {}, uiServices: createUiServices() }, persistent);
+		Reflect.set(view, "client", { supportsServerCapability: () => false, request });
+		const refresh = vi.spyOn(
+			view as unknown as { refreshSavedSessions: () => Promise<boolean> },
+			"refreshSavedSessions",
+		);
+		try {
+			invoke("armSavedSearchFetch", view);
+			await refresh.mock.results[0]!.value;
+			expect(request).toHaveBeenCalledWith(
+				expect.objectContaining({ type: "list_saved_sessions" }),
+				30000,
+				expect.anything(),
+			);
+			expect(persistent.savedSessionPage).toBeUndefined();
+			expect(ids(view).sort()).toEqual(["cached", "legacy-only"]);
+		} finally {
+			invoke("finish", view, { type: "exit" });
+		}
+	});
+
+	it.each(["success", "failure"] as const)("PAPI-31: fences a superseded page refresh's late %s", async (outcome) => {
+		let resolve!: (page: { sessions: AgentConnectionSavedSessionInfo[]; total: number }) => void;
+		let reject!: (error: Error) => void;
+		const pending = new Promise<{ sessions: AgentConnectionSavedSessionInfo[]; total: number }>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		let calls = 0;
+		const h = setup(async () => (++calls === 1 ? pending : { sessions: [savedSession("fresh")], total: 1 }));
+		const oldRefresh = invoke("refreshSavedSessions", h.view) as Promise<boolean>;
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			if (outcome === "success") resolve({ sessions: [savedSession("stale")], total: 1 });
+			else reject(new Error("stale failure"));
+			await expect(oldRefresh).resolves.toBe(false);
+			expect(ids(h.view)).toEqual(["fresh"]);
+			expect(Reflect.get(h.view, "savedCatalogRefreshPending")).toBe(false);
+			expect(Reflect.get(h.view, "statusMessage")).toBeUndefined();
+		} finally {
+			resolve({ sessions: [], total: 0 });
+			await oldRefresh;
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: defers missing-scope fallback while bounded context pages remain", async () => {
+		const root = savedSession("old-root");
+		const h = setup(
+			async (command) =>
+				command.offset === 200
+					? { sessions: [root], total: 201 }
+					: {
+							sessions: Array.from({ length: 200 }, (_, index) => savedSession(`context-${index}`)),
+							total: 201,
+							nextOffset: 200,
+						},
+			{ scopeFrames: [{ scope: { sessionId: root.id } }] },
+		);
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(h.persistent.scopeFrames).toHaveLength(1);
+			expect(ids(h.view)).toEqual([]);
+			h.view.handleInput("\x1b[B");
+			await h.settled();
+			expect(h.persistent.scopeRootSummary?.sessionId).toBe(root.id);
+			expect(h.persistent.scopeFrames).toHaveLength(1);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("PAPI-31: requests scoped pages with old roots, live-child ancestry and heartbeat anchors", async () => {
+		const root = savedSession("old-root");
+		const child = summary({
+			sessionId: "live-child",
+			runtimeKind: "subagent",
+			parentSessionPath: root.path,
+			rlmDepth: 1,
+		});
+		const h = setup(async () => ({ sessions: [root], total: 1 }), {
+			scopeFrames: [{ scope: { sessionId: root.id } }],
+			lastSuccessfulLiveSummaries: [child],
+			heartbeats: [
+				{
+					job: {
+						id: "armed-job",
+						status: "active",
+						activeSessionId: "heartbeat-runtime",
+						sessionId: "heartbeat-session",
+						sessionFile: "/tmp/heartbeat-session.jsonl",
+						cwd: "/tmp",
+						prompt: "work",
+						schedule: { kind: "interval", expression: "1m", intervalMs: 60000 },
+						createdAt: new Date(0).toISOString(),
+						updatedAt: new Date(0).toISOString(),
+						runCount: 0,
+					},
+				},
+			],
+		});
+		try {
+			await invoke("refreshSavedSessions", h.view);
+			expect(h.request.mock.calls[0]![0]).toMatchObject({
+				scopeSessionId: root.id,
+				anchors: expect.arrayContaining([root.id, child.sessionId, root.path, "heartbeat-session"]),
+			});
+			expect(h.persistent.scopeFrames).toHaveLength(1);
+			expect(h.persistent.scopeRootSummary?.sessionId).toBe(root.id);
+			expect(ids(h.view)).toEqual([child.sessionId]);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
 	});
 });
 
@@ -1315,6 +2824,32 @@ describe("agents view reply delivery on inactive sessions", () => {
 			submit,
 		});
 		expect(submit).toHaveBeenCalledWith("expanded paste body", "followUp");
+	});
+
+	it.each([
+		["saved scope", "/tmp/scope.jsonl", "/tmp/scope.jsonl"],
+		["scope without a file", null, undefined],
+		["unscoped", undefined, undefined],
+	] as const)("PAPI-29: New uses the resolved %s, not the selected row", async (_case, scopeFile, parent) => {
+		const config = { cwd: "/tmp/launch" };
+		const request = vi.fn(async (_command: object) => ({ success: true, data: summary() }));
+		const self = {
+			options: { config },
+			scopeRootSummary: scopeFile === undefined ? undefined : summary({ sessionFile: scopeFile ?? undefined }),
+			persistentState: { query: "prior search" },
+			rows: [{ summary: summary({ sessionFile: "/tmp/highlighted.jsonl" }) }],
+			selectedIndex: 0,
+			connectDedicatedClient: async () => ({ close: vi.fn(), request }),
+			setStatusMessage: vi.fn(),
+			selectSummary: vi.fn(),
+			finish: vi.fn(),
+		};
+		expect(await invoke("createNewSession", self)).toBe(true);
+		const command = request.mock.calls[0]?.[0];
+		expect(command).toMatchObject({ type: "create", config });
+		if (parent) expect(command).toHaveProperty("rosterParentSession", parent);
+		else expect(command).not.toHaveProperty("rosterParentSession");
+		expect(self.persistentState.query).toBe(parent ? "" : "prior search");
 	});
 
 	// [the view finishes mid-create, the requests the dedicated connection carries]

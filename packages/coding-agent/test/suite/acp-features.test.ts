@@ -40,6 +40,7 @@ interface AcpFixture {
 	updates: any[];
 	sessionId: string;
 	metaOf: (key: string) => any[];
+	close: () => Promise<void>;
 }
 
 /**
@@ -62,7 +63,7 @@ async function connectAcp(harness: Harness, existing?: InProcessAgentConnection)
 	const toClient = new TransformStream<Uint8Array, Uint8Array>();
 	const updates: any[] = [];
 
-	void runAcpModeWithConnection(connection, {
+	const modeDone = runAcpModeWithConnection(connection, {
 		stream: acp.ndJsonStream(toClient.writable, toAgent.readable),
 	} as any);
 
@@ -80,6 +81,11 @@ async function connectAcp(harness: Harness, existing?: InProcessAgentConnection)
 	return {
 		agent,
 		updates,
+		close: async () => {
+			handle.close();
+			await toAgent.writable.close().catch(() => undefined);
+			await modeDone;
+		},
 		sessionId: session.sessionId,
 		metaOf: (key: string) =>
 			updates
@@ -149,6 +155,33 @@ function rematerialize(messages: AgentMessage[]): AgentMessage[] {
 }
 
 describe("ACP mode preserves prime-agent features", () => {
+	it("PAPI-71 #3363/#3367: reports final truncation without leaking into later commands", async () => {
+		const harness = await createHarness();
+		let fixture: AcpFixture | undefined;
+		try {
+			harness.setResponses([
+				fauxAssistantMessage("partial answer", { stopReason: "length" }),
+				fauxAssistantMessage("complete answer"),
+			]);
+			fixture = await connectAcp(harness);
+			const { agent, sessionId } = fixture;
+			const prompt = (text: string) =>
+				agent.request("session/prompt", {
+					sessionId,
+					prompt: [{ type: "text", text }],
+				});
+			const truncated = await prompt("answer");
+			const following = await prompt("/compact");
+			const normal = await prompt("answer again");
+			expect(following.stopReason).toBe("end_turn");
+			expect(normal.stopReason).toBe("end_turn");
+			expect(truncated.stopReason).toBe("max_tokens");
+		} finally {
+			await fixture?.close();
+			harness.cleanup();
+		}
+	});
+
 	it("streams IPython execution as an execute tool call with its cell source", async () => {
 		const harness = await createHarness({ tools: [ipythonTool as never] });
 		harness.setResponses([

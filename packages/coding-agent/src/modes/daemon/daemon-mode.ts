@@ -247,6 +247,8 @@ import {
 	writeRlmSubagentDisplayEntry,
 } from "./rlm-subagent-display.js";
 import { serializeSavedSessionInfo } from "./saved-session-info.js";
+import { savedSessionPage } from "./saved-session-page.js";
+import { resolveRosterCreateScope } from "./scoped-session-create.js";
 import {
 	createSnapshotTranscriptChunks,
 	SNAPSHOT_TARGET_CHUNK_BYTES,
@@ -1780,7 +1782,9 @@ export class AgentDaemon {
 		command: Extract<DaemonCommand, { type: "create" }>,
 		runtimeOpenGuard?: RuntimeOpenGuard,
 	): Promise<ActiveSessionState> {
+		const scope = await resolveRosterCreateScope(command);
 		const config = mergeAgentSessionRuntimeConfig(this.options.defaultSessionConfig, command.config);
+		if (scope) config.cwd = scope.cwd;
 		if (!config.cwd) {
 			throw new Error("Active session config is missing cwd");
 		}
@@ -1916,6 +1920,7 @@ export class AgentDaemon {
 					: command.continueRecent
 						? SessionManager.continueRecent(cwd, config.sessionDir)
 						: SessionManager.create(cwd, config.sessionDir);
+			if (scope) sessionManager.newSession({ rosterParentSession: scope.path });
 		} catch (error) {
 			sessionLease?.release();
 			releaseOpenReservation();
@@ -1991,6 +1996,7 @@ export class AgentDaemon {
 				await runtime.dispose().catch(() => undefined);
 				throw new RuntimeOpenCancelledError();
 			}
+			if (scope) sessionManager.flushNow();
 			const state = await this.addRuntime(
 				runtime,
 				command.name,
@@ -4169,7 +4175,8 @@ export class AgentDaemon {
 				});
 			}
 
-			case "list_saved_sessions": {
+			case "list_saved_sessions":
+			case "list_saved_sessions_page": {
 				let activeSessionId: string | undefined;
 				let cwd: string;
 				let sessionDir: string | undefined;
@@ -4182,29 +4189,30 @@ export class AgentDaemon {
 					cwd = resolve(command.cwd);
 					sessionDir = command.sessionDir;
 				}
-				const callbacks = command.id
-					? {
-							onProgress: (loaded: number, total: number) => {
-								this.write(client, {
-									id: command.id,
-									type: "session_list_progress",
-									command: "list_saved_sessions",
-									...(activeSessionId ? { activeSessionId } : {}),
-									loaded,
-									total,
-								});
-							},
-							onSession: (session: SessionInfo) => {
-								this.write(client, {
-									id: command.id,
-									type: "session_list_item",
-									command: "list_saved_sessions",
-									...(activeSessionId ? { activeSessionId } : {}),
-									session: serializeSavedSessionInfo(session),
-								});
-							},
-						}
-					: undefined;
+				const callbacks =
+					command.type === "list_saved_sessions" && command.id
+						? {
+								onProgress: (loaded: number, total: number) => {
+									this.write(client, {
+										id: command.id,
+										type: "session_list_progress",
+										command: "list_saved_sessions",
+										...(activeSessionId ? { activeSessionId } : {}),
+										loaded,
+										total,
+									});
+								},
+								onSession: (session: SessionInfo) => {
+									this.write(client, {
+										id: command.id,
+										type: "session_list_item",
+										command: "list_saved_sessions",
+										...(activeSessionId ? { activeSessionId } : {}),
+										session: serializeSavedSessionInfo(session),
+									});
+								},
+							}
+						: undefined;
 				const savedSessions =
 					command.scope === "current"
 						? await SessionManager.list(cwd, sessionDir, callbacks)
@@ -4214,6 +4222,8 @@ export class AgentDaemon {
 					...(callbacks ? { onSession: callbacks.onSession } : {}),
 					log: (message) => this.log(message),
 				});
+				if (command.type === "list_saved_sessions_page")
+					return success(command.id, command.type, savedSessionPage(sessions, command));
 				return success(command.id, "list_saved_sessions", {
 					sessions: sessions.map(serializeSavedSessionInfo),
 				});
@@ -7311,6 +7321,21 @@ export class AgentDaemon {
 				this.observeRosterChildUpdate(state, message.event.child);
 				return;
 			}
+			// A bound child emits its own notes. Its parent's run snapshot can still
+			// say "done" during a follow-up and retain notes from previous work.
+			if (state.runtime.metadata.kind === "subagent") {
+				const event = message.event;
+				if (event.type === "rlm_progress_note") {
+					state.rlmProgressNote =
+						state.runtime.session.isSessionActive && event.message.trim() ? event.message : undefined;
+				} else if (event.type === "agent_start" || event.type === "agent_end") {
+					delete state.rlmProgressNote;
+				}
+				if (event.type === "rlm_progress_note" || event.type === "agent_start" || event.type === "agent_end") {
+					this.scheduleRosterFlush(state);
+					return;
+				}
+			}
 			if (!ROSTER_SESSION_EVENT_TRIGGERS.has(message.event.type)) return;
 		} else if (
 			message.type !== "session_status" &&
@@ -7319,12 +7344,15 @@ export class AgentDaemon {
 		) {
 			return;
 		}
+		if (message.type === "session_replaced") delete state.rlmProgressNote;
 		this.scheduleRosterFlush(state);
 	}
 
 	private observeRosterChildUpdate(state: ActiveSessionState, child: AgentConnectionRlmChildAgentSnapshot): void {
-		const bound = child.activeSessionId !== undefined || this.hasSessionForRlmChild(state, child.id);
-		const entry = this.queuedChildRosterEntry(state, child);
+		const childState = this.sessionForRlmChild(state, child.id);
+		const progressNote = child.status === "running" && child.progressNote?.trim() ? child.progressNote : undefined;
+		const bound = child.activeSessionId !== undefined || childState !== undefined;
+		const entry = this.queuedChildRosterEntry(state, child, progressNote);
 		if (!bound && (child.status === "queued" || child.status === "running")) {
 			this.rosterReporter.queuedChildren.set(entry.agentId, entry);
 		} else {
@@ -7333,19 +7361,20 @@ export class AgentDaemon {
 		this.scheduleRosterFlush(state);
 	}
 
-	private hasSessionForRlmChild(parentState: ActiveSessionState, childId: string): boolean {
+	private sessionForRlmChild(parentState: ActiveSessionState, childId: string): ActiveSessionState | undefined {
 		for (const candidate of this.sessions.values()) {
 			const metadata = candidate.runtime.metadata;
 			if (metadata.rlmChildId === childId && metadata.parentActiveSessionId === parentState.activeSessionId) {
-				return true;
+				return candidate;
 			}
 		}
-		return false;
+		return undefined;
 	}
 
 	private queuedChildRosterEntry(
 		state: ActiveSessionState,
 		child: AgentConnectionRlmChildAgentSnapshot,
+		progressNote: string | undefined,
 	): WorkerRosterEntry {
 		const parentSession = state.runtime.session;
 		const summary: RosterSessionSummary = {
@@ -7367,6 +7396,7 @@ export class AgentDaemon {
 			parentSessionId: parentSession.sessionId,
 			parentSessionPath: parentSession.sessionFile,
 			rlmChildId: child.id,
+			...(progressNote !== undefined ? { progressNote } : {}),
 		};
 		return { agentId: rosterAgentIdForSummary(summary), queuedChild: true, summary };
 	}

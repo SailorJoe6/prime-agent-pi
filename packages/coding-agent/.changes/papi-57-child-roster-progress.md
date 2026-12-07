@@ -1,0 +1,1 @@
+- Added wrapped progress notes beneath the selected running child in `/agents`.

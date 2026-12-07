@@ -24,6 +24,7 @@ import {
 	AGENT_MESSAGE_DISPLAY_MIME,
 	ATTACHMENT_DISPLAY_MIME,
 	BASH_ACTIVITY_DISPLAY_MIME,
+	BASH_COMMAND_DISPLAY_MIME,
 	createDeferred,
 	createKernelStartupAbortError,
 	DEFAULT_MAX_OUTPUT_CHARS,
@@ -44,6 +45,7 @@ import {
 	KERNEL_BUSY_REUSE_WAIT_MS,
 	KERNEL_SHUTDOWN_TIMEOUT_MS,
 	type KernelAttachment,
+	type KernelBashCommands,
 	KernelBusyAfterInterruptError,
 	type KernelDiffDisplay,
 	type KernelManagerOptions,
@@ -174,6 +176,7 @@ interface ActiveExecution {
 	diffs: KernelDiffDisplay[];
 	attachments: KernelAttachment[];
 	sentAgentMessages: KernelSentAgentMessage[];
+	bashCommands?: KernelBashCommands;
 	/** Stream text without this execution's id: user threads, other cells' leftovers, raw fd writes. */
 	backgroundOutput: string;
 	backgroundOutputTruncated: boolean;
@@ -450,6 +453,7 @@ export class ReplKernelManager {
 				...this.options.env,
 				...(process.platform === "win32" ? { PYTHONUTF8: "1" } : {}),
 				PRIME_AGENT_KERNEL_OWNER_PID: String(process.pid),
+				PRIME_AGENT_BASH_COMPLETION_NOTICES: this.options.hostHandlers?.["bash.completed"] ? "1" : "0",
 			},
 			stdio: ["pipe", "pipe", "pipe"],
 		});
@@ -1071,6 +1075,25 @@ export class ReplKernelManager {
 			}
 			const sentAgentMessage = parseSentAgentMessage(data[AGENT_MESSAGE_DISPLAY_MIME]);
 			if (sentAgentMessage) execution.sentAgentMessages.push(sentAgentMessage);
+			const launch = data[BASH_COMMAND_DISPLAY_MIME];
+			if (
+				!execution.settled &&
+				isRecord(launch) &&
+				typeof launch.command === "string" &&
+				launch.command.length > 0 &&
+				typeof launch.lines === "number" &&
+				Number.isSafeInteger(launch.lines) &&
+				launch.lines >= 0
+			) {
+				const summary = execution.bashCommands;
+				if (summary) {
+					summary.count += 1;
+					summary.lines = Math.min(Number.MAX_SAFE_INTEGER, summary.lines + launch.lines);
+				} else {
+					// Keep at most the runtime cap of 1000 Unicode code points (up to 2000 UTF-16 units).
+					execution.bashCommands = { first: launch.command.slice(0, 2000), count: 1, lines: launch.lines };
+				}
+			}
 		} else if (type === "error") {
 			execution.error = {
 				ename: typeof event.ename === "string" ? event.ename : "Error",
@@ -1345,6 +1368,7 @@ export class ReplKernelManager {
 				diffs: execution.diffs.length > 0 ? execution.diffs : undefined,
 				attachments: execution.attachments.length > 0 ? execution.attachments : undefined,
 				sentAgentMessages: execution.sentAgentMessages.length > 0 ? execution.sentAgentMessages : undefined,
+				bashCommands: execution.bashCommands,
 				backgroundOutput: backgroundOutput.length > 0 ? backgroundOutput : undefined,
 				error: execution.error,
 				status,

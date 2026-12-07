@@ -16,7 +16,12 @@ import { describe, expect, it } from "vitest";
 import { assembleBinaryArchives } from "../../../scripts/assemble-release-archives.mjs";
 
 const platform = "linux-x64-musl-baseline";
-const sourcePackage = { name: "prime-agent", version: "0.9.8", description: "Legacy fixture" };
+const sourcePackage = {
+	name: "prime-agent",
+	version: "0.9.8",
+	description: "Source fixture",
+	piRelease: { publicVersion: "0.10.0.2" },
+};
 const provenance = { sourceSha: "a".repeat(40), catalogSha: "b".repeat(40) };
 const preview = {
 	...provenance,
@@ -141,40 +146,43 @@ describe("assembleBinaryArchives (PAPI-61)", () => {
 			version: "0.10.2.10-preview.3",
 			file: "prime-agent-pi-0.10.2.10-preview.3-linux-x64-musl-baseline.tar.gz",
 		},
-	])("assembles the $piRelease.channel Pi identity into the archive and its entry", ({ piRelease, version, file }) => {
-		withCompiledTarget(({ binaryDir, artifactsDir, source, unpacked, files }) => {
-			const archives = assembleBinaryArchives({ binaryDir, artifactsDir, version, piRelease, requireAll: false });
-			expect(readdirSync(artifactsDir)).toEqual([file]);
-			const archive = join(artifactsDir, file);
-			execFileSync("tar", ["-xzf", archive, "-C", unpacked]);
-			const identity = { ...piRelease, platform };
-			const binary = join(unpacked, "prime-agent");
-			expect(statSync(binary).mode & 0o111).not.toBe(0);
-			expect(archives).toEqual([
-				{ ...identity, file, sha256: sha256(archive), executableSha256: sha256(join(source, "prime-agent")) },
-			]);
-			expect(sha256(binary)).toBe(sha256(join(source, "prime-agent")));
-			expect(readdirSync(unpacked).sort()).toEqual(
-				["pi-release.json", ...topLevelFiles(files).filter((name) => name !== "install.sh")].sort(),
-			);
-			expect(readJson(join(unpacked, "package.json"))).toEqual({
-				...sourcePackage,
-				version,
-				description: "Prime Agent Pi",
-				piRelease: identity,
-			});
-			expect(readJson(join(unpacked, "pi-release.json"))).toEqual(identity);
-			expect(existsSync(join(source, "pi-release.json"))).toBe(false);
-			for (const [name, content] of Object.entries(files)) {
-				expect(readFileSync(join(source, name), "utf8"), name).toBe(content);
-				if (name !== "package.json" && name !== "install.sh") {
-					expect(readFileSync(join(unpacked, name), "utf8"), name).toBe(content);
+	])(
+		"PAPI-67 assembles the $piRelease.channel public identity with encoded npm metadata",
+		({ piRelease, version, file }) => {
+			withCompiledTarget(({ binaryDir, artifactsDir, source, unpacked, files }) => {
+				const archives = assembleBinaryArchives({ binaryDir, artifactsDir, version, piRelease, requireAll: false });
+				expect(readdirSync(artifactsDir)).toEqual([file]);
+				const archive = join(artifactsDir, file);
+				execFileSync("tar", ["-xzf", archive, "-C", unpacked]);
+				const identity = { ...piRelease, platform };
+				const binary = join(unpacked, "prime-agent");
+				expect(statSync(binary).mode & 0o111).not.toBe(0);
+				expect(archives).toEqual([
+					{ ...identity, file, sha256: sha256(archive), executableSha256: sha256(join(source, "prime-agent")) },
+				]);
+				expect(sha256(binary)).toBe(sha256(join(source, "prime-agent")));
+				expect(readdirSync(unpacked).sort()).toEqual(
+					["pi-release.json", ...topLevelFiles(files).filter((name) => name !== "install.sh")].sort(),
+				);
+				expect(readJson(join(unpacked, "package.json"))).toEqual({
+					...sourcePackage,
+					version: piRelease.packageVersion,
+					description: "Prime Agent Pi",
+					piRelease: identity,
+				});
+				expect(readJson(join(unpacked, "pi-release.json"))).toEqual(identity);
+				expect(existsSync(join(source, "pi-release.json"))).toBe(false);
+				for (const [name, content] of Object.entries(files)) {
+					expect(readFileSync(join(source, name), "utf8"), name).toBe(content);
+					if (name !== "package.json" && name !== "install.sh") {
+						expect(readFileSync(join(unpacked, name), "utf8"), name).toBe(content);
+					}
 				}
-			}
-		});
-	});
+			});
+		},
+	);
 
-	it("keeps the legacy archive layout and entry when Pi identity is omitted", () => {
+	it("PAPI-67 keeps the legacy archive identity instead of the copied source Pi identity", () => {
 		withCompiledTarget(({ binaryDir, artifactsDir, source, unpacked, files }) => {
 			const version = "0.9.9-preview.2";
 			const file = "prime-agent-0.9.9-preview.2-linux-x64-musl-baseline.tar.gz";
@@ -186,7 +194,8 @@ describe("assembleBinaryArchives (PAPI-61)", () => {
 				{ platform, file, sha256: sha256(archive), executableSha256: sha256(join(source, "prime-agent")) },
 			]);
 			expect(readdirSync(unpacked).sort()).toEqual(topLevelFiles(files).sort());
-			expect(readJson(join(unpacked, "package.json"))).toEqual({ ...sourcePackage, version });
+			const { piRelease: _sourceIdentity, ...legacyPackage } = sourcePackage;
+			expect(readJson(join(unpacked, "package.json"))).toEqual({ ...legacyPackage, version });
 		});
 	});
 

@@ -1,19 +1,24 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import {
 	chmodSync,
 	existsSync,
+	type FSWatcher,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
+	watch,
 	writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { promisify } from "node:util";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR, getCronJobsPath } from "../src/config.js";
 import { AgentCronJobStore } from "../src/core/cron-jobs.js";
 import { readActiveOrphanProcesses } from "../src/core/orphan-process-journal.js";
@@ -37,6 +42,13 @@ import { encodePrivateFrame, PrivateFrameDecoder } from "../src/modes/session-wo
 const cliPath = resolve(__dirname, "../src/cli.ts");
 const tsxPath = resolve(__dirname, "../../../node_modules/tsx/dist/cli.mjs");
 const blockingProcessPath = resolve(__dirname, "fixtures/blocking-process.mjs");
+const kernelVenv = resolve(__dirname, "../../../prime-agent-runtime/.kernel-venv");
+const kernelEnv = {
+	PRIME_AGENT_KERNEL_PYTHON: join(kernelVenv, process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
+	PRIME_AGENT_KERNEL_VENV: kernelVenv,
+	PYTHONPATH: resolve(__dirname, "../../../prime-agent-runtime/src"),
+};
+const execFileAsync = promisify(execFile);
 const tempDirs: string[] = [];
 const children = new Set<ChildProcess>();
 const workerPids = new Set<number>();
@@ -101,6 +113,11 @@ function spawnSupervisor(
 	extraArgs: readonly string[] = [],
 	extraEnv: NodeJS.ProcessEnv = {},
 ): ChildProcess {
+	for (const [key, value] of Object.entries(kernelEnv)) {
+		if (!process.env[key] || resolve(process.env[key]) !== value || !existsSync(value)) {
+			throw new Error(`Daemon test runner is not isolated: ${key} must be ${value}`);
+		}
+	}
 	daemonSockets.add(socketPath);
 	const child = spawn(
 		process.execPath,
@@ -108,8 +125,16 @@ function spawnSupervisor(
 		{
 			cwd,
 			env: {
-				...process.env,
+				...Object.fromEntries(
+					Object.entries(process.env).filter(
+						([key]) =>
+							!key.startsWith("PRIME_AGENT_INTERNAL_") &&
+							!key.startsWith("RLM_") &&
+							key !== "PRIME_AGENT_KERNEL_OWNER_PID",
+					),
+				),
 				...extraEnv,
+				...kernelEnv,
 				[ENV_AGENT_DIR]: agentDir,
 				PI_OFFLINE: "1",
 				TSX_TSCONFIG_PATH: resolve(__dirname, "../../../tsconfig.json"),
@@ -307,6 +332,305 @@ async function startBlockingBash(client: DaemonClient, activeSessionId: string, 
 }
 
 describe("daemon supervisor resident workers", () => {
+	beforeAll(async () => {
+		for (const [key, value] of Object.entries(kernelEnv)) vi.stubEnv(key, value);
+		if (!existsSync(kernelEnv.PYTHONPATH)) throw new Error("Missing checkout-local Python runtime source");
+		// Only the preparation child may bootstrap; the test runner stays fully pinned.
+		await execFileAsync(process.execPath, [tsxPath, resolve(__dirname, "../src/core/kernel/bootstrap-cli.ts")], {
+			cwd: resolve(__dirname, ".."),
+			env: { ...process.env, ...kernelEnv, PRIME_AGENT_KERNEL_PYTHON: "" },
+			timeout: 110_000,
+		});
+	}, 120_000);
+
+	afterAll(() => vi.unstubAllEnvs());
+
+	it.each(["live", "completed while disconnected"])(
+		"PAPI-25 recovers a persistent shell after daemon stop/start: %s",
+		{ tags: ["kernel-heavy"] },
+		async (phase) => {
+			const directory = tempDir();
+			const agentDir = join(directory, "agent");
+			const sessionDir = join(agentDir, "sessions");
+			const socketPath = join(tmpdir(), `papi25-${randomUUID().slice(0, 8)}.sock`);
+			const extensionPath = join(directory, "faux.ts");
+			const countPath = join(directory, "launches");
+			const reportPath = join(directory, "report.json");
+			const manager = SessionManager.create(directory, sessionDir);
+			manager.appendMessage({ role: "user", content: "legacy saved session", timestamp: 1 });
+			manager.flushNow();
+			const sessionFile = manager.getSessionFile();
+			const artifactDir = manager.getSessionArtifactDir();
+			if (!sessionFile || !artifactDir) throw new Error("Missing saved session fixture");
+
+			// The disposable provider executes only the requested real ipython cell.
+			writeFileSync(
+				extensionPath,
+				`
+import { fauxAssistantMessage, fauxToolCall, getApiProvider, registerFauxProvider } from ${JSON.stringify(resolve(__dirname, "../../ai/src/index.ts"))};
+import type { ExtensionAPI } from ${JSON.stringify(resolve(__dirname, "../src/core/extensions/index.ts"))};
+export default function (pi: ExtensionAPI) {
+ const faux = registerFauxProvider({ provider: "papi25-faux", api: "papi25-faux", models: [{ id: "local" }] });
+ const api = getApiProvider(faux.api)!;
+ pi.registerProvider("papi25-faux", {
+  baseUrl: faux.getModel().baseUrl, apiKey: "local-faux-only", api: faux.api, models: [...faux.models],
+  streamSimple(model, context, options) {
+   const last = context.messages.at(-1);
+   const text = last?.role === "user" ? last.content.filter(p => p.type === "text").map(p => p.text).join("") : "";
+   faux.setResponses([text.startsWith("cell:")
+    ? fauxAssistantMessage(fauxToolCall("ipython", { code: text.slice(5) }), { stopReason: "toolUse" })
+    : fauxAssistantMessage("cell complete")]);
+   return api.streamSimple(model, context, options);
+  }
+ });
+}
+`,
+			);
+			const config = {
+				cwd: directory,
+				agentDir,
+				sessionDir,
+				provider: "papi25-faux",
+				model: "local",
+				extensions: [extensionPath],
+				noSkills: true,
+				noContextFiles: true,
+				noPromptTemplates: true,
+				noThemes: true,
+				tools: ["ipython"],
+				telemetryDisabled: true as const,
+			};
+			const supervisors: ChildProcess[] = [];
+			const clients: DaemonClient[] = [];
+			const sockets = new Set<Socket>();
+			const gate = createServer();
+			gate.on("connection", (socket) => {
+				sockets.add(socket);
+				socket.on("close", () => sockets.delete(socket));
+			});
+			const cancellation = new AbortController();
+			const failureSignal = cancellation.signal;
+			const bounded = <T>(event: Promise<T>): Promise<T> => {
+				const deadline = AbortSignal.timeout(10_000);
+				return new Promise<T>((resolveEvent, reject) => {
+					const onAbort = () => reject(new Error("Timed out waiting for owned fixture event"));
+					deadline.addEventListener("abort", onAbort, { once: true });
+					event.then(resolveEvent, reject).finally(() => deadline.removeEventListener("abort", onAbort));
+				});
+			};
+			const gateConnected = once(gate, "connection", { signal: failureSignal });
+			// Report failure through the awaited path, even if provisioning fails first.
+			void gateConnected.catch(() => undefined);
+			const transientGate = createServer();
+			transientGate.on("connection", (socket) => {
+				sockets.add(socket);
+				socket.on("close", () => sockets.delete(socket));
+			});
+			const transientConnected = once(transientGate, "connection", { signal: failureSignal });
+			void transientConnected.catch(() => undefined);
+			let completed: Promise<void> | undefined;
+			let resultWatcher: FSWatcher | undefined;
+			const start = async () => {
+				failureSignal.throwIfAborted();
+				const supervisor = spawnSupervisor(agentDir, socketPath, directory);
+				supervisors.push(supervisor);
+				// Startup logs this line only after listen and initial recovery finish.
+				await bounded(
+					new Promise<void>((resolveReady, reject) => {
+						const onData = () => {
+							if (childDiagnostics.get(supervisor)?.stderr.includes(`listening on ${socketPath}`)) {
+								cleanup();
+								resolveReady();
+							}
+						};
+						const onExit = () => {
+							cleanup();
+							reject(new Error(`Daemon exited before ready: ${childDiagnostics.get(supervisor)?.stderr}`));
+						};
+						const onAbort = () => {
+							cleanup();
+							reject(new Error("Daemon did not become ready"));
+						};
+						const cleanup = () => {
+							supervisor.stderr?.off("data", onData);
+							supervisor.off("exit", onExit);
+							failureSignal.removeEventListener("abort", onAbort);
+						};
+						failureSignal.addEventListener("abort", onAbort, { once: true });
+						supervisor.stderr?.on("data", onData);
+						supervisor.once("exit", onExit);
+						onData();
+					}),
+				);
+				const client = new DaemonClient(socketPath);
+				clients.push(client);
+				await client.connect();
+				try {
+					await client.waitForHello();
+				} catch (error) {
+					throw new Error(
+						`${String(error)}\n${childDiagnostics.get(supervisor)?.stderr}\n${readDaemonLogs(agentDir)}`,
+					);
+				}
+				return { supervisor, client };
+			};
+			const open = async (client: DaemonClient) => {
+				const response = await client.request({ type: "create", sessionPath: sessionFile, config });
+				if (!response.success) throw new Error(response.error);
+				const summary = requireSummary(response.data);
+				expect(summary.sessionId).toBe(manager.getSessionId());
+				expect(summary.sessionFile).toBe(sessionFile);
+				return summary.activeSessionId ?? summary.id;
+			};
+			const cell = async (client: DaemonClient, activeSessionId: string, code: string) => {
+				const response = await client.request({
+					type: "prompt_and_wait",
+					activeSessionId,
+					message: `cell:${code}`,
+				});
+				if (!response.success) throw new Error(response.error);
+				const messages = await client.request({ type: "get_messages", activeSessionId });
+				if (!messages.success) throw new Error(messages.error);
+				const results = (messages.data as { messages: AgentMessage[] }).messages.filter(
+					(message) => message.role === "toolResult" && message.toolName === "ipython",
+				);
+				expect(results.length, JSON.stringify(messages.data)).toBeGreaterThan(0);
+				expect(results.at(-1), JSON.stringify(results.at(-1))).toMatchObject({
+					isError: false,
+					details: { status: "ok" },
+				});
+			};
+			try {
+				await new Promise<void>((resolveListen) => gate.listen(0, "127.0.0.1", resolveListen));
+				await new Promise<void>((resolveListen) => transientGate.listen(0, "127.0.0.1", resolveListen));
+				const address = gate.address();
+				if (!address || typeof address === "string") throw new Error("Missing TCP gate address");
+				const script = `const fs = require("node:fs"); const net = require("node:net");
+fs.appendFileSync(${JSON.stringify(countPath)}, "launch\\n");
+process.stdout.write("before\\n");
+const gate = net.connect(${address.port}, "127.0.0.1");
+gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)); });`;
+				const command = [process.execPath, "-e", script].map(quoteShellArgument).join(" ");
+				const transientAddress = transientGate.address();
+				if (!transientAddress || typeof transientAddress === "string") throw new Error("Missing transient gate");
+				const transientCommand = [
+					process.execPath,
+					"-e",
+					`require("node:net").connect(${transientAddress.port}, "127.0.0.1");`,
+				]
+					.map(quoteShellArgument)
+					.join(" ");
+				const first = await start();
+				const firstActiveId = await open(first.client);
+				await cell(
+					first.client,
+					firstActiveId,
+					[
+						"import json, os",
+						"from pathlib import Path",
+						"legacy_value = 41",
+						`job = bash(${JSON.stringify(command)}, persistent=True)`,
+						`transient_job = bash(${JSON.stringify(transientCommand)})`,
+						`Path(${JSON.stringify(reportPath)}).write_text(json.dumps({'id': job.shell_id, 'pid': os.getpid()}))`,
+					].join("\n"),
+				);
+				const [jobSocket] = (await bounded(gateConnected)) as [Socket];
+				const [transientSocket] = (await bounded(transientConnected)) as [Socket];
+				const transientClosed = once(transientSocket, "close", { signal: failureSignal });
+				void transientClosed.catch(() => undefined);
+				const original = JSON.parse(readFileSync(reportPath, "utf8")) as { id: string; pid: number };
+				expect(getPsProcessStartId(original.pid)).toEqual(expect.any(String));
+				const resultDir = join(artifactDir, "persistent-shells", manager.getSessionId(), original.id);
+				failureSignal.throwIfAborted();
+				completed = new Promise<void>((resolveResult, reject) => {
+					const onAbort = () => reject(new Error("Persistent shell did not publish its result"));
+					failureSignal.addEventListener("abort", onAbort, { once: true });
+					resultWatcher = watch(resultDir, (_event, filename) => {
+						if (filename === "result.json" && existsSync(join(resultDir, "result.json"))) {
+							failureSignal.removeEventListener("abort", onAbort);
+							resolveResult();
+						}
+					});
+				});
+				void completed.catch(() => undefined);
+				expect((await first.client.request({ type: "shutdown" })).success).toBe(true);
+				first.client.close();
+				await waitForExit(first.supervisor);
+				expect(first.supervisor.exitCode).toBe(0);
+				expect(getPsProcessStartId(original.pid)).toBeUndefined();
+				await bounded(transientClosed);
+				if (phase === "completed while disconnected") {
+					jobSocket.end("release");
+					await bounded(completed);
+				}
+				const second = await start();
+				const secondActiveId = await open(second.client);
+				await cell(
+					second.client,
+					secondActiveId,
+					[
+						"from rlm import recover_shell",
+						"import json, os",
+						"from pathlib import Path",
+						`job = recover_shell(${JSON.stringify(original.id)})`,
+						`Path(${JSON.stringify(reportPath)}).write_text(json.dumps({'id': job.shell_id, 'live': job.poll() is None, 'output': job.output(), 'legacy': legacy_value, 'pid': os.getpid()}))`,
+					].join("\n"),
+				);
+				const recovered = JSON.parse(readFileSync(reportPath, "utf8")) as {
+					id: string;
+					live: boolean;
+					output: string;
+					legacy: number;
+					pid: number;
+				};
+				expect(recovered).toMatchObject({ id: original.id, live: phase === "live", legacy: 41 });
+				expect(recovered.pid).not.toBe(original.pid);
+				expect(recovered.output).toContain("before");
+				if (phase === "live") jobSocket.end("release");
+				await cell(
+					second.client,
+					secondActiveId,
+					[
+						"result = await job",
+						`Path(${JSON.stringify(reportPath)}).write_text(json.dumps({'id': job.shell_id, 'exit': result.exit_code, 'output': result.output}))`,
+					].join("\n"),
+				);
+				expect(JSON.parse(readFileSync(reportPath, "utf8"))).toEqual({
+					id: original.id,
+					exit: 7,
+					output: "before\nafter\n",
+				});
+				expect(readFileSync(countPath, "utf8")).toBe("launch\n");
+			} finally {
+				for (const socket of sockets) socket.end("release");
+				if (completed) await bounded(completed).catch(() => undefined);
+				cancellation.abort();
+				resultWatcher?.close();
+				for (const client of clients) {
+					try {
+						await client.request({ type: "shutdown", force: true });
+					} catch {
+						/* Already stopped. */
+					}
+					client.close();
+				}
+				for (const supervisor of supervisors) {
+					if (supervisor.exitCode === null && supervisor.signalCode === null) supervisor.kill("SIGTERM");
+					await waitForExit(supervisor);
+					children.delete(supervisor);
+				}
+				for (const socket of sockets) socket.destroy();
+				await new Promise<void>((resolveClose, reject) =>
+					gate.close((error) => (error ? reject(error) : resolveClose())),
+				);
+				await new Promise<void>((resolveClose, reject) =>
+					transientGate.close((error) => (error ? reject(error) : resolveClose())),
+				);
+				daemonSockets.delete(socketPath);
+			}
+		},
+	);
+
 	it("accepts the canonical socket path when launched with duplicate slashes", async () => {
 		if (process.platform === "win32") return;
 		const root = tempDir();

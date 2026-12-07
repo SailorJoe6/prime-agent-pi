@@ -4,6 +4,7 @@ import { collectSubagentDescendantSummaries } from "../../agents-view/agents-vie
 import { type AgentRosterStatus, classifyAgentStatus } from "../../daemon/agent-roster.js";
 import { classifySessionRosterStatus, type SessionSummary } from "../../daemon/daemon-session-list.js";
 import { theme } from "../theme/theme.js";
+import type { FactoryRunCounts } from "./factory-page.js";
 import { keyText } from "./keybinding-hints.js";
 
 export interface SubagentSummaryCounts {
@@ -67,6 +68,7 @@ export class SubagentSummaryLine implements Component, Focusable {
 	focused = false;
 	private counts: SubagentSummaryCounts = { total: 0, running: 0, idle: 0, inactive: 0 };
 	private openable = false;
+	private factoryCounts: FactoryRunCounts | undefined;
 
 	onOpen?: () => void;
 	onCancel?: () => void;
@@ -81,6 +83,13 @@ export class SubagentSummaryLine implements Component, Focusable {
 
 	setSubagentCounts(counts: SubagentSummaryCounts): void {
 		this.counts = counts;
+	}
+
+	setFactoryCounts(counts: FactoryRunCounts | undefined): boolean {
+		const next = counts && counts.running + counts.paused > 0 ? counts : undefined;
+		if (this.factoryCounts?.running === next?.running && this.factoryCounts?.paused === next?.paused) return false;
+		this.factoryCounts = next;
+		return true;
 	}
 
 	setOpenable(openable: boolean): void {
@@ -111,6 +120,12 @@ export class SubagentSummaryLine implements Component, Focusable {
 	render(width: number): string[] {
 		if (this.getPickerOpen()) return [];
 		const lines = this.renderInfoLine(width);
+		if (this.factoryCounts) {
+			const { running, paused } = this.factoryCounts;
+			const runningText = theme.fg(running ? "success" : "dim", `Factory: ${running} running`);
+			const pausedText = paused ? theme.fg("warning", ` · ${paused} paused`) : "";
+			lines.push(truncateToWidth(runningText + pausedText, width));
+		}
 		if (this.counts.total === 0) return lines;
 		if (width < 2) return lines;
 		const safeWidth = width;

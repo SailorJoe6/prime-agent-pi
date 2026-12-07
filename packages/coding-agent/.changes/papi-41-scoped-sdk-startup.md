@@ -1,0 +1,3 @@
+- Fixed fresh SDK sessions to wait for an in-scope private default model and explain when it could not be selected.
+- Fixed fresh interactive and headless CLI sessions to honor their requested model scope, report the startup outcome, and save the reason when a private default cannot be selected.
+- Fixed fresh scoped CLI startup to accept a runtime API key for an explicitly named provider and show interactive scope warnings only after model readiness.

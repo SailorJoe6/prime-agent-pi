@@ -4,7 +4,9 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { generateBranchSummary } from "../src/core/compaction/branch-summarization.js";
 import {
+	type CompactionPreparation,
 	type CompactionSettings,
 	compact,
 	DEFAULT_COMPACTION_SETTINGS,
@@ -14,7 +16,12 @@ import {
 	prepareCompaction,
 	shouldCompact,
 } from "../src/core/compaction/index.js";
-import { SUMMARIZATION_SYSTEM_PROMPT, serializeConversation } from "../src/core/compaction/utils.js";
+import { createFileOps, SUMMARIZATION_SYSTEM_PROMPT, serializeConversation } from "../src/core/compaction/utils.js";
+import {
+	createCompactionSummaryMessage,
+	createHarnessDigestMessage,
+	REFINEMENT_NOTICE_CUSTOM_TYPE,
+} from "../src/core/messages.js";
 
 const { completeSimpleMock } = vi.hoisted(() => ({ completeSimpleMock: vi.fn() }));
 vi.mock("@earendil-works/pi-ai", async (importOriginal) => {
@@ -162,6 +169,38 @@ describe("shouldCompact", () => {
 		["the context window is unknown", settings, 95000, 0, false],
 	])("returns %s => %s when %s", (_label, config, contextTokens, contextWindow, expected) => {
 		expect(shouldCompact(contextTokens, contextWindow, config)).toBe(expected);
+	});
+});
+
+describe("PAPI-15 automatic compaction percentage", () => {
+	const settings: CompactionSettings = { enabled: true, reserveTokens: 10000, keepRecentTokens: 20000 };
+
+	it.each([
+		[50, 50000, false],
+		[50, 50001, true],
+		[80, 50001, false],
+		[80, 80001, true],
+		[50.5, 50500, false],
+		[50.5, 50501, true],
+		[1, 40001, false],
+		[1, 40002, true],
+		[100, 90000, false],
+		[100, 90001, true],
+	])("uses %s percent with %s tokens => %s", (thresholdPercent, tokens, expected) => {
+		expect(shouldCompact(tokens, 100000, { ...settings, thresholdPercent })).toBe(expected);
+	});
+
+	it.each([undefined, NaN, Infinity, -1, 0, 100.1])("defaults invalid/unset %s to 95 percent", (thresholdPercent) => {
+		const config = { ...settings, reserveTokens: 1000, thresholdPercent };
+		expect(shouldCompact(95000, 100000, config)).toBe(false);
+		expect(shouldCompact(95001, 100000, config)).toBe(true);
+	});
+
+	it("caps a retention floor above the safe ceiling and still respects disabled compaction", () => {
+		const config = { ...settings, thresholdPercent: 1, keepRecentTokens: 90000 };
+		expect(shouldCompact(90000, 100000, config)).toBe(false);
+		expect(shouldCompact(90001, 100000, config)).toBe(true);
+		expect(shouldCompact(99999, 100000, { ...config, enabled: false })).toBe(false);
 	});
 });
 
@@ -374,6 +413,122 @@ describe("prepareCompaction recency anchor", () => {
 				Math.ceil(SUMMARIZATION_SYSTEM_PROMPT.length / 4) + Math.ceil(text.length / 4) + maxTokens,
 			);
 		}
+	});
+});
+
+it("PAPI-69 requests outstanding work when only the split-turn prefix is summarized", async () => {
+	const discarded = "discarded turn request";
+	const retained = "retained assistant suffix";
+	const prefix = createMessageEntry(createUserMessage(discarded));
+	const suffix = createMessageEntry(createAssistantMessage(`${retained} ${"x".repeat(400)}`));
+	const preparation = prepareCompaction([prefix, suffix], {
+		...DEFAULT_COMPACTION_SETTINGS,
+		keepRecentTokens: 10,
+	});
+	expect(preparation).toMatchObject({ isSplitTurn: true, firstKeptEntryId: suffix.id, messagesToSummarize: [] });
+	expect(preparation!.turnPrefixMessages).toHaveLength(1);
+
+	completeSimpleMock.mockReset().mockResolvedValue(fauxAssistantMessage("prefix summary"));
+	await compact(preparation!, { provider: "faux", id: "faux-1" } as Model<string>, "test-key");
+	expect(completeSimpleMock.mock.calls).toHaveLength(1);
+	const { messages } = completeSimpleMock.mock.calls[0][1] as { messages: Message[] };
+	expect(messages).toHaveLength(1);
+	const wire = extractText(messages);
+	expect(wire).toContain(discarded);
+	expect(wire).not.toContain(retained);
+	const instructions = wire.split("</conversation>")[1] ?? "";
+	expect(instructions).toContain("## Outstanding Work");
+	const section = instructions.split("## Outstanding Work")[1].split("\n## ")[0];
+	for (const requirement of [
+		"subagents",
+		"background bash",
+		"heartbeats",
+		"active goal",
+		"discarded prefix",
+		"still in flight",
+		'"(none)"',
+	]) {
+		expect(section).toContain(requirement);
+	}
+});
+
+describe("PAPI-17 summary context policy", () => {
+	it.each([false, true])("filters disabled harness content in compaction wire requests (split=%s)", async (split) => {
+		const messages: AgentMessage[] = [
+			createUserMessage("ordinary task context"),
+			createHarnessDigestMessage("private-digest"),
+			{
+				role: "custom",
+				customType: REFINEMENT_NOTICE_CUSTOM_TYPE,
+				content: "private-notice",
+				display: false,
+				timestamp: 1,
+			},
+			createCompactionSummaryMessage(
+				"task checkpoint",
+				100,
+				new Date(0).toISOString(),
+				undefined,
+				undefined,
+				"private-embedded-digest",
+			),
+		];
+		const preparation: CompactionPreparation = {
+			firstKeptEntryId: "kept",
+			messagesToSummarize: messages,
+			turnPrefixMessages: split ? messages : [],
+			isSplitTurn: split,
+			tokensBefore: 100,
+			fileOps: createFileOps(),
+			settings: DEFAULT_COMPACTION_SETTINGS,
+		};
+		const before = JSON.stringify(preparation);
+		completeSimpleMock.mockReset().mockResolvedValue(fauxAssistantMessage("summary"));
+		await compact(
+			preparation,
+			{ provider: "faux", id: "faux-1" } as Model<string>,
+			"test-key",
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{ harnessRefinementsEnabled: () => false },
+		);
+		expect(completeSimpleMock.mock.calls).toHaveLength(split ? 2 : 1);
+		for (const call of completeSimpleMock.mock.calls) {
+			const wire = JSON.stringify(call[1]);
+			expect(wire).not.toContain("private-");
+			expect(wire).toContain("ordinary task context");
+			expect(wire).toContain("task checkpoint");
+		}
+		expect(JSON.stringify(preparation)).toBe(before);
+	});
+
+	it("filters disabled notices before branch token slicing and summary requests", async () => {
+		const entries = [
+			createMessageEntry(createUserMessage("ordinary branch task")),
+			createMessageEntry({
+				role: "custom",
+				customType: REFINEMENT_NOTICE_CUSTOM_TYPE,
+				content: "private-notice".repeat(2000),
+				display: false,
+				timestamp: 1,
+			}),
+		];
+		completeSimpleMock.mockReset().mockResolvedValue(fauxAssistantMessage("branch summary"));
+		await generateBranchSummary(entries, {
+			model: { provider: "faux", id: "faux-1", contextWindow: 17000 } as Model<string>,
+			apiKey: "test-key",
+			signal: new AbortController().signal,
+			contextPolicy: { harnessRefinementsEnabled: () => false },
+		});
+		expect(completeSimpleMock.mock.calls).toHaveLength(1);
+		const wire = JSON.stringify(completeSimpleMock.mock.calls[0][1]);
+		expect(wire).toContain("ordinary branch task");
+		expect(wire).not.toContain("private-notice");
 	});
 });
 

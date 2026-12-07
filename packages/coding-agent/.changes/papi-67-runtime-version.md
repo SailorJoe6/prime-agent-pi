@@ -1,0 +1,3 @@
+- Fixed source and packaged Pi version reporting and update checks to use the public release identity independently of npm metadata.
+- Fixed legacy Node tarballs to report their staged version instead of inheriting the source Pi identity.
+- Fixed native archive metadata validation to use encoded npm versions while retaining public install and rollback identities.

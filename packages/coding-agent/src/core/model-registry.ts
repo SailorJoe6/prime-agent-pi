@@ -8,6 +8,7 @@ import {
 	type Api,
 	type AssistantMessageEventStream,
 	type Context,
+	configuredMaxTokens,
 	getModels,
 	getProviders,
 	type KnownProvider,
@@ -344,7 +345,10 @@ function applyModelOverride(model: Model<Api>, override: ModelOverride): Model<A
 	}
 	if (override.input !== undefined) result.input = override.input as ("text" | "image")[];
 	if (override.contextWindow !== undefined) result.contextWindow = override.contextWindow;
-	if (override.maxTokens !== undefined) result.maxTokens = override.maxTokens;
+	if (override.maxTokens !== undefined) {
+		result.maxTokens = override.maxTokens;
+		if (model.api === "openai-completions") Object.assign(result, { [configuredMaxTokens]: true });
+	}
 
 	if (override.cost) {
 		result.cost = {
@@ -751,6 +755,9 @@ export class ModelRegistry {
 					cost: modelDef.cost ?? defaultCost,
 					contextWindow: modelDef.contextWindow ?? 128000,
 					maxTokens: modelDef.maxTokens ?? 16384,
+					...(api === "openai-completions" && modelDef.maxTokens !== undefined
+						? { [configuredMaxTokens]: true }
+						: {}),
 					headers: undefined,
 					compat,
 				} as Model<Api>);
@@ -892,22 +899,27 @@ export class ModelRegistry {
 	 * saved model on a freshly restarted daemon). Returns immediately when
 	 * nothing is pending; never waits longer than timeoutMs.
 	 */
-	async waitForPendingModelRefreshes(timeoutMs: number): Promise<void> {
+	async waitForPendingModelRefreshes(timeoutMs: number): Promise<boolean> {
 		const pending: Promise<unknown>[] = [];
 		if (this.pendingPrimeInferenceCatalogRefresh) pending.push(this.pendingPrimeInferenceCatalogRefresh);
 		if (this.pendingProviderCatalogRefresh) pending.push(this.pendingProviderCatalogRefresh);
 		if (this.backgroundPrivatePrimeAuthorization?.promise) {
 			pending.push(this.backgroundPrivatePrimeAuthorization.promise);
 		}
-		if (pending.length === 0) return;
-		await Promise.race([
-			Promise.allSettled(pending),
-			new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, timeoutMs);
-				// The bounded wait must never keep the process alive on its own.
-				if (typeof timer.unref === "function") timer.unref();
-			}),
-		]);
+		if (pending.length === 0) return true;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				Promise.allSettled(pending).then(() => true),
+				new Promise<boolean>((resolve) => {
+					timer = setTimeout(() => resolve(false), timeoutMs);
+					// The bounded wait must never keep the process alive on its own.
+					timer.unref();
+				}),
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	private entitlementRefreshChain: Promise<unknown> = Promise.resolve();

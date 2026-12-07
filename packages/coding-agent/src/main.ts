@@ -7,7 +7,7 @@
 
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { type Api, type ImageContent, type Model, modelsAreEqual } from "@earendil-works/pi-ai";
+import { type Api, getProviders, type ImageContent, type Model, modelsAreEqual } from "@earendil-works/pi-ai";
 import { registerBuiltinMcpOAuthProviders } from "@earendil-works/pi-ai/mcp";
 import { ProcessTerminal, setKeybindings, TUI } from "@earendil-works/pi-tui";
 import chalk from "chalk";
@@ -688,6 +688,7 @@ interface PreparedRuntimeServices {
 	sessionOptions: CreateAgentSessionOptions;
 	cliThinkingFromModel: boolean;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	freshModelScope?: string[];
 }
 
 export function daemonServerDefaultSessionConfig(config: AgentSessionRuntimeConfig): AgentSessionRuntimeConfig {
@@ -750,6 +751,7 @@ export function createDefaultRuntimeFactory(
 			sessionManager,
 			extensionFactories,
 			sessionOptionsOverride: runtimeSessionOptions,
+			deferFreshModelScope: true,
 		});
 		const { services, sessionOptions, diagnostics } = prepared;
 		const resolvedSessionOptions = resolveRuntimeSessionOptions(sessionOptions, runtimeSessionOptions);
@@ -759,6 +761,7 @@ export function createDefaultRuntimeFactory(
 			sessionManager,
 			sessionStartEvent,
 			...resolvedSessionOptions,
+			freshModelScope: prepared.freshModelScope,
 			// Main agents boot their kernel in the background at session creation;
 			// subagent sessions (rlmDepth > 0) keep the lazy first-call start.
 			prewarmIpythonKernel: true,
@@ -771,17 +774,46 @@ export function createDefaultRuntimeFactory(
 			// Only seed initial goal for top-level sessions (rlmDepth 0).
 			initialGoal: (runtimeSessionOptions?.rlmDepth ?? 0) === 0 ? config.initialGoal : undefined,
 		});
+		if (config.executionMode === "interactive") {
+			for (const message of created.modelScopeWarnings ?? []) {
+				diagnostics.push({ type: "warning", message });
+			}
+		}
 		const cliThinkingOverride = config.thinking !== undefined || prepared.cliThinkingFromModel;
 		if (created.session.model && cliThinkingOverride) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
 		}
 
+		if (
+			config.executionMode &&
+			config.executionMode !== "interactive" &&
+			prepared.freshModelScope &&
+			created.modelFallbackMessage
+		) {
+			diagnostics.push({
+				type: created.session.scopedModels.length > 0 ? "warning" : "error",
+				message: created.modelFallbackMessage,
+			});
+		}
 		return {
 			...created,
 			services,
 			diagnostics,
 		};
 	};
+}
+
+/** Bind an early-empty scope only if every pattern explicitly names the same known provider. */
+function getExplicitScopeProvider(patterns: string[], modelRegistry: ModelRegistry): string | undefined {
+	const prefixes = patterns.map((pattern) => /^([^/]+)\/.+/.exec(pattern)?.[1]?.toLowerCase());
+	const prefix = prefixes[0];
+	if (!prefix || prefixes.some((candidate) => candidate !== prefix)) return undefined;
+	const providers = new Set(
+		[...getProviders(), ...modelRegistry.getAll().map((model) => model.provider)].filter(
+			(provider) => provider.toLowerCase() === prefix,
+		),
+	);
+	return providers.size === 1 ? providers.values().next().value : undefined;
 }
 
 async function prepareRuntimeServices(options: {
@@ -791,6 +823,7 @@ async function prepareRuntimeServices(options: {
 	sessionManager: SessionManager;
 	extensionFactories?: ExtensionFactory[];
 	sessionOptionsOverride?: CreateAgentSessionOptions;
+	deferFreshModelScope?: boolean;
 }): Promise<PreparedRuntimeServices> {
 	const { config, sessionManager } = options;
 	const effectiveAgentDir = config.agentDir ?? options.agentDir;
@@ -837,39 +870,56 @@ async function prepareRuntimeServices(options: {
 	];
 
 	const modelPatterns = config.models ?? settingsManager.getEnabledModels();
+	const hasExistingSession = sessionManager.buildSessionContext().messages.length > 0;
+	const freshModelScope =
+		options.deferFreshModelScope &&
+		!hasExistingSession &&
+		!config.model &&
+		!options.sessionOptionsOverride?.model &&
+		options.sessionOptionsOverride?.scopedModels === undefined &&
+		modelPatterns?.length
+			? modelPatterns
+			: undefined;
+	// With a CLI key, the early pick only identifies the provider that owns
+	// the key. It must not settle the fresh session's model or cycling scope.
 	const scopedModels =
-		modelPatterns && modelPatterns.length > 0 ? await resolveModelScope(modelPatterns, modelRegistry) : [];
+		modelPatterns?.length && (!freshModelScope || config.apiKey)
+			? await resolveModelScope(modelPatterns, modelRegistry, !freshModelScope)
+			: [];
 	const {
 		options: sessionOptions,
 		cliThinkingFromModel,
 		diagnostics: sessionOptionDiagnostics,
-	} = buildSessionOptions(
-		config,
-		scopedModels,
-		sessionManager.buildSessionContext().messages.length > 0,
-		modelRegistry,
-		settingsManager,
-	);
+	} = buildSessionOptions(config, scopedModels, hasExistingSession, modelRegistry, settingsManager);
 	diagnostics.push(...sessionOptionDiagnostics);
 
 	const effectiveSessionModel = options.sessionOptionsOverride?.model ?? sessionOptions.model;
 	if (config.apiKey) {
-		if (!effectiveSessionModel) {
+		const keyProvider =
+			effectiveSessionModel?.provider ??
+			(freshModelScope ? getExplicitScopeProvider(freshModelScope, modelRegistry) : undefined);
+		if (!keyProvider) {
 			diagnostics.push({
 				type: "error",
 				message: "--api-key requires a model to be specified via --model, --provider/--model, or --models",
 			});
 		} else {
-			authStorage.setRuntimeApiKey(effectiveSessionModel.provider, config.apiKey);
+			authStorage.setRuntimeApiKey(keyProvider, config.apiKey);
 		}
 	}
 
+	if (freshModelScope) {
+		delete sessionOptions.model;
+		delete sessionOptions.scopedModels;
+		sessionOptions.thinkingLevel = config.thinking;
+	}
 	return {
 		services,
-		scopedModels,
+		scopedModels: freshModelScope ? [] : scopedModels,
 		sessionOptions,
 		cliThinkingFromModel,
 		diagnostics,
+		freshModelScope,
 	};
 }
 
@@ -1040,13 +1090,14 @@ async function createDaemonClientConnection(options: {
 	noSession?: boolean;
 	supportsExtensionUi?: boolean;
 	tracksHeartbeats?: boolean;
+	readFreshScopeDiagnostics?: boolean;
 }): Promise<{ connection: DaemonAgentConnection; summary: SessionSummary }> {
 	// Caller must have awaited ensureInteractiveDaemonRunning for this socket.
 	const client = new DaemonClient(options.socketPath);
 	await client.connect();
 
 	try {
-		const attach = async (summary: SessionSummary) => {
+		const attach = async (summary: SessionSummary, created = false) => {
 			const connection = await DaemonAgentConnection.attach(client, getDaemonSummaryActiveSessionId(summary), {
 				closeClientOnDispose: true,
 				deferSessionEvents: options.config.executionMode === "interactive",
@@ -1058,6 +1109,23 @@ async function createDaemonClientConnection(options: {
 				recoverDaemon: () => ensureInteractiveDaemonRunning(options.socketPath),
 				telemetryDisabled: options.config.telemetryDisabled,
 			});
+			// Roster-backed create responses omit diagnostics. Read the worker's
+			// full state for fresh interactive scope or headless startup diagnostics.
+			if (
+				!summary.diagnostics &&
+				((created && options.readFreshScopeDiagnostics) ||
+					(options.config.executionMode !== "interactive" &&
+						(summary.modelFallbackMessage || options.config.apiKey)))
+			) {
+				const command = { type: "get_state" as const, activeSessionId: getDaemonSummaryActiveSessionId(summary) };
+				const result =
+					options.config.executionMode === "interactive"
+						? await client.request(command, 3000).catch(() => undefined)
+						: await client.request(command);
+				if (result?.success && isDaemonSessionSummary(result.data)) {
+					return { connection, summary: { ...summary, diagnostics: result.data.diagnostics } };
+				}
+			}
 			return { connection, summary };
 		};
 
@@ -1099,7 +1167,7 @@ async function createDaemonClientConnection(options: {
 			throw new Error("Daemon returned an invalid create response");
 		}
 		const summary = response.data;
-		return await attach(summary);
+		return await attach(summary, true);
 	} catch (error) {
 		client.close();
 		throw error;
@@ -1391,11 +1459,14 @@ export async function main(args: string[], options?: MainOptions) {
 			agentDir,
 			sessionManager,
 			extensionFactories: options?.extensionFactories,
+			deferFreshModelScope: true,
 		});
-		const { services, scopedModels } = prepared;
+		const { services } = prepared;
 		const { settingsManager } = services;
 
-		const startupModel = await resolvePreparedStartupModel({ prepared, sessionManager });
+		const startupModel = prepared.freshModelScope
+			? undefined
+			: await resolvePreparedStartupModel({ prepared, sessionManager });
 
 		const stdinContent = await readPipedStdin();
 		time("readPipedStdin");
@@ -1418,16 +1489,6 @@ export async function main(args: string[], options?: MainOptions) {
 			process.exit(1);
 		}
 		time("prepareInteractiveServices");
-
-		if (scopedModels.length > 0 && (parsed.verbose || !settingsManager.getQuietStartup())) {
-			const modelList = scopedModels
-				.map((sm) => {
-					const thinkingStr = sm.thinkingLevel ? `:${sm.thinkingLevel}` : "";
-					return `${sm.model.id}${thinkingStr}`;
-				})
-				.join(", ");
-			console.log(chalk.dim(`Model scope: ${modelList} ${chalk.gray("(Alt+M to cycle)")}`));
-		}
 
 		const promptStashStore = new ClientPromptStashStore();
 		const daemonUiServices = createInteractiveModeUiServicesFromServices({
@@ -1460,7 +1521,7 @@ export async function main(args: string[], options?: MainOptions) {
 					});
 				},
 				migratedProviders,
-				modelFallbackMessage: startupModel.modelFallbackMessage,
+				modelFallbackMessage: startupModel?.modelFallbackMessage,
 				promptStashStore,
 				initialSession,
 				initialScopeKey,
@@ -1474,7 +1535,7 @@ export async function main(args: string[], options?: MainOptions) {
 				needsOnboarding: shouldRunOnboarding({
 					settingsManager,
 					modelRegistry: services.modelRegistry,
-					model: startupModel.model,
+					model: startupModel?.model,
 				}),
 				resume: parsed.resume,
 				continue: parsed.continue,
@@ -1492,8 +1553,6 @@ export async function main(args: string[], options?: MainOptions) {
 		// A fresh default chat opens a real but message-less session; the lifecycle
 		// axis treats it as a draft (hidden, discarded on detach if never used), so
 		// no DeferredAgentConnection is needed to avoid creating it up front.
-		const isFreshDefaultSession =
-			!activeDaemonSessionSummary && !getInteractiveDaemonSessionPath(parsed, sessionManager);
 		let connection: DaemonAgentConnection;
 		let summary: SessionSummary;
 		try {
@@ -1507,6 +1566,7 @@ export async function main(args: string[], options?: MainOptions) {
 				clientOwned: parsed.noSession,
 				noSession: parsed.noSession,
 				supportsExtensionUi: true,
+				readFreshScopeDiagnostics: !!prepared.freshModelScope,
 			}));
 		} catch (error) {
 			if (error instanceof DaemonSessionCreateError) {
@@ -1515,10 +1575,30 @@ export async function main(args: string[], options?: MainOptions) {
 			}
 			throw error;
 		}
+		if (prepared.freshModelScope) {
+			const openingDiagnostics = (summary.diagnostics ?? []).filter(
+				(diagnostic) =>
+					!prepared.diagnostics.some(
+						({ type, message }) => type === diagnostic.type && message === diagnostic.message,
+					),
+			);
+			reportDiagnostics(openingDiagnostics);
+			if (openingDiagnostics.some(({ type }) => type === "error")) {
+				await connection.dispose();
+				process.exit(1);
+			}
+		}
 		const agentConnection: AgentConnection = connection;
-		const attachModelFallbackMessage = isFreshDefaultSession
-			? startupModel.modelFallbackMessage
-			: resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
+		const attachModelFallbackMessage = resolveAttachModelFallbackMessage(summary, startupModel?.modelFallbackMessage);
+		if (parsed.verbose || !settingsManager.getQuietStartup()) {
+			const { state } = await connection.getInitialSnapshot();
+			if (state.scopedModels.length > 0) {
+				const modelList = state.scopedModels
+					.map(({ model, thinkingLevel }) => `${model.id}${thinkingLevel ? `:${thinkingLevel}` : ""}`)
+					.join(", ");
+				console.log(chalk.dim(`Model scope: ${modelList} ${chalk.gray("(Alt+M to cycle)")}`));
+			}
+		}
 
 		const interactiveMode = new InteractiveMode({
 			agentConnection,
@@ -1692,7 +1772,7 @@ export async function main(args: string[], options?: MainOptions) {
 	time("createAgentSession");
 
 	if (appMode !== "interactive" && appMode !== "daemon" && !session.model) {
-		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		console.error(chalk.red(modelFallbackMessage ?? formatNoModelsAvailableMessage()));
 		process.exit(1);
 	}
 

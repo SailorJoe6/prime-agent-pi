@@ -17,6 +17,7 @@ import { fileURLToPath } from "url";
 import { shouldUseWindowsShell, spawnSyncHidden } from "./utils/child-process.js";
 import { normalizeSocketPath } from "./utils/daemon-socket-path.js";
 import { getNativeInstallationTarget } from "./utils/native-installation.js";
+import type { PiReleaseIdentity } from "./utils/pi-release-version.js";
 
 // =============================================================================
 // Package Detection
@@ -478,6 +479,7 @@ export function getBundledSkillsDir(): string {
 interface PackageJson {
 	name?: string;
 	version?: string;
+	piRelease?: PiReleaseIdentity;
 	piConfig?: {
 		name?: string;
 		configDir?: string;
@@ -496,7 +498,9 @@ export const PACKAGE_NAME: string = pkg.name || "@earendil-works/pi-coding-agent
 export const APP_NAME: string = piConfigName || "pi";
 export const APP_TITLE: string = piConfigName ? APP_NAME : "π";
 export const CONFIG_DIR_NAME: string = pkg.piConfig?.configDir || ".prime/agent";
-export const VERSION: string = pkg.version || "0.0.0";
+export const VERSION: string = pkg.piRelease
+	? `${pkg.piRelease.publicVersion}${pkg.piRelease.previewSequence === undefined ? "" : `-preview.${pkg.piRelease.previewSequence}`}`
+	: pkg.version || "0.0.0";
 
 // e.g., PI_CODING_AGENT_DIR or PRIME_AGENT_CODING_AGENT_DIR
 export const ENV_AGENT_DIR = `${envPrefix}_CODING_AGENT_DIR`;

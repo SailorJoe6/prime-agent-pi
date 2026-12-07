@@ -3,7 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServiceEntry } from "@earendil-works/pi-ai/mcp";
-import { createMcpOAuthProvider, parseMcpServiceCatalogFile } from "@earendil-works/pi-ai/mcp";
+import { createMcpOAuthProvider, parseMcpServiceCatalogFile, SERVICE_CATALOG } from "@earendil-works/pi-ai/mcp";
 import { registerOAuthProvider, resetOAuthProviders } from "@earendil-works/pi-ai/oauth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage, type McpStaticTokenCredential } from "../src/core/auth-storage.js";
@@ -586,17 +586,24 @@ describe("defaultServiceCatalogProvider", () => {
 	it("derives descriptors from the merged catalog: legacy built-ins plus the imported entries", () => {
 		const services = defaultServiceCatalogProvider()();
 		const ids = new Set(services.map((service) => service.serviceId));
-		// The merged catalog supersedes the legacy-only slice; the full entry set (70 today, after the 2026-09-14 zero-app
-		// cut, the 2026-09-15 final cut to one-click DCR or user token/key only, and the 2026-09-16 token-only cut) still
-		// contains the reserved legacy built-ins.
+		// The merged catalog keeps the reserved legacy built-ins alongside compiled Slack and imported entries.
 		expect(ids.has("linear")).toBe(true);
 		expect(ids.has("notion")).toBe(true);
 		expect(services.length).toBeGreaterThan(50);
 		const legacy = services.filter((service) => service.legacyBuiltin);
 		expect(legacy.map((service) => service.serviceId).sort()).toEqual(["linear", "notion"]);
-		// Imported entries are never reviewed by construction.
+		expect(services.filter((service) => service.serviceId === "slack")).toEqual([
+			expect.objectContaining({
+				metadataReviewed: true,
+				legacyBuiltin: false,
+				authStrategy: "oauth",
+				setup: expect.objectContaining({ status: "ready" }),
+				transport: { type: "http", url: "https://mcp.slack.com/mcp" },
+			}),
+		]);
+		// Imported entries remain unreviewed; compiled Slack is not a legacy reserved id.
 		for (const service of services) {
-			if (!service.legacyBuiltin) {
+			if (!service.legacyBuiltin && service.serviceId !== "slack") {
 				expect(service.metadataReviewed).toBe(false);
 			}
 		}
@@ -957,6 +964,31 @@ describe("resolveMcpServiceCatalog", () => {
 		}
 	});
 
+	it("PAPI-78 keeps explicit local Slack ahead of compiled defaults but preserves legacy reservations", () => {
+		const localEndpoint = "https://local-slack.test/mcp";
+		const resolution = resolveMcpServiceCatalog({
+			localSources: ["/first.json", "/second.json"],
+			loadLocal: (path) => ({
+				path,
+				entries: ["slack", "linear", "notion"].map((server) =>
+					bundledEntry({ server, url: path === "/first.json" ? localEndpoint : "https://later.test/mcp" }),
+				),
+			}),
+		});
+		expect(resolution.descriptors.filter((service) => service.serviceId === "slack")).toEqual([
+			expect.objectContaining({ localSource: true, transport: { type: "http", url: localEndpoint } }),
+		]);
+		for (const server of ["linear", "notion"]) {
+			const compiled = SERVICE_CATALOG.find((entry) => entry.server === server);
+			if (!compiled) throw new Error(`Missing compiled legacy service ${server}`);
+			expect(resolution.descriptors.find((service) => service.serviceId === server)).toMatchObject({
+				legacyBuiltin: true,
+				transport: { type: "http", url: compiled.url },
+			});
+		}
+		expect(resolution.diagnostics.filter((line) => line.includes('"slack"'))).toHaveLength(1);
+	});
+
 	it("surfaces declared-but-missing sources and duplicate ids as visible diagnostics", () => {
 		const resolution = resolveMcpServiceCatalog({
 			localSources: ["/missing/services.json", "/dup/a.json", "/dup/b.json"],
@@ -1059,16 +1091,13 @@ describe("resolveMcpServiceCatalog", () => {
 });
 
 describe("/mcp and /plugins picker row counts", () => {
-	it("ships exactly 69 catalog services after the reviewed Vercel addition", () => {
-		// The live /mcp picker counter read /77 against the earlier shipped 75: the extra rows are installed connections
-		// pinned from records (below), never catalog growth or duplicated rows. The 2026-09-16 token-only cut dropped 5
-		// more non-pasteable survivors (CockroachDB Cloud, Dynatrace, Sourcegraph, PayPal Sandbox, Render), and the
-		// single-credential cut dropped the two named-header pairs (Datadog, Cloudinary MediaFlows). The reviewed Vercel
-		// catalog addition then raised the shipped length to 69; pin it so later catalog growth changes the counter loudly.
+	it("ships the unique union of compiled services and the 69-entry imported snapshot", () => {
 		const entries = bundledMcpServiceEntries();
 		const services = defaultServiceCatalogProvider()();
+		const expectedIds = new Set([...SERVICE_CATALOG, ...entries].map((entry) => entry.server));
 		expect(entries).toHaveLength(69);
-		expect(services.map((service) => service.serviceId).sort()).toEqual(entries.map((entry) => entry.server).sort());
+		expect(services).toHaveLength(expectedIds.size);
+		expect(services.map((service) => service.serviceId).sort()).toEqual([...expectedIds].sort());
 	});
 
 	it("counts rows as the shipped catalog plus pinned installed connections — unique, no off-by-N", () => {

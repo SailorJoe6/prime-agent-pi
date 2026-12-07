@@ -145,6 +145,93 @@ function childUpdate(state: ActiveSessionState, child: Record<string, unknown>) 
 }
 
 describe("worker roster reporter", () => {
+	it("PAPI-57: publishes note-only child changes and clears blank notes", () => {
+		const { daemon, sentDeltas } = makeWorkerReporter();
+		const parent = makeState({ activeSessionId: "parent" });
+		const otherParent = makeState({ activeSessionId: "other-parent" });
+		const child = (parentActiveSessionId: string) =>
+			makeState({
+				activeSessionId: `${parentActiveSessionId}-child`,
+				kind: "subagent",
+				rlmChildId: "shared-id",
+				parentActiveSessionId,
+				isStreaming: true,
+			});
+		const target = child(parent.activeSessionId);
+		const other = child(otherParent.activeSessionId);
+		for (const state of [parent, otherParent, other, target]) daemon.sessions.set(state.activeSessionId, state);
+		daemon.flushRoster();
+		const report = (message: string) => {
+			daemon.observeRosterEvent(target, {
+				type: "session_event",
+				activeSessionId: target.activeSessionId,
+				event: { type: "rlm_progress_note", message, timestamp: 1 },
+			});
+			daemon.flushRoster();
+			return sentDeltas.at(-1)?.entries;
+		};
+		// Equal parent-scoped child IDs cannot redirect a bound child's update.
+		expect(report("starting")).toEqual([
+			expect.objectContaining({
+				summary: expect.objectContaining({ activeSessionId: target.activeSessionId, progressNote: "starting" }),
+			}),
+		]);
+		expect(report("now verifying")?.[0]?.summary.progressNote).toBe("now verifying");
+		const cleared = report("   ");
+		expect(cleared?.map((entry) => entry.summary.activeSessionId)).toEqual([target.activeSessionId]);
+		expect(cleared?.[0]?.summary).not.toHaveProperty("progressNote");
+	});
+
+	it("PAPI-57: publishes fresh retained-child follow-up notes without reviving the previous turn", () => {
+		const { daemon } = makeWorkerReporter();
+		const parent = makeState({ activeSessionId: "parent" });
+		const child = makeState({
+			activeSessionId: "child",
+			kind: "subagent",
+			rlmChildId: "retained",
+			parentActiveSessionId: parent.activeSessionId,
+		});
+		for (const state of [parent, child]) daemon.sessions.set(state.activeSessionId, state);
+		const send = (event: object) =>
+			daemon.observeRosterEvent(child, { type: "session_event", activeSessionId: child.activeSessionId, event });
+		const updateParent = (progressNote: string) =>
+			daemon.observeRosterEvent(parent, childUpdate(parent, { id: "retained", status: "done", progressNote }));
+		let active = false;
+		Object.defineProperty(child.runtime.session, "isSessionActive", { get: () => active });
+		const note = (message: string) => {
+			send({ type: "rlm_progress_note", message, timestamp: 1 });
+			updateParent(message);
+		};
+		const rosterNote = () => {
+			daemon.flushRoster();
+			const row = [...daemon.rosterReporter.lastComposed.values()].find(
+				(entry) => entry.summary.activeSessionId === child.activeSessionId,
+			);
+			expect(row).toBeDefined();
+			return row?.summary.progressNote;
+		};
+
+		updateParent("original run note");
+		active = true;
+		send({ type: "agent_start" });
+		updateParent("original run note");
+		expect(rosterNote()).toBeUndefined();
+		note("fresh follow-up note");
+		expect(rosterNote()).toBe("fresh follow-up note");
+		note("   ");
+		expect(rosterNote()).toBeUndefined();
+		note("finishing follow-up");
+		expect(rosterNote()).toBe("finishing follow-up");
+		active = false;
+		send({ type: "agent_end" });
+		updateParent("finishing follow-up");
+		expect(rosterNote()).toBeUndefined();
+		active = true;
+		send({ type: "agent_start" });
+		updateParent("finishing follow-up");
+		expect(rosterNote()).toBeUndefined();
+	});
+
 	it("carries an admitted run from queued through bind, late updates, supersede, and terminal-unbound removal", () => {
 		const { daemon, sentDeltas } = makeWorkerReporter();
 		const parent = makeState({ activeSessionId: "parent-active" });

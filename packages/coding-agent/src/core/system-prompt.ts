@@ -15,6 +15,8 @@ export interface BuildSystemPromptOptions {
 	toolSnippets?: Record<string, string>;
 	/** Additional guideline bullets appended to the system prompt. */
 	promptGuidelines?: string[];
+	/** Resolved model-specific additions to the default prompt. */
+	modelPromptAdditions?: string;
 	/** Text to append to system prompt. */
 	appendSystemPrompt?: string;
 	/** Working directory. */
@@ -148,6 +150,7 @@ function assembleSystemPrompt(options: BuildSystemPromptOptions) {
 		if (genericMcpSection) add("dynamic", `\n\n${genericMcpSection}`);
 		const guidelines = formatPromptGuidelines(promptGuidelines);
 		if (guidelines) add("static", `\n\n# Additional Guidance\n\n${guidelines}`);
+		if (options.modelPromptAdditions) add("static", `\n\n${options.modelPromptAdditions}`);
 		addResources(hasIpython || tools.includes("bash"));
 	}
 

@@ -636,7 +636,7 @@ async function executeToolCallsSequential(
 				isError: preparation.isError,
 			};
 		} else {
-			const executed = await executePreparedToolCall(preparation, signal, emit);
+			const executed = await executePreparedToolCall(preparation, signal, emit, config.onToolExecutionProgress);
 			finalized = await finalizeExecutedToolCall(
 				currentContext,
 				assistantMessage,
@@ -695,7 +695,7 @@ async function executeToolCallsParallel(
 		}
 
 		finalizedCalls.push(async () => {
-			const executed = await executePreparedToolCall(preparation, signal, emit);
+			const executed = await executePreparedToolCall(preparation, signal, emit, config.onToolExecutionProgress);
 			const finalized = await finalizeExecutedToolCall(
 				currentContext,
 				assistantMessage,
@@ -741,13 +741,10 @@ type ImmediateToolCallOutcome = {
 type ExecutedToolCallOutcome = {
 	result: AgentToolResult<any>;
 	isError: boolean;
+	interrupted?: ToolResultMessage["interrupted"];
 };
 
-type FinalizedToolCallOutcome = {
-	toolCall: AgentToolCall;
-	result: AgentToolResult<any>;
-	isError: boolean;
-};
+type FinalizedToolCallOutcome = ExecutedToolCallOutcome & { toolCall: AgentToolCall };
 
 type FinalizedToolCallEntry = FinalizedToolCallOutcome | (() => Promise<FinalizedToolCallOutcome>);
 
@@ -828,12 +825,18 @@ async function executePreparedToolCall(
 	prepared: PreparedToolCall,
 	signal: AbortSignal | undefined,
 	emit: AgentEventSink,
+	onProgress: AgentLoopConfig["onToolExecutionProgress"],
 ): Promise<ExecutedToolCallOutcome> {
+	let started: number | undefined;
+	let progressTimer: ReturnType<typeof setInterval> | undefined;
+	let bodySettled = false;
 	const updateEvents: Promise<void>[] = [];
 	let acceptingUpdates = true;
 
 	try {
 		throwIfAborted(signal);
+		started = performance.now();
+		if (onProgress) progressTimer = startToolProgress(prepared.toolCall, signal, onProgress, started);
 		const result = await raceWithAbort(
 			prepared.tool.execute(prepared.toolCall.id, prepared.args as never, signal, (partialResult) => {
 				if (!acceptingUpdates || signal?.aborted) {
@@ -853,6 +856,8 @@ async function executePreparedToolCall(
 			}),
 			signal,
 		);
+		bodySettled = true;
+		clearInterval(progressTimer);
 		acceptingUpdates = false;
 		try {
 			await raceWithAbort(
@@ -866,6 +871,11 @@ async function executePreparedToolCall(
 		}
 		return { result, isError: false };
 	} catch (error) {
+		const interrupted =
+			!bodySettled && started !== undefined && signal?.aborted
+				? { elapsedMs: Math.floor(performance.now() - started) }
+				: undefined;
+		clearInterval(progressTimer);
 		acceptingUpdates = false;
 		await raceWithAbort(
 			Promise.all(updateEvents).then(() => undefined),
@@ -876,8 +886,31 @@ async function executePreparedToolCall(
 				signal?.aborted ? "Tool execution aborted" : error instanceof Error ? error.message : String(error),
 			),
 			isError: true,
+			interrupted,
 		};
 	}
+}
+
+function startToolProgress(
+	toolCall: AgentToolCall,
+	signal: AbortSignal | undefined,
+	onProgress: NonNullable<AgentLoopConfig["onToolExecutionProgress"]>,
+	started: number,
+): ReturnType<typeof setInterval> {
+	let reporting = false;
+	return setInterval(async () => {
+		if (reporting || signal?.aborted) {
+			return;
+		}
+		reporting = true;
+		try {
+			await onProgress({ toolCallId: toolCall.id, toolName: toolCall.name, elapsedMs: performance.now() - started });
+		} catch {
+			// Progress is observational and must not change the tool outcome.
+		} finally {
+			reporting = false;
+		}
+	}, 1_000);
 }
 
 async function finalizeExecutedToolCall(
@@ -925,6 +958,7 @@ async function finalizeExecutedToolCall(
 		toolCall: prepared.toolCall,
 		result,
 		isError,
+		interrupted: executed.interrupted,
 	};
 }
 
@@ -953,6 +987,7 @@ function createToolResultMessage(finalized: FinalizedToolCallOutcome): ToolResul
 		content: finalized.result.content,
 		details: finalized.result.details,
 		isError: finalized.isError,
+		...(finalized.interrupted ? { interrupted: finalized.interrupted } : {}),
 		timestamp: Date.now(),
 	};
 }

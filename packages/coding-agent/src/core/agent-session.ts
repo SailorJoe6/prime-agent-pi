@@ -37,6 +37,7 @@ import {
 	resetApiProviders,
 	supportsServiceTier,
 } from "@earendil-works/pi-ai";
+import { getAgentDir } from "../config.js";
 import { theme } from "../modes/interactive/theme/theme.js";
 import { stripFrontmatter } from "../utils/frontmatter.js";
 import { sleep } from "../utils/sleep.js";
@@ -115,6 +116,7 @@ import {
 	estimateContextTokens,
 	estimateSummaryRequestTokens,
 	generateBranchSummary,
+	hasCompactionProgress,
 	prepareCompaction,
 	serializeConversation,
 	shouldCompact,
@@ -203,6 +205,7 @@ import {
 	convertToLlm,
 	createAsyncBashCompletionMessage,
 	createCompactionOutcomeMessage,
+	createFactoryProgressMessage,
 	createHarnessDigestMessage,
 	createHeartbeatPromptMessage,
 	createPythonRenameNotice,
@@ -212,17 +215,22 @@ import {
 	createRlmChildTerminalNoticeMessage,
 	createSessionSlashCommandMessage,
 	createSessionSlashCommandResultMessage,
+	FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE,
+	FACTORY_PROGRESS_PREVIEW_LABEL,
+	filterRefinementContext,
 	HARNESS_DIGEST_CUSTOM_TYPE,
 	type HarnessDigestDetails,
 	HEARTBEAT_PROMPT_CUSTOM_TYPE,
 	HEARTBEAT_PROMPT_PREVIEW_LABEL,
 	IPYTHON_STATE_RESTORED_CUSTOM_TYPE,
 	isSessionSlashCommandMessage,
+	type LlmContextPolicy,
 	PYTHON_SKILLS_UNAVAILABLE_CUSTOM_TYPE,
 	type RefinementSource,
 	RLM_CHILD_FAILURE_CUSTOM_TYPE,
 	RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE,
 } from "./messages.js";
+import { resolveModelPrompts } from "./model-prompts.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { findExactModelReferenceMatch } from "./model-resolver.js";
 import { throwIfPromptAdmissionCancelled } from "./prompt-admission.js";
@@ -276,6 +284,7 @@ import {
 	createAsyncBashCompletionHostHandler,
 	createAsyncBashConsumedHostHandler,
 	createDefaultRlmSubagentSessionName,
+	createFactoryProgressHostHandler,
 	createRlmCollectHostHandler,
 	createRlmCreateSessionHostHandler,
 	createRlmDeleteSubagentHostHandler,
@@ -966,6 +975,8 @@ function injectedMessagePreviewLabel(message: CustomMessage): string | undefined
 			return HEARTBEAT_PROMPT_PREVIEW_LABEL;
 		case ASYNC_BASH_COMPLETION_CUSTOM_TYPE:
 			return ASYNC_BASH_COMPLETION_PREVIEW_LABEL;
+		case FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE:
+			return FACTORY_PROGRESS_PREVIEW_LABEL;
 		case GOAL_CONTEXT_CUSTOM_TYPE:
 			return GOAL_CONTEXT_PREVIEW_LABEL;
 		default:
@@ -1686,6 +1697,7 @@ export class AgentSession {
 	private readonly _unpersistedOutcomes: CustomMessage[] = [];
 	/** Fresh/empty contexts defer digest injection to the first committed turn so untouched sessions stay empty. */
 	private _harnessDigestPending = false;
+	private readonly _refinementContextPolicy: LlmContextPolicy;
 
 	private _bashAbortControllers = new Set<AbortController>();
 	private _userBashRunning = false;
@@ -1790,6 +1802,7 @@ export class AgentSession {
 	private _toolPromptGuidelines: Map<string, string[]> = new Map();
 
 	private _baseSystemPrompt = "";
+	private _baseSystemPromptModel?: Model<string>;
 	private _baseSystemPromptOptions!: BuildSystemPromptOptions;
 	private _assistantTurnsSinceAutoRefine = 0;
 	private _lastAutoRefineReviewAt = 0;
@@ -1827,6 +1840,12 @@ export class AgentSession {
 		this.agent = config.agent;
 		this.sessionManager = config.sessionManager;
 		this.settingsManager = config.settingsManager;
+		this._refinementContextPolicy = {
+			harnessRefinementsEnabled: () => this.settingsManager.getHarnessRefinementsEnabled(),
+		};
+		const originalConvertToLlm = this.agent.convertToLlm;
+		this.agent.convertToLlm = (messages) =>
+			originalConvertToLlm.call(this.agent, filterRefinementContext(messages, this._refinementContextPolicy));
 		this._validateBuiltInModel = config.validateBuiltInModel;
 		this._serviceTierPreference = config.serviceTierPreference ?? config.agent.state.serviceTier;
 		this._scopedModels = config.scopedModels ?? [];
@@ -1872,11 +1891,25 @@ export class AgentSession {
 			parentSessionId: config.semanticParentSessionId,
 			spawnedByRequestId: config.semanticSpawnedByRequestId,
 		});
-		this.agent.streamFn = wrapStreamFnWithSemanticEdges(this.agent.streamFn, this._semanticEdges, (context) => {
-			// Inspect the request after context hooks and conversion to LLM messages.
-			this._failoverRequestHasImages =
-				this.settingsManager.getProviderFailoverRoutes().length > 0 && context.messages.some(messageCarriesImages);
-		});
+		const streamWithSemanticEdges = wrapStreamFnWithSemanticEdges(
+			this.agent.streamFn,
+			this._semanticEdges,
+			(context) => {
+				// Inspect the request after context hooks and conversion to LLM messages.
+				this._failoverRequestHasImages =
+					this.settingsManager.getProviderFailoverRoutes().length > 0 &&
+					context.messages.some(messageCarriesImages);
+			},
+		);
+		this.agent.streamFn = (model, context, options) =>
+			streamWithSemanticEdges(
+				model,
+				{
+					...context,
+					systemPrompt: this._systemPromptForServingModel(context.systemPrompt, model),
+				},
+				options,
+			);
 		// A resumed child may have replied before this process started; false would
 		// claim knowledge that is not present in the session transcript.
 		this._repliedToParentSinceTask =
@@ -3612,6 +3645,7 @@ export class AgentSession {
 	 * execution only — never another model request.
 	 */
 	private _maybeStartSerializedBackgroundPlan(): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) return;
 		if (!this._serializedRefine || this._disposed || this._disposing) {
 			return;
 		}
@@ -3828,6 +3862,13 @@ export class AgentSession {
 
 		const contextTokens = this._getThresholdContextTokens(context.message, compactionTimestamp);
 		if (contextTokens === undefined || !shouldCompact(contextTokens, contextWindow, settings)) {
+			return false;
+		}
+
+		if (
+			!hasCompactionProgress(this.sessionManager.getBranch(), settings) &&
+			!this._extensionRunner.hasHandlers("session_before_compact")
+		) {
 			return false;
 		}
 
@@ -4123,6 +4164,7 @@ export class AgentSession {
 				};
 			}
 			case "refine.run": {
+				this._requireHarnessRefinementsEnabled();
 				const instructions = payload.instructions;
 				if (instructions !== undefined && typeof instructions !== "string") {
 					throw new Error("refine.run instructions must be a string when provided");
@@ -5491,12 +5533,17 @@ export class AgentSession {
 			loaderAppendSystemPrompt.length > 0 ? loaderAppendSystemPrompt.join("\n\n") : undefined;
 		const loadedSkills = this._modelVisibleSkills();
 		const loadedContextFiles = this._resourceLoader.getAgentsFiles().agentsFiles;
+		this._baseSystemPromptModel = this._runModel();
+		const modelPromptAdditions = loaderSystemPrompt
+			? undefined
+			: this._resolveModelPromptAdditions(this._baseSystemPromptModel);
 
 		this._baseSystemPromptOptions = {
 			cwd: this._cwd,
 			skills: loadedSkills,
 			contextFiles: loadedContextFiles,
 			customPrompt: loaderSystemPrompt,
+			modelPromptAdditions,
 			appendSystemPrompt,
 			messagesPath: this.sessionManager.getSessionFile(),
 			selectedTools: validToolNames,
@@ -5508,6 +5555,34 @@ export class AgentSession {
 			genericMcpServers: this._mcpManager?.getEnabledPersistentGenericServers(),
 		};
 		return buildSystemPrompt(this._baseSystemPromptOptions);
+	}
+
+	private _resolveModelPromptAdditions(model: Model<string> | undefined): string {
+		const resolved = resolveModelPrompts({ model, agentDir: this._agentDir ?? getAgentDir() });
+		for (const diagnostic of resolved.diagnostics) console.warn(diagnostic);
+		return resolved.text;
+	}
+
+	private _systemPromptForServingModel(systemPrompt: string | undefined, model: Model<string>): string | undefined {
+		if (
+			this._baseSystemPromptOptions.customPrompt ||
+			modelsAreEqual(model, this._baseSystemPromptModel) ||
+			!systemPrompt?.includes(this._baseSystemPrompt)
+		)
+			return systemPrompt;
+		// Selection can change during a tool call, but the loop still serves its original model.
+		// Replace only the composed base, preserving extension wrappers and full replacements.
+		const servingBase = buildSystemPrompt({
+			...this._baseSystemPromptOptions,
+			modelPromptAdditions: this._resolveModelPromptAdditions(model),
+		});
+		return systemPrompt.replace(this._baseSystemPrompt, () => servingBase);
+	}
+
+	private _refreshModelSystemPrompt(): void {
+		const previousBase = this._baseSystemPrompt;
+		this._baseSystemPrompt = this._rebuildSystemPrompt(this.getActiveToolNames());
+		this.agent.state.systemPrompt = this._refreshExtensionSystemPrompt(this.agent.state.systemPrompt, previousBase);
 	}
 
 	private _refreshExtensionSystemPrompt(extensionPrompt: string, baseSnapshot: string): string {
@@ -7235,6 +7310,7 @@ export class AgentSession {
 					// turn re-read the override, so they keep serving it; the next dispatch
 					// overwrites it with its fresh decision.
 					this.agent.modelOverride = this._imageModelOverrideForTurns(activeTurns());
+					this._refreshModelSystemPrompt();
 				},
 				prepare: async () => {
 					if (executionPolicy.nextTurnContextTiming === "preparation") {
@@ -7292,7 +7368,7 @@ export class AgentSession {
 					if (executionPolicy.nextTurnContextTiming === "commit") {
 						nextTurnMessages = this._takePendingNextTurnMessages();
 					}
-					if (this._harnessDigestPending) {
+					if (this._harnessDigestPending && this.settingsManager.getHarnessRefinementsEnabled()) {
 						// The first-turn digest rides the turn's delivery records so a
 						// cancelled first turn strips it with the rest of the turn.
 						this._harnessDigestPending = false;
@@ -7336,6 +7412,7 @@ export class AgentSession {
 					// before_agent_start injections land after the earlier per-turn
 					// decision and may carry images the session model cannot serve.
 					this.agent.modelOverride = this._imageModelOverrideForTurns(turns, preparedMessages);
+					this._refreshModelSystemPrompt();
 					return turns.some((action) => action.suppressAutonomousContinuation)
 						? this._runWithAutonomousContinuationSuppressed(() => this.agent.prompt(preparedMessages))
 						: this.agent.prompt(preparedMessages);
@@ -8392,6 +8469,7 @@ export class AgentSession {
 		previousModel: Model<any> | undefined,
 		source: "set" | "cycle" | "restore",
 	): Promise<void> {
+		this._refreshModelSystemPrompt();
 		const emit = () =>
 			this._modelSelectEmitContext.run(true, () => this._emitModelSelect(nextModel, previousModel, source));
 		this._modelSelectEmitQueueIdle = false;
@@ -8897,6 +8975,7 @@ export class AgentSession {
 		headers?: Record<string, string>;
 		customInstructions?: string;
 		signal: AbortSignal;
+		requireProgress?: boolean;
 	}): Promise<CompactionResult> {
 		const { model, apiKey, headers, customInstructions, signal } = options;
 		const pathEntries = this.sessionManager.getBranch();
@@ -8935,7 +9014,7 @@ export class AgentSession {
 					signal,
 				})) as SessionBeforeCompactResult | undefined;
 
-				if (result?.cancel) {
+				if (signal.aborted || result?.cancel) {
 					throw new Error("Compaction cancelled");
 				}
 
@@ -8948,6 +9027,9 @@ export class AgentSession {
 			if (extensionCompaction) {
 				({ summary, firstKeptEntryId, tokensBefore, details, usage } = extensionCompaction);
 			} else {
+				if (options.requireProgress && !hasCompactionProgress(pathEntries, settings)) {
+					throw new CompactionSkippedError("Compaction would retain the same context boundary");
+				}
 				// Compaction fires at context peak, and the summarizer runs with its own
 				// prompt prefix (a different system prompt, no tools), so it cannot hit
 				// the session's cached prefix: on the session model the summary re-reads
@@ -8960,7 +9042,7 @@ export class AgentSession {
 					// The summary request serializes the whole conversation, so a
 					// smaller auxiliary window must fall back to the session model
 					// instead of failing over-limit and stranding the context.
-					estimateSummaryRequestTokens(preparation, customInstructions),
+					estimateSummaryRequestTokens(preparation, customInstructions, this._refinementContextPolicy),
 				)) ?? {
 					model,
 					apiKey,
@@ -9007,6 +9089,7 @@ export class AgentSession {
 					summaryCall,
 					providerRetryPolicy(this.settingsManager),
 					this.sessionId,
+					this._refinementContextPolicy,
 				));
 			}
 
@@ -9024,8 +9107,11 @@ export class AgentSession {
 			}
 			this._semanticEdges.finishCompaction(semanticCompaction.compactionId, "completed");
 			// Attached mechanically; the digest never flows through the summarizer LLM.
+			if (!this.settingsManager.getHarnessRefinementsEnabled()) this._harnessDigestPending = true;
 			const { digest: harnessDigest, stateFingerprint: harnessStateFingerprint } =
-				this._harnessDigestWithFingerprint();
+				this.settingsManager.getHarnessRefinementsEnabled()
+					? this._harnessDigestWithFingerprint()
+					: { digest: undefined, stateFingerprint: undefined };
 			this.sessionManager.appendCompaction(
 				summary,
 				firstKeptEntryId,
@@ -9087,6 +9173,14 @@ export class AgentSession {
 			getLocalHarnessStateDir(this.sessionManager.getSessionArtifactDir()) ??
 			(this._rlmSessionDir ? getLocalHarnessStateDir(this._rlmSessionDir) : undefined)
 		);
+	}
+
+	private _requireHarnessRefinementsEnabled(): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			throw new RefineSkippedError(
+				"Harness refinements are disabled. Enable Harness refinements in /settings to refine.",
+			);
+		}
 	}
 
 	private _autoRefineAllowedForSession(): boolean {
@@ -9358,6 +9452,7 @@ export class AgentSession {
 	}
 
 	private _scheduleAutoRefine(reason: AutoRefineReason, branchVersion = this._autoRefineBranchVersion): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) return;
 		const timer = setTimeout(() => {
 			this._scheduledAutoRefineTimers.delete(timer);
 			if (branchVersion !== this._autoRefineBranchVersion) {
@@ -9371,6 +9466,10 @@ export class AgentSession {
 	}
 
 	private async _maybeAutoRefine(reason: AutoRefineReason): Promise<void> {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			this._discardPendingAutoRefine();
+			return;
+		}
 		if (this._disposed || this._disposing) {
 			this._discardPendingAutoRefine();
 			return;
@@ -9584,12 +9683,18 @@ export class AgentSession {
 	}
 
 	private async _reviewAutoRefine(context: AutoRefineReviewRequest, signal?: AbortSignal): Promise<AutoRefineReview> {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			return { shouldRefine: false, rationale: "Harness refinements are disabled." };
+		}
 		if (this._autoRefineReviewer) {
 			return this._autoRefineReviewer(context, signal);
 		}
 		const refinementModel = await this._resolveAuxiliaryModel("refinement");
 		if (!refinementModel) {
 			return { shouldRefine: false, rationale: "No model selected." };
+		}
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			return { shouldRefine: false, rationale: "Harness refinements are disabled." };
 		}
 		return reviewAutoRefine(
 			this.agent.state.messages,
@@ -9690,6 +9795,10 @@ export class AgentSession {
 
 	/** Cold-boundary digest delivery: empty contexts defer to the first committed turn (untouched sessions must stay empty); non-empty contexts append only when the newest in-context digest mismatches disk. */
 	private _ensureHarnessDigestContext(): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) {
+			this._harnessDigestPending = true;
+			return;
+		}
 		if (this.agent.state.messages.length === 0) {
 			this._harnessDigestPending = true;
 			return;
@@ -9699,6 +9808,7 @@ export class AgentSession {
 	}
 
 	private _appendHarnessDigestIfStale(): void {
+		if (!this.settingsManager.getHarnessRefinementsEnabled()) return;
 		const { digest, stateFingerprint } = this._harnessDigestWithFingerprint();
 		const latest = this._latestContextHarnessDigestDetails();
 		if (latest && this._harnessDigestIsFresh(latest, digest, stateFingerprint)) return;
@@ -9810,6 +9920,7 @@ export class AgentSession {
 		} = {},
 		internal: { skipAbort?: boolean; trigger?: "manual" | "auto"; source?: RefinementSource } = {},
 	): Promise<RefinementResult> {
+		this._requireHarnessRefinementsEnabled();
 		// Queued /refine executes from the session-input pump between turns;
 		// refine never aborts the agent (planning is backgrounded and the apply
 		// phase waits for quiescence), so skipAbort only asserts the pump's
@@ -9942,6 +10053,7 @@ export class AgentSession {
 		signal: AbortSignal,
 		trigger: "manual" | "auto" = "manual",
 	): Promise<RefinementPlan> {
+		this._requireHarnessRefinementsEnabled();
 		if (this._disposed) {
 			throw new Error("Cannot refine a disposed session.");
 		}
@@ -9954,6 +10066,7 @@ export class AgentSession {
 		if (!refinementModel) {
 			throw new Error(formatNoModelSelectedMessage());
 		}
+		this._requireHarnessRefinementsEnabled();
 		const globalHarnessStateDir = getGlobalHarnessStateDir();
 		const localHarnessStateDir = this._localHarnessStateDir();
 		const requestedScope = options.global ? "global" : "local";
@@ -10011,6 +10124,7 @@ export class AgentSession {
 				};
 			}
 		}
+		this._requireHarnessRefinementsEnabled();
 		const plan = await planRefinement(
 			this.agent.state.messages,
 			planningState,
@@ -10067,6 +10181,7 @@ export class AgentSession {
 		refineAbort: AbortController,
 		source: RefinementSource,
 	): Promise<RefinementResult> {
+		this._requireHarnessRefinementsEnabled();
 		if (this._disposed) {
 			throw new Error("Cannot refine a disposed session.");
 		}
@@ -10302,7 +10417,11 @@ export class AgentSession {
 		// assistant usage are included, matching the /usage context display.
 		const contextTokens = this._getThresholdContextTokens(assistantMessage, compactionTimestamp);
 		if (contextTokens === undefined) return false;
-		if (shouldCompact(contextTokens, contextWindow, settings)) {
+		if (
+			shouldCompact(contextTokens, contextWindow, settings) &&
+			(hasCompactionProgress(this.sessionManager.getBranch(), settings) ||
+				this._extensionRunner.hasHandlers("session_before_compact"))
+		) {
 			if (queueAutonomousContinuation && this._queueGoalContinuationForThresholdCompaction(assistantMessage)) {
 				this._continueAfterThresholdCompaction = true;
 			} else if (
@@ -10436,6 +10555,7 @@ export class AgentSession {
 				headers: authResult.headers,
 				customInstructions,
 				signal: this._autoCompactionAbortController.signal,
+				requireProgress: reason === "threshold",
 			});
 
 			this._emit({
@@ -11021,39 +11141,48 @@ export class AgentSession {
 		return skills;
 	}
 
+	private async _admitKernelNotice(message: CustomMessage & { content: string }): Promise<void> {
+		const disposeSignal = this._sessionActionCommitDisposeAbortController.signal;
+		while (true) {
+			let admissionCommitted = false;
+			try {
+				await this._promptInjectedMessage(message.content, message, {
+					streamingBehavior: "steer",
+					queueIfBusy: true,
+					resumeIfIdle: true,
+					returnAfterAccepted: true,
+					suppressAutonomousContinuation: true,
+					admissionCommitted: () => {
+						admissionCommitted = true;
+					},
+				});
+				return;
+			} catch (error) {
+				if (admissionCommitted || !(error instanceof SessionInputAdmissionPausedError)) throw error;
+				while (this._sessionInputAdmissionPauses.size > 0 && !disposeSignal.aborted) {
+					await this._waitForSessionActivityChange(disposeSignal);
+				}
+			}
+		}
+	}
+
 	private _createKernelHostHandlers(): HostRequestHandlers {
 		const handlers: HostRequestHandlers = {
-			"rlm.run": createRlmRunHostHandler(async ({ prompt, kwargs, cellSourceCode }) => ({
-				...(await this.runRlmChild(prompt, kwargs, cellSourceCode)),
+			"rlm.run": createRlmRunHostHandler(async ({ prompt, kwargs, cellSourceCode, factoryChild }) => ({
+				...(await (factoryChild
+					? this._startRlmChildRun(prompt, kwargs, cellSourceCode, true)
+					: this.runRlmChild(prompt, kwargs, cellSourceCode))),
 			})),
 			"rlm.create_session": createRlmCreateSessionHostHandler(async ({ prompt, kwargs }) => ({
 				...(await this.createRlmSession(prompt, kwargs)),
 			})),
-			"bash.completed": createAsyncBashCompletionHostHandler(async (details) => {
-				const message = createAsyncBashCompletionMessage(details);
-				const disposeSignal = this._sessionActionCommitDisposeAbortController.signal;
-				while (true) {
-					let admissionCommitted = false;
-					try {
-						await this._promptInjectedMessage(message.content, message, {
-							streamingBehavior: "steer",
-							queueIfBusy: true,
-							resumeIfIdle: true,
-							returnAfterAccepted: true,
-							suppressAutonomousContinuation: true,
-							admissionCommitted: () => {
-								admissionCommitted = true;
-							},
-						});
-						return;
-					} catch (error) {
-						if (admissionCommitted || !(error instanceof SessionInputAdmissionPausedError)) throw error;
-						while (this._sessionInputAdmissionPauses.size > 0 && !disposeSignal.aborted) {
-							await this._waitForSessionActivityChange(disposeSignal);
-						}
-					}
-				}
-			}),
+			"bash.completed": createAsyncBashCompletionHostHandler((details) =>
+				this._admitKernelNotice(createAsyncBashCompletionMessage(details)),
+			),
+			// This handler belongs to the requesting kernel's AgentSession. The run ID labels the notice, not its destination.
+			"factory.progress": createFactoryProgressHostHandler((details) =>
+				this._admitKernelNotice(createFactoryProgressMessage(details)),
+			),
 			"bash.consumed": createAsyncBashConsumedHostHandler((details) => {
 				this._withdrawAsyncBashCompletionNotice(details);
 			}),
@@ -11226,10 +11355,13 @@ export class AgentSession {
 	private _rlmKernelEnv(): Record<string, string> {
 		// Kernel env is provisioning-time only: RLM_MAX_DEPTH may be stale in an already-running kernel;
 		// the TypeScript-side spawn check remains authoritative.
+		const sessionArtifactDir = this.sessionManager.getSessionArtifactDir();
 		const env: Record<string, string> = {
 			RLM_DEPTH: String(this._rlmDepth),
 			RLM_MAX_DEPTH: String(this._rlmMaxDepth),
 			RLM_GLOBAL_HARNESS_STATE_DIR: getGlobalHarnessStateDir(),
+			PRIME_AGENT_PERSISTENT_SHELL_ROOT: sessionArtifactDir ? join(sessionArtifactDir, "persistent-shells") : "",
+			PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID: sessionArtifactDir ? this.sessionId : "",
 		};
 		const rlmSessionDir = this._ensureRlmSessionDir();
 		if (rlmSessionDir) {
@@ -12763,6 +12895,7 @@ export class AgentSession {
 		prompt: string,
 		kwargs: Record<string, unknown> = {},
 		spawnCode?: string,
+		factoryChild = false,
 	): Promise<RlmSpawnHandle> {
 		// Snapshot before any await: the spawning request is the turn whose tool call is
 		// executing now. A spawn arriving outside an active run (a detached kernel task
@@ -12907,6 +13040,8 @@ export class AgentSession {
 			status: "queued",
 			toolUseCount: 0,
 			progressNotes: [],
+			// Factory consumes child outcomes itself and emits run-level notices.
+			suppressTerminalNotice: factoryChild,
 			// Seed the staleness clock at admission: a child hung before its
 			// first tracked event still crosses the threshold once running.
 			lastActivityAt: startedAt,
@@ -13834,6 +13969,7 @@ export class AgentSession {
 		}
 		// Session-log the switch so primary->backup->primary transitions stay debuggable.
 		this.sessionManager.appendModelChange(backupModel.provider, backupModel.id);
+		this._refreshModelSystemPrompt();
 		this._backupModel = {
 			backup: backupModel,
 			primary: snapshot?.primary ?? previousModel,
@@ -14388,6 +14524,7 @@ export class AgentSession {
 		// would keep the tier the backup clamped it to.
 		this._clampServiceTierForModel(backup.serviceTier);
 		this.sessionManager.appendModelChange(backup.primary.provider, backup.primary.id);
+		this._refreshModelSystemPrompt();
 		return `${backup.primary.provider}/${backup.primary.id}`;
 	}
 
@@ -14933,6 +15070,7 @@ export class AgentSession {
 					// rather than truncate away branch context or fail over-limit and
 					// strand the navigation.
 					estimateBranchSummaryRequestTokens(entriesToSummarize, {
+						contextPolicy: this._refinementContextPolicy,
 						contextWindow: model.contextWindow,
 						reserveTokens: branchSummarySettings.reserveTokens,
 						customInstructions,
@@ -14944,6 +15082,7 @@ export class AgentSession {
 					headers,
 				};
 				const result = await generateBranchSummary(entriesToSummarize, {
+					contextPolicy: this._refinementContextPolicy,
 					model: summarization.model,
 					apiKey: summarization.apiKey,
 					headers: summarization.headers,

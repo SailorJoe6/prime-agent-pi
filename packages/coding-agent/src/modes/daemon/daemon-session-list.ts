@@ -71,8 +71,11 @@ export interface SessionSummary {
 	parentActiveSessionId?: string;
 	parentSessionId?: string;
 	parentSessionPath?: string;
+	rosterParentSessionPath?: string;
 	rlmChildId?: string;
 	repliedSinceTask?: boolean;
+	/** Latest accepted progress note for a running RLM child. */
+	progressNote?: string;
 	rlmParentNodeId?: string;
 	/** Source of the Python cell that spawned this subagent, for display. */
 	spawnCode?: string;
@@ -135,11 +138,12 @@ export function scheduledJobRegistrations(scheduledJobs: readonly AgentCronJob[]
 	return { activeHeartbeatSessionIds, heartbeatSessionIds, cronSessionIds, heartbeatSessionFiles, cronSessionFiles };
 }
 
-/** Naming signals intent to return, so named sessions are exempt even when empty. */
+/** Named and explicitly scoped sessions are meant to remain available after chat closes. */
 export function isEvictableEmptySessionSummary(summary: SessionSummary): boolean {
 	return (
 		summary.messageCount === 0 &&
 		!summary.sessionName &&
+		!summary.rosterParentSessionPath &&
 		!isSessionSummaryBusy(summary) &&
 		summary.hasRegisteredCronJob !== true
 	);
@@ -264,6 +268,7 @@ interface SummaryComposeFingerprint {
 	summaryState: AgentStatus | undefined;
 	diagnostics: readonly AgentSessionRuntimeDiagnostic[];
 	repliedSinceTask: boolean | undefined;
+	progressNote: string | undefined;
 	sessionActions: SessionActionSnapshot;
 	// Identity and display inputs: the metadata getter returns a fresh copy on
 	// every read, so its summary-relevant fields compare by value.
@@ -348,6 +353,7 @@ export function summaryForActiveSession(
 		summaryState: activeSession.summaryState,
 		diagnostics: activeSession.runtime.diagnostics,
 		repliedSinceTask: metadata.kind === "subagent" ? session.repliedToParentSinceTask : undefined,
+		progressNote: metadata.kind === "subagent" && session.isSessionActive ? activeSession.rlmProgressNote : undefined,
 		sessionActions: session.getSessionActionSnapshot(),
 		metadataKind: metadata.kind,
 		metadataParentActiveSessionId: metadata.parentActiveSessionId,
@@ -409,10 +415,12 @@ export function summaryForActiveSession(
 		parentActiveSessionId: metadata.parentActiveSessionId,
 		parentSessionId: metadata.parentSessionId,
 		parentSessionPath: savedSession?.parentSessionPath ?? metadata.parentSessionFile,
+		rosterParentSessionPath: session.sessionManager.getHeader?.()?.rosterParentSession,
 		rlmChildId: metadata.rlmChildId,
 		...(metadata.kind === "subagent" && session.repliedToParentSinceTask !== undefined
 			? { repliedSinceTask: session.repliedToParentSinceTask }
 			: {}),
+		...(fingerprint.progressNote !== undefined ? { progressNote: fingerprint.progressNote } : {}),
 		rlmParentNodeId: metadata.rlmParentNodeId,
 		// Cap the cell source so the summary stays small on the daemon wire; the
 		// agents view truncates further for display.
@@ -596,6 +604,7 @@ export function summaryForInactiveSession(
 		lastActivityAt: session.modified.toISOString(),
 		firstMessage: session.firstMessage,
 		parentSessionPath: session.parentSessionPath,
+		rosterParentSessionPath: session.rosterParentSessionPath,
 		rlmDepth: session.rlmDepth,
 		usage: session.usage,
 		// Carry the persisted recap/verdict so an off-daemon session keeps its

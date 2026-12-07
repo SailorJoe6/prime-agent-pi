@@ -1,0 +1,1 @@
+- Added the `oauthRedirectUri` setting for configured HTTP MCP connectors that require a fixed OAuth callback.

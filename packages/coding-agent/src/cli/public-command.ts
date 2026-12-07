@@ -1,9 +1,16 @@
 import chalk from "chalk";
-import { APP_NAME, SELF_UPDATE_INTERACTIVE_CHILD_ENV } from "../config.js";
+import { APP_NAME, SELF_UPDATE_INTERACTIVE_CHILD_ENV, VERSION } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
 import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
+import { resolveTelemetrySetting } from "../core/telemetry.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
+import {
+	getLatestPiRelease,
+	getPiUpdateChannelPreference,
+	isReleaseUpdateCandidate,
+	resolveUpdateChannel,
+} from "../utils/version-check.js";
 import { INTERNAL_RUNTIME_COMMAND_MARKER, parseArgs } from "./args.js";
 import {
 	findCommandSuggestion,
@@ -69,11 +76,12 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 	if (!PUBLIC_COMMAND_NAMES.has(command)) {
 		return continueWith(args);
 	}
-	if (command === "update" && process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV] === "1") {
-		await handlePackageCommand(args);
-		return HANDLED;
-	}
-	if (command === "update" && args.includes(DAEMON_UPDATE_RESTART_COORDINATOR_FLAG)) {
+	const isUpdateCheck = command === "update" && args.includes("--check");
+	if (
+		command === "update" &&
+		!isUpdateCheck &&
+		(process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV] === "1" || args.includes(DAEMON_UPDATE_RESTART_COORDINATOR_FLAG))
+	) {
 		await handlePackageCommand(args);
 		return HANDLED;
 	}
@@ -131,6 +139,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runShutdown(args.slice(1));
 		case "package":
 			return runPackage(args.slice(1));
+		case "telemetry":
+			return runTelemetry(args.slice(1));
 		case "factory":
 			await runFactoryCommand(args.slice(1));
 			return HANDLED;
@@ -138,6 +148,11 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runMcp(args.slice(1));
 		case "update": {
 			const rest = args.slice(1);
+			if (isUpdateCheck) return runUpdateCheck(rest);
+			if (rest.some((arg) => arg === "--archive" || arg === "--source")) {
+				await handlePackageCommand(["update", ...rest]);
+				return HANDLED;
+			}
 			const hasLegacySelfTarget = rest.some((arg) => arg === "--self" || isSelfUpdateSource(arg));
 			const hasLegacyPackageTarget = rest.some(
 				(arg) =>
@@ -261,6 +276,31 @@ async function runNestedAgentCommand(
 	return HANDLED;
 }
 
+async function runUpdateCheck(args: string[]): Promise<PublicCommandResult> {
+	const options = parseBooleanOptions(
+		args,
+		new Set(["--check", "--preview", "--nightly", "--stable"]),
+		"update --check",
+	);
+	if (!options) return HANDLED;
+	const preview = options.has("--preview") || options.has("--nightly");
+	const stable = options.has("--stable");
+	if (stable && preview) return fail("--stable cannot be combined with --preview or --nightly.");
+	const preference = stable
+		? "stable"
+		: preview
+			? "preview"
+			: getPiUpdateChannelPreference(SettingsManager.create(process.cwd()));
+	const channel = resolveUpdateChannel(VERSION, preference);
+	const latest = await getLatestPiRelease(VERSION, { channel }).catch(() => undefined);
+	if (!latest) return fail(`Could not check the ${channel} Pi channel: no valid release metadata was available.`);
+	const verdict = isReleaseUpdateCandidate(latest.version, VERSION, channel)
+		? "Update available"
+		: "No update available";
+	console.log(`Current: ${VERSION}; channel: ${channel}; latest: ${latest.version}. ${verdict}.`);
+	return HANDLED;
+}
+
 async function runStatus(args: string[]): Promise<PublicCommandResult> {
 	const options = parseBooleanOptions(args, new Set(["--json"]), "status");
 	if (!options) return HANDLED;
@@ -298,6 +338,28 @@ async function runShutdown(args: string[]): Promise<PublicCommandResult> {
 	const options = parseBooleanOptions(args, new Set(["--force", "--json"]), "shutdown");
 	if (!options) return HANDLED;
 	await runShutdownAll(options.has("--json"), options.has("--force"));
+	return HANDLED;
+}
+
+async function runTelemetry(args: string[]): Promise<PublicCommandResult> {
+	const operands = args.filter((arg) => arg !== "--offline");
+	const action = operands[0] ?? "status";
+	if (operands.length > 1 || !["status", "on", "off"].includes(action)) {
+		return fail(`Usage: ${APP_NAME} ${getCommandSpec(["telemetry"])!.usage}`);
+	}
+	const settings = SettingsManager.create(process.cwd());
+	const [loadError] = settings.drainErrors();
+	if (loadError) return fail(`Could not read ${loadError.scope} settings: ${loadError.error.message}`);
+	if (action !== "status") {
+		const enabled = action === "on";
+		settings.setTelemetryEnabled(enabled);
+		await settings.flush();
+		const [writeError] = settings.drainErrors("global");
+		if (writeError) return fail(`Could not save global telemetry preference: ${writeError.error.message}`);
+		console.log(`Saved global telemetry preference: ${enabled ? "on" : "off"}.`);
+	}
+	const { enabled, source } = resolveTelemetrySetting(settings);
+	console.log(`Telemetry is ${enabled ? "enabled" : "disabled"} (${source}).`);
 	return HANDLED;
 }
 

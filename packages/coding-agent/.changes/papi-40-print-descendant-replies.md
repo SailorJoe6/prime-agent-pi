@@ -1,0 +1,1 @@
+- Fixed print mode exiting before descendant replies reached the parent, which could leave the final answer incomplete.
