@@ -4,7 +4,7 @@ title: Choose the working directory for a spawned child
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T10:01:00Z'
+updated_date: '2026-12-07T10:20:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -22,6 +22,7 @@ modified_files:
   - packages/coding-agent/docs/rlm-runtime.md
   - packages/coding-agent/src/core/agent-session-runtime.ts
   - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/src/core/resource-loader.ts
   - packages/coding-agent/src/core/rlm-runtime.ts
   - packages/coding-agent/src/modes/daemon/daemon-mode.ts
   - packages/coding-agent/test/agent-session-recursion.test.ts
@@ -79,10 +80,14 @@ Validation:
 Validation corrections: initial inline run had one startup failure while the optional agentDir fallback was being fixed; the corrected full file passed. Worker full daemon run had two unrelated inherited-depth failures (RLM_DEPTH=1). Initial runtime full run had two ambient-environment failures (depth and model cycle); its initial and incomplete-isolation runs each attempted Anthropic twice with invalid test credentials (401), so neither is offline evidence. Test-only HOME/agent-dir/depth isolation, faux model-cycle scoping and explicit faux model forwarding in replacement factories removed those live-provider attempts; final 40-test full and shuffled outputs contain no provider errors. No test skips, retries or weakened assertions were added.
 
 Final daemon validation from the Episode root with RLM_DEPTH=0: 129/129 passed; focused PAPI-21 shuffle seeds21 and721 each 7/7 passed. Final npm run check passed with no fixes (including check:test-policy, TypeScript, installer, 31 push-guard cases, and browser smoke). Source-loss controls were restored before final checks.
+
+Accepted context-policy revision against code c8d0fda686b912178fe364e655d2452497177acf: explicit inline child cwd now delegates context selection to the existing resource loader. Stock DefaultResourceLoader applies noContextFiles and agentsFilesOverride at the selected cwd; caller-owned virtual loaders retain their context authority. Omitted cwd continues using inherited resources. No new public method, daemon wire, session-record, or parent-cwd change; getAgentsFiles accepts an optional cwd and retains its no-argument behavior.
+
+Offline SDK admission coverage now proves positive stock discovery with a temporary agentDir plus disabled, transformed-override, and caller-owned virtual context policies. The existing invalid-path and omitted/parent cases remain. The modified recursion file passed 120/120 with ambient RLM_DEPTH/RLM_MAX_DEPTH cleared. Its initial worker run inherited RLM_DEPTH=1 and failed one existing unrelated depth test (119 passed); that run is not represented as a clean full-file pass. Focused PAPI-21 runs passed 8/8 at shuffle seeds 21 and 721. Existing resource-loader suite passed 28/28. Restoring the original unconditional context scan made all three new policy cases fail; restoring the repair passed all eight focused cases. npm run check passed without fixes, including check:test-policy, types, installer, 31 push-guard cases and browser smoke. Evidence: /tmp/papi21-revision-{resource,check,seed21,seed721,mutation,final}.log. No lifecycle status, release, runtime activation, CI or merge operation performed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Added cwd selection to Python child spawning across inline and daemon-backed admission, including AGENTS context discovery. Omitted cwd still inherits. Invalid directories fail before child allocation. Documented compatibility limits and added regression controls. No release, runtime activation, merge, or task-status change.
+Added cwd selection to Python child spawning across inline and daemon-backed admission. Stock inline context discovery honors disabled and override policies at the selected cwd; caller-owned loaders retain context authority. Omitted cwd still inherits. Invalid directories fail before child allocation. Documented compatibility limits and added offline SDK policy tests with regression controls. No release, runtime activation, merge, or task-status change.
 <!-- SECTION:FINAL_SUMMARY:END -->
