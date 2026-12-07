@@ -11715,7 +11715,7 @@ export class AgentSession {
 			run.settled ||
 			(run.status !== "running" && run.status !== "queued" && !(run.status === "cancelled" && run.cancellation))
 		) {
-			return false;
+			return this._rlmChildSessions.get(childId)?.session === child && child.isSessionActive;
 		}
 		run.status = "cancelled";
 		run.error = "Parent session killed";
@@ -12532,6 +12532,12 @@ export class AgentSession {
 
 		this._emitRlmSubagentRemoval(subagent);
 		const retained = this._rlmChildSessions.get(childId);
+		const cancelledFollowUp = retained?.session.isSessionActive
+			? {
+					childSessionId: retained.session.sessionId,
+					spawnedByRequestId: retained.session.semanticEdges.spawnedByRequestId,
+				}
+			: undefined;
 		try {
 			await this._deleteRlmSubagentSession(childId, retained?.session);
 		} catch (error) {
@@ -12542,6 +12548,13 @@ export class AgentSession {
 				this._rlmChildCleanupFailures.set(childId, subagent);
 			}
 			throw error;
+		}
+		if (cancelledFollowUp) {
+			this._semanticEdges.recordChildCancelled(
+				cancelledFollowUp.childSessionId,
+				cancelledFollowUp.spawnedByRequestId,
+				"parent_delete",
+			);
 		}
 		this._deletedRlmChildIds.add(childId);
 		// The receipt promises a collectable cancelled envelope, so a child deleted
@@ -13391,6 +13404,7 @@ export class AgentSession {
 					},
 					timestamp: Date.now(),
 				};
+				await run.cancellation;
 				throwIfCancelled();
 				const parentReplyCountBeforeRun = child._parentReplyCount;
 				await child.promptAndWait(content, {

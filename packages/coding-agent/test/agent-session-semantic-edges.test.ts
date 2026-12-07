@@ -11,6 +11,7 @@ import {
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentSessionMessageController } from "../src/core/agent-messages.js";
 import { AgentSession } from "../src/core/agent-session.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { convertToLlm, RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE } from "../src/core/messages.js";
@@ -108,6 +109,7 @@ describe("AgentSession semantic edges", () => {
 			rlmSessionDir?: string;
 			extensionsResult?: Awaited<ReturnType<typeof createTestExtensionsResult>>;
 			subagentRuntimeHost?: SubagentRuntimeHost;
+			agentMessageController?: AgentSessionMessageController;
 			hangMarker?: string;
 			finishOnAbort?: boolean;
 			onChildCallStarted?: () => void;
@@ -181,6 +183,7 @@ describe("AgentSession semantic edges", () => {
 			),
 			rlmSessionDir: options.rlmSessionDir,
 			subagentRuntimeHost: options.subagentRuntimeHost,
+			agentMessageController: options.agentMessageController,
 			semanticParentSessionId: options.semanticParentSessionId,
 			semanticSpawnedByRequestId: options.semanticSpawnedByRequestId,
 		});
@@ -1088,6 +1091,164 @@ describe("AgentSession semantic edges", () => {
 			confirmAbort.resolve();
 			finishStartup.resolve();
 			if (child?.isStreaming) await child.abort();
+			await root.waitForRlmQuiescence();
+		}
+	});
+
+	it("PAPI-23 starts the original task after pre-dispatch cancellation is refused", async () => {
+		const parentStarted = cancellationSignal();
+		const finishParent = cancellationSignal();
+		const rosterEntered = cancellationSignal();
+		const releaseRoster = cancellationSignal();
+		const rosterReturned = cancellationSignal();
+		const abortEntered = cancellationSignal();
+		const refuseAbort = cancellationSignal();
+		const restored = cancellationSignal();
+		const childStarted = cancellationSignal();
+		const releases: string[] = [];
+		const actualAbortFinished = cancellationSignal();
+		const confirmAbort = cancellationSignal();
+		let runningNotified = false;
+		let cancellationAdmitted = false;
+		let child: AgentSession | undefined;
+		let abortCalls = 0;
+		let retryAbort: Promise<void> | undefined;
+		let restoreAbort = () => {};
+		const host: SubagentRuntimeHost = {
+			createRlmSubagentRuntime: async (options) => {
+				const created = createSession({
+					sessionManager: SessionManager.create(tempDir, options.sessionDir),
+					rlmSessionDir: options.sessionDir,
+					semanticParentSessionId: options.parentSession.sessionId,
+					semanticSpawnedByRequestId: options.spawnedByRequestId,
+					hangMarker: "pre-dispatch-refusal-task",
+					finishOnAbort: true,
+					onChildCallStarted: childStarted.resolve,
+				}).session;
+				child = created;
+				const originalAbort = created.abort.bind(created);
+				const abort = vi.spyOn(created, "abort").mockImplementation(() => {
+					abortCalls++;
+					if (abortCalls === 1) {
+						return (async () => {
+							abortEntered.resolve();
+							await refuseAbort.promise;
+							throw new Error("pre-dispatch abort refused");
+						})();
+					}
+					retryAbort = (async () => {
+						await originalAbort();
+						actualAbortFinished.resolve();
+						await confirmAbort.promise;
+					})();
+					return retryAbort;
+				});
+				restoreAbort = () => abort.mockRestore();
+				options.onSessionPublished?.(created);
+				return { session: created };
+			},
+			releaseRlmSubagentRuntime: async (_runtime, _options, status) => {
+				releases.push(status);
+			},
+			deleteRlmSubagentRuntime: async (_id, session) => session?.disposeAsync(),
+		};
+		const { session: root } = createSession({
+			subagentRuntimeHost: host,
+			onCallStarted: parentStarted.resolve,
+			responseGate: finishParent.promise,
+			agentMessageController: {
+				assertSessionNameAvailable: () => {},
+				listAgents: async () => {
+					if (runningNotified) {
+						rosterEntered.resolve();
+						await releaseRoster.promise;
+						rosterReturned.resolve();
+					}
+					return { agents: [] };
+				},
+				sendAgentMessage: async () => {
+					throw new Error("Unexpected explicit child reply");
+				},
+			},
+		});
+		const unsubscribe = root.subscribe((event) => {
+			if (event.type !== "rlm_child_update" || event.child.status !== "running") return;
+			runningNotified = true;
+			if (cancellationAdmitted) restored.resolve();
+		});
+		try {
+			const parentTurn = root.prompt("original spawning request");
+			await parentStarted.promise;
+			const spawnRequest = root.semanticEdges.lastTurnRequestId;
+			expect(spawnRequest).toBeDefined();
+			const handle = await root.runRlmChild("pre-dispatch-refusal-task");
+			finishParent.resolve();
+			await parentTurn;
+			await rosterEntered.promise;
+			if (!child) throw new Error("Missing child");
+			const childSessionId = child.sessionId;
+			expect(startedRequestIds(readSemanticEdgeLedger(childLedgerPath(handle.session_dir)))).toEqual([]);
+			expect(root.getRlmChildRunStatus(handle.rlm_child_id)).toBe("running");
+			cancellationAdmitted = true;
+			expect(root.cancelRlmChildRun(handle.rlm_child_id)).toBe(true);
+			await abortEntered.promise;
+			releaseRoster.resolve();
+			await rosterReturned.promise;
+			await root.prompt("checkpoint while pre-dispatch abort is pending");
+			expect(root.getRlmChildRunStatus(handle.rlm_child_id)).toBe("cancelled");
+			expect(startedRequestIds(readSemanticEdgeLedger(childLedgerPath(handle.session_dir)))).toEqual([]);
+			expect(ledgerFor(root).filter((event) => event.type === "child_cancelled")).toEqual([]);
+			refuseAbort.resolve();
+			await restored.promise;
+			const settlement = root.collectRlmChildren([handle.rlm_child_id], 10000);
+			const outcome = await Promise.race([
+				childStarted.promise.then(() => ({ kind: "original task started" })),
+				settlement.then((result) => ({ kind: "settled without dispatch", result })),
+			]);
+			expect(outcome).toEqual({ kind: "original task started" });
+			expect(releases).toEqual([]);
+			expect(root.getRlmChildSession(handle.rlm_child_id)).toBe(child);
+			expect(root.getRlmChildRunStatus(handle.rlm_child_id)).toBe("running");
+			expect(startedRequestIds(readSemanticEdgeLedger(childLedgerPath(handle.session_dir)))).toHaveLength(1);
+			expect(child.messages).toContainEqual(
+				expect.objectContaining({
+					role: "custom",
+					customType: "agent_message",
+					content: "[task from parent]\n\npre-dispatch-refusal-task",
+				}),
+			);
+			expect(
+				ledgerFor(root).filter((event) => event.type === "child_cancelled" || event.type === "child_returned"),
+			).toEqual([]);
+			expect(root.cancelRlmChildRun(handle.rlm_child_id)).toBe(true);
+			await actualAbortFinished.promise;
+			expect(abortCalls).toBe(2);
+			expect(ledgerFor(root).filter((event) => event.type === "child_cancelled")).toEqual([]);
+			if (!retryAbort) throw new Error("Missing public retry abort promise");
+			confirmAbort.resolve();
+			await retryAbort;
+			await settlement;
+			await root.waitForRlmQuiescence();
+			expect(ledgerFor(root).filter((event) => event.type === "child_cancelled")).toEqual([
+				{
+					type: "child_cancelled",
+					session_id: root.sessionId,
+					child_session_id: childSessionId,
+					request_id: spawnRequest,
+					reason: "user_cancel",
+				},
+			]);
+			expect(ledgerFor(root).filter((event) => event.type === "child_returned")).toEqual([]);
+		} finally {
+			unsubscribe();
+			finishParent.resolve();
+			releaseRoster.resolve();
+			refuseAbort.resolve();
+			confirmAbort.resolve();
+			restoreAbort();
+			root.abortForUpdateRestart();
+			await root.abort();
+			await child?.abort();
 			await root.waitForRlmQuiescence();
 		}
 	});

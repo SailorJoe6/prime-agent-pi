@@ -4,3 +4,5 @@
 - Added request-anchored cancellation records after successful daemon parent-kill child closure.
 - Added confirmed explicit-cancellation records in each affected descendant's parent ledger.
 - Fixed cancellation during child startup to use the first published child abort result and keep refused cancellations retryable.
+- Fixed refused cancellation before task dispatch preventing the original child task from starting.
+- Fixed missing cancellation records when deleting or parent-killing active follow-ups in returned children.

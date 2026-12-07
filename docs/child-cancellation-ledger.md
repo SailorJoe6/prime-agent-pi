@@ -18,16 +18,21 @@ abort succeeds. Its boolean result reports admission, not confirmation. While
 abort is pending, terminal outcomes wait; a refused abort restores the prior
 live status without a cancellation claim, so callers can retry. Cancellation
 admitted during runtime startup waits for the actual child to be published and
-uses its first abort result. A refused late abort allows the original task to
-start and remains retryable through the same child handle. A later parent
-abort or update restart takes precedence over that pending explicit request.
+uses its first abort result. Cancellation between the running notification and
+original task dispatch also waits for confirmation before choosing an outcome.
+A refused abort allows the original task to start and remains retryable through
+the same child handle. A later parent abort or update restart takes precedence
+over that pending explicit request.
 Explicit cancellation also follows live descendants, including descendants
 retained under a completed child. Each confirmed descendant abort records
 `user_cancel` in that descendant's direct parent's ledger with its own original
 spawn request. A refused descendant abort does not create a cancellation record.
 The nonblocking delete receipt and invocation of abort do not prove that cleanup
-succeeded. Removing an already finished child does not create a cancellation
-record. A cancelled child does not claim a clean `child_returned` event.
+succeeded. Removing an idle retained child does not create a cancellation
+record. If a naturally returned child receives an active follow-up through
+`agent_message.send`, successful live deletion or daemon parent-kill closure
+records cancellation using its original spawn attribution. Its legitimate prior
+return remains intact. A cancelled run does not claim a clean `child_returned` event.
 Cancellation claims are at most once per child, including recorder resume.
 
 A daemon parent kill reserves its live, resident child runs before teardown can
