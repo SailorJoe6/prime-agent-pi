@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T14:59:00Z'
+updated_date: '2026-12-07T16:06:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -79,6 +79,12 @@ Use upstream 69a826f98 for behavior and PAPI-25 for Pi identity. Keep this to lo
 - The owning Conversation owns lifecycle status. The Episode may be named to write content at a checkpoint. Startup, execute, checkpoints, candidate reporting, Ready and Done do not themselves confer write permission. No whole-execute grant, foreign edit, or retroactive permission.
 - Under an actual grant, perform only the permitted native update, publication and readback. Report the result and wait for owner verification and explicit window release before resuming that writer's code/tests. Do not hold a slot through that writer's implementation or tests, or freeze unrelated work.
 - If canonical bookkeeping is due without permission, report and propose it, then wait before writing. Reads and safe synchronization under the normal workflow remain permitted. Mandatory bookkeeping does not supply write authority.
+
+### Accepted follow-up: prove catalog membership for optional shell browsing and control
+
+Use one positive selected-catalog membership decision for inventory, selected output and explicit verified local stop. Keep legacy records and proven orphans eligible only where existing facts bind the exact record to the selected catalog. Existing namespace or lineage evidence must establish that binding; a computed path, matching session ID or inherited nested placement alone is insufficient. Withhold unverifiable records. Report incomplete or unavailable inventory when visibility is not proven; return successful zero only when known complete. If the proposed positive case cannot be established from native facts, report the specific limit rather than inventing proof or blanket-banning legacy records.
+
+Keep legacy records and paths in place. Preserve PAPI-25 recovery, Python callers and IDs, worker validation, individual shell-ineligible-ID filtering, bounded refresh and negotiated compatibility. No backfill, migration, foreign sibling or linked-transcript scans, new framework, kernel hydration or startup dependency. Use benign offline decision and preservation checks only. Stop at the next evidence checkpoint; the existing candidate stays on hold and a new candidate requires independent review before any advancement.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -158,4 +164,8 @@ For refresh, the Episode reports that binding uses the existing negotiated saved
 Episode-reported benign offline validation: 441/441 tests across ten files passed directly and at each of sequential shuffle seeds 2677 and 2678. Fixtures covered shared and distinct roots, explicit and attached contexts, ambiguous attribution, genuine nested orphans, and binding request size and compatibility. The stop socket fixture used a toy marker to verify routing only, not process termination. Existing owned-worker service cases passed. Six disposable controls failed their intended assertions; final npm run check passed without formatting changes. Logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-membership-7oja16hb.
 
 The owner and coordinator independently verified published code, tree, main and task evidence. The owner checked clean workspaces, changed paths and Episode/delegate quiescence. These checks were not test reruns or independent confirmation of repair closure. Live GUI, deployed-daemon and cross-platform behavior remain untested. PAPI-26 stays In Progress, all four ACs unchecked; no plan or Final Summary change.
+
+Accepted defensive findings — baseline 33f269422c72fd40a22d3f7882abed7b5d793ff1 remains on HOLD. The withdrawn ownership-proof attempt was not published. Its offline run passed 51/57: service 29/29 and supervisor 22/28. Four failures were successful-empty versus unavailable expectation mismatches, not established compatibility blockers. Two populated shared-root cases admitted an ambiguously attributed inventory row (3 rather than 2); their output and stop assertions were not reached. No wrong stop or output disclosure was observed. Three additional service tests in the withdrawn patch were not run. No seeds, negative controls, or final repository check ran for that attempt. This rejects that implementation, not every alternative.
+
+The read-only assessment found that legacy requests and results retain the session and shell IDs, not the creating catalog. A matching selected transcript/header, session ID and computed shared artifact path, or absence of a sibling match, does not prove catalog ownership of the shell record. Root accepted withholding unverifiable records from optional browser visibility and control, without changing native recovery or declaring the baseline accepted.
 <!-- SECTION:NOTES:END -->
