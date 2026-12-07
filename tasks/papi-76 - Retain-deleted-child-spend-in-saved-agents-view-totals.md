@@ -1,10 +1,10 @@
 ---
 id: PAPI-76
 title: Retain deleted-child spend in saved agents-view totals
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T17:16:00Z'
-updated_date: '2026-12-06T18:15:00Z'
+updated_date: '2026-12-07T16:02:00Z'
 labels: []
 dependencies: []
 references:
@@ -31,9 +31,9 @@ Implement the smallest saved-view/rollup accounting correction for this observab
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A valid synthetic saved child0.30 spend remains included in real saved agents-view rollup after durable delete/tombstone and reload, with regression proven red before the fix; deleted row remains hidden.
-- [ ] #2 Normal/live/saved totals do not double count child spend, including relevant reopen and nested deletion controls; no unsupported claim about title, /usage or underlying accounting is substituted.
-- [ ] #3 Modified focused persistence/view suites, deterministic shuffle repetitions where relevant and required checks pass with exact source/provenance and explicit fixture/E2E coverage limits recorded.
+- [x] #1 A valid synthetic saved child0.30 spend remains included in real saved agents-view rollup after durable delete/tombstone and reload, with regression proven red before the fix; deleted row remains hidden.
+- [x] #2 Normal/live/saved totals do not double count child spend, including relevant reopen and nested deletion controls; no unsupported claim about title, /usage or underlying accounting is substituted.
+- [x] #3 Modified focused persistence/view suites, deterministic shuffle repetitions where relevant and required checks pass with exact source/provenance and explicit fixture/E2E coverage limits recorded.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,3 +45,15 @@ Implement the smallest saved-view/rollup accounting correction for this observab
 4. Prove green through actual rendered saved totals after reload and reopened/live reconciliation, with no-child, ordinary nondeleted child, mixed siblings and multiple-generation deletion controls. Check hidden rows, tombstones, retained transcript bytes, zero double counting and unchanged nondeleted totals. Use existing suites, concrete fixture events and finally cleanup; isolate inherited depth/factory settings in launch environments only. This is durable appendDelete coverage, not full live UI/delete-command E2E.
 5. Run every modified test file directly from coding-agent package root, repeat ordering/persistence suites with deterministic shuffle seeds stopping on first failure, run npm run check with full output and check:test-policy, and add a coding-agent changelog fragment. Record exact candidate/provenance, red/green evidence and coverage limits in PAPI-76. Commit/push only owned files; parent reviews, integrates and releases. Leave acceptance/Done to parent; no installation, activation, restart or release publication.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Root accepted AC1-3 retrospectively for candidate e88d2afa370dc714a1221b48e492be68f743fa8e integrated via 8119ff0ed07e0dda1fba42786f5857046f821a49, after reviewing the complete task, retained initial/review-revision reports, coordinator semantic acceptance at 2026-12-06T18:45:54.585Z, independent review CLEAR and published integration evidence. Actual rendered synthetic spend survives durable delete/tombstone and reload while deleted rows stay hidden. Live/saved/reopened deduplication, leaf-first and middle-first nested deletion and unique discovery-callback controls support the accepted source outcome. Historical focused suites, shuffle repetitions and required checks remain retained evidence and were not rerun by maintenance. Coverage is durable appendDelete, catalog/render and synthetic compatibility fixtures, not full live UI/delete-command or old-process E2E, permanent-unlink or universal-queue proof. No title, /usage or underlying-accounting loss claim is substituted. This closes the source task, not current 0.10.1 whole qualification, release publication or runtime activation.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Completed the reviewed saved agents-view deleted-child spend correction at e88d2afa370dc714a1221b48e492be68f743fa8e, integrated via 8119ff0ed07e0dda1fba42786f5857046f821a49. Root accepted all three ACs from retained real-render/tombstone, nested accounting, deduplication, compatibility and integration evidence. Recorded fixture/E2E limits remain; no tests rerun or whole-release qualification claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
