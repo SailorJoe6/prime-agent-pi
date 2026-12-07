@@ -4,7 +4,7 @@ title: Record confirmed cancellation separately from child return
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-06T23:31:00Z'
+updated_date: '2026-12-07T00:22:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -41,3 +41,9 @@ v0.10.2 records a cancellation edge (71beca9478f5), supervisor + parent semantic
 3. Keep legacy ledger records and return readers usable without migration. Prefer leaving the daemon wire unchanged; if optional wire metadata is needed, negotiate it under the repository compatibility rules and verify fallback. Preserve public extensibility, Orca, Prime Claw and Python integration contracts.
 4. In existing offline daemon/session and semantic-ledger suites, drive confirmed cancel, delete-live and parent termination through their real supported entry points and inspect the persisted parent ledger: one edge per affected child, correct IDs/request/cause, no clean return. Exercise a refused abort that remains retryable and natural completion with only the existing return edge. Verify legacy read/return behavior and that restart/update alone do not record cancellation. Use deterministic completion signals and prove tests fail with the behavior removed. Run changed suites directly, focused ordering cases with multiple shuffle seeds, `npm run check` and `npm run check:test-policy`. Add a short reader-facing record description and changelog fragment if applicable; record exact results and limits on this ticket.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1: add durable child_cancelled records and wire the in-process AgentSession explicit-cancel/live-delete boundary. Use the child-associated parent request and durable child session ID; retain parent_delete/user_cancel reason values, replay deduplication and legacy return folding. Supervisor/daemon cancellation confirmation, parent-kill coverage and full acceptance remain follow-up, not claimed complete. Upstream reference inspected locally with git show 71beca9478f552dc6fc898bba9685f9ce00515cf. No daemon wire change is planned for this slice.
+<!-- SECTION:NOTES:END -->
