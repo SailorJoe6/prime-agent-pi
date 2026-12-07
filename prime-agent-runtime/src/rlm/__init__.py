@@ -647,9 +647,11 @@ def _message_from_payload(payload: Any) -> RLMMessage:
 
 def _session_target_selector(agent: Any) -> str:
     if isinstance(agent, RLMCreateSessionHandle):
-        return agent.active_session_id
+        return agent.session_id or agent.active_session_id
+    if isinstance(agent, RLMSubagent):
+        return agent.session_id or agent.rlm_child_id
     if isinstance(agent, dict):
-        for field in ("activeSessionId", "active_session_id", "sessionId", "session_id", "rlm_child_id"):
+        for field in ("sessionId", "session_id", "activeSessionId", "active_session_id", "rlm_child_id"):
             value = agent.get(field)
             if isinstance(value, str) and value.strip():
                 return value.strip()

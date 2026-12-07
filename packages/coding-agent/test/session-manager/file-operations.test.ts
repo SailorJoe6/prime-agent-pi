@@ -48,6 +48,7 @@ import {
 	resolveSessionRlmDepth,
 	SessionManager,
 } from "../../src/core/session-manager.js";
+import { readSessionTranscript } from "../../src/core/session-transcript.js";
 import { sessionUsageSummaryFrom } from "../../src/core/usage.js";
 
 describe("PAPI-74 saved-session artifact boundary", () => {
@@ -203,6 +204,58 @@ it("PAPI-22 opens legacy saved history without repairing or rewriting bytes", ()
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+it.each([1, undefined])(
+	"PAPI-22 keeps read-only v%s transcript identities stable across saved-history pages",
+	(version) => {
+		const root = mkdtempSync(join(tmpdir(), "papi22-legacy-pages-"));
+		try {
+			const file = join(root, "saved.jsonl");
+			const message = {
+				type: "message",
+				timestamp: "2025-01-01T00:00:00Z",
+				message: { role: "user", content: "same", timestamp: 1 },
+			};
+			const content = [
+				{ type: "session", version, id: "legacy-session", cwd: root },
+				{ ...message, id: "legacy-2" },
+				message,
+				message,
+				{
+					type: "compaction",
+					timestamp: "2025-01-01T00:00:01Z",
+					summary: "summary",
+					firstKeptEntryIndex: 2,
+					tokensBefore: 100,
+				},
+				{ ...message, message: { ...message.message, content: "after" } },
+			]
+				.map((entry) => JSON.stringify(entry))
+				.join("\n");
+			writeFileSync(file, content);
+			const page = (start: number, limit: number, role = "*") =>
+				readSessionTranscript(SessionManager.openReadOnly(file).getBranch(), { start, limit, role });
+			const whole = page(0, 100);
+			expect(whole.count).toBe(5);
+			expect(page(0, 0)).toEqual({ messages: [], count: 5 });
+			expect([...page(0, 2).messages, ...page(2, 2).messages, ...page(4, 2).messages]).toEqual(whole.messages);
+			expect(page(-2, 2).messages).toEqual(whole.messages.slice(-2));
+			expect(whole.messages.map((row) => row.index)).toEqual([0, 1, 2, 3, 4]);
+			expect(whole.messages.map((row) => row.text)).toEqual(["same", "same", "same", "summary", "after"]);
+			expect(whole.messages[0].id).toBe("legacy-2");
+			expect(new Set(whole.messages.map((row) => row.id)).size).toBe(5);
+			expect(page(0, 0, "user").count).toBe(4);
+			expect(page(0, 100, "user").messages).toEqual(
+				whole.messages.filter((row) => row.role === "user").map((row, index) => ({ ...row, index })),
+			);
+			const compaction = SessionManager.openReadOnly(file).getBranch()[3];
+			expect(compaction).toMatchObject({ type: "compaction", firstKeptEntryId: whole.messages[1].id });
+			expect(readFileSync(file, "utf8")).toBe(content);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	},
+);
 
 describe("loadEntriesFromFile", () => {
 	let tempDir: string;

@@ -2698,6 +2698,30 @@ export class SessionManager {
 		const entries = loadEntriesFromFile(path);
 		const header = entries.find((entry): entry is SessionHeader => entry.type === "session");
 		if (!header || !isSafeSessionId(header.id)) throw new Error("Saved session has no valid header");
+		if ((header.version ?? 1) < 2) {
+			// Legacy history is linear. Project missing IDs by position only for this read;
+			// the normal write-side migration continues to allocate its own IDs.
+			const ids = new Set(entries.filter((entry) => entry.type !== "session").map((entry) => entry.id));
+			let parentId: string | null = null;
+			for (const [index, entry] of entries.entries()) {
+				if (entry.type === "session") continue;
+				if (entry.id === undefined) {
+					let id = `legacy-${index}`;
+					while (ids.has(id)) id = `_${id}`;
+					entry.id = id;
+					ids.add(id);
+				}
+				entry.parentId = parentId;
+				parentId = entry.id;
+				if (entry.type === "compaction") {
+					const compaction = entry as CompactionEntry & { firstKeptEntryIndex?: number };
+					const kept = entries[compaction.firstKeptEntryIndex ?? -1];
+					if (kept && kept.type !== "session") compaction.firstKeptEntryId = kept.id;
+					delete compaction.firstKeptEntryIndex;
+				}
+			}
+			header.version = 2;
+		}
 		return new SessionManager(header.cwd ?? process.cwd(), dirname(resolve(path)), path, false, entries);
 	}
 

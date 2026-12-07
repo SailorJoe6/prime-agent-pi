@@ -497,27 +497,44 @@ class RlmSessionMessagesTest(unittest.TestCase):
                 "rlm.session.messages", {"start": -10, "limit": 10, "role": "*"},
             )
 
-    def test_papi_22_normalizes_family_selectors_and_role_tuples(self) -> None:
+    def test_papi_22_transcript_selectors_prefer_durable_ids_and_keep_fallbacks(self) -> None:
         handle = rlm_module.RLMSpawnHandle("child-id", "worker", Path("/tmp/child"), "model")
-        row = rlm_module.RLMSubagent("child-id", None, "durable", "worker", Path("/tmp/child"), "running")
+        row = rlm_module.RLMSubagent("child-id", "active-child", "durable-child", "worker", Path("/tmp/child"), "running")
         root = rlm_module.RLMCreateSessionHandle("active-root", "durable-root", "root", Path("/tmp/root"), "model")
         selectors = [
-            (handle, "child-id"), (row, "child-id"), (root, "active-root"),
+            (handle, "child-id"), (row, "durable-child"), (root, "durable-root"),
             ("  sibling  ", "sibling"),
-            ({"activeSessionId": "active", "sessionId": "durable"}, "active"),
-            ({"sessionId": "durable"}, "durable"),
+            ({"activeSessionId": "active", "sessionId": "durable"}, "durable"),
+            ({"active_session_id": "active", "session_id": "durable", "rlm_child_id": "child-id"}, "durable"),
+            ({"sessionId": "  durable  "}, "durable"),
+            ({"session_id": "durable"}, "durable"),
+            ({"activeSessionId": "active"}, "active"),
+            ({"active_session_id": "active"}, "active"),
+            ({"sessionId": " ", "session_id": None, "activeSessionId": "active"}, "active"),
+            ({"sessionId": 42, "session_id": "durable", "activeSessionId": "active"}, "durable"),
             ({"rlm_child_id": "child-id"}, "child-id"),
+            (rlm_module.RLMSubagent("child-id", "active-child", None, "worker", Path("/tmp/child"), "running"), "child-id"),
+            (rlm_module.RLMSubagent("child-id", None, "durable-child", "worker", Path("/tmp/child"), "completed"), "durable-child"),
+            (rlm_module.RLMCreateSessionHandle("active-root", "", "root", Path("/tmp/root"), "model"), "active-root"),
         ]
         for agent, expected in selectors:
-            with self.subTest(agent=agent):
-                host_request = AsyncMock(return_value={"messages": [], "count": 0})
-                with patch.object(rlm_module, "host_request", host_request):
-                    self.assertEqual(asyncio.run(rlm_module.session.messages(
-                        2, 4, role=("user", "tool*"), agent=agent,
-                    )), [])
-                host_request.assert_awaited_once_with("rlm.session.messages", {
-                    "start": 2, "limit": 4, "role": ["user", "tool*"], "target": expected,
-                })
+            for operation in ("messages", "count"):
+                with self.subTest(agent=agent, operation=operation):
+                    host_request = AsyncMock(return_value={"messages": [], "count": 0})
+                    with patch.object(rlm_module, "host_request", host_request):
+                        if operation == "messages":
+                            self.assertEqual(asyncio.run(rlm_module.session.messages(
+                                2, 4, role=("user", "tool*"), agent=agent,
+                            )), [])
+                        else:
+                            self.assertEqual(asyncio.run(rlm_module.rlm.session.count(
+                                role=("user", "tool*"), agent=agent,
+                            )), 0)
+                    host_request.assert_awaited_once_with("rlm.session.messages", {
+                        "start": 2 if operation == "messages" else 0,
+                        "limit": 4 if operation == "messages" else 0,
+                        "role": ["user", "tool*"], "target": expected,
+                    })
 
     def test_papi_22_count_requests_no_rows(self) -> None:
         for options, expected in [({}, {"role": "*"}),
