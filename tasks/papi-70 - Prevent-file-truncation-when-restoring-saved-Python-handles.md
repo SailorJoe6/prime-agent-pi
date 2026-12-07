@@ -1,10 +1,10 @@
 ---
 id: PAPI-70
 title: Prevent file truncation when restoring saved Python handles
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-12-06T16:57:00Z'
-updated_date: '2026-12-07T01:20:00Z'
+updated_date: '2026-12-07T01:31:00Z'
 labels: []
 dependencies: []
 references:
@@ -57,10 +57,12 @@ Fresh temp-only base regression fails 11 cases; removing the new guard fails the
 Evidence: /tmp/papi-70-current-main-evidence/REPORT.md, candidate.patch, red-cf7.txt, guard-revert-sensitivity-red.txt, focused-green.txt, suite-green.txt, shuffle-green.txt, check.txt, policy.txt.
 Independent read-only review used actual openai-codex/gpt-6.2-astra/high and found no material defect after tracing normal/repair restore supported paths; inspected, not reran, test logs. Report: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/papi70-current-main/independent-review-31e8c951.md. Nonblocking wording: readonly FILE_FMODE is rejected for write-on-restore although diagnostic calls handle writable; no additional guard needed.
 One authorized ordinary non-force branch push succeeded, destination initially absent, no retry. Direct candidate ref 31e8c95123e7343ae4ad3197e94960a136a8a6d0 and direct main cf7b33883bc0e600da6ee5f9fa68ff6b5ce6f1f0 verified; owned branch/worktree clean. Push/hook: /tmp/papi-70-current-main-evidence/authorized-normal-push.txt; full pre/post refs: authorized-push-ref-proof.txt. No main merge, task Done, host daemon/service action, release publication, runtime activation or PAPI-80/0.10.1 candidate change.
+
+Merged and verified on 2026-12-07: approved ordinary fast-forward of primary main cf7b33883bc0e600da6ee5f9fa68ff6b5ce6f1f0 to exact reviewed/published candidate 31e8c95123e7343ae4ad3197e94960a136a8a6d0, followed by one ordinary non-force main push. Primary local HEAD, origin/main and direct remote main/candidate refs all matched 31e8c95123e7343ae4ad3197e94960a136a8a6d0; primary and owned code worktrees were clean. Published Ready ticket blob 4768388ff66c46af20546e0e1c002f37411f9caa was verified at current native revision 10267b433b2ba5499024fa7303edf6b0ad45665b without mutating/syncing task state during the main-only window. Main proof: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/papi70-current-main/actual-main-fast-forward-proof.txt. Historical e764 ref and d507 ancestry preserved. No 0.10.1 backport, release, runtime activation, restart or branch removal. Native terminal update uses its own separately granted ticket-only window.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Ready for Merge: minimum writable-mode/FILE_FMODE refusal in published candidate 31e8c95123e7343ae4ad3197e94960a136a8a6d0 on fix/papi-70-current-main, based on cf7b33883bc0e600da6ee5f9fa68ff6b5ce6f1f0 for upstream v0.10.2 disposition. Fresh temp-only red/sensitivity/136-module/31 x 3 focused proof and required checks pass; independent Astra-high review found no material defect. Safe restoration, PAPI-72 guards and real SIGINT paths preserved. Not merged or Done; no 0.10.1 backport, release/runtime/install/restart action.
+Done: exact reviewed candidate 31e8c95123e7343ae4ad3197e94960a136a8a6d0 was fast-forwarded from cf7b33883bc0e600da6ee5f9fa68ff6b5ce6f1f0 to canonical main and ordinarily pushed; local/upstream/direct refs and clean primary/owned worktrees verified. Minimum writable-mode/FILE_FMODE refusal, current red/sensitivity/136-module/31 x 3 focused proof, required checks and independent Astra-high review are recorded above. Safe restoration, inherited PAPI-72 guards and real SIGINT paths preserved. Upstream v0.10.2 source disposition only; no 0.10.1 backport or release/runtime/install/restart change.
 <!-- SECTION:FINAL_SUMMARY:END -->
