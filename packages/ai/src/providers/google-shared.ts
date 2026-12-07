@@ -60,8 +60,8 @@ export function getGoogleThinkingLevel(effort: ModelThinkingLevel, model: Model<
 export function getGoogleDisabledThinkingConfig(model: Model<GoogleApiType>): ThinkingConfig {
 	if (!usesGoogleThinkingLevels(model)) return { thinkingBudget: 0 };
 	const minimum = getSupportedThinkingLevels(model).find((level) => level !== "off");
-	const mapped = minimum ? mappedThinkingLevel(model, minimum) : undefined;
-	const level = mapped ?? (/gemma-?4|gemini-3(?:\.\d+)?-flash/i.test(model.id) ? "MINIMAL" : "LOW");
+	const resolved = minimum ? getGoogleThinkingLevel(minimum, model) : undefined;
+	const level = resolved ?? (/gemma-?4|gemini-3(?:\.\d+)?-flash/i.test(model.id) ? "MINIMAL" : "LOW");
 	return { thinkingLevel: SdkThinkingLevel[level] };
 }
 

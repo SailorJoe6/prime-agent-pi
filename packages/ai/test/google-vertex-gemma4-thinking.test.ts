@@ -106,6 +106,12 @@ describe.each(["google-generative-ai", "google-vertex"] as const)("PAPI-54 %s se
 			map: { off: null, minimal: "LOW" },
 			expected: { includeThoughts: true, thinkingLevel: "LOW" },
 		},
+		{
+			id: "gemini-3-flash-preview",
+			reasoning: "off",
+			map: { off: null, minimal: null },
+			expected: { thinkingLevel: "LOW" },
+		},
 		{ id: "gemini-3-pro-preview", reasoning: "medium", expected: { includeThoughts: true, thinkingLevel: "HIGH" } },
 		{
 			id: "gemini-2.5-flash",
