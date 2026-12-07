@@ -749,7 +749,33 @@ export default function () {}`,
 				offlineGuard,
 				`const { writeFileSync } = require("node:fs");
 const { Socket } = require("node:net");
-const { ChildProcess } = require("node:child_process");
+const childProcess = require("node:child_process");
+const { ChildProcess } = childProcess;
+const fs = require("node:fs");
+const authPath = ${JSON.stringify(join(agentDir, "auth.json"))};
+const authMarker = ${JSON.stringify(join(tempDir, "auth-storage-attempt"))};
+const helperMarker = ${JSON.stringify(join(tempDir, "credential-helper-attempt"))};
+const openSync = fs.openSync;
+fs.openSync = function (path, flags, ...args) {
+  if (String(path) === authPath && flags !== "r") writeFileSync(authMarker, "initialized");
+  return openSync.call(this, path, flags, ...args);
+};
+const mkdirSync = fs.mkdirSync;
+fs.mkdirSync = function (path, ...args) {
+  if (String(path) === authPath + ".lock") writeFileSync(authMarker, "locked");
+  return mkdirSync.call(this, path, ...args);
+};
+for (const method of ["execSync", "spawnSync"]) {
+  const original = childProcess[method];
+  childProcess[method] = function (...args) {
+    if (args.some((arg) => String(arg).includes("papi-45-forbidden-serper-helper"))) {
+      writeFileSync(helperMarker, "attempted");
+      throw new Error("Prompt preview must not evaluate stored Serper commands");
+    }
+    return original.apply(this, args);
+  };
+}
+require("node:module").syncBuiltinESMExports();
 const spawn = ChildProcess.prototype.spawn;
 ChildProcess.prototype.spawn = function (options) {
   if (options.args.includes(${JSON.stringify(join(projectDir, "mcp-launch-probe.cjs"))})) {
@@ -805,11 +831,47 @@ Socket.prototype.connect = unexpectedConnection;`,
 			expect(existsSync(extensionMarker), "live extension module executed").toBe(false);
 			expect(existsSync(packageMarker), "package manager executed").toBe(false);
 			expect(existsSync(sessionDir), "session storage created").toBe(false);
-			return { ...result, projectDir, mcpLaunched: existsSync(join(projectDir, "mcp-server-launched")) };
+			return {
+				...result,
+				projectDir,
+				mcpLaunched: existsSync(join(projectDir, "mcp-server-launched")),
+				authTouched: existsSync(join(tempDir, "auth-storage-attempt")),
+				authCreated: existsSync(join(agentDir, "auth.json")),
+				helperEvaluated: existsSync(join(tempDir, "credential-helper-attempt")),
+			};
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
 	}
+
+	it.each([
+		{ websearch: undefined, storedHelper: false, included: false },
+		{ websearch: undefined, storedHelper: true, included: false },
+		{ websearch: true, storedHelper: true, included: true },
+		{ websearch: false, storedHelper: true, included: false },
+	])(
+		"PAPI-45 previews websearch=$websearch with stored helper=$storedHelper without touching credentials",
+		({ websearch, storedHelper, included }) => {
+			const result = runCli(["prompt", "--json"], (cwd, agentDir) => {
+				writeFileSync(
+					join(cwd, ".prime", "agent", "settings.json"),
+					JSON.stringify({ bundledSkills: { websearch } }),
+				);
+				if (storedHelper) {
+					writeFileSync(
+						join(agentDir, "auth.json"),
+						JSON.stringify({ serper: { type: "api_key", key: "!papi-45-forbidden-serper-helper" } }),
+					);
+				}
+			});
+			expect(result.status, result.stderr).toBe(0);
+			const preview = JSON.parse(result.stdout);
+			expect(preview.instructions.includes("<name>websearch</name>")).toBe(included);
+			expect(result.helperEvaluated, "stored Serper helper evaluated").toBe(false);
+			expect(result.authTouched, "auth storage initialized or locked").toBe(false);
+			expect(result.authCreated, "auth storage created").toBe(storedHelper);
+		},
+	);
 
 	function configureModelPrompts(cwd: string, agentDir: string) {
 		writeFileSync(

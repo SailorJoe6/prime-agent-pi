@@ -20,6 +20,7 @@ import { semanticEdgeLedgerPath } from "./semantic-edges.js";
 import type { SessionManager } from "./session-manager.js";
 import { SettingsManager } from "./settings-manager.js";
 import { installAgentTelemetry, isTelemetryEnabled } from "./telemetry.js";
+import { resolveWebsearchApiKey } from "./websearch-credential.js";
 
 export interface AgentSessionRuntimeDiagnostic {
 	type: "info" | "warning" | "error";
@@ -200,6 +201,7 @@ export async function createAgentSessionServices(
 		agentDir,
 		settingsManager,
 		extraBuiltinSkillOverrides: () => mcpManager.getDisabledBuiltinSkillOverrides(),
+		bundledWebsearchAvailable: () => Boolean(resolveWebsearchApiKey(modelRegistry.authStorage)),
 	});
 	await resourceLoader.reload();
 

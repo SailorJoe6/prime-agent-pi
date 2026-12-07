@@ -1,0 +1,3 @@
+- Changed bundled web search to follow selected Serper credentials in fresh sessions unless explicitly enabled or disabled.
+- Fixed automatic bundled web search for caller-created SDK resource loaders without an availability callback.
+- Fixed offline prompt previews opening credential storage or evaluating web search credentials, and avoided fallback storage when an ambient key is available.

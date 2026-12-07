@@ -117,6 +117,8 @@ interface PackageManagerOptions {
 	bundledSkillsDir?: string | null;
 	/** Extra force-exclude patterns for built-in skills (e.g. unauthenticated MCP integrations). */
 	extraBuiltinSkillOverrides?: () => string[];
+	/** Resolve credential availability lazily when bundled websearch is in automatic mode. */
+	bundledWebsearchAvailable?: () => boolean;
 }
 
 type SourceScope = "user" | "project" | "temporary";
@@ -622,6 +624,7 @@ export class DefaultPackageManager implements PackageManager {
 	private settingsManager: SettingsManager;
 	private bundledSkillsDir: string | null;
 	private extraBuiltinSkillOverrides: () => string[];
+	private bundledWebsearchAvailable?: () => boolean;
 	private globalNpmRoot: string | undefined;
 	private globalNpmRootCommandKey: string | undefined;
 	private progressCallback: ProgressCallback | undefined;
@@ -632,6 +635,7 @@ export class DefaultPackageManager implements PackageManager {
 		this.settingsManager = options.settingsManager;
 		this.bundledSkillsDir = options.bundledSkillsDir === undefined ? getBundledSkillsDir() : options.bundledSkillsDir;
 		this.extraBuiltinSkillOverrides = options.extraBuiltinSkillOverrides ?? (() => []);
+		this.bundledWebsearchAvailable = options.bundledWebsearchAvailable;
 	}
 
 	setProgressCallback(callback: ProgressCallback | undefined): void {
@@ -764,7 +768,14 @@ export class DefaultPackageManager implements PackageManager {
 			);
 		}
 
-		this.addAutoDiscoveredResources(accumulator, globalSettings, projectSettings, globalBaseDir, projectBaseDir);
+		this.addAutoDiscoveredResources(
+			accumulator,
+			globalSettings,
+			projectSettings,
+			globalBaseDir,
+			projectBaseDir,
+			options?.noConfiguredCommands,
+		);
 
 		return this.toResolvedPaths(accumulator);
 	}
@@ -1978,6 +1989,7 @@ export class DefaultPackageManager implements PackageManager {
 		projectSettings: ReturnType<SettingsManager["getProjectSettings"]>,
 		globalBaseDir: string,
 		projectBaseDir: string,
+		noConfiguredCommands?: boolean,
 	): void {
 		const userMetadata: PathMetadata = {
 			source: "auto",
@@ -2101,10 +2113,14 @@ export class DefaultPackageManager implements PackageManager {
 					path: this.bundledSkillsDir,
 				});
 			}
+			let websearchEnabled = this.settingsManager.getBundledWebsearchSetting();
+			if (websearchEnabled === undefined) {
+				// Offline inspection must not open credential storage or evaluate credential commands.
+				websearchEnabled = !noConfiguredCommands && (this.bundledWebsearchAvailable?.() ?? false);
+			}
 			const builtinSkillOverrides = [
 				...userOverrides.skills,
-				// Web search stays disabled until explicitly enabled.
-				...(this.settingsManager.getBundledWebsearchEnabled() ? [] : ["-websearch/SKILL.md"]),
+				...(websearchEnabled ? [] : ["-websearch/SKILL.md"]),
 				// MCP integration skills stay disabled until their authentication is available.
 				...this.extraBuiltinSkillOverrides(),
 			];

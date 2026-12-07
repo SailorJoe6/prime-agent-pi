@@ -124,7 +124,7 @@ export interface MarkdownSettings {
 }
 
 export interface BundledSkillsSettings {
-	websearch?: boolean; // default: true
+	websearch?: boolean; // unset: automatic when websearch credentials are available
 }
 
 export interface WarningSettings {
@@ -1399,6 +1399,12 @@ export class SettingsManager {
 
 	getBundledWebsearchEnabled(): boolean {
 		return this.getBundledSkills().websearch;
+	}
+
+	/** Explicit preference; undefined lets resource discovery check credential availability. */
+	getBundledWebsearchSetting(): boolean | undefined {
+		const value = this.settings.bundledSkills?.websearch;
+		return typeof value === "boolean" ? value : undefined;
 	}
 
 	getEnableBuiltinSkills(): boolean {

@@ -436,9 +436,11 @@ Paths in `~/.prime/agent/settings.json` resolve relative to `~/.prime/agent`. Pa
 | `themes` | string[] | `[]` | Local theme file paths or directories |
 | `enableSkillCommands` | boolean | `true` | Register skills as `/skill:name` commands |
 | `enableBuiltinSkills` | boolean | `true` | Load built-in skills shipped with prime-agent |
-| `bundledSkills.websearch` | boolean | `true` | Load the built-in `websearch` skill |
+| `bundledSkills.websearch` | boolean | automatic | Load the built-in `websearch` skill when a selected Serper key is available; `true`/`false` overrides automatic availability |
 
 Arrays support glob patterns and exclusions. Use `!pattern` to exclude. Use `+path` to force-include an exact path and `-path` to force-exclude an exact path.
+
+When `bundledSkills.websearch` is unset, a fresh session includes the bundled skill only if a nonblank `SERPER_API_KEY` or resolved stored Serper API key is available. The environment key takes precedence. Set `true` to include it even without a key, or `false` to omit it even with a key. Project settings override global settings. This gate applies only to the bundled skill, not user or project skills with the same name. Start a new session after changing credential availability; the gate does not add or remove skills in a running session. `enableBuiltinSkills: false` and `--no-skills` still disable built-in discovery.
 
 Disable the built-in `websearch` skill while keeping normal skill discovery enabled:
 
