@@ -1,10 +1,10 @@
 ---
 id: PAPI-75
 title: Retry incomplete thinking streams instead of accepting normal completion
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T17:12:00Z'
-updated_date: '2026-12-06T17:38:00Z'
+updated_date: '2026-12-07T15:58:00Z'
 labels: []
 dependencies: []
 references:
@@ -31,9 +31,9 @@ Implement minimum terminal-completion validation/error propagation preserving le
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An actual offline native provider result from thinking-only EOF without a terminal completion is proven red through the session boundary, then triggers the existing retry and recovered second response after the fix.
-- [ ] #2 Valid terminal empty/thinking/tool replies and normal EOF/error/cancel controls retain correct outcomes; incomplete tool calls cannot execute as successful completion, and usage/error precedence are preserved.
-- [ ] #3 Modified provider and session focused suites plus required checks pass on the exact isolated .0 candidate; held-open DONE and missing-terminal regressions remain distinct and share one coordinated provider writer.
+- [x] #1 An actual offline native provider result from thinking-only EOF without a terminal completion is proven red through the session boundary, then triggers the existing retry and recovered second response after the fix.
+- [x] #2 Valid terminal empty/thinking/tool replies and normal EOF/error/cancel controls retain correct outcomes; incomplete tool calls cannot execute as successful completion, and usage/error precedence are preserved.
+- [x] #3 Modified provider and session focused suites plus required checks pass on the exact isolated .0 candidate; held-open DONE and missing-terminal regressions remain distinct and share one coordinated provider writer.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,3 +45,15 @@ Implement minimum terminal-completion validation/error propagation preserving le
 4. Prove GREEN: recovered second response through existing retry, bounded persistent-drop exhaustion, and no execution of incomplete tools. Cover valid empty/thinking/tool terminal replies, partial text/tool EOF, normal text, usage after finish, abort and explicit provider errors. Use offline port-0 HTTP/faux-provider fixtures, concrete event gates and finally cleanup; timers only bound failure.
 5. Run each modified provider/session suite directly and with multiple shuffle seeds, npm run check with full output and npm run check:test-policy. Add AI changelog coverage, preserve separate PAPI-73/PAPI-75 regression evidence, commit/push only owned source/tests/fragment paths on fix/pi-papi-73-75-stream-terminal, and stop for parent review without Done/merge/release/install/activation/restart.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Root accepted AC1-3 retrospectively for candidate b8956d072b5a7b30bcbdf4f52792b15ec63fae6c integrated via 8119ff0ed07e0dda1fba42786f5857046f821a49, after reviewing the complete task, retained initial/revision reports, coordinator semantic acceptance at 2026-12-06T18:45:54.585Z, independent review CLEAR and published integration evidence. Actual native incomplete thinking EOF was proven red through the faux AgentSession boundary, then the existing typed stream_drop error/retry path recovered; persistent exhaustion and incomplete-tool nonexecution controls remain distinct. Valid terminal replies, usage, error/cancellation and event ordering controls support the accepted outcome. Historical reports record revised provider 89/session 73 tests, seeds 73/75 and required checks; maintenance did not rerun them. PAPI-73 held-open DONE is a separate completed-terminal case using the same coordinated provider writer. This closes the source task, not current 0.10.1 whole qualification, release publication or runtime activation.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Completed the reviewed incomplete-stream error/retry correction at b8956d072b5a7b30bcbdf4f52792b15ec63fae6c, integrated via 8119ff0ed07e0dda1fba42786f5857046f821a49. Root accepted all three ACs from retained actual-native session recovery, exhaustion, incomplete-tool and compatibility evidence. Held-open DONE remains distinct under PAPI-73; no tests rerun or whole-release qualification claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
