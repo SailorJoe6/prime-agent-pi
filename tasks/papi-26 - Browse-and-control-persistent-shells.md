@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T20:19:00Z'
+updated_date: '2026-12-07T20:50:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -60,10 +60,10 @@ richer roster v0.10.3 roster counts and navigation, agents view + daemon shell i
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Counts match owned fixtures (orphan distinguished).
-- [ ] #2 Opening a selected shell reveals its output, not another's.
-- [ ] #3 Explicit stop changes only selected verified shell.
-- [ ] #4 An idle owner shows its shell once in roster and dock. Following the shell selects the owner; exit updates counts without a live session kernel.
+- [x] #1 Counts match owned fixtures (orphan distinguished).
+- [x] #2 Opening a selected shell reveals its output, not another's.
+- [x] #3 Explicit stop changes only selected verified shell.
+- [x] #4 An idle owner shows its shell once in roster and dock. Following the shell selects the owner; exit updates counts without a live session kernel.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -255,4 +255,14 @@ GEN14 retained evidence reports seven modified files 344/344; thirteen TypeScrip
 GEN15 independent review disposition — HOLD 9116438e7045bd6a755d2fd1e14f1d52405bf02f (tree 604ed068dd979d1db40d016844bcce767871d059; sole parent 58c19f96c4aed166b535e11a727b2eb78236d228; integration main e5c4410a5555fec75e1410d86511af48abe0cbdc). Independent expert-review-papi26-gen15 (session 01a25221-70d3-721c-9f91-b48b3e0d8f98, openai-codex/gpt-6.2-astra/high) inspected the four-path repair and material 28-path integration at published task e250f8995b9e3c5d763feec0d9d38b69d2ba4061/e021c985954f8fa57be57e9be2c6a13ebc5af27f. Root accepted the false-zero correction in the reviewed inventory-read states. Prior mixed inventory, compatibility, provenance, catalog/owner and selected-action closures remain intact. One static presentation defect remains: daemon close after a successful read can leave old browser emptiness or dock totals looking current during shutdown or reconnect. The reviewer found no wrong-target output or stop. This is not a failed reviewer test, a wire defect or acceptance.
 
 GEN15 retained logs report modified suite 103/103, focused TypeScript 282/282 directly and at each seed 2851/2852, nine intended disposable control failures and nine passes on exact restoration (94 deselected each time). The first npm run check passed and formatted one test file; the final passed 933 files without fixes, including test-policy, types, installer, 31 push guards and browser smoke. Four committed hashes match; only worker documentation changed after behavioral validation. Evidence: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-dock-presentation-gnvcu221. No tests were rerun by the reviewer and no new worker run is claimed. Earlier worker results are historical. Offline fixtures do not prove deployed daemon/GUI, installed runtime combinations, protocol injection or other platforms; routing is not termination.
+
+GEN16 final evidence — fe5c8d6a9d07e5f2a330c0162bb85c09ccfa9ae8 (tree 0199034dff73dd80fb1755b1b5794bfa14a68d5e; parent 9116438e7045bd6a755d2fd1e14f1d52405bf02f; integration main e5c4410a5555fec75e1410d86511af48abe0cbdc). Independent expert-review-papi26-gen16 (session 01a25239-e1db-765a-9d15-e1541d67c7ca, openai-codex/gpt-6.2-astra/high) confirmed that the registered daemon close callback invalidates browser and dock observations before shutdown or reconnect; late replies cannot revive them, and only a fresh successful connected read restores current inventory. No material regression was found. The overseer personally reviewed the production diff, selected tests and retained evidence and accepted this exact candidate for Ready-for-Merge preparation only. All four requested outcomes are supported; no merge or activation is implied.
+
+Retained offline evidence: initial view suite 107/111 (four fixture failures before late-reply assertions); corrected fixture preloaded inventory through normal refresh and retained the actual selection, close and deferred-reply assertions. Corrected suite 111/111; six focused TypeScript files 290/290 directly and at each seed 2871/2872; eight expected callback-invalidation control failures and eight passes after exact restoration. Final npm run check passed 933 files without fixes, including test policy, types, installer, 31 push guards and browser smoke. All five final hashes match; only worker documentation differs from the tested hashes. Evidence: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-disconnect-726733w6. Reviewers inspected source and logs without rerunning tests. No GEN16 worker rerun; earlier owned-worker evidence is historical, and routing is not termination. Offline fixtures do not establish deployed daemon/GUI, installed-runtime matrix, protocol injection, cross-platform or release qualification.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+GEN16 adds a local persistent-shell browser and dock with owned and orphan counts, exact selected output, verified stop for the selected owned shell, and navigation to its owner. Inventory refreshes without hydrating a session kernel, distinguishes incomplete or disconnected inventory from a confirmed empty result, and becomes current again only after a successful fresh read. Existing synchronous Python callers and legacy recovery remain supported. Exact candidate fe5c8d6a9d07e5f2a330c0162bb85c09ccfa9ae8 has independent and overseer source/evidence review; retained offline validation is recorded above. Not merged, deployed or activated.
+<!-- SECTION:FINAL_SUMMARY:END -->
