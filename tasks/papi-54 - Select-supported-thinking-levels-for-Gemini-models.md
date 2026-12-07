@@ -1,10 +1,10 @@
 ---
 id: PAPI-54
 title: Select supported thinking levels for Gemini models
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T01:13:00Z'
+updated_date: '2026-12-07T01:17:00Z'
 labels: []
 milestone: m-2
 dependencies: []
