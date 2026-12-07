@@ -4,7 +4,7 @@ title: Select supported thinking levels for Gemini models
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T00:55:00Z'
+updated_date: '2026-12-07T00:58:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -44,4 +44,6 @@ Use model-family level metadata on Google and Vertex while preserving budget con
 
 <!-- SECTION:NOTES:BEGIN -->
 Execution trace: upstream 0a0b4c6de01742d598e49e87774424c8e313a148 routes Gemini 2.x/earlier through budgets and newer generations/latest aliases through levels, then resolves level values from thinkingLevelMap. Current adapters duplicate Gemini-3-only classification and miss Gemini 4/latest aliases. Implement shared generation routing plus metadata resolution; retain public options and legacy budgets. Offline SDK-serialized request captures will cover both adapters.
+
+Implemented shared generation routing, case-insensitive thinkingLevelMap resolution and minimum-level off fallback for Google and Vertex. Offline SDK request matrix: 29 tests pass; focused Google suites: 62 tests pass across google-vertex-gemma4-thinking, google-shared-convert-tools and google-vertex-api-key-resolution. Final regression proof temporarily restored all three original provider files: 16/29 cases failed with the expected dynamic/zero budgets or wrong MINIMAL; candidate restored, shuffle seeds 54 and 540 each pass 29/29. Existing auth suite logs incomplete SDK-mock FinishReason errors but its 8 client-construction assertions pass; no live-provider behavior is claimed. Full npm run check passed once; final recheck in progress after test expansion. Dependencies reused via temporary node_modules link only after verifying byte-identical lockfiles; no dependency changes.
 <!-- SECTION:NOTES:END -->
