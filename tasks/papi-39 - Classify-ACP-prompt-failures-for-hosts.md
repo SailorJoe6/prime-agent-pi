@@ -4,7 +4,7 @@ title: Classify ACP prompt failures for hosts
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T00:20:00Z'
+updated_date: '2026-12-07T00:26:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -62,10 +62,12 @@ Offline ACP SDK round trips establish -32603/Internal error and unchanged detail
 Revision from 45ed05901529709b8466a6bcb6d3faa84c0051a7: the offline PAPI-39 baseline filter gave 4 failed, 7 passed, 30 skipped. Both socket-code cases returned model/unknown and both pre-turn stop and pause-release cases returned unstructured details. The HTTP 408 with ETIMEDOUT and ambiguous TimeoutError controls remained non-retryable. With the revision, the four focused ACP suites passed (79 tests) and the PAPI-39 filtered shuffle runs passed with seeds 391 and 392 (11 passed each). Root npm run check passed including test-policy; git diff --check passed. Pending reconciliation uses the specific lifecycle awaited by the follow-up; separate wire controls cover failed stop and pause-release rejection, not pending reconciliation. No live provider calls.
 
 Accepted integration finding: published main 7589a5d4a02e1ca84c6763b530d95cb6b62ad5c7 inherits PAPI-71 (d09aa737b and c97dd4a38). An ordinary three-way preview against PAPI-39 candidate 98e1dbbcedf20fda6a6355777f357ec407fdc33f conflicts in acp-mode.ts final-assistant observation and settlement/response handling. Integrate that exact target only into the existing PAPI-39 Episode branch. Preserve PAPI-71 max_tokens and committed-cancellation/next-command behavior alongside PAPI-39 structured failure fields, original details and no ACP retry. Revalidate both over the offline ACP boundary with negative controls, focused suites, shuffle seeds and repository checks; obtain independent review of the new exact commit. No main merge or release authorized.
+
+Integration validation: resolved ACP final-assistant/settlement conflict while merging exact published main 7589a5d4a02e1ca84c6763b530d95cb6b62ad5c7 into the existing Episode from 98e1dbbcedf20fda6a6355777f357ec407fdc33f. Both early and settled observations use the same assistant result for stop reason and structured errors. Offline negative control omitted provider diagnostics at both classification sites and cleared the pre-settlement stop reason: 4 expected failures, 10 passed (proxy reset, proxy timeout, HTTP timeout guard, and committed cancellation incorrectly returning end_turn instead of max_tokens). Restored resolution: 82 tests passed in acp-features, acp-mode, acp-events and acp-mcp via package-local Vitest. PAPI-39|PAPI-71 filter passed 14 each with shuffle seeds 3971 and 7139. npm run check and git diff --cached --check against the integration target passed. No live provider calls or standalone pending-reconciliation wire control.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-ACP session/prompt preserves details and exposes kind, category and advisory retryable. Bedrock proxy reset/timeout diagnostic codes classify as network/timeout unless an HTTP error is present. Valid-session pre-turn harness faults are non-retryable and do not allocate a turn. No provider, protocol, cancellation or automatic retry change. Revised candidate for owner review.
+Combined ACP candidate for independent review: PAPI-39 structured model and pre-turn harness errors preserve original details and do not trigger ACP retry; PAPI-71 retains max_tokens, committed-cancellation semantics and following command behavior. Integration only on isolated Episode branch. No main merge or release.
 <!-- SECTION:FINAL_SUMMARY:END -->
