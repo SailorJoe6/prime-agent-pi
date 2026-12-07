@@ -4,7 +4,7 @@ title: Select supported thinking levels for Gemini models
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T01:29:00Z'
+updated_date: '2026-12-07T01:32:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -37,7 +37,7 @@ Use model-family level metadata on Google and Vertex while preserving budget con
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 A captured request for a newer fixture alias uses its supported level rather than an unconditional budget.
-- [ ] #2 Unsupported off selects the lowest supported level. A legacy budget model keeps its valid budget request.
+- [x] #2 Unsupported off selects the lowest supported level. A legacy budget model keeps its valid budget request.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -64,10 +64,13 @@ Correction complete at code 7d13b9de1830ec9470676809ec3bd9f75511793e: unmapped G
 Owner accepted Request Changes on 7d13b9de1830ec9470676809ec3bd9f75511793e after independent review (sub-caf8d09c). AC2: for Gemini Flash with thinkingLevelMap {off:null,minimal:null}, low is the first supported effort, but google-shared.ts discards it without an explicit wire mapping and sends unsupported MINIMAL on Google and Vertex. Resolve that effort via the enabled-level resolver and capture LOW without thought output on both adapters. Preserve explicit mappings, prior Flash minima and legacy budgets.
 
 Accepted AC2 finding reproduced on 7d13b9de1830ec9470676809ec3bd9f75511793e: added gemini-3-flash-preview off fixtures with thinkingLevelMap {off:null,minimal:null}. SDK-serialized outbound JSON sends MINIMAL instead of LOW on both Google and Vertex; 2 failed, 37 passed. Command from packages/ai: npx tsx ../../node_modules/vitest/dist/cli.js --run test/google-vertex-gemma4-thinking.test.ts. Existing original MINIMAL and explicit wire override cases remain green. AC2 reopened; prior completion/summary is superseded pending routing the lowest supported effort through getGoogleThinkingLevel. No lifecycle change or live provider validation.
+
+Accepted AC2 correction published at code 88931cc06099d6fedd3077b9f0499ef34ddbe0e0: getGoogleDisabledThinkingConfig now resolves the lowest supported enabled effort via getGoogleThinkingLevel before using the existing no-supported-effort family fallback. Flash {off:null,minimal:null} selects low and SDK-serialized off JSON is exactly {thinkingLevel:"LOW"} on Google and Vertex, with no includeThoughts or thinkingBudget. Original Flash {off:null} off/minimal MINIMAL requests, recognized explicit wire overrides, legacy 2.5 default/custom-zero/off budgets and other existing matrix cases remain green. Public API, provider selection and auth untouched. Updated docs/google-thinking-levels.md and AI fragment to distinguish supported minimal from supported low.
+Negative control: before production change, the two new Google/Vertex serialized off fixtures failed (actual MINIMAL, expected LOW), with 37 other cases passing; red evidence published at 9687b1b8a1ff448f6cf070d992872ed76c13f74f. After change: 72/72 focused tests pass. Reproduce from packages/ai: npx tsx ../../node_modules/vitest/dist/cli.js --run test/google-vertex-gemma4-thinking.test.ts test/google-shared-convert-tools.test.ts test/google-vertex-api-key-resolution.test.ts. Matrix alone passes 39/39 with --sequence.shuffle --sequence.seed=54 and =540. npm run check exit 0: 926 files/no format fixes, test-policy, typecheck, installer, 31 push-guard cases and browser smoke. Full output inspected. Existing API-key mock FinishReason and Gemma payload-captured stderr remain known test limits; no live-provider or corpus replay claimed. Dependencies reused only via temporary node_modules link after byte-identical lockfile verification; link removed, no dependency changes. Candidate direct remote branch verified and code workspace clean. Prior AC2 completion claims superseded by this evidence; fresh independent review pending. No main, lifecycle, ownership, activation or release action.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Candidate 7d13b9de is under revision for accepted AC2 lowest-supported-effort defect. Two serialized off regressions fail; AC2 remains open pending resolver correction and offline evidence. Status remains In Progress.
+Resolved disabled Google/Vertex thinking through the lowest supported enabled effort. Flash {off:null,minimal:null} now sends LOW without thought output; original MINIMAL, explicit mappings and legacy budgets remain covered. Two serialized regressions failed before the fix; 72 focused tests, 39-case matrix shuffle seeds 54/540 and npm run check pass. Published code 88931cc06099d6fedd3077b9f0499ef34ddbe0e0 awaits fresh independent review; status remains In Progress. No live validation or runtime activation.
 <!-- SECTION:FINAL_SUMMARY:END -->
