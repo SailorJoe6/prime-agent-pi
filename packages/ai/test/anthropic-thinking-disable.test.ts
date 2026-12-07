@@ -218,6 +218,85 @@ const toolContext: Context = {
 };
 
 describe("Anthropic request wire contract", () => {
+	it.each([
+		{ provider: "compatible", id: "reasoner", override: undefined, retained: true },
+		{ provider: "anthropic", id: "reasoner", override: undefined, retained: false },
+		{ provider: "compatible", id: "vendor/ClAuDe-model", override: undefined, retained: false },
+		{ provider: "anthropic", id: "claude-model", override: false, retained: true },
+		{ provider: "anthropic", id: "claude-model", override: undefined, retained: false },
+		{ provider: "compatible", id: "reasoner", override: true, retained: false },
+	])(
+		"PAPI-47 replays unsigned history for $provider/$id override=$override",
+		async ({ provider, id, override, retained }) => {
+			const model: Model<"anthropic-messages"> = {
+				...getFixtureModel<"anthropic-messages">("anthropic", "claude-sonnet-4-5")!,
+				provider,
+				id,
+				compat: override === undefined ? undefined : { requiresThinkingSignature: override },
+			};
+			for (const signature of [undefined, "", " \t\n"]) {
+				const context: Context = {
+					messages: [
+						{ role: "user", content: "Question", timestamp: 1 },
+						{
+							role: "assistant",
+							api: model.api,
+							provider,
+							model: id,
+							content: [
+								{
+									type: "thinking",
+									thinking: "Private reasoning",
+									...(signature === undefined ? {} : { thinkingSignature: signature }),
+								},
+								{ type: "text", text: "Visible answer" },
+								{ type: "thinking", thinking: "Signed reasoning", thinkingSignature: "signed-value" },
+								{
+									type: "thinking",
+									thinking: "[Reasoning redacted]",
+									thinkingSignature: "opaque-data",
+									redacted: true,
+								},
+								{ type: "thinking", thinking: " \t" },
+							],
+							usage: {
+								input: 0,
+								output: 0,
+								cacheRead: 0,
+								cacheWrite: 0,
+								totalTokens: 0,
+								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							},
+							stopReason: "stop",
+							timestamp: 2,
+						},
+						{ role: "user", content: "Continue", timestamp: 3 },
+					],
+				};
+				const before = structuredClone(context);
+				const request = await captureAnthropicRequest(model, context, {
+					apiKey: "test-key",
+					cacheRetention: "none",
+				});
+				expect(request.body.model).toBe(id);
+				expect(request.body.messages).toEqual([
+					{ role: "user", content: "Question" },
+					{
+						role: "assistant",
+						content: [
+							...(retained ? [{ type: "thinking", thinking: "Private reasoning" }] : []),
+							{ type: "text", text: "Visible answer" },
+							{ type: "thinking", thinking: "Signed reasoning", signature: "signed-value" },
+							{ type: "redacted_thinking", data: "opaque-data" },
+						],
+					},
+					{ role: "user", content: "Continue" },
+				]);
+				expect(context).toEqual(before);
+			}
+		},
+	);
+
 	it.each(["claude-haiku-5", "claude-haiku-5.1", "claude-haiku-5-1"])(
 		"PAPI-55 sends adaptive effort and explicit off for %s through the simple adapter",
 		async (id) => {

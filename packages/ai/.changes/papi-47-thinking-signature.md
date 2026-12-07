@@ -1,0 +1,1 @@
+- Fixed unsigned thinking replay to honor endpoint signature requirements without exposing reasoning as assistant text.

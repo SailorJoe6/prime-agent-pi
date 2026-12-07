@@ -179,6 +179,9 @@ const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14";
 
 function getAnthropicCompat(model: Model<"anthropic-messages">): Required<AnthropicMessagesCompat> {
 	return {
+		requiresThinkingSignature:
+			model.compat?.requiresThinkingSignature ??
+			(model.provider === "anthropic" || model.id.toLowerCase().includes("claude")),
 		supportsEagerToolInputStreaming: model.compat?.supportsEagerToolInputStreaming ?? true,
 		supportsLongCacheRetention: model.compat?.supportsLongCacheRetention ?? true,
 	};
@@ -1157,14 +1160,14 @@ function convertMessages(
 						continue;
 					}
 					if (block.thinking.trim().length === 0) continue;
-					// If thinking signature is missing/empty (e.g., from aborted stream),
-					// convert to plain text block without <thinking> tags to avoid API rejection
-					// and prevent Claude from mimicking the tags in responses
 					if (!block.thinkingSignature || block.thinkingSignature.trim().length === 0) {
-						blocks.push({
-							type: "text",
-							text: sanitizeSurrogates(block.thinking),
-						});
+						if (!getAnthropicCompat(model).requiresThinkingSignature) {
+							// The SDK requires a signature, but non-signing compatible endpoints do not.
+							blocks.push({
+								type: "thinking",
+								thinking: sanitizeSurrogates(block.thinking),
+							} as ContentBlockParam);
+						}
 					} else {
 						blocks.push({
 							type: "thinking",
