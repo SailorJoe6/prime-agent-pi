@@ -4,7 +4,7 @@ title: Show elapsed time on each running tool card
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T08:10:00Z'
+updated_date: '2026-12-07T08:13:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -45,4 +45,6 @@ v0.10.3 per-running-card elapsed time. Interactive built-in tool cards. Keep cus
 
 <!-- SECTION:NOTES:BEGIN -->
 Baseline 05dde4284efe809ce6f90f1853debd0cc13d67d2 already records per-card monotonic starts, refreshes default headers during render, and invalidates IPython timing cache before lookup. Existing PAPI-32 terminal coverage exercises silent ticking and frozen abort/reopen. This slice adds staggered overlapping built-in card event/render coverage and settlement evidence; no runtime change is justified unless those checks expose a gap. The first test command could not find worktree dependencies; linked the existing local node_modules for native validation.
+
+The new baseline table exposed one concrete gap: built-in edit uses renderShell=self and had no running timing row. Added a live-only edit header in ToolExecutionComponent.render, using the existing start/pulse; shifted child click regions for the added row. Completed/error layout and custom edit shells without built-in metadata remain unchanged. Bash and IPython already passed. Negative control: disabling the added live row makes the edit case fail at running 1.5s while bash/IPython and custom-shell checks pass. No protocol/timer/persistence changes.
 <!-- SECTION:NOTES:END -->
