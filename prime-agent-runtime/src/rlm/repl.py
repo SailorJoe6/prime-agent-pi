@@ -1019,6 +1019,8 @@ def _restore_state(
                         filename = os.fspath(filename)
                     except TypeError:
                         raise ValueError("cannot restore raw file descriptor; reopen the resource explicitly") from None
+                    if any(flag in mode for flag in "wax+") or fmode == dill.FILE_FMODE:
+                        raise ValueError("cannot restore writable file handle; reopen the file explicitly")
                     return original(filename, mode, position, closed, opener, strictio, fmode, fdata)
                 return restore_file
             return original
