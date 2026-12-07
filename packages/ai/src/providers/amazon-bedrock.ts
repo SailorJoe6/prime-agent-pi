@@ -584,7 +584,7 @@ function isAnthropicClaudeModel(model: Model<"bedrock-converse-stream">): boolea
 
 /**
  * Check if the model supports prompt caching.
- * Supported: Claude 3.5 Haiku, Claude 3.7 Sonnet, Claude 4.x models
+ * Supported: Claude 3.5 Haiku, Claude 3.7 Sonnet, Claude 4.x and recognized 5+ families
  *
  * For base models and system-defined inference profiles the model ID / ARN
  * contains the model name, so we can decide locally.
@@ -607,7 +607,10 @@ function supportsPromptCaching(model: Model<"bedrock-converse-stream">): boolean
 	if (candidates.some((s) => s.includes("-4-"))) return true;
 	if (candidates.some((s) => s.includes("claude-3-7-sonnet"))) return true;
 	if (candidates.some((s) => s.includes("claude-3-5-haiku"))) return true;
-	return false;
+	return candidates.some((s) => {
+		const generation = s.match(/claude-(?:fable|mythos|opus|sonnet|haiku)-(\d+)/)?.[1];
+		return generation !== undefined && Number(generation) >= 5;
+	});
 }
 
 /**

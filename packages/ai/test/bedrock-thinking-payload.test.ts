@@ -1,3 +1,4 @@
+import type { ConverseStreamCommandInput } from "@aws-sdk/client-bedrock-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type BedrockOptions, streamBedrock } from "../src/providers/amazon-bedrock.js";
 import type { Context, Model } from "../src/types.js";
@@ -40,14 +41,14 @@ vi.mock("@aws-sdk/client-bedrock-runtime", () => {
 			TOOL_USE: "tool_use",
 		},
 		CachePointType: { DEFAULT: "default" },
-		CacheTTL: { ONE_HOUR: "ONE_HOUR" },
+		CacheTTL: { ONE_HOUR: "1h" },
 		ConversationRole: { ASSISTANT: "assistant", USER: "user" },
 		ImageFormat: { JPEG: "jpeg", PNG: "png", GIF: "gif", WEBP: "webp" },
 		ToolResultStatus: { ERROR: "error", SUCCESS: "success" },
 	};
 });
 
-interface BedrockThinkingPayload {
+interface BedrockThinkingPayload extends Pick<ConverseStreamCommandInput, "system" | "messages"> {
 	inferenceConfig?: { maxTokens?: number; temperature?: number };
 	additionalModelRequestFields?: {
 		thinking?: { type: string; budget_tokens?: number; display?: string };
@@ -65,9 +66,10 @@ function makeContext(): Context {
 async function capturePayload(
 	model: Model<"bedrock-converse-stream">,
 	options?: BedrockOptions,
+	context: Context = makeContext(),
 ): Promise<BedrockThinkingPayload> {
 	let capturedPayload: BedrockThinkingPayload | undefined;
-	const s = streamBedrock(model, makeContext(), {
+	const s = streamBedrock(model, context, {
 		...options,
 		reasoning: options?.reasoning ?? "high",
 		signal: AbortSignal.abort(),
@@ -271,6 +273,86 @@ describe("Application inference profile support", () => {
 			budget_tokens: expect.any(Number),
 		});
 		expect(payload.additionalModelRequestFields?.anthropic_beta).toEqual(["interleaved-thinking-2025-05-14"]);
+	});
+});
+
+describe("Bedrock prompt caching (PAPI-58)", () => {
+	const profileId = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/cache-test";
+	const baseModel = getFixtureModel<"bedrock-converse-stream">(
+		"amazon-bedrock",
+		"global.anthropic.claude-opus-4-6-v1",
+	);
+	const models = [
+		{ id: "us.anthropic.claude-sonnet-5-5-v1:0", name: "Model", eligible: true },
+		{ id: "global.anthropic.claude-opus-10-0", name: "Model", eligible: true },
+		{ id: profileId, name: "Claude Sonnet 5.5", eligible: true },
+		{ id: profileId, name: "Claude Opus 10.0", eligible: true },
+		{ id: "global.anthropic.claude-fable-5-1", name: "Model", eligible: true },
+		{ id: "global.anthropic.claude-mythos-6", name: "Model", eligible: true },
+		{ id: "global.anthropic.claude-haiku-5", name: "Model", eligible: true },
+		{ id: baseModel.id, name: "Model", eligible: true },
+		{ id: "anthropic.claude-3-7-sonnet-v1:0", name: "Model", eligible: true },
+		{ id: "anthropic.claude-3-5-haiku-v1:0", name: "Model", eligible: true },
+		{ id: "anthropic.claude-3-5-sonnet-v1:0", name: "Model", eligible: false },
+		{ id: "anthropic.claude-sonnet-3", name: "Model", eligible: false },
+		{ id: "anthropic.claude-unknown-5", name: "Model", eligible: false },
+	];
+
+	it.each(
+		models.flatMap((model) =>
+			(["short", "long", "none"] as const).map((cacheRetention) => ({ ...model, cacheRetention })),
+		),
+	)(
+		"places cache points for $id / $name with $cacheRetention retention",
+		async ({ id, name, eligible, cacheRetention }) => {
+			const payload = await capturePayload(
+				{ ...baseModel, id, name },
+				{ cacheRetention },
+				{ systemPrompt: "Be helpful.", messages: [{ role: "user", content: "Hello", timestamp: 0 }] },
+			);
+			const cachePoints =
+				eligible && cacheRetention !== "none"
+					? [{ cachePoint: { type: "default", ...(cacheRetention === "long" ? { ttl: "1h" } : {}) } }]
+					: [];
+			expect(payload.system).toEqual([{ text: "Be helpful." }, ...cachePoints]);
+			expect(payload.messages).toEqual([{ role: "user", content: [{ text: "Hello" }, ...cachePoints] }]);
+		},
+	);
+
+	it("keeps system caching but adds no message cache point when ending on an assistant", async () => {
+		const model = { ...baseModel, id: "global.anthropic.claude-sonnet-5", name: "Model" };
+		const payload = await capturePayload(
+			model,
+			{ cacheRetention: "short" },
+			{
+				systemPrompt: "Be helpful.",
+				messages: [
+					{ role: "user", content: "Hello", timestamp: 0 },
+					{
+						role: "assistant",
+						content: [{ type: "text", text: "Hi" }],
+						api: model.api,
+						provider: model.provider,
+						model: model.id,
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+						stopReason: "stop",
+						timestamp: 0,
+					},
+				],
+			},
+		);
+		expect(payload.system).toEqual([{ text: "Be helpful." }, { cachePoint: { type: "default" } }]);
+		expect(payload.messages).toEqual([
+			{ role: "user", content: [{ text: "Hello" }] },
+			{ role: "assistant", content: [{ text: "Hi" }] },
+		]);
 	});
 });
 
