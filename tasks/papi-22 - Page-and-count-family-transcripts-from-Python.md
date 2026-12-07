@@ -4,7 +4,7 @@ title: Page and count family transcripts from Python
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T11:10:00Z'
+updated_date: '2026-12-07T11:30:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -76,10 +76,16 @@ Validation (2026-12-07): npm run check passed, including test-policy, typecheck,
 Regression controls: disabling transcript projection failed both paging and live-host tests; changing read-only loader to persist=true failed the legacy-byte preservation test; empty daemon results failed both added daemon tests; Python limit=0 forwarding failed the default-limit test. All controls were restored before final passing runs. Initial child full daemon run failed 4 tests: two captured concurrent projection mutation, two inherited RLM_DEPTH=1 and failed root-depth/family expectations. The child confirmed that environment; the complete root rerun passed 131/131. Initial repository check fixture type/style errors were fixed before the clean final check.
 
 Acceptance evidence: session-transcript.test.ts and daemon-mode.test.ts assert ordered IDs/indexes across pages, pre-compaction inclusion and excluded branches/housekeeping. Role filtering/count/zero-limit agreement and self/parent/sibling/child/saved selectors are covered. Daemon tests reject unknown, ambiguous and unrelated selectors for pages and counts, with no runtime hydration. Legacy saved bytes remain unchanged. Documentation: packages/coding-agent/docs/rlm-runtime.md, Transcript Pages and Counts. No merge, release, runtime activation, or lifecycle status change performed.
+
+Compatibility revision for first candidate b73536494e7e47f76a702127f5e5d23b2edfb673 (first review verdict retained; candidate not accepted): Python transcript pages/count now prefer supplied durable session IDs on create-session handles, typed subagent rows and dict roster rows. Existing active/child/string fallbacks and other selector callers remain unchanged; host family authorization is unchanged. Read-only v1/versionless loading projects missing row IDs deterministically from entry positions, reserving existing IDs and resolving generated collisions. Stored IDs and file bytes remain unchanged; only the read-only path prepares the linear chain and compaction references in memory, leaving write-side migration untouched. Runtime documentation explains both behaviors.
+
+Offline regression evidence: routing table exercises both pages and count for distinct durable/active/child IDs, completed saved-only rows, roster key spellings, missing/blank/invalid dict durable IDs, and old fallbacks. Saved-history tests open a fresh read-only manager for each page/count, compare full results across pages and negative starts, check filtered indexes/counts, repeated identical messages, supplied-ID collisions, compaction references and byte preservation for v1 and versionless fixtures. No live probes, exploit development, global lookup, new persistence, wire or lifecycle change.
+
+Validation: npm run check passed (formatter adjusted one test file; test-policy, typecheck, installer, push-guard 31 cases and browser smoke passed). Modified Python file: uv run python -m unittest discover -s test -p test_subagent_registry.py -v passed 35 tests. Focused TypeScript session-manager/file-operations, session-transcript and suite/agent-session-observe suites passed 79 tests. Isolated negative controls: removing the read-only preparation block failed both new legacy paging cases; restoring the baseline Python transcript selector failed 12 durable-selector subcases. Both production changes were restored before positive suites. No controls overlapped another test suite. Full root daemon-mode suite passed all 131 tests, including family saved reads and unrelated-session rejection (RLM_DEPTH=0). The three focused TypeScript suites also passed 79 tests each with shuffle seeds 22 and 103, with no failed positive attempts. No native task edits or code publication were performed for this revision before the evidence checkpoint.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Added durable Python transcript pages and counts for self and authorized family sessions, including pre-compaction history, filtered indexes, role patterns, and read-only saved history. Repository checks, 131 daemon tests, 77 focused TypeScript tests, 35 Python tests, shuffled runs, and regression controls passed. Candidate awaits Conversation review; status remains In Progress.
+Revised the unaccepted first candidate to prefer durable transcript session selectors and keep read-only legacy row identities stable across unchanged saved-history reads. Existing selector fallbacks, family authorization, stored IDs/bytes and write-side migration remain unchanged. Offline regressions and repository checks validate the revision; first review verdict is retained. Status remains In Progress; revised candidate requires Conversation review after authorized evidence publication.
 <!-- SECTION:FINAL_SUMMARY:END -->
