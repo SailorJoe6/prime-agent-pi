@@ -341,8 +341,6 @@ export interface IpythonToolOptions {
 	/** Shell used by bash(). */
 	shellPath?: string;
 	sessionId?: string;
-	/** Private host-selected saved catalog; never sourced from the kernel environment. */
-	persistentShellCatalog?: string;
 	/** Typed host request handlers for the kernel↔host bridge (rlm.run, goal.*, …). */
 	hostHandlers?: HostRequestHandlers;
 	pythonSkills?: readonly PythonSkillRuntimeInfo[];
@@ -535,6 +533,10 @@ export class IpythonKernelProvisioner {
 		}
 	}
 
+	protected buildBootstrapCode(): string {
+		return buildRlmBootstrapCode(this.options?.pythonSkills);
+	}
+
 	private async startKernel(signal?: AbortSignal): Promise<KernelClient> {
 		const startupAbort = createLinkedAbortSignal([this.disposeController.signal, signal]);
 		const startupSignal = startupAbort.signal;
@@ -554,11 +556,7 @@ export class IpythonKernelProvisioner {
 			// without bash, where the runtime's teaching error fires instead).
 			const shellPath = resolveKernelBashShell(this.options?.shellPath);
 			const commandPrefix = this.options?.commandPrefix;
-			const bootstrapCode = buildRlmBootstrapCode(this.options?.pythonSkills, {
-				root: this.options?.env?.PRIME_AGENT_PERSISTENT_SHELL_ROOT ?? "",
-				sessionId: this.options?.env?.PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID ?? "",
-				catalog: this.options?.persistentShellCatalog,
-			});
+			const bootstrapCode = this.buildBootstrapCode();
 			const m = new ReplKernelManager({
 				python: this.options?.python,
 				cwd: this.cwd,

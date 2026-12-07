@@ -783,3 +783,53 @@ Full commands, outputs, source hashes and control evidence are retained at
 `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-bootstrap-binding-oifexjx3`.
 This is Episode-reported offline evidence, not independent repair acceptance,
 Ready, runtime activation, merge or release. No native task write occurred.
+
+### Internal bootstrap authority and current attached catalog
+
+Catalog authority is not a public `IpythonToolOptions` or factory/provisioner
+option. Ordinary public SDK construction with a shell root and session ID stays
+unbound for optional browsing, while synchronous start and original-ID recovery
+remain usable. The managed AgentSession privately supplies its saved-manager
+bootstrap through the provisioner's bootstrap override, including after restore,
+reload and runtime replacement. No public catalog setter or per-call RPC is added.
+
+When saved-session metadata reports a resident manager replacement, the existing
+worker descriptor follows its current catalog. Attached approval no longer keeps
+the launch-time catalog after a switch. An initial explicit launch directory is
+preserved, and explicit catalog selection remains independent. This changes no
+daemon command, event or response shape, capability, schema revision or startup
+fingerprint;
+the existing negotiated catalog and page support remains required. No kernel is
+started to refresh the dock.
+
+The final eleven focused TypeScript files passed 484 cases directly and under
+sequential shuffle seeds `2771` and `2772`. The existing roster metadata suite
+also passed all 30 cases directly. Public provisioner, definition and tool
+construction use ordinary root/ID options, start synchronously and recover the
+same output without rewriting requests. Actual managed bootstrap tests retain
+catalog binding, restore/reload, switch/new/fork and unsupported-context checks.
+The new dock table drives the public connection through real in-process worker
+handlers and actual manager replacement. Native summary/roster updates select
+the new catalog once, exclude prior-catalog records, and keep explicit prior
+selection usable, including an initial custom launch directory. Its inventory
+bridge is a benign fixture; it starts no new daemon or session kernel.
+
+The unchanged native worker file passed 12 cases directly and under serial
+shuffle seeds `2731` and `2732`. These remain separate worker termination and
+recovery checks, not a new deployed-daemon stop claim. Disposable controls
+exercise public unbound construction, current-catalog metadata updates and
+managed bootstrap omission. Production source was never reverted for controls.
+The first switch-fixture attempts missed capability advertisement/cleanup and
+retained an old roster row; the corrected relay uses the native replacement
+delta. One later restoration run failed in `uv` setup before its assertion:
+the disposable copy shared the Episode development venv through a symlink.
+The runner now uses its own locked offline venv; native preflight revalidated
+the Episode interpreter, prefix and checkout source. That failure is retained,
+not counted as a passing control or retried unchanged. No shared user runtime
+was selected by this runner.
+
+Commands, complete logs, controls and source hashes are retained at
+`/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-internal-current-um7x3knh`.
+This is offline macOS arm64 / Node 25.6.0 / Python 3.11.11 evidence, not independent
+repair acceptance, live GUI/deployed-daemon validation, cross-platform coverage,
+activation, merge or release. No task content or lifecycle state was written.

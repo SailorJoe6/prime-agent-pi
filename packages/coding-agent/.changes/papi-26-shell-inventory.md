@@ -7,3 +7,4 @@
 - Fixed shell authorization for catalogs that share an artifact root, and bounded binding refreshes to one-row catalog pages.
 - Fixed shell-ineligible saved IDs hiding eligible shells and retained ledger-linked children whose parent has no saved roster row.
 - Fixed new managed shell catalog attribution through the existing bootstrap and withheld unproven optional browsing without changing recovery.
+- Fixed public SDK shell construction to remain unbound and attached shell counts to follow the current saved session after a catalog switch.

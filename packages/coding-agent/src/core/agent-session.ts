@@ -371,7 +371,7 @@ import { THINKING_LEVELS } from "./thinking-levels.js";
 import { acpMcpToolNames, createAcpMcpToolDefinitions } from "./tools/acp-mcp.js";
 import { type BashOperations, createLocalBashOperations } from "./tools/bash.js";
 import { createAllToolDefinitions } from "./tools/index.js";
-import { IpythonKernelProvisioner, type UnavailablePythonSkills } from "./tools/ipython.js";
+import { buildRlmBootstrapCode, IpythonKernelProvisioner, type UnavailablePythonSkills } from "./tools/ipython.js";
 import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.js";
 import {
 	addAssistantUsage,
@@ -11027,12 +11027,21 @@ export class AgentSession {
 			// build (a genuine resume). A later rebuild (/reload) restores state silently
 			// for continuity — the conversation is unchanged, so there's nothing to flag.
 			const notifyRestore = !this._ipythonRuntimeBuilt;
-			this._ipythonKernelProvisioner = new IpythonKernelProvisioner(this._cwd, {
-				env: this._rlmKernelEnv(),
+			const env = this._rlmKernelEnv();
+			const bootstrapCode = buildRlmBootstrapCode(pythonSkills, {
+				root: env.PRIME_AGENT_PERSISTENT_SHELL_ROOT,
+				sessionId: env.PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID,
+				catalog: this._persistentShellCatalog(),
+			});
+			this._ipythonKernelProvisioner = new (class extends IpythonKernelProvisioner {
+				protected override buildBootstrapCode(): string {
+					return bootstrapCode;
+				}
+			})(this._cwd, {
+				env,
 				commandPrefix: this.settingsManager.getShellCommandPrefix(),
 				shellPath: this.settingsManager.getShellPath(),
 				sessionId: this.sessionId,
-				persistentShellCatalog: this._persistentShellCatalog(),
 				hostHandlers: this._createKernelHostHandlers(),
 				pythonSkills,
 				snapshotDir: this._ipythonKernelSnapshotDir,

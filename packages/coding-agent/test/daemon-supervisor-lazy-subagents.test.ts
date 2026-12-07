@@ -9,8 +9,10 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR, ENV_LEGACY_SESSION_DIR, ENV_SESSION_DIR } from "../src/config.js";
@@ -19,8 +21,17 @@ import {
 	assertAgentFamilyReach,
 	sessionNameReservationKey,
 } from "../src/core/agent-messages.js";
+import {
+	type CreateAgentSessionRuntimeFactory,
+	createAgentSessionFromServices,
+	createAgentSessionServices,
+} from "../src/core/agent-session-runtime.js";
+import { createDeferred } from "../src/core/kernel/shared.js";
 import { canonicalSessionPath } from "../src/core/session-lease.js";
 import { readSessionInfo, SessionManager } from "../src/core/session-manager.js";
+import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
+import type { ActiveSessionState, DaemonSocketClient } from "../src/modes/daemon/active-session-state.js";
+import { workerRosterEntryFromSummary } from "../src/modes/daemon/agent-roster.js";
 import { DaemonCatalogClient } from "../src/modes/daemon/daemon-catalog-process.js";
 import {
 	DaemonClient,
@@ -29,21 +40,41 @@ import {
 	readDaemonPersistentShellOutput,
 	stopDaemonPersistentShell,
 } from "../src/modes/daemon/daemon-client.js";
+import { AgentDaemon } from "../src/modes/daemon/daemon-mode.js";
 import {
+	DAEMON_DEFAULT_SERVER_CAPABILITIES,
+	DAEMON_PROTOCOL_INFO,
+	DAEMON_SCHEMA_REVISION,
+	type DaemonCommand,
+	type DaemonOutbound,
 	type DaemonRequestProgress,
+	type DaemonResponse,
 	type DaemonSavedSessionPage,
 	success,
 } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
+import { summaryForActiveSession } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import { RlmSpawnLedger } from "../src/modes/daemon/rlm-ledger.js";
 import { listDaemonSavedSessionsPage } from "../src/modes/daemon/saved-session-catalog.js";
+import { SubagentSummaryLine } from "../src/modes/interactive/components/subagent-summary-line.js";
+import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
+import { attachJsonlLineReader } from "../src/modes/rpc/jsonl.js";
 import * as childProcess from "../src/utils/child-process.js";
+import { getCodingAgentFixtureModel } from "./fixture-models.js";
 import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
 interface SupervisorInternals {
 	workers: Map<string, WorkerFixture>;
+	applyWorkerRosterDelta(
+		worker: WorkerFixture,
+		delta: {
+			type: "roster_delta";
+			entries: ReturnType<typeof workerRosterEntryFromSummary>[];
+			removedAgentIds?: string[];
+		},
+	): void;
 	start(): Promise<void>;
 	cleanupSupervisorResources(): Promise<void>;
 	refreshWorkerSummaries(worker: WorkerFixture): Promise<void>;
@@ -1262,6 +1293,213 @@ describe("daemon supervisor passive subagent topology", () => {
 			} finally {
 				client.close();
 				foreignClient.close();
+				supervisor.workers.clear();
+				await supervisor.cleanupSupervisorResources();
+			}
+		},
+	);
+
+	it.each([false, true])(
+		"PAPI-26 refreshes the attached dock after public resident switch and retains explicit prior selection (custom launch=%s)",
+		async (customLaunch) => {
+			const directory = mkdtempSync(join(tmpdir(), "prime-shell-switch-"));
+			tempDirs.push(directory);
+			const firstDir = join(directory, "first");
+			const secondDir = join(directory, "second");
+			const launchDir = customLaunch ? join(directory, "explicit-launch") : firstDir;
+			mkdirSync(launchDir, { recursive: true });
+			const first = SessionManager.create(directory, firstDir);
+			const second = SessionManager.create(directory, secondDir);
+			first.flushNow();
+			second.flushNow();
+			for (const manager of [first, second]) {
+				const record = join(manager.getSessionArtifactDir()!, "persistent-shells", manager.getSessionId(), "shell");
+				mkdirSync(record, { recursive: true });
+				writeFileSync(
+					join(record, "request.json"),
+					JSON.stringify({
+						schemaVersion: 1,
+						sessionId: manager.getSessionId(),
+						shellId: "shell",
+						creatingCatalog: realpathSync(manager === first ? launchDir : manager.getSessionDir()),
+					}),
+				);
+			}
+			// Benign app-owned inventory fixture; no shell process or stop operation.
+			vi.spyOn(childProcess, "execFileHidden").mockImplementation((_file, args, _options, callback) => {
+				const at = args.indexOf("rlm._persistent_shell");
+				if (at < 0) throw new Error("Unexpected bridge command");
+				const [action, , sessionId, shellId] = args.slice(at + 1);
+				const item = { sessionId, shellId: shellId ?? "shell", state: "running" };
+				if (action !== "--inventory" && action !== "--inspect") throw new Error("Unexpected shell action");
+				callback(
+					null,
+					JSON.stringify(
+						action === "--inventory" ? { schemaVersion: 1, shells: [item] } : { schemaVersion: 1, ...item },
+					),
+					"",
+				);
+				return new ChildProcess();
+			});
+			const build: CreateAgentSessionRuntimeFactory = async (options) => {
+				const services = await createAgentSessionServices({
+					cwd: options.cwd,
+					agentDir: options.agentDir,
+					telemetryDisabled: true,
+					resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true },
+				});
+				const result = await createAgentSessionFromServices({
+					...options.sessionOptions,
+					services,
+					sessionManager: options.sessionManager,
+					model: getCodingAgentFixtureModel("anthropic", "claude-sonnet-4-5")!,
+					tools: [],
+					telemetryDisabled: true,
+					prewarmIpythonKernel: false,
+				});
+				return { ...result, services, diagnostics: [] };
+			};
+			// Run the real worker handlers/runtime in-process, not another daemon instance.
+			const host = new AgentDaemon(join(directory, "unused-worker.sock"), {
+				defaultSessionConfig: { cwd: directory, agentDir: directory, sessionDir: launchDir },
+				createRuntime: build,
+			}) as unknown as {
+				createRuntime(command: DaemonCommand): Promise<ActiveSessionState>;
+				handleCommand(client: DaemonSocketClient, command: DaemonCommand): Promise<DaemonResponse | undefined>;
+				closeSession(state: ActiveSessionState, reason: "shutdown"): Promise<void>;
+			};
+			const supervisor = new DaemonSupervisor(join(directory, "unused-supervisor.sock"), {
+				defaultSessionConfig: { cwd: directory, agentDir: directory, sessionDir: launchDir },
+				descriptorDir: join(directory, "workers"),
+			}) as unknown as SupervisorInternals;
+			Object.assign(supervisor, {
+				catalog: {
+					list: (_cwd: string | undefined, dir: string) => SessionManager.listAll(undefined, dir),
+					stop: async () => {},
+				},
+			});
+			const stream = new PassThrough();
+			const socketClient: DaemonSocketClient = {
+				id: "switch-fixture",
+				socket: stream as unknown as Socket,
+				attachedActiveSessionIds: new Set(),
+				detachInput: () => {},
+				supportsExtensionUi: false,
+				capabilities: new Set(),
+			};
+			const client = new DaemonClient(join(directory, "unused-client.sock"));
+			const listeners = new Set<(message: DaemonOutbound) => void>();
+			vi.spyOn(client, "onMessage").mockImplementation((listener) => {
+				listeners.add(listener);
+				return () => {
+					listeners.delete(listener);
+				};
+			});
+			vi.spyOn(client, "waitForHello").mockResolvedValue({
+				type: "daemon_hello",
+				socketPath: "fixture",
+				clientId: socketClient.id,
+				protocol: DAEMON_PROTOCOL_INFO,
+				schemaRevision: DAEMON_SCHEMA_REVISION,
+				serverCapabilities: [
+					...DAEMON_DEFAULT_SERVER_CAPABILITIES,
+					"persistent_shell_catalog",
+					"persistent_shells",
+					"persistent_shell_stop",
+				],
+			});
+			const detachReader = attachJsonlLineReader(stream, (line) => {
+				const outbound = JSON.parse(line) as DaemonOutbound;
+				for (const listener of listeners) listener(outbound);
+			});
+			let state: ActiveSessionState | undefined;
+			let connection: DaemonAgentConnection | undefined;
+			let stopDock: (() => void) | undefined;
+			try {
+				state = await host.createRuntime({ type: "create", sessionPath: first.getSessionFile()! });
+				const current = state;
+				const resident = worker("switch", [summaryForActiveSession(current)]);
+				Object.assign(resident.descriptor, {
+					rootActiveSessionId: current.activeSessionId,
+					sessionDir: launchDir,
+					rootSessionId: current.runtime.session.sessionId,
+					sessionFile: current.runtime.session.sessionFile,
+				});
+				mkdirSync(join(directory, "workers"), { recursive: true });
+				Object.assign(resident, { descriptorPath: join(directory, "workers", "switch.json") });
+				supervisor.workers.set("switch", resident);
+				let previousAgentId = current.runtime.session.sessionId;
+				const publishMetadata = () => {
+					const entry = summaryForActiveSession(current);
+					resident.summaries = new Map([[current.activeSessionId, entry]]);
+					const next = workerRosterEntryFromSummary(entry);
+					supervisor.applyWorkerRosterDelta(resident, {
+						type: "roster_delta",
+						entries: [next],
+						removedAgentIds: previousAgentId === next.agentId ? [] : [previousAgentId],
+					});
+					previousAgentId = next.agentId;
+				};
+				publishMetadata();
+				vi.spyOn(client, "request").mockImplementation(async (command) => {
+					publishMetadata();
+					if (command.type === "list_saved_sessions_page" || command.type === "list_persistent_shells") {
+						return (await supervisor.handleCommand(socketClient, command)) as DaemonResponse;
+					}
+					const response = await host.handleCommand(socketClient, command);
+					if (!response) throw new Error("Missing worker response");
+					publishMetadata();
+					return response;
+				});
+				connection = new DaemonAgentConnection(client, current.activeSessionId, { supportsExtensionUi: false });
+				await connection.attach();
+				const attached = connection;
+				const dock = Object.assign(Object.create(InteractiveMode.prototype), {
+					agentConnection: attached,
+					connectionState: { sessionId: current.runtime.session.sessionId },
+					subagentSummaryLine: new SubagentSummaryLine(),
+				}) as {
+					connectionState: { sessionId: string };
+					subagentSummaryLine: SubagentSummaryLine;
+					ui: { requestRender(): void };
+					startShellActivity(): void;
+					stopShellActivity?: () => void;
+				};
+				const refresh = async () => {
+					const rendered = createDeferred<void>();
+					dock.ui = { requestRender: () => rendered.resolve() };
+					dock.startShellActivity();
+					stopDock = () => dock.stopShellActivity?.();
+					await rendered.promise;
+					const text = dock.subagentSummaryLine.render(180).join("\n");
+					stopDock();
+					return text;
+				};
+				expect(await attached.listPersistentShells()).toEqual([
+					expect.objectContaining({ sessionId: first.getSessionId() }),
+				]);
+				expect(await refresh()).toContain(customLaunch ? "1 orphan running" : "Shells: 1 running");
+				const oldManager = current.runtime.session.sessionManager;
+				expect(await attached.switchSession(second.getSessionFile()!)).toEqual({ cancelled: false });
+				expect(current.runtime.session.sessionManager).not.toBe(oldManager);
+				expect(realpathSync(current.runtime.session.sessionManager.getSessionDir())).toBe(realpathSync(secondDir));
+				expect(await attached.listPersistentShells()).toEqual([
+					expect.objectContaining({ sessionId: second.getSessionId() }),
+				]);
+				dock.connectionState = { sessionId: current.runtime.session.sessionId };
+				expect(await refresh()).toContain("Shells: 1 running");
+				const explicit = await getDaemonPersistentShellCatalog(client, { cwd: directory, sessionDir: launchDir });
+				expect(await listDaemonPersistentShells(client, explicit)).toEqual([
+					expect.objectContaining({ sessionId: first.getSessionId() }),
+				]);
+				expect(current.runtime.session.agent.state.tools).toEqual([]);
+			} finally {
+				stopDock?.();
+				await connection?.dispose();
+				if (state) await host.closeSession(state, "shutdown");
+				detachReader();
+				stream.destroy();
+				client.close();
 				supervisor.workers.clear();
 				await supervisor.cleanupSupervisorResources();
 			}

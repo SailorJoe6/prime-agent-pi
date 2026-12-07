@@ -4953,6 +4953,15 @@ export class DaemonSupervisor {
 		) {
 			return;
 		}
+		// A supported manager replacement opens or creates its file in the current catalog.
+		// Preserve an explicit launch directory until an actual replacement changes the file.
+		if (
+			worker.descriptor.sessionFile &&
+			summary.sessionFile &&
+			worker.descriptor.sessionFile !== summary.sessionFile
+		) {
+			worker.descriptor.sessionDir = dirname(summary.sessionFile);
+		}
 		worker.descriptor.rootSessionId = summary.sessionId;
 		worker.descriptor.sessionFile = summary.sessionFile;
 		worker.descriptor.createCommand = durableDaemonCreateCommand({

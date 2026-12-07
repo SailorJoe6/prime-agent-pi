@@ -33,6 +33,7 @@ import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import {
 	buildRlmBootstrapCode,
+	createIpythonTool,
 	createIpythonToolDefinition,
 	IpythonKernelProvisioner,
 } from "../src/core/tools/ipython.js";
@@ -195,6 +196,74 @@ describe("IpythonKernelProvisioner", () => {
 			tempDir = "";
 		}
 	});
+
+	it.each(["provisioner", "definition", "tool"] as const)(
+		"PAPI-26 keeps ordinary public %s construction unbound through start and recovery",
+		{ tags: ["kernel-heavy"] },
+		async (kind) => {
+			const python = await persistentShellTestPython();
+			const runtime = resolve(import.meta.dirname, "../../../prime-agent-runtime");
+			const root = join(tempDir, "public-shells");
+			const options = {
+				python,
+				sessionId: "public-session",
+				env: {
+					PYTHONPATH: join(runtime, "src"),
+					PRIME_AGENT_PERSISTENT_SHELL_ROOT: root,
+					PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID: "public-session",
+				},
+			};
+			const managers: ReplKernelManager[] = [];
+			const start = ReplKernelManager.prototype.start;
+			const capture = vi.spyOn(ReplKernelManager.prototype, "start").mockImplementation(function (
+				this: ReplKernelManager,
+				...args
+			) {
+				managers.push(this);
+				return start.apply(this, args);
+			});
+			try {
+				const code = [
+					"import inspect, json",
+					"from pathlib import Path",
+					"from rlm import recover_shell",
+					"h = bash('printf public', persistent=True)",
+					"assert not inspect.iscoroutine(h)",
+					"assert (await h).output == 'public'",
+					`record = Path(${JSON.stringify(root)}) / 'public-session' / h.shell_id / 'request.json'`,
+					"before = record.read_bytes()",
+					"assert 'creatingCatalog' not in json.loads(before)",
+					"assert recover_shell(h.shell_id).poll().output == 'public'",
+					"assert record.read_bytes() == before",
+					"print('public unbound and recovered')",
+				].join("\n");
+				if (kind === "provisioner") {
+					const provisioner = new IpythonKernelProvisioner(tempDir, options);
+					const manager = await provisioner.ensure();
+					expect(await manager.execute(code)).toMatchObject({
+						status: "ok",
+						stdout: "public unbound and recovered\n",
+					});
+				} else {
+					const result =
+						kind === "tool"
+							? await createIpythonTool(tempDir, options).execute("public-fixture", { code })
+							: await createIpythonToolDefinition(tempDir, options).execute(
+									"public-fixture",
+									{ code },
+									undefined,
+									undefined,
+									{} as ExtensionContext,
+								);
+					expect(result).not.toHaveProperty("isError", true);
+					expect(result.content).toEqual([{ type: "text", text: "public unbound and recovered\n" }]);
+				}
+			} finally {
+				for (const manager of managers) await manager.shutdown({ snapshot: false, drainHostRequests: true });
+				capture.mockRestore();
+			}
+		},
+	);
 
 	it("PAPI-26 binds fresh synchronous requests through the actual saved host bootstrap and clears unsupported contexts", {
 		tags: ["kernel-heavy"],
