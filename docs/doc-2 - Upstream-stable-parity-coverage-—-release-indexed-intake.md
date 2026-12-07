@@ -1,0 +1,164 @@
+---
+id: doc-2
+title: Upstream stable parity coverage — release-indexed intake
+type: other
+created_date: '2026-12-07T17:06:00Z'
+updated_date: '2026-12-07T17:31:00Z'
+---
+# Upstream stable parity coverage
+
+Observation cutoff: 2026-12-07T17:29:55.018970+00:00. Pi source inspected: `e5c4410a5555fec75e1410d86511af48abe0cbdc`. This is an intake record, not parity or release qualification. Product publication remains held. No tests, upstream code, installer or runtime action is authorized by this record.
+
+## Release identities
+
+GitHub Releases API enumerated every page (`per_page=100`, 68 records, one terminal page); drafts and prereleases excluded. All eight stable release bodies are empty. Tagged CHANGELOG where present, v0.10.0 tagged .changes fragments, and adjacent stable source ranges supply change evidence; a tag alone is not release evidence.
+
+| Release | Release ID / publication UTC | Peeled source | Preceding stable / comparison |
+| --- | --- | --- | --- |
+| [v0.10.0](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.0) | 408362192 / 2026-10-09T21:28:57Z | `763094e1b6a7c17450ee8399b06cda1853847ca5` | [v0.9.8](https://github.com/PrimeIntellect-ai/prime-agent/compare/7d442aafa985f9342134fac16c2ef41f03fb45c1...763094e1b6a7c17450ee8399b06cda1853847ca5) |
+| [v0.10.1](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.1) | 420155677 / 2026-10-21T23:33:59Z | `8aac8692456c00c01d4e53e60e6d3347a3506559` | [v0.10.0](https://github.com/PrimeIntellect-ai/prime-agent/compare/763094e1b6a7c17450ee8399b06cda1853847ca5...8aac8692456c00c01d4e53e60e6d3347a3506559) |
+| [v0.10.2](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.2) | 426888387 / 2026-10-28T16:03:19Z | `ea9d9602ec0938d9e454e8963107cd85af1565c6` | [v0.10.1](https://github.com/PrimeIntellect-ai/prime-agent/compare/8aac8692456c00c01d4e53e60e6d3347a3506559...ea9d9602ec0938d9e454e8963107cd85af1565c6) |
+| [v0.10.3](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.3) | 443322268 / 2026-11-12T17:59:11Z | `efb25e2be62507f8a13a157545d031da213abac9` | [v0.10.2](https://github.com/PrimeIntellect-ai/prime-agent/compare/ea9d9602ec0938d9e454e8963107cd85af1565c6...efb25e2be62507f8a13a157545d031da213abac9) |
+| [v0.10.4](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.4) | 449191438 / 2026-11-17T21:00:06Z | `8980e66f2f07762d62a6c1d73b347a4cac5275cc` | [v0.10.3](https://github.com/PrimeIntellect-ai/prime-agent/compare/efb25e2be62507f8a13a157545d031da213abac9...8980e66f2f07762d62a6c1d73b347a4cac5275cc) |
+| [v0.10.5](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.5) | 450441822 / 2026-11-18T19:15:02Z | `033eea1705c5ae953fe7cd7a5e7e7c45317e0dfe` | [v0.10.4](https://github.com/PrimeIntellect-ai/prime-agent/compare/8980e66f2f07762d62a6c1d73b347a4cac5275cc...033eea1705c5ae953fe7cd7a5e7e7c45317e0dfe) |
+| [v0.10.6](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.6) | 463998274 / 2026-11-30T21:59:53Z | `51f4ce239eb087b742ace5b17c0c7548550e8677` | [v0.10.5](https://github.com/PrimeIntellect-ai/prime-agent/compare/033eea1705c5ae953fe7cd7a5e7e7c45317e0dfe...51f4ce239eb087b742ace5b17c0c7548550e8677) |
+| [v0.10.7](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.7) | 464556449 / 2026-12-01T09:48:34Z | `e955fba0803be8450ade01644e3d8082052ae763` | [v0.10.6](https://github.com/PrimeIntellect-ai/prime-agent/compare/51f4ce239eb087b742ace5b17c0c7548550e8677...e955fba0803be8450ade01644e3d8082052ae763) |
+
+
+## Run outcome and open evidence
+
+- Created 149 concrete same-release records: PAPI-81–229. All are In Design and unassigned: 21 feature outcomes, 14 source-supported fix outcomes, 114 scoped applicability investigations. No implementation plan, code, test, build, installer or runtime action was performed.
+- Created exact-release milestones `Upstream parity: v0.10.6` (m-7) and `Upstream parity: v0.10.7` (m-8), with their full intake routes; neither is a parity claim. Existing milestone numbers were not treated as release identity.
+- doc-3 contains every v0.10.2–v0.10.5 tagged note (123 bullets plus the unbulleted .4 refinement paragraph) and all 166 adjacent commits, mapped to existing evidence or the new same-release record.
+- doc-4 contains every v0.10.6 released note (117 lines), all 143 adjacent commits and all 111 folded fragments. The complete 800-path diff was used rather than the API’s truncated 300-file list.
+- v0.10.7 has seven adjacent commits and 21 net files; its six functional commits map to PAPI-93–96 below. Version bump/fragment fold is source bookkeeping, not a Pi feature.
+- v0.10.0/v0.10.1 retain PAPI-1’s accepted bounded dispositions and current task/source inclusion, summarized below. This pass did not replay the historical 128 .1 screening inputs or turn them into a new audit obligation. The new concrete .0 Herdr gaps are PAPI-98/99.
+- **Open coverage is explicit:** the 114 investigations still need the exact source/fixture decisions recorded in their descriptions and acceptance criteria. New feature/fix tickets are unimplemented. Older bounded .0/.1 evidence is not universal applicability signoff. Do not say all possible fixes are adjudicated, parity is reached, or a release is qualified from this intake or task counts.
+- The final full release rescan returned the same eight stable identities and empty bodies. No new stable release was silently skipped.
+
+## First-stable intake index
+
+| Release | Existing milestone identity | New records this run |
+| --- | --- | --- |
+| v0.10.0 | m-0 — Upstream parity: v0.10.0 | PAPI-98, PAPI-99 |
+| v0.10.1 | m-1 — Upstream parity: v0.10.1 | No new ticket; retained bounded PAPI-1/task evidence |
+| v0.10.2 | m-2 — Upstream parity: v0.10.2 | PAPI-81, PAPI-82, PAPI-87, PAPI-97, PAPI-175, PAPI-176, PAPI-177, PAPI-178, PAPI-179, PAPI-180, PAPI-181, PAPI-182, PAPI-183, PAPI-184, PAPI-185, PAPI-186, PAPI-187, PAPI-229 |
+| v0.10.3 | m-3 — Upstream parity: v0.10.3 | PAPI-83, PAPI-84, PAPI-88, PAPI-188, PAPI-189, PAPI-190, PAPI-191, PAPI-192, PAPI-193, PAPI-194, PAPI-195, PAPI-196, PAPI-197, PAPI-198, PAPI-199, PAPI-200, PAPI-201, PAPI-202, PAPI-203, PAPI-204, PAPI-205, PAPI-206, PAPI-207 |
+| v0.10.4 | m-4 — Upstream parity: v0.10.4 | PAPI-85, PAPI-86, PAPI-89, PAPI-90, PAPI-208, PAPI-209, PAPI-210, PAPI-211, PAPI-212, PAPI-213, PAPI-214, PAPI-215, PAPI-216, PAPI-217, PAPI-218, PAPI-219, PAPI-220, PAPI-221, PAPI-222, PAPI-223, PAPI-224, PAPI-225, PAPI-226, PAPI-227, PAPI-228 |
+| v0.10.5 | m-5 — Upstream parity: v0.10.5 | PAPI-91, PAPI-92 |
+| v0.10.6 | m-7 — Upstream parity: v0.10.6 | PAPI-100, PAPI-101, PAPI-102, PAPI-103, PAPI-104, PAPI-105, PAPI-106, PAPI-107, PAPI-108, PAPI-109, PAPI-110, PAPI-111, PAPI-112, PAPI-113, PAPI-114, PAPI-115, PAPI-116, PAPI-117, PAPI-118, PAPI-119, PAPI-120, PAPI-121, PAPI-122, PAPI-123, PAPI-124, PAPI-125, PAPI-126, PAPI-127, PAPI-128, PAPI-129, PAPI-130, PAPI-131, PAPI-132, PAPI-133, PAPI-134, PAPI-135, PAPI-136, PAPI-137, PAPI-138, PAPI-139, PAPI-140, PAPI-141, PAPI-142, PAPI-143, PAPI-144, PAPI-145, PAPI-146, PAPI-147, PAPI-148, PAPI-149, PAPI-150, PAPI-151, PAPI-152, PAPI-153, PAPI-154, PAPI-155, PAPI-156, PAPI-157, PAPI-158, PAPI-159, PAPI-160, PAPI-161, PAPI-162, PAPI-163, PAPI-164, PAPI-165, PAPI-166, PAPI-167, PAPI-168, PAPI-169, PAPI-170, PAPI-171, PAPI-172, PAPI-173, PAPI-174 |
+| v0.10.7 | m-8 — Upstream parity: v0.10.7 | PAPI-93, PAPI-94, PAPI-95, PAPI-96 |
+
+## Provenance, ownership and compatibility cautions
+
+- **PAPI-24:** completed implementation is the .1 compatible opt-in bounded-wait path, but its historical milestone is m-3. The deferred .3 one-second/repeat-await outcome is now PAPI-83. The completed record was not moved, rewritten or used to claim .3 completion.
+- **PAPI-27:** its later .3 interrupting-timeout design does not close the .2 advisory. PAPI-97 independently tracks that .2 applicability question. Later .6 background cells remain PAPI-133–136, not additions to PAPI-27.
+- **PAPI-70:** upstream first stable named-file restore fix is .2. Reuse the existing independently demonstrated local repair as .2 applicability evidence; do not redate upstream provenance, duplicate the repair, or rewrite earlier local .0 history.
+- **PAPI-20/PAPI-34:** both are really .0: `022c90b9f2d79543447aac05c839462b0d64acbd` and `d38bcb56e3b800f0f728136a07bdeec37cd1039d` are ancestors of .0 with tagged fragments. Cumulative .1 CHANGELOG wording must not move them to .1.
+- **PAPI-78:** latest native status is Done, and accepted Slack e426 source is ancestral to the Pi pin. Earlier separate-registration blocker and stale In Progress prose were superseded/retracted in its own record. No duplicate, reassignment or live Slack authorization claim.
+- **Compatibility escalations:** PAPI-157 records .6 removal of `--models`/`enabledModels`/scope toggle against Pi preservation. PAPI-89 records the .4 key/team same-source invariant against intentional saved-team override behavior. Supervisor notified; preserve Pi behavior until a compatible adaptation or explicit Joe decision. PAPI-194/PAPI-225 similarly require preserving public project/extensibility contracts during their trust investigations.
+- Reapplied .4 hidden-editor paste is PAPI-210, not new .6 scope. PAPI-173 retains only the later modal/settings/async ownership delta.
+- All pre-existing task descriptions, plans, status, assignees, acceptance checks and live Episodes were left unchanged, including PAPI-26. Existing completed history was preserved. No milestone was explicitly closed.
+- Store orientation: configured native `.backlog`, independent Git branch `prime-claw/tasks`, matching Pi origin. Clean store fast-forwarded from `37442848a` to `bebddda64` before edits. Only explicitly owned new Backlog paths may enter publication.
+- Personal Brain’s older breakoff policy is historical; current `docs/product-contract.md` and doc-1 govern. Product release publication remains held. No provider/authentication route was changed; retained openai-codex.
+- Exact source/ref checks and Git consistency checks are research/bookkeeping, not tests. No upstream code, source/test runtime program, build or behavior probe was executed.
+
+## v0.10.0–v0.10.1 retained source/task mapping
+
+
+Paths below are current repository paths. “Done” means native task status, not independently rerun acceptance proof. Source inspection was selective (CLI, factory, shell, output buffer, compaction and Slack); remaining source pointers come from the full task descriptions/file records and inventory, not a fresh module-by-module audit. Task descriptions, not short titles alone, determine the mapping.
+
+### v0.10.0: existing m-0 work
+
+| Released behavior | Same-release task / current source support | Disposition and limits |
+| --- | --- | --- |
+| Same-model failover after primary retry budget | PAPI-6 Done; `core/agent-session.ts` retry/failover path (~13914) | Present, explicit opt-in provider eligibility; credentials alone do not authorize switching. Existing immediate backup-model behavior retained. |
+| Global model admission allowlist | PAPI-7 Done; `core/agent-session-services.ts`, `core/sdk.ts`, admission/session code | Present; do not confuse picker `enabledModels` with admission, or generalize beyond described built-in paths to every extension entry mode. |
+| Rotating local mirror of already-enabled telemetry | PAPI-8 Done; `core/telemetry.ts:337–440`, settings `telemetry.localMirror` | Present; independent of consent and telemetry CLI. |
+| Validated named machines, share/import/export, bundled library | PAPI-12 Done; `rlm/factory_spec.py`, harness/library; CLI `command-registry.ts:122–140` | First stable .0, not .1 despite cumulative notes. |
+| Opt-in named run, graph/watch/stop/resume baseline | PAPI-13 Done; `rlm/factory.py`, `rlm/__init__.py` | Present; kernel-local run state, no restart-persistent run claim; later recovery/functions/navigation separated. |
+| Factory terminal page and selected-run controls | PAPI-14 Done; `modes/interactive/components/factory-page.ts` | Baseline .0 only; later state-session navigation and cost grouping remain PAPI-66 (.3). |
+| Fresh-root offline prompt preview | PAPI-18 Done; CLI registry `:213–219`, public dispatch to prompt-command | Present; no model call/live session or arbitrary live-extension-state equivalence claimed. |
+| Python self/direct-child rename and selected-child roster rename | PAPI-20 Done; `rlm/__init__.py:348`, agents-view rename | **Verified .0 ancestry**, not .1. Commit `022c90b9f2d79543447aac05c839462b0d64acbd` is ancestral to .0; `.0:.changes/rlm-rename.md` names both Python and roster capabilities. |
+| Scoped user-owned New in roster | PAPI-29 Done; agents view / daemon create / session manager | Scope-root cwd, no worker spawn/child ownership. |
+| Attached-terminal clipboard routing / truthful copy feedback | PAPI-30 Done; `utils/clipboard.ts` | Present bounded tmux/native/remote adaptations; inventory records tmux request receipt, not OS clipboard verification or Termux images. |
+| Shell-dominated cell summary based on commands actually executed | PAPI-34 Done; runtime observations, kernel manager, `core/tools/ipython.ts`, card renderer | **Verified .0 ancestry**: `d38bcb56e3b800f0f728136a07bdeec37cd1039d` ancestral to .0; `.0:.changes/ipython-bash-dominated-cells.md` includes helper calls/count. Not .1 merely because folded heading says .1. |
+| Inspect/set effective telemetry from CLI | PAPI-50 Done; registry `:116–119`, public-command `:348–362` | Present; honors Pi settings/opt-outs, sends no telemetry itself. |
+| Metadata-only selected-channel update check | PAPI-51 Done; registry `:200–209`, public-command check path | Present; update/rollback themselves predate rewrite. |
+| Local archive + explicit source CLI ingress | PAPI-52 Done; public-command archive/source dispatch, `utils/pi-release-discovery.ts`, installer | Present for canonical Pi GitHub Releases; not arbitrary origins or Rust updater adoption. |
+| Explicit models.json output limit reaches OpenAI Completions unchanged | PAPI-77 Done; `packages/ai/src/providers/openai-completions.ts` | Released .0 fix, distinct from new model capability. Accepted repair `c9c65703...` is ancestral to current HEAD. |
+
+### v0.10.1: existing m-1 and cross-milestone work
+
+| Released behavior | Same-release task / current source support | Disposition and limits |
+| --- | --- | --- |
+| Bounded head + rolling tail cell stdout/stderr | PAPI-9 Done (m-1); `core/kernel/repl-manager.ts:124–156` | #3526 addressed, prefix-only observation is obsolete at current pin. Not a claim about every tool output. |
+| Retention-aware configurable compaction percentage | PAPI-15 Done (m-1); compaction/settings code | Preserves keep/reserve/output headroom and hooks, not a new compactor. |
+| Outstanding Work in initial/update/branch summary requests | PAPI-16 Done (m-1); `compaction.ts:467,517`, `branch-summarization.ts:250` | Split-turn prefix omission separately repaired by PAPI-69 Done, `compaction.ts:778`. Proof is request content, not model compliance. |
+| Global refinements generation/application/context switch | PAPI-17 Done (m-1); settings and session/refinement paths | Saved state retained; no inference that earlier transcript prose is erased. |
+| Model-specific prompt rule additions | PAPI-19 Done (m-1); `core/model-prompts.ts`, `system-prompt.ts:153` | Distinct from generic append/custom prompt. |
+| Persistent opt-in shell identity/output across restart | PAPI-25 Done (m-1); `rlm/bash.py` persistent branch, `recover_shell`, detached worker | Native notes preserve graceful isolated kernel/daemon restart evidence, direct-shell result and platform limits; no crash/power/global-process-control proof. |
+| Paged/searchable saved roster | PAPI-31 Done (m-1); agents view + daemon saved catalog | Preserve Pi IDs/live rows; no Rust archive migration. |
+| Durable tool start/heartbeat/elapsed-on-abort | PAPI-32 Done (m-1); `packages/agent/src/agent-loop.ts`, types and session consumers | Distinct from per-running-card timer PAPI-33 (.3). |
+| Print descendant-reply completion | PAPI-40 Done (m-1); `modes/print-mode.ts`, existing headless-completion machinery | Not orphan settlement PAPI-2; not Rust daemonless architecture. |
+| Explain fresh scoped private/default resolution | PAPI-41 Done (m-1); main/services/model-registry | Restore/explicit selection retained. Print restored-route behavior remains separate repair comparison, not second selector. |
+| Fixed callback for configured MCP client | PAPI-48 Done (m-1); `packages/ai/src/mcp/oauth.ts`, service-catalog identity resolution | #3616 offline callback on both OAuth legs/no alternate-port fallback. Not default Slack discovery or Workspace offline consent. |
+| Selected running child's progress note in roster | PAPI-57 Done (m-1); agents view `:3129` | Existing progress API; selected-row presentation only. |
+| Factory Resume, milestones/paused counts/arrows, refinements guard/resident-retry validation | PAPI-63 Done (m-1); `rlm/factory.py` (guard :86, control/resume :531), factory_spec, terminal routing | #3631/#3632/#3713 bounded supported-path evidence; independent-dead-worker replacement source-N/A as below. |
+| Default Slack discovery and desktop Connect wiring | **Existing PAPI-78 Done (m-1), no duplicate**; `packages/ai/src/mcp/catalog.ts:597–612`; service-catalog `:283–309,722–731,1256` | Current source has compiled nonreserved Slack, explicit-local precedence, exact-endpoint public desktop PKCE identity/fixed callback, settings-owned inventory deduplication. Revised combined candidate e426 ancestral. Offline proof, not live Slack authorization/workspace approval/scopes. |
+| Bounded ordinary bash wait and owner completion | **PAPI-24 Done, still assigned m-3**; `rlm/bash.py:978–1071` | Current implementation is explicit compatible `yield_after=10`, positive cap300, same-handle snapshot, per-handle notifier requirement; legacy/unwired/thread cases keep final result. Description explicitly scopes .1. Later .3 one-second/repeat-await behavior is expressly deferred. Separate .3 follow-up is now PAPI-83; historical PAPI-24 remains unchanged. |
+
+Source-path shorthand `core/` and `modes/` above is under `packages/coding-agent/src/`; `rlm/` under `prime-agent-runtime/src/`.
+
+
+## Existing behavior and topology-scoped exclusions
+
+
+- Interactive/print/RPC/ACP modes, subscription login, Serper, CLI session rename, existing update/rollback/channel behavior, named `/new`, configurable shell path, prompt stash, existing edit diffs: inventory identifies baseline/restoration, not inventions of the rewrite. No missing-capability task inferred from rewritten internals.
+- Preserve working Pi `--tools`/`--no-tools`/`--no-builtin-tools` and extensibility, despite upstream removing ignored flags. Rust removal is not a Pi parity task or permission to break public .9.8 behavior.
+- Factory independent worker death: upstream can replace a per-session process while executor survives. Pi child AgentSessions and executor share DaemonMode; losing that process also loses executor. PAPI-1/PAPI-63 record **topology-scoped source N/A**, not live/crash recovery proof or automatic replacement implementation. Existing child REPL exit is not that event.
+- Historical S6 `auto_one` failure at inherited depth1 is not demonstrated supported-root failure. Named disposition records root depth0 pass and intentional root-only suppression; no production guard weakening or duplicate repair justified.
+- Distribution must preserve Pi's eight native targets and Bash/Termux source routes. Rust Windows binaries, npm bridge, process model and updater internals are not automatic Pi requirements. PAPI-61/PAPI-80 own package qualification separately. PAPI-53's per-target dependency-notice generation is properly first .4; project license/catalog size do not prove dependency-license coverage.
+- Slack first .1, issuer normalization first .2, later live-model catalog fixes .7. Catalog generator/registration already exists; missing historical assets alone is not absent source capability. No duplicate PAPI-78 or generic “catalog missing” task.
+
+
+## Accepted repair inclusion
+
+
+Actual `git merge-base --is-ancestor <accepted> e5c4410...` returned 0 for all accepted sources listed in the bounded closeout:
+
+| Repair | Accepted source verified ancestral | Evidence boundary |
+| --- | --- | --- |
+| PAPI-71 ACP max_tokens | `c97dd4a3805f8dae034f4bc2e4016096fabbaac2` | First upstream .0; native task remains In Progress despite accepted source inclusion. Do not reimplement because status lags. |
+| PAPI-72 unsafe raw-fd/process handles | `7b575c68dc0fd6cb5cd0dd18b13a682bda8f526c` | First .0; distinct from named-file truncation. |
+| PAPI-73 held-open DONE / PAPI-75 incomplete-thinking retry | `b8956d072b5a7b30bcbdf4f52792b15ec63fae6c` | Both first .0, separate symptoms/evidence sharing one provider writer. |
+| PAPI-74 unsafe session ID artifacts | `3948b6db260c8ca54045444b323fc5432891ed03` | First .0; ../ and .. escape, not a fabricated absolute-path escape. |
+| PAPI-76 deleted-child saved-view spend | `e88d2afa370dc714a1221b48e492be68f743fa8e` | First .0; RLM deletion with retained transcript, not permanent unlink/title/all-accounting proof. |
+| PAPI-77 explicit output limits | `c9c65703b93e644038ef96680008864a0249b8d1` | First .0; exact OpenAI Completions adapter scope. |
+
+Also verified ancestral PAPI-9 `e59a686d...`, PAPI-24 `4bd5f3d...`, and Slack e426. Ancestry proves inclusion, not that later edits cannot regress behavior; no tests were rerun here.
+
+**Preserve PAPI-70's distinction:** upstream #3749 first ships .2; independently reproduced local .0 file truncation justified fixing the earlier Pi release. Its later upstream date remains the .2 intake boundary; preserve earlier independently justified local history without treating it as upstream .0 work. Do not relabel that upstream release or rewrite earlier .0 records.
+
+
+## v0.10.7 exact functional-commit routing
+
+| First-stable commit/change | Same-release record |
+| --- | --- |
+| v0.10.7 #4345 null-spec parsing/coverage corrections (57958b4f254b9342522b2b37c0836e0e3a1f4856) | PAPI-93 |
+| v0.10.7 #4351 never drop served models for missing metadata (ca6ffe9a1a06e98fe3e925f146bb1bde8a4930ae) | PAPI-93 |
+| v0.10.7 #4354 provider-catalog spec join and cached-snapshot refresh (df4ba196f0bf096995af8fb9036229da62863055) | PAPI-94 |
+| v0.10.7 #4358 cross-spec names, dot versions, and reparse retries (7c535beb0a3f8e91d45ab8f475ac2f7551730662) | PAPI-94 |
+| v0.10.7 #4345 live same-provider default fallback (57958b4f254b9342522b2b37c0836e0e3a1f4856) | PAPI-95 |
+| v0.10.7 #4352 live Prime default preference, headless wiring, provider-scope guard (64600b83746a148aea4913204d2f456a40093af4) | PAPI-95 |
+| v0.10.7 #4359 preferred unauthenticated startup default (2a4122afa90aadae50472dd1baec7ed56c25a6ec) | PAPI-95 |
+| v0.10.7 #4345 refresh after final login/team credentials (57958b4f254b9342522b2b37c0836e0e3a1f4856) | PAPI-96 |
+| v0.10.7 #4359 absent-default onboarding guard, current-model label, avoid saving fallback (2a4122afa90aadae50472dd1baec7ed56c25a6ec) | PAPI-96 |
+
+No separate persistence fix is inferred from #4359’s title. PAPI-95 retains the unresolved unauthenticated-startup caller trace; PAPI-96 retains the actual first-run current-model/saved-default path trace. Existing null-spec parsing and known-template fallback are already present; the missing builder/coverage/cross-catalog/default/login outcomes are distinct. Live model fallback never grants private access or authorizes a provider switch.
+
+## Detailed native coverage documents
+
+- `backlog doc view doc-3 --plain`: v0.10.2–v0.10.5 exact notes and adjacent commits.
+- `backlog doc view doc-4 --plain`: v0.10.6 notes, adjacent commits and folded fragments.
+- Each new task links doc-2 and the standing product contract; its immutable upstream and Pi references provide the bounded next investigation. Future daily runs update these records rather than create daily ticket copies.
