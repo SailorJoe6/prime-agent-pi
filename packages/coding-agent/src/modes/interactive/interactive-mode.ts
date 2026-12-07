@@ -12172,7 +12172,7 @@ export class InteractiveMode {
 		this.stopShellActivity?.();
 		const connection = this.agentConnection;
 		const sessionId = this.connectionState?.sessionId;
-		if (!sessionId || !connection.listPersistentShells) return;
+		if (!sessionId || (!connection.readPersistentShellInventory && !connection.listPersistentShells)) return;
 		let stopped = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let projection = projectPersistentShells([]);
@@ -12190,12 +12190,16 @@ export class InteractiveMode {
 		};
 		const refresh = async () => {
 			if (!isCurrent()) return;
-			let status: "ready" | "unavailable" | "error";
+			let status: "ready" | "incomplete" | "unavailable" | "error";
 			try {
-				const rows = await connection.listPersistentShells!();
+				const inventory = connection.readPersistentShellInventory
+					? await connection.readPersistentShellInventory()
+					: await connection
+							.listPersistentShells?.()
+							.then((shells) => (shells === undefined ? undefined : { shells, incomplete: false }));
 				if (!isCurrent()) return;
-				status = rows === undefined ? "unavailable" : "ready";
-				if (rows !== undefined) projection = projectPersistentShells(rows);
+				status = inventory === undefined ? "unavailable" : inventory.incomplete ? "incomplete" : "ready";
+				if (inventory !== undefined) projection = projectPersistentShells(inventory.shells);
 			} catch {
 				if (!isCurrent()) return;
 				status = "error";

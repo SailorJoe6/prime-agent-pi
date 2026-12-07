@@ -1,6 +1,6 @@
 import {
 	type DaemonTransportClient,
-	listDaemonPersistentShells,
+	readDaemonPersistentShellInventory,
 	readDaemonPersistentShellOutput,
 	stopDaemonPersistentShell,
 } from "../daemon/daemon-client.js";
@@ -38,7 +38,7 @@ export function projectPersistentShells(rows: readonly DaemonPersistentShell[]):
 	return { shells, runningByOwner, orphanRunning, unverifiedRunning, totalRunning };
 }
 
-type InventoryStatus = "idle" | "loading" | "ready" | "unavailable" | "error";
+type InventoryStatus = "idle" | "loading" | "ready" | "incomplete" | "unavailable" | "error";
 type StopStatus = "idle" | "stopping" | "stopped" | "unavailable" | "error";
 
 export class PersistentShellStore {
@@ -112,14 +112,14 @@ export class PersistentShellStore {
 				this.selectedKey = undefined;
 			}
 			this.catalogId = catalogId;
-			const rows = await listDaemonPersistentShells(client, catalogId);
+			const inventory = await readDaemonPersistentShellInventory(client, catalogId);
 			if (this.disposed || generation !== this.refreshGeneration) return;
-			if (rows === undefined) {
+			if (inventory === undefined) {
 				this.status = "unavailable";
 				this.invalidateActions();
 			} else {
-				this.projection = projectPersistentShells(rows);
-				this.status = "ready";
+				this.projection = projectPersistentShells(inventory.shells);
+				this.status = inventory.incomplete ? "incomplete" : "ready";
 				const selected = this.snapshot().selected;
 				if (!selected || selected.state === "unavailable") this.invalidateActions();
 			}
@@ -145,7 +145,7 @@ export class PersistentShellStore {
 		const selection = this.selectionGeneration;
 		const generation = ++this.readGeneration;
 		this.output = undefined;
-		if (!shell || this.status !== "ready" || shell.state === "unavailable") {
+		if (!shell || (this.status !== "ready" && this.status !== "incomplete") || shell.state === "unavailable") {
 			this.outputStatus = "unavailable";
 			this.notify();
 			return;
@@ -175,7 +175,7 @@ export class PersistentShellStore {
 		const generation = ++this.stopGeneration;
 		if (
 			!shell ||
-			this.status !== "ready" ||
+			(this.status !== "ready" && this.status !== "incomplete") ||
 			shell.state !== "running" ||
 			!(shell.ownership === "orphan" || (shell.ownership === "owned" && shell.ownerSessionId))
 		) {

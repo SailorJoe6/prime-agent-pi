@@ -3330,7 +3330,8 @@ describe("PAPI-26 agents view persistent shells", () => {
 	): DaemonPersistentShell {
 		return { sessionId, shellId, ownership: "owned", ownerSessionId: sessionId, state: "running", ...overrides };
 	}
-	function fixture(initial: DaemonPersistentShell[], saved = [savedSession("saved-owner")]) {
+	function fixture(initial: DaemonPersistentShell[], saved = [savedSession("saved-owner")], coverage = false) {
+		let incomplete = coverage;
 		let inventory = initial;
 		let failed = false;
 		const request = vi.fn(async (command: DaemonCommand): Promise<DaemonResponse> => {
@@ -3346,7 +3347,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 				command.type === "list_saved_sessions" || command.type === "list_saved_sessions_page"
 					? { sessions: [], shellCatalogId: "fixture-catalog" }
 					: command.type === "list_persistent_shells"
-						? { shells: inventory }
+						? { shells: inventory, incomplete }
 						: command.type === "get_persistent_shell_output"
 							? {
 									sessionId: command.sessionId,
@@ -3375,6 +3376,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 					"persistent_shells",
 					"persistent_shell_stop",
 					"persistent_shell_catalog",
+					...(coverage ? ["persistent_shell_coverage"] : []),
 					"saved_session_pages",
 				],
 			},
@@ -3395,6 +3397,9 @@ describe("PAPI-26 agents view persistent shells", () => {
 			request,
 			store,
 			read,
+			coverage: (value: boolean) => {
+				incomplete = value;
+			},
 			inventory: (rows: DaemonPersistentShell[]) => {
 				inventory = rows;
 			},
@@ -3410,6 +3415,37 @@ describe("PAPI-26 agents view persistent shells", () => {
 			dock: () => stripAnsi((invoke("renderDock", view, 240) as string[]).join("\n")),
 		};
 	}
+
+	it.each([true, false])(
+		"PAPI-26 renders incomplete coverage without losing verified rows or claiming empty (rows=%s)",
+		async (hasRows) => {
+			const h = fixture(hasRows ? [shell("saved-owner", "verified")] : [], [savedSession("saved-owner")], true);
+			try {
+				await h.refresh();
+				expect(h.store.snapshot().status).toBe("incomplete");
+				expect(h.dock()).toContain("incomplete");
+				expect(h.dock()).not.toContain("0 running");
+				await h.key("\x1bb", "refresh");
+				if (hasRows) {
+					expect(h.render()).toContain("verified");
+					await h.key("\r", "read");
+					expect(h.render()).toContain("output-saved-owner-verified");
+					await h.key("\x18", "stop");
+					expect(h.store.snapshot().stopStatus).toBe("stopped");
+				} else {
+					expect(h.render()).toContain("not a confirmed empty inventory");
+					expect(h.render()).not.toContain("No persistent shells.");
+				}
+				h.coverage(false);
+				h.inventory([]);
+				await h.refresh();
+				expect(h.store.snapshot().status).toBe("ready");
+				expect(h.dock()).not.toContain("incomplete");
+			} finally {
+				invoke("finish", h.view, { type: "exit" });
+			}
+		},
+	);
 
 	it("counts durable saved and idle owners once, browses exact output, stops only the selected verified shell and follows its owner", async () => {
 		const owned = shell("saved-owner", "one");

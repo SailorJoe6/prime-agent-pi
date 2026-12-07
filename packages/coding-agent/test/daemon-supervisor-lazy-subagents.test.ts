@@ -925,7 +925,7 @@ describe("daemon supervisor passive subagent topology", () => {
 			expect(hello.protocol.version).toBe(7);
 			expect(hello.serverCapabilities).toContain("persistent_shells");
 			expect(hello.serverCapabilities).toContain("persistent_shell_stop");
-			expect(hello.schemaRevision).toBe(39);
+			expect(hello.schemaRevision).toBe(40);
 			// A pre-feature client still uses the unchanged list command and response.
 			const legacy = await client.request({ type: "list" });
 			expect(legacy).toMatchObject({
@@ -1367,11 +1367,22 @@ describe("daemon supervisor passive subagent topology", () => {
 				if (at < 0) throw new Error("Unexpected bridge command");
 				const [action, , sessionId, shellId] = args.slice(at + 1);
 				const item = { sessionId, shellId: shellId ?? "shell", state: "running" };
-				if (action !== "--inventory" && action !== "--inspect") throw new Error("Unexpected shell action");
+				if (!["--inventory", "--inspect", "--output", "--stop"].includes(action))
+					throw new Error("Unexpected shell action");
 				callback(
 					null,
 					JSON.stringify(
-						action === "--inventory" ? { schemaVersion: 1, shells: [item] } : { schemaVersion: 1, ...item },
+						action === "--inventory"
+							? { schemaVersion: 1, shells: [item] }
+							: {
+									schemaVersion: 1,
+									...item,
+									...(action === "--output"
+										? { output: "verified selected output" }
+										: action === "--stop"
+											? { stopped: true }
+											: {}),
+								},
 					),
 					"",
 				);
@@ -1440,6 +1451,7 @@ describe("daemon supervisor passive subagent topology", () => {
 				serverCapabilities: [
 					...DAEMON_DEFAULT_SERVER_CAPABILITIES,
 					"persistent_shell_catalog",
+					"persistent_shell_coverage",
 					"persistent_shells",
 					"persistent_shell_stop",
 				],
@@ -1521,7 +1533,12 @@ describe("daemon supervisor passive subagent topology", () => {
 				await publishMetadata();
 				vi.spyOn(client, "request").mockImplementation(async (command) => {
 					await publishMetadata();
-					if (command.type === "list_saved_sessions_page" || command.type === "list_persistent_shells") {
+					if (
+						command.type === "list_saved_sessions_page" ||
+						command.type === "list_persistent_shells" ||
+						command.type === "get_persistent_shell_output" ||
+						command.type === "stop_persistent_shell"
+					) {
 						return (await supervisor.handleCommand(socketClient, command)) as DaemonResponse;
 					}
 					const response = await host.handleCommand(socketClient, command);
@@ -1584,12 +1601,42 @@ describe("daemon supervisor passive subagent topology", () => {
 						finish(result: { type: "exit" }): void;
 					};
 					view.client = client;
+					const unknown = join(
+						first.getSessionArtifactDir()!,
+						"persistent-shells",
+						first.getSessionId(),
+						"unknown",
+					);
+					mkdirSync(unknown, { recursive: true });
+					const unboundRequest = JSON.stringify({
+						schemaVersion: 1,
+						sessionId: first.getSessionId(),
+						shellId: "unknown",
+					});
+					writeFileSync(join(unknown, "request.json"), unboundRequest);
 					try {
 						view.applySessionList([summaryForActiveSession(current)], true);
 						await view.refreshPersistentShells();
 						const shell = view.shellStore.snapshot().projection.shells[0];
 						expect(shell).toMatchObject({ ownership: "owned", ownerSessionId: first.getSessionId() });
 						expect(view.render(180).join("\n")).toContain("1 shells");
+						expect(view.shellStore.snapshot().status).toBe("incomplete");
+						expect(view.shellStore.snapshot().projection.shells).toHaveLength(1);
+						expect(await attached.readPersistentShellInventory()).toMatchObject({
+							incomplete: true,
+							shells: [expect.objectContaining({ shellId: "shell" })],
+						});
+						expect(await refresh()).toContain("Shells: incomplete · 1 verified running");
+						// Old clients cannot represent partial coverage; keep their complete-only failure.
+						await expect(attached.listPersistentShells()).rejects.toThrow(
+							"Persistent shell inventory unavailable",
+						);
+						view.shellStore.select(shell);
+						await view.shellStore.readSelected(client);
+						expect(view.shellStore.snapshot().output).toBe("verified selected output");
+						await view.shellStore.stopSelected(client);
+						expect(view.shellStore.snapshot().stopStatus).toBe("stopped");
+						expect(readFileSync(join(unknown, "request.json"), "utf8")).toBe(unboundRequest);
 						view.shellStore.select(shell);
 						await view.followShellOwner();
 						expect(view.rows[view.selectedIndex]?.summary).toMatchObject({
@@ -1598,6 +1645,7 @@ describe("daemon supervisor passive subagent topology", () => {
 						});
 					} finally {
 						view.finish({ type: "exit" });
+						rmSync(unknown, { recursive: true });
 					}
 				}
 				const oldManager = current.runtime.session.sessionManager;

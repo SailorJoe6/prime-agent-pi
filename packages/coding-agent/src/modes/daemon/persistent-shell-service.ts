@@ -11,6 +11,7 @@ import {
 import { execFileHidden } from "../../utils/child-process.js";
 import type {
 	DaemonPersistentShell,
+	DaemonPersistentShellInventory,
 	DaemonPersistentShellOutput,
 	DaemonPersistentShellStop,
 } from "./daemon-protocol.js";
@@ -77,19 +78,21 @@ async function shellRoots(
 	return roots;
 }
 
-async function recordMember(root: string, sessionId: string, shellId: string, sessionDir: string): Promise<boolean> {
+async function recordMember(
+	root: string,
+	sessionId: string,
+	shellId: string,
+	sessionDir: string,
+): Promise<boolean | undefined> {
 	await validateRecord(root, sessionId, shellId);
 	const path = join(root, sessionId, shellId, "request.json");
 	const info = await lstat(path);
 	if (!info.isFile() || info.isSymbolicLink()) throw new Error(UNAVAILABLE);
 	const request = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
-	if (
-		request.schemaVersion !== 1 ||
-		request.sessionId !== sessionId ||
-		request.shellId !== shellId ||
-		typeof request.creatingCatalog !== "string" ||
-		!isAbsolute(request.creatingCatalog)
-	)
+	if (request.schemaVersion !== 1 || request.sessionId !== sessionId || request.shellId !== shellId)
+		throw new Error(UNAVAILABLE);
+	if (!("creatingCatalog" in request)) return undefined;
+	if (typeof request.creatingCatalog !== "string" || !isAbsolute(request.creatingCatalog))
 		throw new Error(UNAVAILABLE);
 	return request.creatingCatalog === canonicalSessionPath(sessionDir);
 }
@@ -186,12 +189,13 @@ function row(value: unknown, sessionId: string): Omit<DaemonPersistentShell, "ow
 	return result;
 }
 
-export async function listPersistentShells(
+export async function readPersistentShellInventory(
 	knownSessionIds: ReadonlySet<string>,
 	sessionDir = getSessionsDir(),
 	catalog?: ReadonlyMap<string, string | null>,
-): Promise<DaemonPersistentShell[]> {
+): Promise<DaemonPersistentShellInventory> {
 	try {
+		let incomplete = false;
 		const shells: DaemonPersistentShell[] = [];
 		const seen = new Set<string>();
 		for (const [sessionId, root] of await shellRoots(sessionDir, catalog)) {
@@ -199,7 +203,9 @@ export async function listPersistentShells(
 				if (!COMPONENT.test(entry.name)) continue;
 				if (entry.isSymbolicLink()) throw new Error(UNAVAILABLE);
 				if (!entry.isDirectory()) continue;
-				if (!(await recordMember(root, sessionId, entry.name, sessionDir))) continue;
+				const member = await recordMember(root, sessionId, entry.name, sessionDir);
+				if (member === undefined) incomplete = true;
+				if (member !== true) continue;
 				const key = `${sessionId}/${entry.name}`;
 				if (seen.has(key)) throw new Error(UNAVAILABLE);
 				seen.add(key);
@@ -212,10 +218,24 @@ export async function listPersistentShells(
 				});
 			}
 		}
-		return shells.sort((a, b) => a.sessionId.localeCompare(b.sessionId) || a.shellId.localeCompare(b.shellId));
+		return {
+			shells: shells.sort((a, b) => a.sessionId.localeCompare(b.sessionId) || a.shellId.localeCompare(b.shellId)),
+			incomplete,
+		};
 	} catch {
 		throw new Error(UNAVAILABLE);
 	}
+}
+
+/** Legacy callers cannot represent partial coverage. */
+export async function listPersistentShells(
+	knownSessionIds: ReadonlySet<string>,
+	sessionDir = getSessionsDir(),
+	catalog?: ReadonlyMap<string, string | null>,
+): Promise<DaemonPersistentShell[]> {
+	const inventory = await readPersistentShellInventory(knownSessionIds, sessionDir, catalog);
+	if (inventory.incomplete) throw new Error(UNAVAILABLE);
+	return inventory.shells;
 }
 
 export async function readPersistentShellOutput(

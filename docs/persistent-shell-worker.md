@@ -540,15 +540,17 @@ Inventory, selected output and explicit stop check the exact request's catalog
 against the socket-approved canonical catalog before worker or output access.
 Discovery traverses only the existing artifact layout; it does not scan sibling
 catalogs or linked transcripts. Bound foreign records are excluded. An unproven
-record makes inventory unavailable rather than a confirmed zero; selected
-unproven records cannot be read or stopped through this UI. A positively bound,
+record is withheld and marks inventory coverage incomplete, rather than hiding
+unrelated verified rows or confirming zero; selected unproven records cannot
+be read or stopped through this UI. A positively bound,
 verified record without a visible owner remains an orphan. Record age alone is
 not an eligibility rule. Existing records, bytes, paths, IDs and Python recovery
 remain unchanged; no migration or backfill is performed.
 
-This is a forward-only additive private request field and an internal `--inspect`
-bridge action, not a daemon wire change. Protocol 7, schema revision 39, negotiated
-capabilities and the startup protocol fingerprint are unchanged. The existing
+The creating-catalog binding itself is a forward-only additive private request
+field and an internal `--inspect` bridge action, not a daemon wire change. Its
+original protocol 7/schema 39 checkpoint retained the startup fingerprint. The
+optional incomplete-coverage wire extension is described below. The existing
 runtime source-content fingerprint changes automatically with the Python source.
 Old runtime hooks may be absent and old bridges may lack inspection: optional
 browsing is then unavailable, not a startup requirement. Public TypeScript and
@@ -931,3 +933,61 @@ This is Episode-reported offline macOS arm64 / Node 25.6.0 / Python 3.11.11
 evidence, not independent closure, deployed GUI/daemon, installed-runtime matrix,
 protocol injection, other-platform, release or activation proof. Routing is not
 termination. No task content or lifecycle state changed.
+
+
+### Incomplete inventory coverage
+
+Optional `persistent_shell_coverage` support at schema revision 40 lets a client
+send `list_persistent_shells` with `includeIncomplete: true`. That response adds
+an explicit boolean `incomplete` alongside `shells`. Protocol 7 and the startup
+fingerprint remain unchanged; no startup or attachment dependency is added.
+The command-option compatibility gate requires both the capability and schema.
+New clients omit this option on older daemons and retain their complete-only
+behavior. New daemons keep complete-only behavior for older clients: if ordinary
+unbound records exist, a legacy list fails rather than silently reporting a
+partial or empty inventory. Existing output and stop shapes are unchanged.
+
+With the option enabled, an ordinary request missing `creatingCatalog` is not
+catalog evidence. It stays hidden, marks coverage incomplete, and cannot be read
+or stopped by the browser. Bound foreign members stay excluded. Verified members
+retain their counts, output, explicit stop and owner navigation. The roster and
+dock mark their counts incomplete; an unknown-only inventory shows an incomplete
+notice, not a confirmed empty catalog or zero. Truly complete empty inventories
+retain the existing quiet dock state. Malformed request identity/schema/catalog
+values, filesystem errors and bridge failures are not converted to incomplete
+success. Existing record bytes, paths, IDs, worker authentication and Python
+start/recovery are unchanged. No inference, backfill, foreign transcript scan,
+registry, kernel hydration or runtime activation is introduced.
+
+
+Mixed-coverage validation on macOS arm64 / Node 25.6.0 / Python 3.11.11 passed
+all 344 cases in the seven modified test files, then all 647 cases in thirteen
+focused files directly and under sequential shuffle seeds `2831` and `2832`.
+The unchanged native worker file passed 12 cases directly. Existing suites
+retain public unbound SDK producers, managed bootstrap, catalog replacement,
+selected-action isolation, owner/orphan joins, generation fences and no-kernel
+refresh coverage.
+
+New ordinary legacy, public-producer and nested-producer fixtures keep bound
+live rows usable alongside withheld requests, exclude a proven foreign record,
+and preserve request bytes. Real local workers verify exact selected stop and
+peer completion. The existing in-process manager/connection table additionally
+checks mixed coverage, rendered resident counts, dock coverage, selected
+output/stop routing and actual owner follow; its bridge action markers are not
+termination proof. Store and dock cases distinguish mixed/unknown-only,
+complete-known and confirmed-empty states. Wire fixtures exercise both
+compatibility directions; malformed request cases remain errors.
+
+Two disposable-source controls failed the intended assertions: restoring
+whole-inventory failure for missing catalog provenance failed four service
+cases, and dropping coverage metadata in the client failed two store cases.
+Exact restoration passed all four and two cases respectively. The copy used its
+own locked offline runtime environment; production was never reverted. There
+were no unexpected test failures or retries. The first repository check passed
+and formatted twelve files; final `npm run check` passed 933 files with no fixes,
+including test-policy, types, installer, 31 push guards and browser smoke.
+Commands, logs, controls and source hashes: `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-mixed-inventory-n6q9c8xb`.
+
+This is Episode-reported offline evidence, not independent repair closure,
+deployed GUI/daemon, installed-runtime matrix, protocol injection, cross-platform,
+release or activation proof. No task content or lifecycle state changed.

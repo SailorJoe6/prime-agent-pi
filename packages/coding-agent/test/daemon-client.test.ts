@@ -5,6 +5,7 @@ import {
 	getDaemonPersistentShellCatalog,
 	getDaemonSocketCloseReason,
 	listDaemonPersistentShells,
+	readDaemonPersistentShellInventory,
 	readDaemonPersistentShellOutput,
 	stopDaemonPersistentShell,
 } from "../src/modes/daemon/daemon-client.js";
@@ -299,6 +300,40 @@ describe("DaemonClient", () => {
 			client.close();
 		}
 	});
+
+	it.each([
+		{ schema: 39, coverage: true, enabled: false },
+		{ schema: 40, coverage: false, enabled: false },
+		{ schema: 40, coverage: true, enabled: true },
+	])(
+		"PAPI-26 negotiates incomplete inventory without requiring it on old daemons ($schema/$coverage)",
+		async ({ schema, coverage, enabled }) => {
+			const client = new DaemonClient("/tmp/prime-agent.sock");
+			try {
+				const connected = client.connect();
+				const socket = netMock.sockets[0]!;
+				socket.emit("connect");
+				await connected;
+				emitHello(
+					socket,
+					7,
+					["persistent_shells", "persistent_shell_catalog", ...(coverage ? ["persistent_shell_coverage"] : [])],
+					schema,
+				);
+				const inventory = readDaemonPersistentShellInventory(client, "catalog");
+				const request = JSON.parse(socket.writes[0]!);
+				expect(request.command.includeIncomplete).toBe(enabled ? true : undefined);
+				const data = { shells: [], ...(enabled ? { incomplete: true } : {}) };
+				socket.emit(
+					"data",
+					`${JSON.stringify({ id: request.id, type: "response", command: request.command.type, success: true, data })}\n`,
+				);
+				await expect(inventory).resolves.toEqual({ shells: [], incomplete: enabled });
+			} finally {
+				client.close();
+			}
+		},
+	);
 
 	it("PAPI-26 only reads inventory and selected output on explicit request", async () => {
 		const client = new DaemonClient("/tmp/prime-agent.sock");

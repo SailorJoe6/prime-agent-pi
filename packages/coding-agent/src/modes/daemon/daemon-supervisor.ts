@@ -171,6 +171,7 @@ import { MutationDrainLatch } from "./mutation-drain-latch.js";
 import {
 	listPersistentShells,
 	persistentShellCatalogRoots,
+	readPersistentShellInventory,
 	readPersistentShellOutput,
 	stopPersistentShell,
 } from "./persistent-shell-service.js";
@@ -212,6 +213,7 @@ const SUPERVISOR_SERVER_CAPABILITIES: readonly DaemonServerCapability[] = [
 	"persistent_shells",
 	"persistent_shell_stop",
 	"persistent_shell_catalog",
+	"persistent_shell_coverage",
 ];
 const PEER_TRANSPORT_GRANT_TTL_MS = 10_000;
 const WORKER_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -2256,9 +2258,13 @@ export class DaemonSupervisor {
 						saved,
 						await this.rlmSpawnLedgerFor(sessionDir).edges(true),
 					);
-					return success(command.id, command.type, {
-						shells: await listPersistentShells(known, sessionDir, roots),
-					});
+					return success(
+						command.id,
+						command.type,
+						command.includeIncomplete === true
+							? await readPersistentShellInventory(known, sessionDir, roots)
+							: { shells: await listPersistentShells(known, sessionDir, roots) },
+					);
 				} catch {
 					return failure(command.id, command.type, "Persistent shell inventory unavailable");
 				}

@@ -10,3 +10,4 @@
 - Fixed public SDK shell construction to remain unbound and attached shell counts to follow the current saved session after a catalog switch.
 - Fixed attached shell catalogs for initial saved opens, file-less resident replacements, and summary-first metadata updates while retaining explicit selection.
 - Fixed attached shell counts after same-file resume and recognized current resident owners in their effective catalog.
+- Fixed incomplete shell inventory coverage to retain verified rows and actions without reporting unknown catalogs as empty.

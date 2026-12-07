@@ -53,6 +53,13 @@ function deserializeSchema32SavedSessionInfo(
 }
 
 describe("daemon protocol helpers", () => {
+	it("PAPI-26 gates the optional incomplete-coverage command shape separately from legacy inventory", () => {
+		const base = { type: "list_persistent_shells", catalogId: "catalog" } as const;
+		const coverage = { minProtocol: 7, minSchemaRevision: 40, capability: "persistent_shell_coverage" };
+		expect(getDaemonCommandCompatibilities(base)).not.toContainEqual(coverage);
+		expect(getDaemonCommandCompatibilities({ ...base, includeIncomplete: true })).toContainEqual(coverage);
+		expect(getDaemonCommandCompatibilities({ ...base, includeIncomplete: false })).not.toContainEqual(coverage);
+	});
 	it.each([undefined, 0, 4.5])("PAPI-76 retains optional deleted-child spend on the wire (%s)", (cost) => {
 		const ownUsage = { inputTokens: 12, outputTokens: 3, cost: 1.25 };
 		const session = {
@@ -79,7 +86,7 @@ describe("daemon protocol helpers", () => {
 
 	it("PAPI-76 advertises optional saved metadata without changing the protocol floor", () => {
 		expect(DAEMON_PROTOCOL_INFO.version).toBe(7);
-		expect(DAEMON_SCHEMA_REVISION).toBe(39);
+		expect(DAEMON_SCHEMA_REVISION).toBe(40);
 		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("saved_deleted_child_cost");
 	});
 

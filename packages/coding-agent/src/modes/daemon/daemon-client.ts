@@ -12,6 +12,7 @@ import {
 	type DaemonCommandEnvelope,
 	type DaemonOutbound,
 	type DaemonPersistentShell,
+	type DaemonPersistentShellInventory,
 	type DaemonPersistentShellOutput,
 	type DaemonPersistentShellStop,
 	type DaemonProtocolVersion,
@@ -170,6 +171,33 @@ export async function listDaemonPersistentShells(
 	const response = await client.request(command);
 	if (!response.success) throw new Error(response.error);
 	return (response.data as { shells: DaemonPersistentShell[] }).shells;
+}
+
+/** Older daemons retain their complete-only behavior without the optional request field. */
+export async function readDaemonPersistentShellInventory(
+	client: DaemonTransportClient,
+	catalogId?: string,
+): Promise<DaemonPersistentShellInventory | undefined> {
+	if (!catalogId) return undefined;
+	const hello = client.hello ?? (await client.waitForHello());
+	const includeIncomplete = meetsDaemonCommandCompatibility(hello, {
+		minProtocol: 7,
+		minSchemaRevision: 40,
+		capability: "persistent_shell_coverage",
+	});
+	const command = {
+		type: "list_persistent_shells",
+		catalogId,
+		...(includeIncomplete ? { includeIncomplete: true } : {}),
+	} as const;
+	if (!getDaemonCommandCompatibilities(command).every((rule) => meetsDaemonCommandCompatibility(hello, rule)))
+		return undefined;
+	const response = await client.request(command);
+	if (!response.success) throw new Error(response.error);
+	const data = response.data as { shells: DaemonPersistentShell[]; incomplete?: unknown };
+	if (includeIncomplete && typeof data.incomplete !== "boolean")
+		throw new Error("Persistent shell inventory unavailable");
+	return { shells: data.shells, incomplete: includeIncomplete && data.incomplete === true };
 }
 
 export async function readDaemonPersistentShellOutput(

@@ -16,7 +16,7 @@ import type {
 	AgentConnectionSnapshot,
 	AgentConnectionState,
 } from "../src/modes/agent-connection/types.js";
-import type { DaemonPersistentShell } from "../src/modes/daemon/daemon-protocol.js";
+import type { DaemonPersistentShell, DaemonPersistentShellInventory } from "../src/modes/daemon/daemon-protocol.js";
 import { SubagentSummaryLine } from "../src/modes/interactive/components/subagent-summary-line.js";
 import type { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
@@ -1370,7 +1370,10 @@ describe("InteractiveMode Fast mode concurrency", () => {
 
 describe("PAPI-26 durable shell prompt dock", () => {
 	type ShellHarness = {
-		agentConnection: { listPersistentShells?: () => Promise<DaemonPersistentShell[] | undefined> };
+		agentConnection: {
+			listPersistentShells?: () => Promise<DaemonPersistentShell[] | undefined>;
+			readPersistentShellInventory?: () => Promise<DaemonPersistentShellInventory | undefined>;
+		};
 		connectionState: { sessionId: string };
 		subagentSummaryLine: SubagentSummaryLine;
 		stopShellActivity?: () => void;
@@ -1402,6 +1405,34 @@ describe("PAPI-26 durable shell prompt dock", () => {
 		state.returnToAgentsView = vi.fn(async () => {});
 		return { state, rendered: rendered.promise, text: () => state.subagentSummaryLine.render(180).join("\n") };
 	}
+
+	test.each([true, false])("PAPI-26 keeps incomplete dock coverage distinct from empty (rows=%s)", async (hasRows) => {
+		vi.useFakeTimers();
+		const { state, rendered, text } = harness();
+		let incomplete = true;
+		state.agentConnection.readPersistentShellInventory = async () => ({
+			shells: hasRows ? [running] : [],
+			incomplete,
+		});
+		try {
+			state.startShellActivity();
+			await rendered;
+			expect(text()).toContain("incomplete");
+			expect(text()).not.toContain("0 running");
+			expect(state.subagentSummaryLine.isSelectable()).toBe(hasRows);
+			if (hasRows) {
+				expect(text()).toContain("1 verified running");
+				await state.openScopedAgentsView();
+				expect(state.returnToAgentsView).toHaveBeenCalledWith("agents_view");
+			}
+			incomplete = false;
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(text()).not.toContain("incomplete");
+			if (!hasRows) expect(text()).not.toContain("Shells:");
+		} finally {
+			state.stopShellActivity?.();
+		}
+	});
 
 	test("counts durable pairs while idle and reconciles exits without a kernel or children", async () => {
 		vi.useFakeTimers();

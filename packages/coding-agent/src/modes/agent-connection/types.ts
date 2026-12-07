@@ -30,7 +30,7 @@ import type {
 import type { DeleteSessionFileResult } from "../../core/session-file-actions.js";
 import type { SessionStats } from "../../core/session-stats.js";
 import type { SessionUsageSummary } from "../../core/usage.js";
-import type { DaemonPersistentShell } from "../daemon/daemon-protocol.js";
+import type { DaemonPersistentShell, DaemonPersistentShellInventory } from "../daemon/daemon-protocol.js";
 import type { SessionSummary } from "../daemon/daemon-session-list.js";
 
 /**
@@ -745,6 +745,7 @@ export interface AgentConnection {
 	subscribeAgentRoster?(listener: () => void): Promise<{ summaries(): SessionSummary[]; dispose(): Promise<void> }>;
 	/** Optional durable inventory; undefined means unsupported, not an empty inventory. */
 	listPersistentShells?(): Promise<DaemonPersistentShell[] | undefined>;
+	readPersistentShellInventory?(): Promise<DaemonPersistentShellInventory | undefined>;
 	supportsAcpMcpServers?(): boolean;
 	/** Whether optional tool-result interruption metadata may be used for presentation. */
 	supportsToolResultInterruption?(): boolean;

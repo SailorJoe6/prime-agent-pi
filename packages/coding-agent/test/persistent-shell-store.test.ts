@@ -180,6 +180,52 @@ async function inventory(
 }
 
 describe("PAPI-26 persistent shell store", () => {
+	it.each([true, false])(
+		"PAPI-26 keeps verified actions usable with incomplete coverage (rows=%s)",
+		async (hasRows) => {
+			await withStore(
+				async (store, client, socket) => {
+					const shell = row("owner");
+					const refresh = await capture(socket, () => store.refresh(client, "fixture-catalog"));
+					expect(refresh.request.command).toMatchObject({ includeIncomplete: true });
+					reply(socket, refresh.request, { shells: hasRows ? [shell] : [], incomplete: true });
+					await refresh.done;
+					expect(store.snapshot().status).toBe("incomplete");
+					expect(store.snapshot().projection.runningByOwner.get("owner") ?? 0).toBe(hasRows ? 1 : 0);
+					store.select(shell);
+					if (hasRows) {
+						const read = await capture(socket, () => store.readSelected(client));
+						reply(socket, read.request, { ...shell, output: "verified output" });
+						await read.done;
+						expect(store.snapshot().output).toBe("verified output");
+						const stop = await capture(socket, () => store.stopSelected(client));
+						expect(stop.request.command).toMatchObject({
+							sessionId: "owner",
+							shellId: shell.shellId,
+							catalogId: "fixture-catalog",
+						});
+						reply(socket, stop.request, { ...shell, stopped: true });
+						await stop.done;
+						expect(store.snapshot().stopStatus).toBe("stopped");
+					} else {
+						await store.readSelected(client);
+						await store.stopSelected(client);
+						expect(store.snapshot().outputStatus).toBe("unavailable");
+						expect(store.snapshot().stopStatus).toBe("unavailable");
+						expect(socket.writes).toHaveLength(1);
+					}
+					const complete = await capture(socket, () => store.refresh(client, "fixture-catalog"));
+					reply(socket, complete.request, { shells: [], incomplete: false });
+					await complete.done;
+					expect(store.snapshot().status).toBe("ready");
+					expect(store.snapshot().projection.shells).toEqual([]);
+				},
+				["persistent_shells", "persistent_shell_catalog", "persistent_shell_stop", "persistent_shell_coverage"],
+				40,
+			);
+		},
+	);
+
 	it("PAPI-26 clears a same-ID selection when its approved catalog changes", async () => {
 		await withStore(async (store, client, socket) => {
 			const shell = row("same-owner");

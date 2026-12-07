@@ -12,6 +12,7 @@ import {
 	listPersistentShells as listCatalogShells,
 	persistentShellCatalogRoots,
 	readPersistentShellOutput as readCatalogOutput,
+	readPersistentShellInventory,
 	stopPersistentShell as stopCatalogShell,
 } from "../src/modes/daemon/persistent-shell-service.js";
 import { RlmSpawnLedger, withPassiveRlmDescendantInfos } from "../src/modes/daemon/rlm-ledger.js";
@@ -534,6 +535,112 @@ describe("PAPI-26 persistent shell read-only service", () => {
 			await expect(listPersistentShells(new Set())).rejects.toThrow("Persistent shell read unavailable");
 			await expect(stopPersistentShell("session", "job")).rejects.toThrow("Persistent shell stop unavailable");
 			await expect(readPersistentShellOutput("session", "job")).rejects.toThrow("Persistent shell read unavailable");
+		},
+	);
+
+	it.each(["legacy", "public", "nested"])(
+		"PAPI-26 keeps verified live rows usable beside an ordinary unbound %s record",
+		async (kind) => {
+			const pair = await livePair();
+			try {
+				const sessionDir = join(temp, "sessions");
+				let request: string;
+				if (kind === "legacy") {
+					const record = await completed("legacy", "unknown", "original output");
+					request = join(record, "request.json");
+					await writeFile(request, JSON.stringify({ schemaVersion: 1, sessionId: "legacy", shellId: "unknown" }));
+				} else {
+					const root =
+						kind === "nested"
+							? join(artifacts, "owner", "sub-1234abcd", "session-artifacts", "public", "persistent-shells")
+							: join(artifacts, "public", "persistent-shells");
+					request = await new Promise<string>((resolveRequest, reject) => {
+						childProcess.execFileHidden(
+							python,
+							[
+								"-I",
+								"-c",
+								"from pathlib import Path; import sys; from rlm._persistent_shell import prepare; r=prepare(Path(sys.argv[1]), 'public', 'printf ordinary'); print(r.directory / 'request.json')",
+								root,
+							],
+							{ encoding: "utf8" },
+							(error, stdout) => (error ? reject(error) : resolveRequest(stdout.trim())),
+						);
+					});
+				}
+				const before = await readFile(request);
+				await completed("foreign", "foreign", "foreign output", artifacts, join(temp, "other-catalog"));
+				const result = await readPersistentShellInventory(new Set(["owner"]), sessionDir, fixtureRoots);
+				expect(result.incomplete).toBe(true);
+				expect(result.shells).toHaveLength(2);
+				expect(result.shells.map((shell) => shell.shellId).sort()).toEqual([...pair.shellIds].sort());
+				expect(result.shells.every((shell) => shell.state === "running" && shell.ownerSessionId === "owner")).toBe(
+					true,
+				);
+				const [first, second] = pair.shellIds;
+				await expect(readPersistentShellOutput("owner", second)).resolves.toMatchObject({
+					sessionId: "owner",
+					shellId: second,
+				});
+				await expect(stopPersistentShell("owner", first)).resolves.toEqual({
+					sessionId: "owner",
+					shellId: first,
+					stopped: true,
+				});
+				await expect(readPersistentShellOutput("foreign", "foreign")).rejects.toThrow(
+					"Persistent shell read unavailable",
+				);
+				await expect(stopPersistentShell("foreign", "foreign")).rejects.toThrow(
+					"Persistent shell stop unavailable",
+				);
+				const unknown = JSON.parse(before.toString()) as { sessionId: string; shellId: string };
+				await expect(readPersistentShellOutput(unknown.sessionId, unknown.shellId)).rejects.toThrow(
+					"Persistent shell read unavailable",
+				);
+				await expect(stopPersistentShell(unknown.sessionId, unknown.shellId)).rejects.toThrow(
+					"Persistent shell stop unavailable",
+				);
+				expect(await readFile(request)).toEqual(before);
+				const results = await pair.finish();
+				expect(results[0].exitCode).toBeLessThan(0);
+				expect(results[1]).toEqual({ exitCode: 7, output: "second\n" });
+			} finally {
+				await pair.close();
+			}
+		},
+	);
+
+	it("PAPI-26 distinguishes unknown-only coverage from complete, empty and proven-foreign inventories", async () => {
+		const read = () => readPersistentShellInventory(new Set(), join(temp, "sessions"), fixtureRoots);
+		expect(await read()).toEqual({ shells: [], incomplete: false });
+		await completed("foreign", "job", "foreign", artifacts, join(temp, "foreign"));
+		expect(await read()).toEqual({ shells: [], incomplete: false });
+		const record = await completed("legacy", "job", "legacy");
+		await writeFile(
+			join(record, "request.json"),
+			JSON.stringify({ schemaVersion: 1, sessionId: "legacy", shellId: "job" }),
+		);
+		expect(await read()).toEqual({ shells: [], incomplete: true });
+	});
+
+	it.each(["json", "identity", "schema", "null-catalog", "relative-catalog"])(
+		"PAPI-26 does not suppress a malformed %s request as incomplete coverage",
+		async (damage) => {
+			const record = await completed("legacy", "job", "legacy");
+			const request = {
+				schemaVersion: damage === "schema" ? 2 : 1,
+				sessionId: damage === "identity" ? "wrong" : "legacy",
+				shellId: "job",
+				...(damage === "null-catalog"
+					? { creatingCatalog: null }
+					: damage === "relative-catalog"
+						? { creatingCatalog: "relative" }
+						: {}),
+			};
+			await writeFile(join(record, "request.json"), damage === "json" ? "{" : JSON.stringify(request));
+			await expect(readPersistentShellInventory(new Set(), join(temp, "sessions"), fixtureRoots)).rejects.toThrow(
+				"Persistent shell read unavailable",
+			);
 		},
 	);
 

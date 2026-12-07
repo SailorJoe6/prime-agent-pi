@@ -78,8 +78,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 37 adds capability-gated, read-only persistent-shell inventory and output.
 // Revision 38 adds capability-gated persistent-shell stop.
 // Revision 39 binds optional shell actions to a daemon-issued saved-catalog identity.
-export const DAEMON_SCHEMA_REVISION = 39;
-// Startup fingerprint is unchanged: revisions 35 through 39 are optional.
+// Revision 40 adds capability-gated incomplete persistent-shell inventory coverage.
+export const DAEMON_SCHEMA_REVISION = 40;
+// Startup fingerprint is unchanged: revisions 35 through 40 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -135,7 +136,8 @@ export type DaemonServerCapability =
 	| "saved_deleted_child_cost"
 	| "persistent_shells"
 	| "persistent_shell_stop"
-	| "persistent_shell_catalog";
+	| "persistent_shell_catalog"
+	| "persistent_shell_coverage";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -448,6 +450,11 @@ export interface DaemonPersistentShell {
 	duration?: number;
 }
 
+export interface DaemonPersistentShellInventory {
+	shells: DaemonPersistentShell[];
+	incomplete: boolean;
+}
+
 export interface DaemonPersistentShellOutput {
 	sessionId: string;
 	shellId: string;
@@ -462,7 +469,7 @@ export interface DaemonPersistentShellStop {
 
 export type DaemonCommand =
 	| { id?: string; type: "stop_persistent_shell"; sessionId: string; shellId: string; catalogId?: string }
-	| { id?: string; type: "list_persistent_shells"; catalogId?: string }
+	| { id?: string; type: "list_persistent_shells"; catalogId?: string; includeIncomplete?: boolean }
 	| { id?: string; type: "get_persistent_shell_output"; sessionId: string; shellId: string; catalogId?: string }
 	| {
 			id?: string;
@@ -1093,6 +1100,9 @@ export function isSessionPlaneDaemonCommand(type: string): boolean {
 
 export function getDaemonCommandCompatibilities(command: DaemonCommand): readonly DaemonCommandCompatibility[] {
 	const requirements: DaemonCommandCompatibility[] = [];
+	if (command.type === "list_persistent_shells" && command.includeIncomplete === true) {
+		requirements.push({ minProtocol: 7, minSchemaRevision: 40, capability: "persistent_shell_coverage" });
+	}
 	if (
 		(command.type === "list_persistent_shells" ||
 			command.type === "get_persistent_shell_output" ||

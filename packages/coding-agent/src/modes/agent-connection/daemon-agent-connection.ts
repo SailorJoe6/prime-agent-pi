@@ -31,6 +31,7 @@ import {
 	getDaemonPersistentShellCatalog,
 	getDaemonSocketCloseReason,
 	listDaemonPersistentShells,
+	readDaemonPersistentShellInventory,
 } from "../daemon/daemon-client.js";
 import { deserializeDaemonError } from "../daemon/daemon-errors.js";
 import {
@@ -43,6 +44,7 @@ import {
 	type DaemonEventCursor,
 	type DaemonOutbound,
 	type DaemonPersistentShell,
+	type DaemonPersistentShellInventory,
 	type DaemonReplayInfo,
 	type DaemonSessionClosedReason,
 	type DaemonSessionSnapshot,
@@ -581,6 +583,11 @@ export class DaemonAgentConnection implements AgentConnection {
 		// otherwise-recovered session. The bar degrades; the next reconnect or rebind
 		// re-attaches through this same seam.
 		if (this.rosterStore) await this.rosterStore.attach(this.client).catch(() => undefined);
+	}
+
+	async readPersistentShellInventory(): Promise<DaemonPersistentShellInventory | undefined> {
+		const catalogId = await getDaemonPersistentShellCatalog(this.client, { activeSessionId: this.activeSessionId });
+		return readDaemonPersistentShellInventory(this.client, catalogId);
 	}
 
 	async listPersistentShells(): Promise<DaemonPersistentShell[] | undefined> {

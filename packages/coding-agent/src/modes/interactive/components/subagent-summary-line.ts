@@ -11,7 +11,7 @@ export interface ShellSummaryCounts {
 	running: number;
 	orphan: number;
 	unverified: number;
-	status: "ready" | "error" | "unavailable";
+	status: "ready" | "incomplete" | "error" | "unavailable";
 }
 
 export interface SubagentSummaryCounts {
@@ -147,10 +147,13 @@ export class SubagentSummaryLine implements Component, Focusable {
 		}
 		if (this.shellCounts && this.hasShellSummary()) {
 			const { running, orphan, unverified, status } = this.shellCounts;
-			const parts = [`Shells: ${running} running`];
+			const parts = [
+				status === "incomplete" ? `Shells: incomplete · ${running} verified running` : `Shells: ${running} running`,
+			];
 			if (orphan) parts.push(`${orphan} orphan running`);
 			if (unverified) parts.push(`${unverified} unverified running`);
-			if (status !== "ready") parts.push(status === "error" ? "stale (refresh failed)" : "unavailable");
+			if (status === "error" || status === "unavailable")
+				parts.push(status === "error" ? "stale (refresh failed)" : "unavailable");
 			if (this.openable) {
 				parts.push(
 					this.focused
@@ -160,6 +163,8 @@ export class SubagentSummaryLine implements Component, Focusable {
 			}
 			const text = truncateToWidth(parts.join(" · "), width);
 			lines.push(this.focused ? theme.bg("selectedBg", text) : theme.fg("muted", text));
+		} else if (this.shellCounts?.status === "incomplete") {
+			lines.push(theme.fg("warning", truncateToWidth("Shells: inventory incomplete; not confirmed empty", width)));
 		} else if (this.shellCounts?.status === "error") {
 			lines.push(theme.fg("warning", truncateToWidth("Shells: inventory unavailable (refresh failed)", width)));
 		}
