@@ -800,7 +800,14 @@ manager replacement, the existing worker descriptor follows the new manager's
 catalog, including replacement of a file-less manager. Summary pulls and roster
 updates apply the same identity/catalog rule in either order. Initial explicit
 directory precedence is preserved only until replacement; independent explicit
-roster selection remains unchanged. This changes no
+roster selection remains unchanged. The existing `session_replaced` state supplies
+the actual manager directory even when a resume keeps the same durable ID and
+transcript path. Ordinary summary or roster refresh alone does not erase an
+initial explicit directory. A connected ready resident root is a known shell
+owner only when its current durable identity and canonical effective catalog both
+match. Its transcript need not be inside that explicit catalog. Saved/passive
+owner joins and genuine orphans remain separate; record membership is still
+checked before ownership projection. This changes no
 daemon command, event or response shape, capability, schema revision or startup
 fingerprint;
 the existing negotiated catalog and page support remains required. No kernel is
@@ -882,3 +889,45 @@ This remains Episode-reported offline evidence, not independent closure,
 live GUI/deployed-daemon, installed-runtime matrix, protocol injection,
 cross-platform, release or activation proof. No task write or lifecycle change
 occurred.
+
+
+### Same-file resume and resident ownership correction
+
+The existing replacement event's current-manager directory now refreshes the
+attached catalog even when durable ID and transcript path do not change.
+Ordinary summary/roster refresh preserves an initial explicit override. Known
+resident roots join only by current durable identity and selected canonical
+effective catalog, including transcripts outside that catalog. A record in a
+previous explicit catalog remains an orphan when no owner is known there.
+No daemon wire shape, capability, schema/protocol version, startup fingerprint,
+Python worker, managed bootstrap or public SDK surface changed.
+
+The extended eight-row offline table retains saved, explicit and file-less
+starts in both metadata orders. It adds actual same-file manager replacement,
+unchanged ID/path assertions, attached inventory and rendered dock counts,
+rendered resident counts and actual roster follow selection, and independent
+prior-catalog selection with genuine orphan classification. Its worker channel
+and shell inspection are benign fixtures, not deployed daemon/GUI proof.
+
+All thirteen focused TypeScript files passed 628 cases directly and under each
+of sequential shuffle seeds `2811` and `2812`, including the full 36-case modified
+file, existing supervisor monitor and kernel-heavy provisioner cases. The
+unchanged native worker file passed 12 cases directly. Three disposable-source
+controls failed the intended same-file replacement (2), resident ownership (4)
+and selected-catalog restriction (2) rows; exact restoration passed all eight
+rows after each. The copy used its own locked offline venv; production was never
+reverted. No timeout increase, unchanged retry-to-green or shared-venv mutation
+was used.
+
+Two development attempts corrected fixtures: a store snapshot field access,
+then an empty session intentionally hidden from the roster. They are not
+production-control evidence. The first repository check formatted the two
+modified TypeScript files and passed. Final `npm run check` passed all required
+checks on 933 files without fixes, including test-policy, types, installer,
+31 push guards and browser smoke. Full commands, logs, controls and hashes:
+`/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-resume-resident-3y2m59y3`.
+
+This is Episode-reported offline macOS arm64 / Node 25.6.0 / Python 3.11.11
+evidence, not independent closure, deployed GUI/daemon, installed-runtime matrix,
+protocol injection, other-platform, release or activation proof. Routing is not
+termination. No task content or lifecycle state changed.

@@ -29,7 +29,10 @@ import {
 import { createDeferred } from "../src/core/kernel/shared.js";
 import { canonicalSessionPath } from "../src/core/session-lease.js";
 import { readSessionInfo, SessionManager } from "../src/core/session-manager.js";
+import { SettingsManager } from "../src/core/settings-manager.js";
 import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
+import { AgentsViewMode } from "../src/modes/agents-view/agents-view-mode.js";
+import type { PersistentShellStore } from "../src/modes/agents-view/persistent-shell-store.js";
 import type { ActiveSessionState, DaemonSocketClient } from "../src/modes/daemon/active-session-state.js";
 import { workerRosterEntryFromSummary } from "../src/modes/daemon/agent-roster.js";
 import { DaemonCatalogClient } from "../src/modes/daemon/daemon-catalog-process.js";
@@ -55,17 +58,20 @@ import {
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { summaryForActiveSession } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
+import type { DaemonWorkerFrameHeader } from "../src/modes/daemon/daemon-worker-protocol.js";
 import { RlmSpawnLedger } from "../src/modes/daemon/rlm-ledger.js";
 import { listDaemonSavedSessionsPage } from "../src/modes/daemon/saved-session-catalog.js";
 import { SubagentSummaryLine } from "../src/modes/interactive/components/subagent-summary-line.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 import { attachJsonlLineReader } from "../src/modes/rpc/jsonl.js";
+import type { PrivateFrame } from "../src/modes/session-worker/private-framing.js";
 import * as childProcess from "../src/utils/child-process.js";
 import { getCodingAgentFixtureModel } from "./fixture-models.js";
 import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
 interface SupervisorInternals {
+	handleWorkerFrame(worker: WorkerFixture, frame: PrivateFrame<DaemonWorkerFrameHeader>): void;
 	workers: Map<string, WorkerFixture>;
 	applyWorkerRosterDelta(
 		worker: WorkerFixture,
@@ -1305,6 +1311,8 @@ describe("daemon supervisor passive subagent topology", () => {
 		{ initial: "saved", summaryFirst: true },
 		{ initial: "explicit", summaryFirst: false },
 		{ initial: "explicit", summaryFirst: true },
+		{ initial: "same-file", summaryFirst: false },
+		{ initial: "same-file", summaryFirst: true },
 		{ initial: "fileless", summaryFirst: false },
 		{ initial: "fileless", summaryFirst: true },
 	])(
@@ -1316,7 +1324,7 @@ describe("daemon supervisor passive subagent topology", () => {
 			const secondDir = join(directory, "second");
 			const defaultDir = join(directory, "default");
 			const launchDir =
-				initial === "explicit"
+				initial === "explicit" || initial === "same-file"
 					? join(directory, "explicit-launch")
 					: initial === "fileless"
 						? defaultDir
@@ -1324,6 +1332,7 @@ describe("daemon supervisor passive subagent topology", () => {
 			mkdirSync(launchDir, { recursive: true });
 			const first = SessionManager.create(directory, firstDir);
 			const second = SessionManager.create(directory, secondDir);
+			first.appendMessage({ role: "user", content: "offline shell owner fixture", timestamp: 0 });
 			first.flushNow();
 			second.flushNow();
 			for (const manager of initial === "fileless" ? [second] : [first, second]) {
@@ -1336,6 +1345,19 @@ describe("daemon supervisor passive subagent topology", () => {
 						sessionId: manager.getSessionId(),
 						shellId: "shell",
 						creatingCatalog: realpathSync(manager === first ? launchDir : manager.getSessionDir()),
+					}),
+				);
+			}
+			if (initial === "same-file") {
+				const record = join(first.getSessionArtifactDir()!, "persistent-shells", first.getSessionId(), "resumed");
+				mkdirSync(record, { recursive: true });
+				writeFileSync(
+					join(record, "request.json"),
+					JSON.stringify({
+						schemaVersion: 1,
+						sessionId: first.getSessionId(),
+						shellId: "resumed",
+						creatingCatalog: realpathSync(firstDir),
 					}),
 				);
 			}
@@ -1422,8 +1444,15 @@ describe("daemon supervisor passive subagent topology", () => {
 					"persistent_shell_stop",
 				],
 			});
+			let resident: WorkerFixture | undefined;
 			const detachReader = attachJsonlLineReader(stream, (line) => {
 				const outbound = JSON.parse(line) as DaemonOutbound;
+				if (resident && outbound.type === "session_replaced") {
+					supervisor.handleWorkerFrame(resident, {
+						header: { kind: "outbound", outboundType: outbound.type, activeSessionId: outbound.activeSessionId },
+						payload: Buffer.from(line),
+					});
+				}
 				for (const listener of listeners) listener(outbound);
 			});
 			const gate = new PassThrough();
@@ -1463,10 +1492,10 @@ describe("daemon supervisor passive subagent topology", () => {
 					assertRecoveryAllowed: async () => {},
 					onWorkerResidencyGained: () => {},
 				});
-				const resident = await supervisor.launchWorker({
+				resident = await supervisor.launchWorker({
 					type: "create",
 					...(initial === "fileless" ? { noSession: true } : { sessionPath: first.getSessionFile()! }),
-					...(initial === "explicit" ? { config: { sessionDir: launchDir } } : {}),
+					...(initial === "explicit" || initial === "same-file" ? { config: { sessionDir: launchDir } } : {}),
 				});
 				if (!state) throw new Error("Worker did not open its runtime");
 				const current: ActiveSessionState = state;
@@ -1475,18 +1504,19 @@ describe("daemon supervisor passive subagent topology", () => {
 					expect(realpathSync(current.runtime.session.sessionManager.getSessionDir())).toBe(
 						realpathSync(launchDir),
 					);
+				const launched = resident;
 				let previousAgentId = current.runtime.session.sessionId;
 				const publishMetadata = async () => {
 					const entry = summaryForActiveSession(current);
-					if (summaryFirst) await supervisor.refreshWorkerSummaries(resident);
+					if (summaryFirst) await supervisor.refreshWorkerSummaries(launched);
 					const next = workerRosterEntryFromSummary(entry);
-					supervisor.applyWorkerRosterDelta(resident, {
+					supervisor.applyWorkerRosterDelta(launched, {
 						type: "roster_delta",
 						entries: [next],
 						removedAgentIds: previousAgentId === next.agentId ? [] : [previousAgentId],
 					});
 					previousAgentId = next.agentId;
-					if (!summaryFirst) await supervisor.refreshWorkerSummaries(resident);
+					if (!summaryFirst) await supervisor.refreshWorkerSummaries(launched);
 				};
 				await publishMetadata();
 				vi.spyOn(client, "request").mockImplementation(async (command) => {
@@ -1528,19 +1558,81 @@ describe("daemon supervisor passive subagent topology", () => {
 				);
 				const initialDock = await refresh();
 				if (initial === "fileless") expect(initialDock).not.toContain("running");
-				else expect(initialDock).toContain(initial === "explicit" ? "1 orphan running" : "Shells: 1 running");
+				else expect(initialDock).toContain("Shells: 1 running");
+				if (initial === "explicit" || initial === "same-file") {
+					const view = new AgentsViewMode(
+						{
+							config: { cwd: directory, sessionDir: launchDir },
+							uiServices: {
+								settingsManager: SettingsManager.inMemory({ theme: "dark" }),
+								modelRegistry: current.runtime.session.modelRegistry,
+								getInitialCwd: () => directory,
+								getInitialSessionName: () => undefined,
+								getThemes: () => [],
+							},
+						},
+						{ savedSessions: [], savedCatalogLoaded: true },
+					) as unknown as {
+						client: DaemonClient;
+						shellStore: PersistentShellStore;
+						rows: Array<{ summary: SessionSummary }>;
+						selectedIndex: number;
+						applySessionList(summaries: SessionSummary[], authoritative: boolean): void;
+						refreshPersistentShells(): Promise<void>;
+						followShellOwner(): Promise<void>;
+						render(width: number): string[];
+						finish(result: { type: "exit" }): void;
+					};
+					view.client = client;
+					try {
+						view.applySessionList([summaryForActiveSession(current)], true);
+						await view.refreshPersistentShells();
+						const shell = view.shellStore.snapshot().projection.shells[0];
+						expect(shell).toMatchObject({ ownership: "owned", ownerSessionId: first.getSessionId() });
+						expect(view.render(180).join("\n")).toContain("1 shells");
+						view.shellStore.select(shell);
+						await view.followShellOwner();
+						expect(view.rows[view.selectedIndex]?.summary).toMatchObject({
+							sessionId: first.getSessionId(),
+							activeSessionId: current.activeSessionId,
+						});
+					} finally {
+						view.finish({ type: "exit" });
+					}
+				}
 				const oldManager = current.runtime.session.sessionManager;
-				expect(await attached.switchSession(second.getSessionFile()!)).toEqual({ cancelled: false });
+				const oldId = current.runtime.session.sessionId;
+				const oldFile = current.runtime.session.sessionFile;
+				const resumed = initial === "same-file" ? first : second;
+				expect(await attached.switchSession(resumed.getSessionFile()!)).toEqual({ cancelled: false });
 				expect(current.runtime.session.sessionManager).not.toBe(oldManager);
-				expect(realpathSync(current.runtime.session.sessionManager.getSessionDir())).toBe(realpathSync(secondDir));
+				if (initial === "same-file") {
+					expect(current.runtime.session.sessionId).toBe(oldId);
+					expect(current.runtime.session.sessionFile).toBe(oldFile);
+				}
+				expect(realpathSync(current.runtime.session.sessionManager.getSessionDir())).toBe(
+					realpathSync(resumed.getSessionDir()),
+				);
 				expect(await attached.listPersistentShells()).toEqual([
-					expect.objectContaining({ sessionId: second.getSessionId() }),
+					expect.objectContaining({
+						sessionId: resumed.getSessionId(),
+						shellId: initial === "same-file" ? "resumed" : "shell",
+						ownership: "owned",
+					}),
 				]);
 				dock.connectionState = { sessionId: current.runtime.session.sessionId };
 				expect(await refresh()).toContain("Shells: 1 running");
 				const explicit = await getDaemonPersistentShellCatalog(client, { cwd: directory, sessionDir: launchDir });
 				expect(await listDaemonPersistentShells(client, explicit)).toEqual(
-					initial === "fileless" ? [] : [expect.objectContaining({ sessionId: first.getSessionId() })],
+					initial === "fileless"
+						? []
+						: [
+								expect.objectContaining({
+									sessionId: first.getSessionId(),
+									shellId: "shell",
+									...(initial === "explicit" || initial === "same-file" ? { ownership: "orphan" } : {}),
+								}),
+							],
 				);
 				expect(current.runtime.session.agent.state.tools).toEqual([]);
 			} finally {

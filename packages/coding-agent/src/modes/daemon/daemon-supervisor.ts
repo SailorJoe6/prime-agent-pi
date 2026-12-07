@@ -2234,6 +2234,23 @@ export class DaemonSupervisor {
 					const saved = await this.catalog.list(undefined, sessionDir);
 					const sessions = await withPassiveRlmDescendantInfos(saved, this.rlmSpawnLedgerFor(sessionDir));
 					const known = new Set(sessions.map((session) => session.id));
+					const selectedCatalog = canonicalSessionPath(sessionDir);
+					for (const worker of this.workers.values()) {
+						if (!worker.client || worker.descriptor.lifecycle !== "ready") continue;
+						if (
+							canonicalSessionPath(worker.descriptor.sessionDir ?? this.persistentShellSessionDir) !==
+							selectedCatalog
+						)
+							continue;
+						for (const entry of this.workerRosterEntries(worker)) {
+							const summary = entry.summary;
+							if (
+								summary.activeSessionId === worker.descriptor.rootActiveSessionId &&
+								summary.sessionId === worker.descriptor.rootSessionId
+							)
+								known.add(summary.sessionId);
+						}
+					}
 					const roots = await persistentShellCatalogRoots(
 						sessionDir,
 						saved,
@@ -4942,17 +4959,21 @@ export class DaemonSupervisor {
 	private syncRootDescriptorFromSummary(
 		worker: ResidentWorker,
 		summary: Pick<SessionSummary, "id" | "activeSessionId" | "sessionId" | "sessionFile">,
+		effectiveSessionDir?: string,
 	): void {
 		if ((summary.activeSessionId ?? summary.id) !== worker.descriptor.rootActiveSessionId) return;
 		if (
 			worker.descriptor.rootSessionId === summary.sessionId &&
-			worker.descriptor.sessionFile === summary.sessionFile
+			worker.descriptor.sessionFile === summary.sessionFile &&
+			(effectiveSessionDir === undefined || worker.descriptor.sessionDir === effectiveSessionDir)
 		) {
 			return;
 		}
 		// Initial launch already selected the effective directory, including an explicit override.
 		// Later replacements follow the new manager even when the old manager had no file.
-		if (worker.descriptor.rootSessionId !== undefined && summary.sessionFile) {
+		if (effectiveSessionDir !== undefined) {
+			worker.descriptor.sessionDir = effectiveSessionDir;
+		} else if (worker.descriptor.rootSessionId !== undefined && summary.sessionFile) {
 			worker.descriptor.sessionDir = dirname(summary.sessionFile);
 		}
 		worker.descriptor.rootSessionId = summary.sessionId;
@@ -6376,6 +6397,17 @@ export class DaemonSupervisor {
 			} catch {
 				// A malformed worker event is still isolated to this worker connection.
 			}
+		}
+		if (
+			decodedOutbound?.type === "session_replaced" &&
+			decodedOutbound.activeSessionId === activeSessionId &&
+			typeof decodedOutbound.state?.sessionDir === "string"
+		) {
+			this.syncRootDescriptorFromSummary(
+				worker,
+				{ ...decodedOutbound.state, id: activeSessionId, activeSessionId },
+				decodedOutbound.state.sessionDir,
+			);
 		}
 		const replacementSnapshotFollows =
 			decodedOutbound?.type === "session_replaced" && decodedOutbound.snapshotFollows === true;
