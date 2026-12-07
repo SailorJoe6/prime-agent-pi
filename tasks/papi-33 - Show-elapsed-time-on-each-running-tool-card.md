@@ -4,7 +4,7 @@ title: Show elapsed time on each running tool card
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T08:40:00Z'
+updated_date: '2026-12-07T08:52:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -51,6 +51,8 @@ v0.10.3 per-running-card elapsed time. Interactive built-in tool cards. Keep cus
 Execution checkpoint: the built-in edit self-shell was the only demonstrated missing live clock. Its live-only timing row now reuses the shared repaint and per-call start. Bash/IPython required no runtime edits. Candidate documentation and regression evidence are in docs/tool-card-timing.md and interactive-mode-streaming.test.ts; no further slice is started.
 
 Accepted-review correction checkpoint: restrict the extra edit row to stock renderer identity and a separately confirmed execution-start timestamp. Keep inherited-metadata SDK renderer overrides unchanged; argument snapshots, updates and completion do not start the new edit clock. Preserve existing other-tool/custom context and verify start-during-load ordering. Narrow timing documentation to execution-event receipt. Revision validation is reported in Implementation Notes; candidate awaits Conversation review.
+
+Accepted loading-interval correction checkpoint: retain the first locally observed execution-start timestamp by call ID across asynchronous card/renderer loading, using it only for the new stock edit row. Extend the existing rendered snapshot/load regression to include time after start and before loader completion; preserve snapshot/custom rendering, settlement and unrelated clocks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -64,10 +66,13 @@ Validation: interactive-mode-streaming.test.ts passed all 14 tests with shuffle 
 
 Accepted-review correction: the extra edit row now requires the actual stock renderCall/renderResult pair, tracked by renderer identity rather than inherited replay metadata. SDK definitions overriding either renderer retain their layout. The new row uses a separate confirmed-start timestamp. Snapshot restoration preserves legacy renderer executionStarted context but does not confirm an edit clock; only tool_execution_start confirms it. Argument updates/completion do not promote snapshot inference. Actual start during asynchronous renderer loading remains handled. Documentation limits timing to event receipt, without remote/durable timing claims. No daemon wire, persistence, background-shell clock or unrelated renderer change.
 Validation: all 18 tests in interactive-mode-streaming.test.ts passed directly with shuffle seeds 33 and 2033; npm run check passed including check:test-policy. Negative controls: restoring metadata-based row eligibility and confirming snapshot inference failed both SDK override regressions and the snapshot regression; using the inferred timestamp for the confirmed row failed the fresh-start elapsed assertion. Restored production code after each expected failure. Reproduction commands are in docs/tool-card-timing.md; logs /tmp/papi-33-revision-463c41d3. No live-provider/manual TUI validation claimed.
+
+Accepted independent finding on e1dd00d945f398f3c334b6f45b06acb92b465f05: the previous start-during-load case proved activation but did not advance time between start and loader completion. Replaced the existing started-call Set with a timestamp Map, recording the first observed monotonic start before awaiting card creation. The component consumes that timestamp only for confirmedExecutionStartedAt; legacy executionStartedAt and snapshot inference remain unchanged. The rendered regression now waits 1250ms after execution start before releasing the loader and expects 1.3s immediately, then 1.8s after another 500ms. No wire, persistence, pre-attach or background-shell changes. Documentation and changelog clarify renderer loading time.
+Validation: all 18 interactive-mode-streaming.test.ts tests passed directly with shuffle seeds 33 and 2033; npm run check passed, including check:test-policy. Negative control replacing confirmedExecutionStartedAt with loader-time performance.now() failed only the start-during-load case (0.0s instead of 1.3s; 17 others passed). Restored production behavior; all 18 tests passed again with seed 2033. Logs /tmp/papi-33-loading-463c41d3. No live-provider/manual TUI proof claimed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Added a live clock only to stock built-in edit rendering. Preserved custom SDK renderer overrides even when they inherit replay metadata, completed edit layouts, and existing other-tool timing. The new edit clock waits for a received execution-start event rather than inferring one from streaming snapshots; documentation states that timing limit. Rendered regressions cover custom overrides, independent cards, snapshots, argument completion and start-during-load ordering. Candidate awaits Conversation review; status remains In Progress.
+Added live elapsed time to stock edit cards while preserving custom SDK renderer layouts, snapshot behavior, settlement and unrelated clocks. Confirmed starts retain locally observed event time across asynchronous card/renderer loading, so the first edit timing row includes that interval. Strengthened rendered regression and proved it fails without the correction; both shuffle seeds and repository checks passed. Candidate awaits Conversation review; status remains In Progress.
 <!-- SECTION:FINAL_SUMMARY:END -->
