@@ -86,6 +86,17 @@ function primeInferenceCatalogPayload(): unknown {
 }
 
 describe("remote catalog compatibility", () => {
+	it.each([true, false])("PAPI-47 preserves requiresThinkingSignature=%s through catalog parsing", (value) => {
+		const model = {
+			...bundledProviderModel("anthropic"),
+			compat: { requiresThinkingSignature: value },
+		};
+		const payload: unknown = JSON.parse(JSON.stringify(createModelCatalog([model])));
+		expect(parseModelCatalog(payload).models).toMatchObject([
+			{ id: model.id, compat: { requiresThinkingSignature: value } },
+		]);
+	});
+
 	it("keeps the last-good provider catalog on unsupported schema versions and recovers later", async () => {
 		const tempDir = makeTempDir();
 		const bundled = getBundledModels();

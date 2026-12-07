@@ -344,8 +344,11 @@ By default Prime Agent sends per-tool `eager_input_streaming: true`. If a proxy 
 
 | Field | Description |
 |-------|-------------|
+| `requiresThinkingSignature` | Whether replayed thinking blocks require a non-empty signature. Default: `true` for the `anthropic` provider or model IDs containing `claude` (case-insensitive), otherwise `false`. Set to `false` for an Anthropic-compatible backend that accepts unsigned thinking; set to `true` to require signatures. Applies at provider level, model level, or in `modelOverrides`. |
 | `supportsEagerToolInputStreaming` | Whether the provider accepts per-tool `eager_input_streaming`. Default: `true`. Set to `false` to omit that field and use the legacy fine-grained tool streaming beta header on tool-enabled requests. |
 | `supportsLongCacheRetention` | Whether the provider accepts Anthropic long cache retention (`cache_control.ttl: "1h"`) when cache retention is `long`. Default: `true`. |
+
+When signatures are required, unsigned nonblank thinking is omitted from request replay. Otherwise, it remains a thinking block without a signature. It is never converted to visible assistant text. This option changes request replay only; saved transcripts remain unchanged.
 
 ## OpenAI Compatibility
 

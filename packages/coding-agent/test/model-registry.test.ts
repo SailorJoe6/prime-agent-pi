@@ -346,6 +346,41 @@ describe("ModelRegistry", () => {
 			expect(registry.find("demo", "demo-model")).toMatchObject(expected);
 		});
 
+		test.each([true, false])(
+			"PAPI-47 preserves requiresThinkingSignature=%s in configured models and overrides",
+			(value) => {
+				const builtIn = getBundledModels().find((model) => model.provider === "anthropic");
+				if (!builtIn) throw new Error("Expected an Anthropic catalog model");
+				writeRawModelsJson({
+					demo: {
+						baseUrl: "https://anthropic.invalid",
+						apiKey: "offline-dummy",
+						api: "anthropic-messages",
+						compat: { requiresThinkingSignature: value, supportsLongCacheRetention: false },
+						models: [{ id: "inherited" }, { id: "overridden", compat: { requiresThinkingSignature: !value } }],
+					},
+					anthropic: {
+						compat: { requiresThinkingSignature: !value, supportsLongCacheRetention: false },
+						modelOverrides: { [builtIn.id]: { compat: { requiresThinkingSignature: value } } },
+					},
+				});
+				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+				expect(registry.getError()).toBeUndefined();
+				expect(registry.find("demo", "inherited")?.compat).toMatchObject({
+					requiresThinkingSignature: value,
+					supportsLongCacheRetention: false,
+				});
+				expect(registry.find("demo", "overridden")?.compat).toMatchObject({
+					requiresThinkingSignature: !value,
+					supportsLongCacheRetention: false,
+				});
+				expect(registry.find("anthropic", builtIn.id)?.compat).toMatchObject({
+					requiresThinkingSignature: value,
+					supportsLongCacheRetention: false,
+				});
+			},
+		);
+
 		test("provider-level compat applies to built-in models", () => {
 			writeRawModelsJson({
 				openrouter: { compat: { supportsUsageInStreaming: false, supportsStrictMode: false } },

@@ -326,6 +326,8 @@ export interface OpenAIResponsesCompat {
 
 /** Compatibility settings for Anthropic Messages-compatible APIs. */
 export interface AnthropicMessagesCompat {
+	/** Whether replayed thinking requires a signature. Default: true for the Anthropic provider or model IDs containing Claude (case-insensitive), false otherwise. */
+	requiresThinkingSignature?: boolean;
 	/**
 	 * Whether the provider accepts per-tool `eager_input_streaming`.
 	 * When false, the Anthropic provider omits `tools[].eager_input_streaming`

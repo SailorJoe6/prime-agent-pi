@@ -142,6 +142,7 @@ const OpenAIResponsesCompatSchema = Type.Object({
 });
 
 const AnthropicMessagesCompatSchema = Type.Object({
+	requiresThinkingSignature: Type.Optional(Type.Boolean()),
 	supportsEagerToolInputStreaming: Type.Optional(Type.Boolean()),
 	supportsLongCacheRetention: Type.Optional(Type.Boolean()),
 });

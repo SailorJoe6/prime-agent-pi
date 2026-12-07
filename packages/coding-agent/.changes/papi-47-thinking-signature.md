@@ -1,0 +1,1 @@
+- Added `compat.requiresThinkingSignature` to configure thinking replay for Anthropic-compatible endpoints.
