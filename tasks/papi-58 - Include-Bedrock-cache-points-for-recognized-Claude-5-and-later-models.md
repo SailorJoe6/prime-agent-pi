@@ -1,10 +1,10 @@
 ---
 id: PAPI-58
 title: Include Bedrock cache points for recognized Claude 5 and later models
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-12-07T02:29:00Z'
+updated_date: '2026-12-07T02:33:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -59,5 +59,5 @@ Validation complete: all 55 tests passed again after Biome formatting. `npm run 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Extended Bedrock cache eligibility to numeric generations >=5 for recognized Claude families using existing normalized ID/name candidates. Kept previous model matching, cache positions and retention behavior unchanged. Added offline regression coverage, adapter documentation and an ai changelog fragment. All 55 focused tests and npm run check pass; no live AWS or service-side caching claims. Candidate awaits Conversation review; status remains In Progress.
+Extended Bedrock cache eligibility to numeric generations >=5 for recognized Claude families using existing normalized ID/name candidates. Kept previous model matching, cache positions and retention behavior unchanged. Added offline regression coverage, adapter documentation and an ai changelog fragment. The Episode reported 55 passing offline request tests, 15 expected failures without the eligibility change, and a passing npm run check. Independent Astra review found no material defects and independently passed the read-only test-policy and diff checks; it did not rerun the focused suite or full check. No live AWS or billing claims. Approved candidate 30b61e70ffa8532d669248367d45b5278633b58d was fast-forwarded from 040f2e999df24c4da315c05646882180fba68afd onto main and verified on the remote.
 <!-- SECTION:FINAL_SUMMARY:END -->
