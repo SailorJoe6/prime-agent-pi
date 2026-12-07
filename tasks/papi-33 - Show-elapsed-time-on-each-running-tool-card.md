@@ -4,7 +4,7 @@ title: Show elapsed time on each running tool card
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T08:15:00Z'
+updated_date: '2026-12-07T08:40:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -22,6 +22,8 @@ modified_files:
   - packages/coding-agent/test/interactive-mode-streaming.test.ts
   - docs/tool-card-timing.md
   - packages/coding-agent/.changes/papi-33-tool-card-timing.md
+  - packages/coding-agent/src/core/tools/edit.ts
+  - packages/coding-agent/src/modes/interactive/interactive-mode.ts
 type: feature
 ordinal: 33000
 ---
@@ -47,6 +49,8 @@ v0.10.3 per-running-card elapsed time. Interactive built-in tool cards. Keep cus
 3. Extend the existing interactive-mode streaming and relevant card coverage using faux events, deferred completion and fake time. Read the rendered terminal: a quiet call advances before any output; two staggered overlapping calls show independent times; settling one stops its live display while the other advances; final cell duration and existing interruption/custom/legacy rendering remain intact where touched. Start with baseline evidence and show the new checks fail when the changed behavior is removed. Run each modified test file from its package, focused shuffle seeds for timing/order, npm run check and npm run check:test-policy. Add a coding-agent changelog fragment for any visible change.
 
 Execution checkpoint: the built-in edit self-shell was the only demonstrated missing live clock. Its live-only timing row now reuses the shared repaint and per-call start. Bash/IPython required no runtime edits. Candidate documentation and regression evidence are in docs/tool-card-timing.md and interactive-mode-streaming.test.ts; no further slice is started.
+
+Accepted-review correction checkpoint: restrict the extra edit row to stock renderer identity and a separately confirmed execution-start timestamp. Keep inherited-metadata SDK renderer overrides unchanged; argument snapshots, updates and completion do not start the new edit clock. Preserve existing other-tool/custom context and verify start-during-load ordering. Narrow timing documentation to execution-event receipt. Revision validation is reported in Implementation Notes; candidate awaits Conversation review.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -57,10 +61,13 @@ Baseline 05dde4284efe809ce6f90f1853debd0cc13d67d2 already records per-card monot
 The new baseline table exposed one concrete gap: built-in edit uses renderShell=self and had no running timing row. Added a live-only edit header in ToolExecutionComponent.render, using the existing start/pulse; shifted child click regions for the added row. Completed/error layout and custom edit shells without built-in metadata remain unchanged. Bash and IPython already passed. Negative control: disabling the added live row makes the edit case fail at running 1.5s while bash/IPython and custom-shell checks pass. No protocol/timer/persistence changes.
 
 Validation: interactive-mode-streaming.test.ts passed all 14 tests with shuffle seeds 33 and 2033; npm run check passed, including check:test-policy, type checks, installer, push-guard and browser-smoke checks. The added edit live-row negative control failed as expected, then was restored. Read-only review found no default-path defect and suggested restricting the extra row to the self-render shell; that guard was added and the full 14-test file plus npm run check passed again. Evidence logs: /tmp/papi-33-validation-463c41d3. Concurrency coverage drives start/update/end events against real rendered cards at 80 columns; existing PAPI-32 virtual-terminal tests supply quiet pulse and abort/reopen coverage. No live-provider or manual TUI proof is claimed.
+
+Accepted-review correction: the extra edit row now requires the actual stock renderCall/renderResult pair, tracked by renderer identity rather than inherited replay metadata. SDK definitions overriding either renderer retain their layout. The new row uses a separate confirmed-start timestamp. Snapshot restoration preserves legacy renderer executionStarted context but does not confirm an edit clock; only tool_execution_start confirms it. Argument updates/completion do not promote snapshot inference. Actual start during asynchronous renderer loading remains handled. Documentation limits timing to event receipt, without remote/durable timing claims. No daemon wire, persistence, background-shell clock or unrelated renderer change.
+Validation: all 18 tests in interactive-mode-streaming.test.ts passed directly with shuffle seeds 33 and 2033; npm run check passed including check:test-policy. Negative controls: restoring metadata-based row eligibility and confirming snapshot inference failed both SDK override regressions and the snapshot regression; using the inferred timestamp for the confirmed row failed the fresh-start elapsed assertion. Restored production code after each expected failure. Reproduction commands are in docs/tool-card-timing.md; logs /tmp/papi-33-revision-463c41d3. No live-provider/manual TUI validation claimed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Added elapsed time to running built-in edit cards using existing per-call starts and the shared UI pulse. Preserved completed edit layout, custom shells, IPython result duration and existing abort/legacy behavior. Added fake-time staggered card/event coverage, custom renderer coverage, documentation and changelog. Candidate awaits Conversation review; status remains In Progress.
+Added a live clock only to stock built-in edit rendering. Preserved custom SDK renderer overrides even when they inherit replay metadata, completed edit layouts, and existing other-tool timing. The new edit clock waits for a received execution-start event rather than inferring one from streaming snapshots; documentation states that timing limit. Rendered regressions cover custom overrides, independent cards, snapshots, argument completion and start-during-load ordering. Candidate awaits Conversation review; status remains In Progress.
 <!-- SECTION:FINAL_SUMMARY:END -->
