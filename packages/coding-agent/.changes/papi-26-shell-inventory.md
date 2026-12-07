@@ -8,3 +8,4 @@
 - Fixed shell-ineligible saved IDs hiding eligible shells and retained ledger-linked children whose parent has no saved roster row.
 - Fixed new managed shell catalog attribution through the existing bootstrap and withheld unproven optional browsing without changing recovery.
 - Fixed public SDK shell construction to remain unbound and attached shell counts to follow the current saved session after a catalog switch.
+- Fixed attached shell catalogs for initial saved opens, file-less resident replacements, and summary-first metadata updates while retaining explicit selection.

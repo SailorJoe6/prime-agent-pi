@@ -508,7 +508,10 @@ function workerLaunchConfigs(
 	const effectiveConfig = mergeAgentSessionRuntimeConfig(defaultConfig, command.config);
 	const workerConfig = { ...effectiveConfig };
 	// A saved session's header owns cwd unless the caller explicitly overrides it.
-	if (command.sessionPath !== undefined && command.config?.cwd === undefined) delete workerConfig.cwd;
+	if (command.sessionPath !== undefined) {
+		if (command.config?.cwd === undefined) delete workerConfig.cwd;
+		workerConfig.sessionDir = command.config?.sessionDir ?? dirname(command.sessionPath);
+	}
 	return { effectiveConfig, workerConfig };
 }
 
@@ -3679,8 +3682,7 @@ export class DaemonSupervisor {
 				throw new Error("Session worker did not preserve its assigned active session id");
 			}
 			this.writeRosterEntry(workerRosterEntryFromSummary(summary), worker);
-			worker.descriptor.rootSessionId = summary.sessionId;
-			worker.descriptor.sessionFile = summary.sessionFile;
+			this.syncRootDescriptorFromSummary(worker, summary);
 			await this.subscribeWorker(worker, rootActiveSessionId);
 			await this.refreshWorkerSummaries(worker, true);
 			if (existing && (this.isWorkerRecoveryCancelled(worker) || worker.stopRevision !== recoveryStopRevision)) {
@@ -4594,14 +4596,7 @@ export class DaemonSupervisor {
 			}
 			await this.chainWorkerRosterApply(worker, pullSource, () => {
 				if ((worker.rosterEpoch ?? 0) !== epochAtStart) return;
-				worker.descriptor.rootSessionId = root.sessionId;
-				worker.descriptor.sessionFile = root.sessionFile;
-				worker.descriptor.createCommand = durableDaemonCreateCommand({
-					type: "create",
-					sessionPath: root.sessionFile,
-					noSession: worker.descriptor.createCommand.noSession,
-				});
-				this.persistWorker(worker);
+				this.syncRootDescriptorFromSummary(worker, root);
 			});
 		}
 	}
@@ -4867,7 +4862,7 @@ export class DaemonSupervisor {
 	): void {
 		for (const entry of delta.entries) {
 			this.writeRosterEntry(entry, worker);
-			this.syncRootDescriptorFromRosterEntry(worker, entry);
+			this.syncRootDescriptorFromSummary(worker, entry.summary);
 		}
 		for (const agentId of delta.removedAgentIds ?? []) {
 			this.roster().delete(agentId);
@@ -4923,7 +4918,7 @@ export class DaemonSupervisor {
 		for (const entry of unclaimed.values()) this.roster().delete(entry.agentId);
 		for (const entry of delta.entries) {
 			this.writeRosterEntry(entry, worker);
-			this.syncRootDescriptorFromRosterEntry(worker, entry);
+			this.syncRootDescriptorFromSummary(worker, entry.summary);
 		}
 		for (const agentId of removed) this.roster().delete(agentId);
 		if (edgesFailed) {
@@ -4944,22 +4939,20 @@ export class DaemonSupervisor {
 		}
 	}
 
-	private syncRootDescriptorFromRosterEntry(worker: ResidentWorker, entry: WorkerRosterEntry): void {
-		const summary = entry.summary;
-		if (summary.activeSessionId !== worker.descriptor.rootActiveSessionId) return;
+	private syncRootDescriptorFromSummary(
+		worker: ResidentWorker,
+		summary: Pick<SessionSummary, "id" | "activeSessionId" | "sessionId" | "sessionFile">,
+	): void {
+		if ((summary.activeSessionId ?? summary.id) !== worker.descriptor.rootActiveSessionId) return;
 		if (
 			worker.descriptor.rootSessionId === summary.sessionId &&
 			worker.descriptor.sessionFile === summary.sessionFile
 		) {
 			return;
 		}
-		// A supported manager replacement opens or creates its file in the current catalog.
-		// Preserve an explicit launch directory until an actual replacement changes the file.
-		if (
-			worker.descriptor.sessionFile &&
-			summary.sessionFile &&
-			worker.descriptor.sessionFile !== summary.sessionFile
-		) {
+		// Initial launch already selected the effective directory, including an explicit override.
+		// Later replacements follow the new manager even when the old manager had no file.
+		if (worker.descriptor.rootSessionId !== undefined && summary.sessionFile) {
 			worker.descriptor.sessionDir = dirname(summary.sessionFile);
 		}
 		worker.descriptor.rootSessionId = summary.sessionId;

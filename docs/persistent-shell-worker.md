@@ -793,10 +793,14 @@ remain usable. The managed AgentSession privately supplies its saved-manager
 bootstrap through the provisioner's bootstrap override, including after restore,
 reload and runtime replacement. No public catalog setter or per-call RPC is added.
 
-When saved-session metadata reports a resident manager replacement, the existing
-worker descriptor follows its current catalog. Attached approval no longer keeps
-the launch-time catalog after a switch. An initial explicit launch directory is
-preserved, and explicit catalog selection remains independent. This changes no
+Initial saved opens use a genuinely supplied explicit session directory, otherwise
+the saved file's directory rather than the supervisor default. New unsaved opens
+retain the configured default. When saved-session metadata reports a resident
+manager replacement, the existing worker descriptor follows the new manager's
+catalog, including replacement of a file-less manager. Summary pulls and roster
+updates apply the same identity/catalog rule in either order. Initial explicit
+directory precedence is preserved only until replacement; independent explicit
+roster selection remains unchanged. This changes no
 daemon command, event or response shape, capability, schema revision or startup
 fingerprint;
 the existing negotiated catalog and page support remains required. No kernel is
@@ -833,3 +837,48 @@ Commands, complete logs, controls and source hashes are retained at
 This is offline macOS arm64 / Node 25.6.0 / Python 3.11.11 evidence, not independent
 repair acceptance, live GUI/deployed-daemon validation, cross-platform coverage,
 activation, merge or release. No task content or lifecycle state was written.
+
+
+### Effective attached-catalog correction
+
+The follow-up six-row table exercises initial saved opens outside the default
+catalog, with and without a genuine explicit directory, and file-less resident
+replacement. Each runs summary-first and roster-first acceptance through the
+existing launch configuration, real in-process runtime replacement, public
+connection and dock. Both saved catalogs share an artifact parent. The current
+record appears once, the prior catalog stays out of the attached view, and
+independent explicit prior selection remains usable. Worker spawn/channel and
+inventory inspection are benign fixture transports; this is not a deployed
+worker or GUI test.
+
+The full modified file passed all 34 cases. Twelve focused TypeScript files,
+including all kernel-heavy provisioner cases and the existing roster metadata
+suite, passed 518 cases directly and under sequential shuffle seeds `2791` and
+`2792`. The unchanged native worker file passed all 12 cases directly. Repository
+`npm run check` passed, including required test-policy, types, installer,
+31 push-guard cases and browser smoke, with no formatting fixes on the final
+source. Three disposable
+controls failed the intended initial-catalog (2), file-less replacement (2),
+and summary-first acceptance (3) cases; restoring the exact source passed all
+six cases after each control. Production source was never reverted. The copy
+used its own locked offline runtime environment, not a shared venv link.
+
+Initial fixture attempts refused missing supervisor ownership before assertions,
+then exposed an absent descriptor directory and missing fake startup-close
+notification. Those setup failures were corrected, not counted as negative
+controls. The first repository check formatted the table and found that the
+shared helper's parameter required unused summary fields; narrowing it to the
+consumed identity fields resolved the error. No production behavior was weakened
+for fixture setup, no failed run was retried unchanged, and no timeout increased.
+
+This correction changes existing configuration values and private descriptor
+updates, not daemon wire shapes, capabilities, schema/protocol versions or the
+startup protocol fingerprint. Python runtime source, worker validation, HMAC,
+PAPI-25 bytes/paths/IDs and the closed SDK bootstrap fix are unchanged. PAPI-21
+saved-header cwd precedence remains intact. No kernel hydration or required
+startup RPC was added. Full logs, commands, source hashes and controls are in
+`/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-effective-catalog-qcf0c_9_`.
+This remains Episode-reported offline evidence, not independent closure,
+live GUI/deployed-daemon, installed-runtime matrix, protocol injection,
+cross-platform, release or activation proof. No task write or lifecycle change
+occurred.
