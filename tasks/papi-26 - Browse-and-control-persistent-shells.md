@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T13:50:00Z'
+updated_date: '2026-12-07T14:21:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -140,4 +140,12 @@ Dock notice (AC1/4): an initial inventory failure shows a non-selectable warning
 Episode-reported offline evidence, macOS arm64 / Node 25.6.0: 427/427 focused tests passed across ten suites directly and at each of shuffle seeds 2631 and 2632, with no retries. Targeted disposable controls failed their intended assertions after fixture setup was corrected. Final npm run check passed without formatting changes. The selected-catalog socket fixture used benign records and a stub for routing, not actual stop termination proof; existing offline owned-worker service cases were rerun. Logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-defensive-validation-37x__3kr.
 
 Independent owner and coordinator checks verified the published code/tree and exact task evidence. The owner also verified clean workspaces, changed paths, and Episode/delegate quiescence. Neither reran the tests or independently confirmed repair acceptance on this revision. Live GUI, a deployed daemon, and cross-platform behavior remain untested; independent read-only re-review of this exact revision is pending. PAPI-26 remains In Progress with all four acceptance criteria unchecked. No plan or Final Summary change.
+
+Client catalog routing checkpoint — 9df2c5e7e820638667d27cd5f43de60edefade5a (tree 2f7227b8538ce7cac927f036c458ffd919911ada; parent ea868cb5ee50b45382fc9f615c863873e7852225; integration basis main e5c4410a5555fec75e1410d86511af48abe0cbdc). The prior independent follow-up found that a roster using a client-selected session directory could still show shell inventory, output and stop from the supervisor's default catalog. This affected owner counts and navigation (AC1/4), and put selected output and stop (AC2/3) in the wrong catalog context. The reviewer did not find a stop switching between peers within one catalog. This entry records the Episode's reported response, not independent closure; retain all earlier findings and evidence.
+
+The Episode reports that shell list, selected output and explicit stop now require the same daemon-approved app-managed catalog as the roster. The roster supplies its selected catalog context and the dock uses its attached session context. Missing or invalid bindings fail unavailable without falling back to another catalog. A catalog change clears the previous selection even if session and shell IDs match, and stale-response guards remain in place. The optional capability is negotiated at schema revision 39; protocol 7 and startup compatibility are unchanged. No arbitrary artifact roots, endpoints or process IDs are accepted by shell actions; verified local-only stop behavior remains in place.
+
+Episode-reported offline validation, macOS arm64 / Node 25.6.0: 433/433 tests across ten suites passed directly and at each of shuffle seeds 2651 and 2652, without retries. Benign socket fixtures distinguish client, supervisor and ambient catalogs and cover routing for all three actions. The stop socket fixture checks a routing marker, not process termination. The existing owned-worker service cases passed unchanged. Four disposable source controls failed intended assertions, and final npm run check passed. Logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-client-catalog-b5g323md.
+
+The owner and coordinator independently verified the published candidate, tree, integration basis and selected task evidence. The owner also checked clean workspaces, changed paths and Episode/delegate quiescence. These checks were not test reruns or independent confirmation of repair closure. Live GUI, a deployed daemon and cross-platform behavior remain untested. PAPI-26 remains In Progress with all four ACs unchecked; no plan or Final Summary change.
 <!-- SECTION:NOTES:END -->
