@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T13:27:00Z'
+updated_date: '2026-12-07T13:50:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -126,4 +126,18 @@ AC 3 — explicit stop isolation: Episode-reported offline owned worker fixtures
 AC 4 — idle owner, deduplication, navigation and exit: Episode-reported roster, dock and store fixtures cover idle saved owners, single counting across projections, navigation to the durable owner, and daemon refresh updating counts without a live kernel. Failed refresh remains distinct from an empty result.
 
 Episode-reported validation: the final roster/dock checkpoint passed 278/278 tests across six suites directly and at each of seeds 2611 and 2612, targeted disposable negative controls, and npm run check. The preceding stop checkpoint reported 12 worker tests and 140 integrated TypeScript tests; earlier runtime and daemon checkpoint results remain recorded above. These are offline fixture results, including owned local worker and socket fixtures, not owner or coordinator reruns. The owner independently verified publication, candidate/tree and changed paths, task blob and quiescence, and spot-checked named committed test cases for the mapping. The coordinator separately confirmed publication and exact main/task evidence. Independent full-candidate review, live interactive roster/dock against a deployed daemon, cross-platform behavior, release and runtime activation are not established. PAPI-26 stays In Progress with all four ACs unchecked; no Final Summary or plan change.
+
+Defensive revision checkpoint — ea868cb5ee50b45382fc9f615c863873e7852225 (tree 2ba8084c8dae7d4f0ad02cc0efa95b9bf2957fa2; parent c2d0861298213f68b7b92f42f4724559c81e6d7f; integration basis main e5c4410a5555fec75e1410d86511af48abe0cbdc). The earlier independent review found five material issues in the parent candidate. Preserve those findings and the prior evidence as history; this entry records the Episode's reported response, not independent closure.
+
+1. Shell identification (AC2/3): rows put the distinguishing shell identity and state before owner metadata at normal 80-column width.
+2. Durable navigation (AC4): following a selected shell's owner resolves the exact durable ID in the global roster, including unloaded saved or idle owners, without opening chat or hydrating a kernel.
+3. Catalog scope (AC1/2/4; also relevant to stop isolation in AC3): discovery, output and stop use the same selected app-managed session catalog as the roster rather than the daemon default alone. No arbitrary root or endpoint is exposed through shell actions.
+4. Refresh (AC2): valid selected output survives unchanged or reordered inventory. Selection and stale-response guards remain in place.
+5. Bridge trust boundary: app-managed Python bridge imports run in isolated mode, separate from ambient and project import paths. The positive import-origin check used the installed runtime and standard library with an empty ambient directory; it did not use a shadow module or payload.
+
+Dock notice (AC1/4): an initial inventory failure shows a non-selectable warning; confirmed empty and unsupported remain quiet. The Episode reports negotiated compatibility, verified local-only explicit stop, and no startup dependency or wire/schema changes.
+
+Episode-reported offline evidence, macOS arm64 / Node 25.6.0: 427/427 focused tests passed across ten suites directly and at each of shuffle seeds 2631 and 2632, with no retries. Targeted disposable controls failed their intended assertions after fixture setup was corrected. Final npm run check passed without formatting changes. The selected-catalog socket fixture used benign records and a stub for routing, not actual stop termination proof; existing offline owned-worker service cases were rerun. Logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-defensive-validation-37x__3kr.
+
+Independent owner and coordinator checks verified the published code/tree and exact task evidence. The owner also verified clean workspaces, changed paths, and Episode/delegate quiescence. Neither reran the tests or independently confirmed repair acceptance on this revision. Live GUI, a deployed daemon, and cross-platform behavior remain untested; independent read-only re-review of this exact revision is pending. PAPI-26 remains In Progress with all four acceptance criteria unchecked. No plan or Final Summary change.
 <!-- SECTION:NOTES:END -->
