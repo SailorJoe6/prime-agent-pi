@@ -1,10 +1,10 @@
 ---
 id: PAPI-45
 title: Make bundled search availability follow selected credentials
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T06:11:00Z'
+updated_date: '2026-12-07T06:17:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -30,6 +30,7 @@ modified_files:
   - packages/coding-agent/test/agent-session-recursion.test.ts
   - packages/coding-agent/test/agent-session-services.test.ts
   - packages/coding-agent/test/resource-loader.test.ts
+  - packages/coding-agent/test/public-command.test.ts
 type: feature
 ordinal: 45000
 ---
@@ -88,5 +89,7 @@ Evidence qualification (2026-12-07): The preceding “Final offline focused suit
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Implemented credential-aware bundled websearch discovery for fresh services/SDK sessions, preserving explicit settings, selected credential precedence, user/project overrides, and public settings getter behavior. Added offline regressions, settings/skills docs, and changelog. Three modified suites pass 152/152 tests; npm run check and test policy pass; negative mutations detect gate, precedence, guard, and trim regressions. Candidate awaits Conversation review; lifecycle status unchanged.
+Merged into main at dca0b6f9880a2bbf2cdf8d2e0ef00e9d9bb68182. Fresh CLI, daemon and default SDK sessions gate bundled websearch on selected Serper credential availability. Explicit settings win, and same-name user skills keep precedence. Offline prompt preview avoids auth storage and credential helpers. All three original acceptance criteria were accepted. Astra reviewed this exact candidate against ae952d3f6d7bacb3cbb9139cb25c20dfe93b7bda with no material findings.
+
+The two standalone focused shuffles (seeds 45 and 46) passed 166/166 each. Public CLI passed 116/116 normally and under each seed. The normal 28+35+103 component passes came from the expanded 525/535 run, not a separate offline focused run. Ten catalog assertions failed with missing fixture models; the expanded suites attempted npm/git lookups and ran synthetic credential commands. The recursion fixture used a controlled local printf/marker command; the preview probe blocked its sentinel helper before launch. The expanded run is neither offline nor release evidence. Four loader and two public CLI baseline failures demonstrated the preview regression. Repository checks and standalone test policy passed.
 <!-- SECTION:FINAL_SUMMARY:END -->
