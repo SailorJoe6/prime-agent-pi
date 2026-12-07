@@ -4,7 +4,11 @@ import { getSessionsDir } from "../../config.js";
 import { getKernelVenvDir, kernelVenvPython } from "../../core/kernel/bootstrap.js";
 import { getSessionArtifactsRoot } from "../../core/session-manager.js";
 import { execFileHidden } from "../../utils/child-process.js";
-import type { DaemonPersistentShell, DaemonPersistentShellOutput } from "./daemon-protocol.js";
+import type {
+	DaemonPersistentShell,
+	DaemonPersistentShellOutput,
+	DaemonPersistentShellStop,
+} from "./daemon-protocol.js";
 
 const UNAVAILABLE = "Persistent shell read unavailable";
 const COMPONENT = /^[A-Za-z0-9_-]+$/;
@@ -64,9 +68,15 @@ async function validateRecord(root: string, sessionId: string, shellId: string):
 	}
 }
 
-function bridge(root: string, sessionId: string, shellId?: string): Promise<unknown> {
+function bridge(root: string, sessionId: string, shellId?: string, stop = false): Promise<unknown> {
 	const python = process.env.PRIME_AGENT_KERNEL_PYTHON || kernelVenvPython(getKernelVenvDir());
-	const args = ["-m", "rlm._persistent_shell", shellId === undefined ? "--inventory" : "--output", root, sessionId];
+	const args = [
+		"-m",
+		"rlm._persistent_shell",
+		stop ? "--stop" : shellId === undefined ? "--inventory" : "--output",
+		root,
+		sessionId,
+	];
 	if (shellId !== undefined) args.push(shellId);
 	return new Promise((resolveValue, reject) => {
 		execFileHidden(
@@ -179,5 +189,34 @@ export async function readPersistentShellOutput(
 		return { sessionId, shellId, output: value.output };
 	} catch {
 		throw new Error(UNAVAILABLE);
+	}
+}
+
+export async function stopPersistentShell(
+	sessionId: string,
+	shellId: string,
+	sessionDir = getSessionsDir(),
+): Promise<DaemonPersistentShellStop> {
+	try {
+		component(sessionId);
+		component(shellId);
+		const root = (await shellRoots(sessionDir)).get(sessionId);
+		if (!root) throw new Error(UNAVAILABLE);
+		await validateRecord(root, sessionId, shellId);
+		const value = await bridge(root, sessionId, shellId, true);
+		if (
+			!value ||
+			typeof value !== "object" ||
+			!("sessionId" in value) ||
+			value.sessionId !== sessionId ||
+			!("shellId" in value) ||
+			value.shellId !== shellId ||
+			!("stopped" in value) ||
+			value.stopped !== true
+		)
+			throw new Error(UNAVAILABLE);
+		return { sessionId, shellId, stopped: true };
+	} catch {
+		throw new Error("Persistent shell stop unavailable");
 	}
 }

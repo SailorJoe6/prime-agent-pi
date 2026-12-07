@@ -75,8 +75,8 @@ endpoint record. Before live recovery/output or awaiting, the client sends a
 fresh random challenge and requires the worker's HMAC proof using the private
 request secret. Reused ports or unrelated listeners cannot satisfy a stale
 record merely by occupying its address. A completion subscriber must also prove
-the client secret. The only request is a completion wait; it has no signal or
-execution operation. Waiting is acknowledged after registration. Disconnect or
+the client secret. The original read-only request is a completion wait. PAPI-26 adds the separately
+authenticated explicit stop described below; neither request executes commands. Waiting is acknowledged after registration. Disconnect or
 await cancellation releases the subscription's sockets and thread independently
 of command completion; it does not stop the job. Missing, foreign,
 unreachable or unverifiable endpoints fail closed. Completed results remain
@@ -91,7 +91,8 @@ and compatibility tests; none is needed for this environment binding.
 
 ## Limits
 
-This slice exposes read-only recovery, not PAPI-26 shell browsing/control. The
+The PAPI-25 slice exposes read-only recovery. PAPI-26 daemon reads and explicit
+stop are described below; Python handles remain read-only. The
 persistent result currently captures the direct shell's exit and output byte
 boundary, not transient BashHandle's foreground fence or descendant cleanup.
 A descendant can write after the direct shell exits; those bytes are outside
@@ -404,3 +405,80 @@ hello readiness was not command-write completion; it now awaits the concrete
 write event. Initial missing-runner and copied-layout dependency errors occurred
 before behavioral assertions and are not negative-control proof. Final
 `npm run check` passed, including required test-policy, with no formatting fixes.
+
+## PAPI-26 explicit local stop
+
+The optional `stop_persistent_shell` daemon command requires the separate
+`persistent_shell_stop` capability and schema revision 38. Protocol version 7
+and the startup schema fingerprint are unchanged. `stopDaemonPersistentShell`
+returns unavailable locally when the capability or schema is missing, without
+sending an unsupported request. Existing list/output support remains separately
+negotiated. Stop is a mutating supervisor-only command, never a worker or
+read-only-client operation, and is not used during startup.
+
+Stop takes only the exact durable session ID and shell ID. The daemon discovers
+the selected record beneath its own saved-session artifact tree and invokes the
+private `--stop ABSOLUTE_ROOT SESSION_ID SHELL_ID` bridge. It does not accept a
+PID, process-group ID, remote host, arbitrary record path or worker address.
+Missing, completed, mismatched, unavailable and unverifiable selections fail
+without signaling a job. Old live workers that do not implement stop reject it;
+their existing read/wait behavior stays usable.
+
+The bridge verifies the worker's fresh HMAC proof before sending an
+operation-specific client proof and exact selection identity on that same local
+connection. Only that worker may stop its own still-running child process group.
+Group signaling and direct-child reaping share a lock; no saved or caller-supplied
+numeric process identity is trusted. The worker uses SIGKILL for explicit stop,
+not graceful shutdown or a caller-selected signal. A success response contains
+only `sessionId`, `shellId` and `stopped: true`, after durable result publication.
+The original selected output remains readable. A repeated completed selection
+is rejected. Transport failure after a request may leave its outcome unknown;
+clients must inspect current state rather than automatically retry.
+
+Public Python handles and their cancellation semantics are unchanged. Legacy
+records are not migrated. The existing same-user writable session-state trust
+model still applies. This does not provide a general process interface, stop
+escaped/detached descendants, add roster/dock UI or activate a live runtime.
+
+
+Stop-slice validation on macOS arm64 / Python 3.11.11 passed all 12 runtime
+worker-file cases and all 140 cases across the service and three wire suites.
+The runtime file passed shuffled seeds `26`, `2601`, `2602`; the four integrated
+TypeScript files passed shuffled seeds `2604`, `2605`. Offline event-gated toys
+prove one selected stop terminates its owned group (including a foreground
+in-group descendant), while the other job remains responsive and exits normally.
+Missing/unlaunched records, wrong IDs, wrong tokens, a foreign endpoint (even
+with its copied token), a wait proof used for stop, and completed selections
+are rejected. The service tests exercise the real private runtime bridge;
+socket tests verify negotiation, completed-selection rejection, unchanged
+output and legacy reads without starting a kernel. A read-only independent
+source review found no concrete safety or compatibility defect; it was not an
+independent rerun of the live fixtures.
+
+Disposable-source controls failed their intended assertions when group kill was
+replaced by direct-child kill, exact worker selection checks were removed, the
+service falsely reported stop without contacting the worker, or the client
+returned the wrong selection identity. These used owned offline toys only;
+production source was not reverted for controls. Initial implementation attempts
+caught a child OS-session regression and an incorrect completed-stop test
+assumption; both were corrected before final validation. A copied-control module
+resolution error and a chained relative-directory command error occurred before
+behavioral assertions. The corrected standalone commands passed. An existing
+asyncio slow-task diagnostic appeared in one successful runtime shuffle.
+
+Run the runtime file from `prime-agent-runtime` with
+`uv run python -m unittest test.test_persistent_shell -v`. Run the four files
+from `packages/coding-agent` with the existing same-project Vitest CLI:
+
+```sh
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/persistent-shell-service.test.ts test/daemon-client.test.ts test/daemon-protocol.test.ts test/daemon-supervisor-lazy-subagents.test.ts --sequence.shuffle --sequence.seed=2604
+```
+
+The Episode used the canonical checkout's absolute CLI path because it has no
+`node_modules`, as described above. The final `npm run check` passed, including
+test-policy, types, installer, 31 push-guard cases and browser smoke, without
+formatting changes (the first check formatted the two service files). Commands,
+outputs and control logs are retained at
+`/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-stop-validation-0fechztn`.
+This is bounded local stop evidence, not UI acceptance, full PAPI-26 completion,
+a live daemon restart/activation, release or cross-platform proof.

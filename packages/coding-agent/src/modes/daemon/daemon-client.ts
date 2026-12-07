@@ -13,6 +13,7 @@ import {
 	type DaemonOutbound,
 	type DaemonPersistentShell,
 	type DaemonPersistentShellOutput,
+	type DaemonPersistentShellStop,
 	type DaemonProtocolVersion,
 	type DaemonRequestProgress,
 	type DaemonResponse,
@@ -158,6 +159,19 @@ export async function readDaemonPersistentShellOutput(
 	const response = await client.request(command);
 	if (!response.success) throw new Error(response.error);
 	return response.data as DaemonPersistentShellOutput;
+}
+
+export async function stopDaemonPersistentShell(
+	client: DaemonTransportClient,
+	sessionId: string,
+	shellId: string,
+): Promise<DaemonPersistentShellStop | undefined> {
+	const command = { type: "stop_persistent_shell", sessionId, shellId } as const;
+	const hello = client.hello ?? (await client.waitForHello());
+	if (!meetsDaemonCommandCompatibility(hello, getDaemonCommandCompatibilities(command)[0]!)) return undefined;
+	const response = await client.request(command);
+	if (!response.success) throw new Error(response.error);
+	return response.data as DaemonPersistentShellStop;
 }
 
 const DEFAULT_DAEMON_REQUEST_TIMEOUT_MS = 30_000;

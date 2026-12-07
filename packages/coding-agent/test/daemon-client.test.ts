@@ -5,6 +5,7 @@ import {
 	getDaemonSocketCloseReason,
 	listDaemonPersistentShells,
 	readDaemonPersistentShellOutput,
+	stopDaemonPersistentShell,
 } from "../src/modes/daemon/daemon-client.js";
 import {
 	DAEMON_COMMAND_COMPATIBILITY,
@@ -151,6 +152,60 @@ describe("DaemonClient", () => {
 				client.request({ type: "get_persistent_shell_output", sessionId: "saved-owner", shellId: "selected" }),
 			).rejects.toThrow("persistent_shells");
 			expect(socket.writes).toEqual([]);
+		} finally {
+			client.close();
+		}
+	});
+
+	it.each([
+		[37, []],
+		[37, ["persistent_shell_stop"]],
+		[38, ["persistent_shells"]],
+	] as const)("PAPI-26 sends no stop to schema %i with capabilities %j", async (schema, capabilities) => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connected = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connected;
+			emitHello(socket, 7, [...capabilities], schema);
+			await expect(stopDaemonPersistentShell(client, "saved-owner", "selected")).resolves.toBeUndefined();
+			await expect(
+				client.request({ type: "stop_persistent_shell", sessionId: "saved-owner", shellId: "selected" }),
+			).rejects.toThrow("persistent_shell_stop");
+			expect(socket.writes).toEqual([]);
+		} finally {
+			client.close();
+		}
+	});
+
+	it("PAPI-26 waits for negotiation and acknowledges an explicit stop result", async () => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connected = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connected;
+			const written = new Promise<void>((resolve) => socket.once("write", () => resolve()));
+			const stopped = stopDaemonPersistentShell(client, "saved-owner", "selected");
+			expect(socket.writes).toEqual([]);
+			emitHello(socket, 7, ["persistent_shell_stop"], 38);
+			await written;
+			const request = JSON.parse(socket.writes[0]!);
+			expect(request.command).toEqual({
+				id: request.id,
+				type: "stop_persistent_shell",
+				sessionId: "saved-owner",
+				shellId: "selected",
+			});
+			const result = { sessionId: "saved-owner", shellId: "selected", stopped: true };
+			socket.emit(
+				"data",
+				`${JSON.stringify({ id: request.id, type: "response", command: "stop_persistent_shell", success: true, data: result })}\n`,
+			);
+			await expect(stopped).resolves.toEqual(result);
+			expect(socket.writes).toHaveLength(2);
+			expect(JSON.parse(socket.writes[1]!).command).toMatchObject({ type: "ack_result", commandId: request.id });
 		} finally {
 			client.close();
 		}

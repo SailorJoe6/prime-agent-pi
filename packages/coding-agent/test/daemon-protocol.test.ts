@@ -15,6 +15,7 @@ import {
 	type DaemonSavedSessionInfo,
 	getDaemonCommandCompatibilities,
 	isDaemonCommandEnvelope,
+	isDaemonMutatingCommand,
 	isSessionPlaneDaemonCommand,
 	isSessionSummary,
 	salvageDaemonCommandId,
@@ -78,13 +79,14 @@ describe("daemon protocol helpers", () => {
 
 	it("PAPI-76 advertises optional saved metadata without changing the protocol floor", () => {
 		expect(DAEMON_PROTOCOL_INFO.version).toBe(7);
-		expect(DAEMON_SCHEMA_REVISION).toBe(37);
+		expect(DAEMON_SCHEMA_REVISION).toBe(38);
 		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("saved_deleted_child_cost");
 	});
 
 	// One table for the static command-compatibility gates: protocol floor, schema revision,
 	// capability name, and whether a default server advertises that capability.
 	it.each([
+		["stop_persistent_shell", { minProtocol: 7, minSchemaRevision: 38, capability: "persistent_shell_stop" }, false],
 		["list_persistent_shells", { minProtocol: 7, minSchemaRevision: 37, capability: "persistent_shells" }, false],
 		[
 			"get_persistent_shell_output",
@@ -264,6 +266,8 @@ describe("daemon protocol helpers", () => {
 
 	it("classifies every command plane and never defaults unknown commands to the session plane", () => {
 		// A worker "list" means only that worker's sessions; the supervisor list is authoritative.
+		expect(DAEMON_COMMAND_PLANE.stop_persistent_shell).toBe("control");
+		expect(isDaemonMutatingCommand({ type: "stop_persistent_shell" })).toBe(true);
 		expect(DAEMON_COMMAND_PLANE.list).toBe("control");
 		expect(DAEMON_COMMAND_PLANE.prompt).toBe("session");
 		expect(isSessionPlaneDaemonCommand("no_such_command")).toBe(false);
@@ -271,6 +275,7 @@ describe("daemon protocol helpers", () => {
 
 	it("admits every compatibility-table command, and workers reject only supervisor-only commands", () => {
 		const supervisorOnly = [
+			"stop_persistent_shell",
 			"list_persistent_shells",
 			"get_persistent_shell_output",
 			"complete_owned_session",

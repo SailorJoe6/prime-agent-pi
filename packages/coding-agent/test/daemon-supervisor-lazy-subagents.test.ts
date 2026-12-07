@@ -14,6 +14,7 @@ import {
 	DaemonClient,
 	listDaemonPersistentShells,
 	readDaemonPersistentShellOutput,
+	stopDaemonPersistentShell,
 } from "../src/modes/daemon/daemon-client.js";
 import {
 	type DaemonRequestProgress,
@@ -844,6 +845,8 @@ describe("daemon supervisor passive subagent topology", () => {
 			const hello = await client.waitForHello();
 			expect(hello.protocol.version).toBe(7);
 			expect(hello.serverCapabilities).toContain("persistent_shells");
+			expect(hello.serverCapabilities).toContain("persistent_shell_stop");
+			expect(hello.schemaRevision).toBe(38);
 			// A pre-feature client still uses the unchanged list command and response.
 			const legacy = await client.request({ type: "list" });
 			expect(legacy).toMatchObject({
@@ -876,6 +879,22 @@ describe("daemon supervisor passive subagent topology", () => {
 				shellId: "saved-shell",
 				output: "saved output",
 			});
+			await expect(stopDaemonPersistentShell(client, owner, "saved-shell")).rejects.toThrow(
+				"Persistent shell stop unavailable",
+			);
+			await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell")).resolves.toEqual({
+				sessionId: owner,
+				shellId: "saved-shell",
+				output: "saved output",
+			});
+			const rejectedStop = await client.request({
+				type: "stop_persistent_shell",
+				sessionId: "../private-secret",
+				shellId: "saved-shell",
+			});
+			expect(rejectedStop).toMatchObject({ success: false, error: "Persistent shell stop unavailable" });
+			expect(JSON.stringify(rejectedStop)).not.toContain("private-secret");
+			expect(JSON.stringify(rejectedStop)).not.toContain(directory);
 			const rejected = await client.request({
 				type: "get_persistent_shell_output",
 				sessionId: "../private-secret",

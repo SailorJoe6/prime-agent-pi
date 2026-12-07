@@ -1,4 +1,4 @@
-"""Saved-session shell execution and read-only recovery, without process-ID control."""
+"""Saved-session shell execution, recovery, and authenticated owned-child stop."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import select
+import signal
 import socket
 import socketserver
 import stat
@@ -168,10 +169,26 @@ class _CompletionServer(socketserver.ThreadingTCPServer):
         self.record = record
         self.token = token
         self.completed = threading.Event()
+        self.child: subprocess.Popen[bytes] | None = None
+        self.child_lock = threading.Lock()
+        self.stop_requested = False
         self.waiters: set[socket.socket] = set()
         self.waiters_lock = threading.Lock()
         super().__init__(("127.0.0.1", 0), _CompletionRequest)
 
+    def stop_child(self) -> bool:
+        with self.child_lock:
+            child = self.child
+            if child is None or self.stop_requested or child.poll() is not None:
+                return False
+            # Reaping also holds child_lock. Until then this owned Popen keeps
+            # its process-group identity reserved, even if exit races the signal.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except OSError:
+                return False
+            self.stop_requested = True
+            return True
 
     def complete(self) -> None:
         with self.waiters_lock:
@@ -192,8 +209,21 @@ class _CompletionRequest(socketserver.StreamRequestHandler):
             proof = hmac.new(server.token.encode(), challenge, hashlib.sha256).hexdigest()
             self.wfile.write(proof.encode() + b"\n")
             self.wfile.flush()
-            client_proof = hmac.new(server.token.encode(), challenge + b":wait", hashlib.sha256).hexdigest().encode()
-            if not hmac.compare_digest(self.rfile.readline(80), b"wait " + client_proof + b"\n"):
+            selection = self.rfile.readline(4096)
+            operation = selection.split(b" ", 1)[0]
+            if operation not in (b"wait", b"stop"):
+                return
+            client_proof = hmac.new(server.token.encode(), challenge + b":" + operation, hashlib.sha256).hexdigest().encode()
+            identity = (f" {server.record.session_id} {server.record.shell_id}".encode()
+                        if operation == b"stop" else b"")
+            if not hmac.compare_digest(selection, operation + b" " + client_proof + identity + b"\n"):
+                return
+            if operation == b"stop":
+                if server.stop_child():
+                    server.completed.wait()
+                    if _completed_metadata(server.record) is not None:
+                        self.wfile.write(b"stopped\n")
+                        self.wfile.flush()
                 return
             wake_read, wake_write = socket.socketpair()
             try:
@@ -250,6 +280,69 @@ def _authenticate(record: ShellRecord) -> None:
         # Never fall back to a saved process ID or relaunch a missing worker.
         if _completed_metadata(record) is None:
             raise RuntimeError("persistent shell live identity is unavailable") from exc
+
+
+def stop_shell(record: ShellRecord) -> dict[str, object]:
+    """Stop only the live, authenticated worker's own running child group."""
+    try:
+        if _completed_metadata(record) is not None:
+            raise ValueError("already completed")
+        port, token = _endpoint(record)
+        challenge = secrets.token_hex(32).encode()
+        expected = hmac.new(token.encode(), challenge, hashlib.sha256).hexdigest().encode()
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+            connection.sendall(challenge + b"\n")
+            with connection.makefile("rb") as reader:
+                if not hmac.compare_digest(reader.readline(66), expected + b"\n"):
+                    raise ValueError("identity mismatch")
+                proof = hmac.new(token.encode(), challenge + b":stop", hashlib.sha256).hexdigest().encode()
+                identity = f" {record.session_id} {record.shell_id}".encode()
+                connection.sendall(b"stop " + proof + identity + b"\n")
+                if reader.readline(80) != b"stopped\n" or _completed_metadata(record) is None:
+                    raise ValueError("stop not confirmed")
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+        raise RuntimeError("persistent shell stop unavailable") from exc
+    return {"schemaVersion": 1, "sessionId": record.session_id, "shellId": record.shell_id, "stopped": True}
+
+
+def _run_owned_child(server: _CompletionServer, request: dict[str, object], output, gated: bool) -> int:
+    # SIGCHLD wakes a self-pipe; only this main thread reaps, under the same
+    # lock as stop. A blocking Popen.wait would otherwise race group signaling.
+    wake_read, wake_write = socket.socketpair()
+    wake_write.setblocking(False)
+
+    def child_changed(_signum, _frame):
+        try:
+            wake_write.send(b"x")
+        except OSError:
+            pass
+
+    previous = signal.signal(signal.SIGCHLD, child_changed)
+    try:
+        with subprocess.Popen(
+            [request["shell"], "-c", request["command"]],
+            cwd=request["cwd"], env=_child_env(), stdin=subprocess.DEVNULL,
+            stdout=output, stderr=subprocess.STDOUT, process_group=0,
+        ) as child:
+            try:
+                with server.child_lock:
+                    server.child = child
+                if not gated:
+                    _notify("started", server.record)
+                while True:
+                    with server.child_lock:
+                        exit_code = child.poll()
+                    if exit_code is not None:
+                        return exit_code
+                    select.select([wake_read], [], [])
+                    wake_read.recv(65536)
+            finally:
+                with server.child_lock:
+                    server.child = None
+    finally:
+        signal.signal(signal.SIGCHLD, previous)
+        wake_read.close()
+        wake_write.close()
 
 
 def _binding() -> tuple[Path, str]:
@@ -311,17 +404,7 @@ def run(record: ShellRecord, *, gated: bool = False) -> None:
                     _notify("started", record)
                     if sys.stdin.buffer.read(1) != b"x":
                         return
-                with subprocess.Popen(
-                    [request["shell"], "-c", request["command"]],
-                    cwd=request["cwd"],
-                    env=_child_env(),
-                    stdin=subprocess.DEVNULL,
-                    stdout=output,
-                    stderr=subprocess.STDOUT,
-                ) as child:
-                    if not gated:
-                        _notify("started", record)
-                    exit_code = child.wait()
+                exit_code = _run_owned_child(server, request, output, gated)
                 os.fsync(output.fileno())
                 size = os.fstat(output.fileno()).st_size
             result = {
@@ -387,11 +470,14 @@ def inventory(root: Path, session_id: str) -> list[dict[str, object]]:
 
 
 def _read_cli(args: list[str]) -> None:
+    stopping = args[:1] == ["--stop"]
     try:
         if len(args) < 2 or not Path(args[1]).is_absolute():
             raise ValueError("shell root must be absolute")
         if len(args) == 3 and args[0] == "--inventory":
             value: object = {"schemaVersion": 1, "shells": inventory(Path(args[1]), args[2])}
+        elif len(args) == 4 and stopping:
+            value = stop_shell(_record_at(Path(args[1]), args[2], args[3]))
         elif len(args) == 4 and args[0] == "--output":
             record = _record_at(Path(args[1]), args[2], args[3])
             row = inspect_shell(record)
@@ -402,13 +488,14 @@ def _read_cli(args: list[str]) -> None:
             raise ValueError("invalid read request")
     except (OSError, ValueError, RuntimeError):
         # Keep private file paths and transport details off the bridge response.
-        print(json.dumps({"schemaVersion": 1, "error": "persistent shell read unavailable"}))
+        error = "persistent shell stop unavailable" if stopping else "persistent shell read unavailable"
+        print(json.dumps({"schemaVersion": 1, "error": error}))
         raise SystemExit(1) from None
     print(json.dumps(value))
 
 
 def main() -> None:
-    if sys.argv[1:2] in (["--inventory"], ["--output"]):
+    if sys.argv[1:2] in (["--inventory"], ["--output"], ["--stop"]):
         _read_cli(sys.argv[1:])
         return
     root, session_id, shell_id = sys.argv[1:4]

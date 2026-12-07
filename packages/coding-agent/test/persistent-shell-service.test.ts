@@ -1,11 +1,17 @@
+import { spawn } from "node:child_process";
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_SESSION_DIR } from "../src/config.js";
 import { getSessionArtifactsRoot } from "../src/core/session-manager.js";
-import { listPersistentShells, readPersistentShellOutput } from "../src/modes/daemon/persistent-shell-service.js";
+import {
+	listPersistentShells,
+	readPersistentShellOutput,
+	stopPersistentShell,
+} from "../src/modes/daemon/persistent-shell-service.js";
 import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
 
 const runtime = fileURLToPath(new URL("../../../prime-agent-runtime", import.meta.url));
@@ -36,6 +42,108 @@ async function completed(
 	return record;
 }
 
+async function livePair() {
+	const driver = spawn(
+		python,
+		[
+			"-u",
+			"-c",
+			`
+import json, shlex, socket, subprocess, sys
+from pathlib import Path
+from rlm._persistent_shell import prepare, launch, load_completed, stop_shell
+root = Path(sys.argv[1])
+listeners, gates, records, workers = [], [], [], []
+try:
+    for label in ("first", "second"):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(10)
+        listeners.append(listener)
+        toy = "import socket,sys; s=socket.create_connection(('127.0.0.1'," + str(listener.getsockname()[1]) + ")); s.sendall(b'ready'); s.recv(1); print(" + repr(label) + "); sys.exit(7)"
+        record = prepare(root, "owner", "exec " + shlex.quote(sys.executable) + " -c " + shlex.quote(toy))
+        records.append(record)
+        workers.append(launch(record, quiet=True))
+        gate, _ = listener.accept()
+        gates.append(gate)
+        assert gate.recv(5) == b"ready"
+    print(json.dumps({"shellIds": [r.shell_id for r in records]}), flush=True)
+    sys.stdin.readline()
+finally:
+    for gate in gates:
+        try: gate.sendall(b"x")
+        except OSError: pass
+        gate.close()
+    for listener in listeners: listener.close()
+    for record, worker in zip(records, workers):
+        try: worker.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            stop_shell(record)
+            worker.wait(timeout=10)
+    results = [load_completed(r) for r in records]
+    print(json.dumps({"results": [{"exitCode": r.exit_code, "output": r.output} for r in results]}), flush=True)
+`,
+			join(artifacts, "owner", "persistent-shells"),
+		],
+		{
+			cwd: runtime,
+			env: { ...process.env, PYTHONPATH: join(runtime, "src") },
+			stdio: ["pipe", "pipe", "pipe"],
+		},
+	);
+	const reader = createInterface({ input: driver.stdout });
+	const lines = reader[Symbol.asyncIterator]();
+	let errors = "";
+	driver.stderr.on("data", (chunk: Buffer) => {
+		errors += chunk.toString();
+	});
+	const exited = new Promise<void>((resolveExit, reject) => {
+		driver.once("error", reject);
+		driver.once("exit", (code) =>
+			code === 0 ? resolveExit() : reject(new Error(`fixture exit ${code}: ${errors}`)),
+		);
+	});
+	let finished = false;
+	try {
+		const ready = await Promise.race([
+			lines.next(),
+			exited.then(() => {
+				throw new Error("fixture exited before readiness");
+			}),
+		]);
+		if (ready.done) throw new Error(`fixture missing readiness: ${errors}`);
+		const { shellIds } = JSON.parse(ready.value) as { shellIds: [string, string] };
+		return {
+			shellIds,
+			async finish() {
+				finished = true;
+				driver.stdin.end("finish\n");
+				const result = await lines.next();
+				await exited;
+				if (result.done) throw new Error("fixture missing completion");
+				return (JSON.parse(result.value) as { results: { exitCode: number; output: string }[] }).results;
+			},
+			async close() {
+				if (!finished) driver.stdin.end();
+				try {
+					await exited;
+				} finally {
+					reader.close();
+				}
+			},
+		};
+	} catch (error) {
+		driver.stdin.end();
+		try {
+			await exited;
+		} finally {
+			reader.close();
+		}
+		throw error;
+	}
+}
+
 describe("PAPI-26 persistent shell read-only service", () => {
 	beforeAll(async () => {
 		python = await persistentShellTestPython();
@@ -52,6 +160,75 @@ describe("PAPI-26 persistent shell read-only service", () => {
 	afterEach(async () => {
 		vi.unstubAllEnvs();
 		await rm(temp, { recursive: true, force: true });
+	});
+
+	it("PAPI-26 stops only the selected authenticated live job through the real bridge", async () => {
+		const pair = await livePair();
+		try {
+			const [first, second] = pair.shellIds;
+			expect(await stopPersistentShell("owner", first)).toEqual({
+				sessionId: "owner",
+				shellId: first,
+				stopped: true,
+			});
+			const shells = await listPersistentShells(new Set(["owner"]));
+			expect(shells).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ shellId: first, state: "completed" }),
+					expect.objectContaining({ shellId: second, state: "running" }),
+				]),
+			);
+			await expect(stopPersistentShell("owner", first)).rejects.toThrow("Persistent shell stop unavailable");
+			const results = await pair.finish();
+			expect(results[0].exitCode).toBeLessThan(0);
+			expect(results[0].output).toBe("");
+			expect(results[1]).toEqual({ exitCode: 7, output: "second\n" });
+		} finally {
+			await pair.close();
+		}
+	});
+
+	it("PAPI-26 rejected missing, mismatched, unverifiable and unsafe stops affect neither live job", async () => {
+		const pair = await livePair();
+		try {
+			const [first, second] = pair.shellIds;
+			const firstRecord = join(artifacts, "owner", "persistent-shells", "owner", first);
+			const endpointPath = join(firstRecord, "endpoint.json");
+			const requestPath = join(firstRecord, "request.json");
+			const endpoint = await readFile(endpointPath, "utf8");
+			const request = await readFile(requestPath, "utf8");
+			for (const [session, shell] of [
+				["missing", first],
+				["owner", "missing"],
+				["../owner", first],
+				["owner", "../escape"],
+			]) {
+				await expect(stopPersistentShell(session, shell)).rejects.toThrow("Persistent shell stop unavailable");
+			}
+			await writeFile(endpointPath, JSON.stringify({ ...JSON.parse(endpoint), shellId: second }));
+			await expect(stopPersistentShell("owner", first)).rejects.toThrow("Persistent shell stop unavailable");
+			const secondEndpoint = await readFile(
+				join(artifacts, "owner", "persistent-shells", "owner", second, "endpoint.json"),
+				"utf8",
+			);
+			await writeFile(endpointPath, JSON.stringify({ ...JSON.parse(secondEndpoint), shellId: first }));
+			await expect(stopPersistentShell("owner", first)).rejects.toThrow("Persistent shell stop unavailable");
+			const secondRequest = JSON.parse(
+				await readFile(join(artifacts, "owner", "persistent-shells", "owner", second, "request.json"), "utf8"),
+			) as { token: string };
+			await writeFile(requestPath, JSON.stringify({ ...JSON.parse(request), token: secondRequest.token }));
+			await expect(stopPersistentShell("owner", first)).rejects.toThrow("Persistent shell stop unavailable");
+			await writeFile(endpointPath, endpoint);
+			await writeFile(requestPath, JSON.stringify({ ...JSON.parse(request), token: "0".repeat(64) }));
+			await expect(stopPersistentShell("owner", first)).rejects.toThrow("Persistent shell stop unavailable");
+			await writeFile(requestPath, request);
+			expect(await pair.finish()).toEqual([
+				{ exitCode: 7, output: "first\n" },
+				{ exitCode: 7, output: "second\n" },
+			]);
+		} finally {
+			await pair.close();
+		}
 	});
 
 	it("joins saved idle owners and verified orphans and isolates sessions and jobs through the real bridge", async () => {
@@ -196,6 +373,8 @@ describe("PAPI-26 persistent shell read-only service", () => {
 		"rejects unsafe record identity %j",
 		async (identity) => {
 			await completed("session", "job", "secret");
+			await expect(stopPersistentShell(identity, "job")).rejects.toThrow("Persistent shell stop unavailable");
+			await expect(stopPersistentShell("session", identity)).rejects.toThrow("Persistent shell stop unavailable");
 			await expect(readPersistentShellOutput(identity, "job")).rejects.toThrow("Persistent shell read unavailable");
 			await expect(readPersistentShellOutput("session", identity)).rejects.toThrow(
 				"Persistent shell read unavailable",
@@ -219,6 +398,7 @@ describe("PAPI-26 persistent shell read-only service", () => {
 			await rename(path, outside);
 			await symlink(outside, path);
 			await expect(listPersistentShells(new Set())).rejects.toThrow("Persistent shell read unavailable");
+			await expect(stopPersistentShell("session", "job")).rejects.toThrow("Persistent shell stop unavailable");
 			await expect(readPersistentShellOutput("session", "job")).rejects.toThrow("Persistent shell read unavailable");
 		},
 	);

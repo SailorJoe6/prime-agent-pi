@@ -76,8 +76,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 35 adds a capability-gated progressNote to running RLM child summaries.
 // Revision 36 combines retained deleted-child spend with the newer optional features.
 // Revision 37 adds capability-gated, read-only persistent-shell inventory and output.
-export const DAEMON_SCHEMA_REVISION = 37;
-// Startup fingerprint is unchanged: revisions 35 through 37 are optional.
+// Revision 38 adds capability-gated persistent-shell stop.
+export const DAEMON_SCHEMA_REVISION = 38;
+// Startup fingerprint is unchanged: revisions 35 through 38 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -131,7 +132,8 @@ export type DaemonServerCapability =
 	| "tool_result_interruption"
 	| "roster_child_progress_notes"
 	| "saved_deleted_child_cost"
-	| "persistent_shells";
+	| "persistent_shells"
+	| "persistent_shell_stop";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -448,7 +450,14 @@ export interface DaemonPersistentShellOutput {
 	output: string;
 }
 
+export interface DaemonPersistentShellStop {
+	sessionId: string;
+	shellId: string;
+	stopped: true;
+}
+
 export type DaemonCommand =
+	| { id?: string; type: "stop_persistent_shell"; sessionId: string; shellId: string }
 	| { id?: string; type: "list_persistent_shells" }
 	| { id?: string; type: "get_persistent_shell_output"; sessionId: string; shellId: string }
 	| {
@@ -812,6 +821,7 @@ const DIRECT_PEER_TRANSPORT_COMMAND = {
 } as const;
 
 export const DAEMON_COMMAND_COMPATIBILITY = {
+	stop_persistent_shell: { minProtocol: 7, minSchemaRevision: 38, capability: "persistent_shell_stop" },
 	list_persistent_shells: { minProtocol: 7, minSchemaRevision: 37, capability: "persistent_shells" },
 	get_persistent_shell_output: { minProtocol: 7, minSchemaRevision: 37, capability: "persistent_shells" },
 	ack_result: LEGACY_DAEMON_COMMAND,
@@ -929,6 +939,7 @@ export const DAEMON_COMMAND_COMPATIBILITY = {
 
 /** Commands only the supervisor serves; a worker rejects them as unknown. */
 const SUPERVISOR_ONLY_DAEMON_COMMANDS: ReadonlySet<string> = new Set([
+	"stop_persistent_shell",
 	"list_persistent_shells",
 	"get_persistent_shell_output",
 	"complete_owned_session",
@@ -957,6 +968,7 @@ export const WORKER_DAEMON_COMMAND_TYPES: ReadonlySet<string> = new Set(
  * unclassified command is a compile error and never routes direct.
  */
 export const DAEMON_COMMAND_PLANE = {
+	stop_persistent_shell: "control",
 	list_persistent_shells: "control",
 	get_persistent_shell_output: "control",
 	ack_result: "control",

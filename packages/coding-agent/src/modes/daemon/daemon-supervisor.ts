@@ -168,7 +168,7 @@ import {
 	SESSION_LEASES_ENABLED_ENV,
 } from "./daemon-worker-protocol.js";
 import { MutationDrainLatch } from "./mutation-drain-latch.js";
-import { listPersistentShells, readPersistentShellOutput } from "./persistent-shell-service.js";
+import { listPersistentShells, readPersistentShellOutput, stopPersistentShell } from "./persistent-shell-service.js";
 import {
 	createRlmLedgerRegistrySeedSource,
 	type RlmLedgerEdge,
@@ -205,6 +205,7 @@ const SUPERVISOR_SERVER_CAPABILITIES: readonly DaemonServerCapability[] = [
 	"agent_roster",
 	"direct_peer_transport",
 	"persistent_shells",
+	"persistent_shell_stop",
 ];
 const PEER_TRANSPORT_GRANT_TTL_MS = 10_000;
 const WORKER_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -2221,6 +2222,16 @@ export class DaemonSupervisor {
 					);
 				} catch {
 					return failure(command.id, command.type, "Persistent shell output unavailable");
+				}
+			case "stop_persistent_shell":
+				try {
+					return success(
+						command.id,
+						command.type,
+						await stopPersistentShell(command.sessionId, command.shellId, this.defaultSessionConfig.sessionDir),
+					);
+				} catch {
+					return failure(command.id, command.type, "Persistent shell stop unavailable");
 				}
 			case "roster_subscribe":
 				client.rosterSubscribed = true;

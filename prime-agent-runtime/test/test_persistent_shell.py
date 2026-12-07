@@ -449,6 +449,155 @@ class PersistentShellTest(unittest.IsolatedAsyncioTestCase):
                     if isinstance(outcome, BaseException):
                         raise outcome
 
+    async def test_papi_26_authenticated_stop_isolates_owned_jobs_and_rejects_wrong_selection(self):
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            root = Path(tmp) / "shells"
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(5)
+            records = []
+            workers = []
+            gates = []
+
+            async def stop_cli(session_id, shell_id):
+                response = await asyncio.to_thread(
+                    subprocess.run,
+                    [sys.executable, "-m", "rlm._persistent_shell", "--stop", str(root), session_id, shell_id],
+                    capture_output=True, timeout=10,
+                )
+                self.assertEqual(response.stderr, b"")
+                return response.returncode, json.loads(response.stdout)
+
+            async def assert_live():
+                for gate, worker in zip(gates, workers, strict=True):
+                    gate.sendall(b"p")
+                    self.assertEqual(await asyncio.to_thread(gate.recv, 1), b"p")
+                    self.assertIsNone(worker.poll())
+
+            rejected = (1, {"schemaVersion": 1, "error": "persistent shell stop unavailable"})
+            try:
+                for name in ("first", "second"):
+                    toy = (
+                        "import os, socket\n"
+                        f"print({name!r}, flush=True)\n"
+                        f"s = socket.create_connection({listener.getsockname()!r}, timeout=5)\n"
+                        "s.settimeout(None)\n"
+                        + ("if os.fork() != 0:\n    os.wait()\n    os._exit(0)\n" if name == "first" else "")
+                        + "s.sendall(b'r')\n"
+                        "while True:\n"
+                        "    value = s.recv(1)\n"
+                        "    if value != b'p': break\n"
+                        "    s.sendall(b'p')\n"
+                        "s.close()\nprint('released', flush=True)\nexit(7)\n"
+                    )
+                    record = prepare(root, "owner", f"exec {shlex.quote(sys.executable)} -c {shlex.quote(toy)}")
+                    records.append(record)
+                    workers.append(subprocess.Popen(worker_args(record), stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+                    gate, _ = await asyncio.to_thread(listener.accept)
+                    gates.append(gate)
+                    gate.settimeout(5)
+                    self.assertEqual(await asyncio.to_thread(gate.recv, 1), b"r")
+
+                unavailable = prepare(root, "owner", "echo must-not-run")
+                for session_id, shell_id in (("foreign", records[0].shell_id), ("owner", "missing"),
+                                             ("owner", unavailable.shell_id)):
+                    self.assertEqual(await stop_cli(session_id, shell_id), rejected)
+                    await assert_live()
+                self.assertFalse((unavailable.directory / "claimed").exists())
+                endpoint_path = records[0].directory / "endpoint.json"
+                request_path = records[0].directory / "request.json"
+                endpoint_bytes, request_bytes = endpoint_path.read_bytes(), request_path.read_bytes()
+                endpoint = json.loads(endpoint_bytes)
+                request = json.loads(request_bytes)
+                foreign_port = json.loads((records[1].directory / "endpoint.json").read_text())["port"]
+                foreign_token = json.loads((records[1].directory / "request.json").read_text())["token"]
+                variants = [
+                    ({**endpoint, "sessionId": "foreign"}, request),
+                    ({**endpoint, "shellId": "foreign"}, request),
+                    ({**endpoint, "port": foreign_port}, request),
+                    ({**endpoint, "port": foreign_port}, {**request, "token": foreign_token}),
+                    (endpoint, {**request, "token": "0" * 64}),
+                ]
+                try:
+                    for changed_endpoint, changed_request in variants:
+                        endpoint_path.write_text(json.dumps(changed_endpoint))
+                        request_path.write_text(json.dumps(changed_request))
+                        self.assertEqual(await stop_cli("owner", records[0].shell_id), rejected)
+                        await assert_live()
+                finally:
+                    endpoint_path.write_bytes(endpoint_bytes)
+                    request_path.write_bytes(request_bytes)
+
+                # A valid wait proof cannot authorize stop on the same connection.
+                reader, writer = await asyncio.open_connection("127.0.0.1", endpoint["port"])
+                try:
+                    challenge = b"2" * 64
+                    writer.write(challenge + b"\n")
+                    await writer.drain()
+                    self.assertEqual(await asyncio.wait_for(reader.readline(), 5),
+                                     hmac.new(request["token"].encode(), challenge, hashlib.sha256).hexdigest().encode() + b"\n")
+                    wait_proof = hmac.new(request["token"].encode(), challenge + b":wait", hashlib.sha256).hexdigest().encode()
+                    writer.write(b"stop " + wait_proof + f" owner {records[0].shell_id}\n".encode())
+                    await writer.drain()
+                    self.assertEqual(await asyncio.wait_for(reader.read(), 5), b"")
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+                await assert_live()
+
+                self.assertEqual(await stop_cli("owner", records[0].shell_id), (0, {
+                    "schemaVersion": 1, "sessionId": "owner", "shellId": records[0].shell_id, "stopped": True,
+                }))
+                await asyncio.to_thread(workers[0].communicate, timeout=5)
+                stopped = load_completed(records[0])
+                self.assertEqual((stopped.exit_code, stopped.output), (-9, "first\n"))
+                self.assertEqual(await asyncio.to_thread(gates[0].recv, 1), b"")
+                self.assertEqual(await stop_cli("owner", records[0].shell_id), rejected)
+                gates[1].sendall(b"p")
+                self.assertEqual(await asyncio.to_thread(gates[1].recv, 1), b"p")
+                self.assertIsNone(workers[1].poll())
+                self.assertIsNone(load_completed(records[1]))
+                gates[1].sendall(b"x")
+                await asyncio.to_thread(workers[1].communicate, timeout=5)
+                survivor = load_completed(records[1])
+                self.assertEqual((survivor.exit_code, survivor.output), (7, "second\nreleased\n"))
+                self.assertEqual(await stop_cli("owner", records[1].shell_id), rejected)
+            finally:
+                for gate in gates:
+                    gate.close()
+                cleanup = await asyncio.gather(*(close_worker(worker) for worker in workers), return_exceptions=True)
+                for outcome in cleanup:
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+
+    async def test_papi_26_stop_before_launch_gate_release_has_no_effect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = prepare(Path(tmp), "session", "echo must-not-run")
+            worker = subprocess.Popen(worker_args(record) + ["--gated"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                event = json.loads(await asyncio.to_thread(worker.stdout.readline))
+                self.assertEqual(event["event"], "started")
+                response = await asyncio.to_thread(subprocess.run,
+                    [sys.executable, "-m", "rlm._persistent_shell", "--stop", tmp, "session", record.shell_id],
+                    capture_output=True, timeout=10)
+                self.assertEqual(response.returncode, 1)
+                self.assertEqual(json.loads(response.stdout), {
+                    "schemaVersion": 1, "error": "persistent shell stop unavailable",
+                })
+                self.assertIsNone(worker.poll())
+                self.assertEqual((record.directory / "output").read_bytes(), b"")
+                worker.stdin.close()
+                worker.stdin = None
+                await asyncio.to_thread(worker.communicate, timeout=5)
+                self.assertEqual(worker.returncode, 0)
+                self.assertIsNone(load_completed(record))
+            finally:
+                if worker.stdin is not None:
+                    worker.stdin.close()
+                    worker.stdin = None
+                await close_worker(worker)
+
     def test_papi_26_output_uses_completion_boundary_when_authentication_races_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             record = prepare(Path(tmp), "session", "echo must-not-run")
