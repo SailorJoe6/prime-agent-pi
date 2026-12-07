@@ -1,10 +1,10 @@
 ---
 id: PAPI-54
 title: Select supported thinking levels for Gemini models
-status: Ready for Merge
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T01:17:00Z'
+updated_date: '2026-12-07T01:23:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -60,6 +60,8 @@ Candidate published at code commit 473fe07094208e3705c2458782b4cc98a80e8271 on J
 Owner review correction at 473fe070: AC2 is not yet met. Realistic gemini-3-flash-preview thinkingLevelMap {off:null} serializes LOW instead of supported MINIMAL for off and explicit minimal on Google and Vertex. Four offline SDK request regressions reproduce the defect (4 failed, 33 passed); explicit mapped LOW overrides remain green. Restore the known Flash family minimum only when the wire value is unmapped, retain explicit mappings and no thought output for off. Prior candidate completion claims are superseded by this finding; no lifecycle change.
 
 Correction complete at code 7d13b9de1830ec9470676809ec3bd9f75511793e: unmapped Gemini 3 Flash off and explicit minimal select MINIMAL on Google and Vertex; explicit mapped LOW still wins. Off JSON omits includeThoughts. Shared family matching retains original Gemini 3.x Flash/Flash-Lite handling; corrected the speculative 3.7 fixture accordingly. Legacy 2.5 default/custom-zero/off budgets, newer aliases, Gemma4 and Pro cases remain covered. Corrected docs/google-thinking-levels.md and AI fragment. Before fix, four realistic gemini-3-flash-preview {off:null} SDK-serialized request cases failed LOW vs MINIMAL (33 others passed); after fix 70/70 focused tests pass. From packages/ai: npx tsx ../../node_modules/vitest/dist/cli.js --run test/google-vertex-gemma4-thinking.test.ts test/google-shared-convert-tools.test.ts test/google-vertex-api-key-resolution.test.ts. Matrix alone passes 37/37 with --sequence.shuffle --sequence.seed=54 and =540. npm run check passed exit 0 (926 files, no format fixes; test policy, typecheck, installer, 31 push-guard cases and browser smoke). Existing mock FinishReason/payload-captured stderr is unchanged; no live provider calls or credentials used. Candidate pushed and direct remote code head verified; no selection/auth/public API, lifecycle, main or runtime action. Prior candidate's AC2 claim is superseded by this corrected evidence.
+
+Owner accepted Request Changes on 7d13b9de1830ec9470676809ec3bd9f75511793e after independent review (sub-caf8d09c). AC2: for Gemini Flash with thinkingLevelMap {off:null,minimal:null}, low is the first supported effort, but google-shared.ts discards it without an explicit wire mapping and sends unsupported MINIMAL on Google and Vertex. Resolve that effort via the enabled-level resolver and capture LOW without thought output on both adapters. Preserve explicit mappings, prior Flash minima and legacy budgets.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
