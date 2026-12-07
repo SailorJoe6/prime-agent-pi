@@ -1,10 +1,10 @@
 ---
 id: PAPI-33
 title: Show elapsed time on each running tool card
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-07T07:57:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -32,3 +32,11 @@ v0.10.3 per-running-card elapsed time. Interactive built-in tool cards. Keep cus
 - [ ] #2 Concurrent calls show their own durations.
 - [ ] #3 Settling freezes/removes the live clock and preserves Pi’s completed rendering.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Establish the baseline in the interactive UI against upstream b8591c5a1a30d81e4f7671790883b46a0a79e7fb. Pi already records a monotonic start on each ToolExecutionComponent from tool_execution_start and renders elapsed text in the default header and built-in IPython summary. Reuse that work and the existing working pulse. Trace pending cards by toolCallId through start, partial output, result, and existing interruption/view cleanup. Fix only demonstrated gaps: a silent running card must repaint without output, and time must come from that card’s own start, not the turn, first output, or spinner frame. If the current pulse misses a live built-in card, extend its eligibility rather than adding a timer per card.
+2. Keep the existing built-in layout and lifecycle. End live ticking when the card settles; preserve the existing completed and error layouts, IPython result durationMs and frozen abort display. Keep the live value visible with a normal-width long preview where the current layout clips it. Leave queued and replayed cards without a live start non-ticking, and leave custom renderer contracts and legacy detail shapes alone. No daemon/protocol, persistence, or background shell lifetime change.
+3. Extend the existing interactive-mode streaming and relevant card coverage using faux events, deferred completion and fake time. Read the rendered terminal: a quiet call advances before any output; two staggered overlapping calls show independent times; settling one stops its live display while the other advances; final cell duration and existing interruption/custom/legacy rendering remain intact where touched. Start with baseline evidence and show the new checks fail when the changed behavior is removed. Run each modified test file from its package, focused shuffle seeds for timing/order, npm run check and npm run check:test-policy. Add a coding-agent changelog fragment for any visible change.
+<!-- SECTION:PLAN:END -->
