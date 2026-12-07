@@ -1939,6 +1939,175 @@ describe("daemon mode helpers", () => {
 		}
 	});
 
+	it("PAPI-22 pages durable active-branch family transcripts without hydration or unrelated access", async () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "prime-agent-transcript-family-"));
+		try {
+			const createRuntime = vi.fn(async () => {
+				throw new Error("unexpected transcript hydration");
+			});
+			const daemon = new AgentDaemon(join(tempDir, "daemon.sock"), {
+				defaultSessionConfig: { agentDir: tempDir, cwd: tempDir, sessionDir: tempDir },
+				createRuntime,
+			});
+			const internals = daemon as unknown as {
+				sessions: Map<string, ActiveSessionState>;
+				createAgentObserveController(getCurrentState: () => ActiveSessionState): AgentObserveController;
+			};
+			const makeDurable = (name: string, parent?: ActiveSessionState) => {
+				const manager = SessionManager.create(tempDir, tempDir);
+				manager.newSession({
+					...(parent ? { parentSession: parent.runtime.session.sessionFile } : {}),
+					rlmDepth: parent ? (parent.runtime.session.rlmDepth ?? 0) + 1 : 0,
+				});
+				manager.appendSessionInfo(name);
+				const state = makeAgentFamilyState(name, name, parent).state;
+				Object.assign(state.runtime.session, {
+					sessionId: manager.getSessionId(),
+					sessionFile: manager.getSessionFile(),
+					sessionManager: manager,
+				});
+				internals.sessions.set(state.activeSessionId, state);
+				return { state, manager };
+			};
+			const root = makeDurable("root");
+			const observer = makeDurable("observer", root.state);
+			const sibling = makeDurable("helper", root.state);
+			const child = makeDurable("worker", observer.state);
+			const cousin = makeDurable("cousin", sibling.state);
+			cousin.state.runtime.session.sessionManager.appendSessionInfo("helper");
+			Object.assign(cousin.state.runtime.session, { sessionName: "helper" });
+			const user = (text: string): Extract<AgentMessage, { role: "user" }> => ({
+				role: "user",
+				content: text,
+				timestamp: 1,
+			});
+			root.manager.appendMessage(user("parent"));
+			observer.manager.appendMessage(user("self"));
+			sibling.manager.appendMessage(user("sibling"));
+			cousin.manager.appendMessage(user("secret"));
+			const first = child.manager.appendMessage(user("before compaction"));
+			child.manager.appendMessage(user("discarded branch"));
+			child.manager.branch(first);
+			const second = child.manager.appendMessage(fauxAssistantMessage("kept answer"));
+			const summary = child.manager.appendCompaction("display summary", second, 100);
+			const last = child.manager.appendMessage(user("after compaction"));
+			child.manager.appendCustomEntry("housekeeping", {});
+			const observe = internals.createAgentObserveController(() => observer.state);
+			if (!observe.sessionMessages) throw new Error("missing session transcript controller");
+			const request = (target?: string, start = 0, limit = 10, role: string | string[] = "*") =>
+				observe.sessionMessages!({ target, start, limit, role });
+			const firstPage = await request("worker", 0, 2);
+			const secondPage = await request(child.manager.getSessionId(), 2, 2);
+			expect([...firstPage.messages, ...secondPage.messages].map(({ id, index }) => [id, index])).toEqual([
+				[first, 0],
+				[second, 1],
+				[summary, 2],
+				[last, 3],
+			]);
+			expect(firstPage.count).toBe(4);
+			expect(secondPage.count).toBe(4);
+			expect((await request("worker", -1, 1)).messages.map(({ id }) => id)).toEqual([last]);
+			expect((await request("worker", 0, 10, "user")).messages.map(({ id, index }) => [id, index])).toEqual([
+				[first, 0],
+				[last, 1],
+			]);
+			expect(await request("worker", 0, 0, "user")).toEqual({ messages: [], count: 2 });
+			for (const [selector, text] of [
+				[undefined, "self"],
+				["root", "parent"],
+				["helper", "sibling"],
+			] as const) {
+				expect((await request(selector)).messages.map((row) => row.text)).toEqual([text]);
+			}
+			for (const target of [
+				cousin.state.activeSessionId,
+				cousin.manager.getSessionId(),
+				cousin.manager.getSessionFile()!,
+				"unknown",
+			]) {
+				await expect(request(target)).rejects.toThrow("unknown or ambiguous within the agent family");
+				await expect(request(target, 0, 0)).rejects.toThrow("unknown or ambiguous within the agent family");
+			}
+			Object.assign(child.state.runtime.session, { sessionName: "helper" });
+			child.manager.appendSessionInfo("helper");
+			await expect(request("helper")).rejects.toThrow("unknown or ambiguous within the agent family");
+			await expect(request("helper", 0, 0)).rejects.toThrow("unknown or ambiguous within the agent family");
+			expect(createRuntime).not.toHaveBeenCalled();
+		} finally {
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
+	it("PAPI-22 reads saved legacy family transcripts without changing bytes or hydrating a runtime", async () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "prime-agent-transcript-saved-"));
+		try {
+			const manager = SessionManager.create(tempDir, tempDir);
+			const state = makeAgentFamilyState("observer", "observer").state;
+			Object.assign(state.runtime.session, {
+				sessionId: manager.getSessionId(),
+				sessionFile: manager.getSessionFile(),
+				sessionManager: manager,
+			});
+			const savedPath = join(tempDir, "saved.jsonl");
+			const legacy = `${[
+				{ type: "session", version: 2, id: "legacy-peer", timestamp: "2020-01-01T00:00:00Z", cwd: tempDir },
+				{ type: "session_info", id: "name", parentId: null, timestamp: "2020-01-01T00:00:00Z", name: "saved" },
+				{
+					type: "message",
+					id: "old-user",
+					parentId: "name",
+					timestamp: "2020-01-01T00:00:01Z",
+					message: { role: "user", content: "legacy user", timestamp: 1 },
+				},
+				{
+					type: "message",
+					id: "old-custom",
+					parentId: "old-user",
+					timestamp: "2020-01-01T00:00:02Z",
+					message: {
+						role: "hookMessage",
+						customType: "legacy",
+						content: "legacy custom",
+						display: true,
+						timestamp: 2,
+					},
+				},
+			]
+				.map((entry) => JSON.stringify(entry))
+				.join("\n")}\n`;
+			writeFileSync(savedPath, legacy);
+			const createRuntime = vi.fn(async () => {
+				throw new Error("unexpected transcript hydration");
+			});
+			const daemon = new AgentDaemon(join(tempDir, "daemon.sock"), {
+				defaultSessionConfig: { agentDir: tempDir, cwd: tempDir, sessionDir: tempDir },
+				createRuntime,
+			});
+			const internals = daemon as unknown as {
+				sessions: Map<string, ActiveSessionState>;
+				createAgentObserveController(getCurrentState: () => ActiveSessionState): AgentObserveController;
+			};
+			internals.sessions.set(state.activeSessionId, state);
+			const observe = internals.createAgentObserveController(() => state);
+			if (!observe.sessionMessages) throw new Error("missing session transcript controller");
+			expect(await observe.sessionMessages({ target: "saved", start: 0, limit: 10, role: "*" })).toMatchObject({
+				count: 2,
+				messages: [
+					{ id: "old-user", index: 0, role: "user", text: "legacy user" },
+					{ id: "old-custom", index: 1, role: "custom", text: "legacy custom" },
+				],
+			});
+			expect(
+				await observe.sessionMessages({ target: "legacy-peer", start: 0, limit: 0, role: ["us*", "custom"] }),
+			).toEqual({ messages: [], count: 2 });
+			expect(readFileSync(savedPath, "utf8")).toBe(legacy);
+			expect(internals.sessions.size).toBe(1);
+			expect(createRuntime).not.toHaveBeenCalled();
+		} finally {
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
 	it("limits agent send and observation to the nuclear family", async () => {
 		const daemon = new AgentDaemon("/tmp/prime-agent-family-reach.sock", {
 			defaultSessionConfig: { agentDir: "/tmp/prime-agent-test-agent", cwd: "/tmp" },

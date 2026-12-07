@@ -1,0 +1,1 @@
+- Added Python transcript pages and counts for durable self and family history, including messages before compaction.

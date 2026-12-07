@@ -167,6 +167,43 @@ describe("PAPI-74 saved-session artifact boundary", () => {
 	);
 });
 
+it("PAPI-22 opens legacy saved history without repairing or rewriting bytes", () => {
+	const root = mkdtempSync(join(tmpdir(), "papi22-read-only-"));
+	try {
+		const file = join(root, "legacy.jsonl");
+		const content = [
+			JSON.stringify({
+				type: "session",
+				version: 2,
+				id: "legacy-session",
+				cwd: root,
+				parentSession: join(root, "missing-parent.jsonl"),
+			}),
+			JSON.stringify({
+				type: "message",
+				id: "original-id",
+				parentId: null,
+				timestamp: "2025-01-01T00:00:00Z",
+				message: { role: "user", content: "saved", timestamp: 1 },
+			}),
+			'{"type":"message","id":"torn',
+		].join("\n");
+		writeFileSync(file, content);
+		const manager = SessionManager.openReadOnly(file);
+		expect(manager.getSessionId()).toBe("legacy-session");
+		expect(manager.getBranch()).toMatchObject([{ id: "original-id", message: { content: "saved" } }]);
+		expect(readFileSync(file, "utf8")).toBe(content);
+		const missing = join(root, "missing.jsonl");
+		expect(() => SessionManager.openReadOnly(missing)).toThrow();
+		expect(existsSync(missing)).toBe(false);
+		writeFileSync(file, "");
+		expect(() => SessionManager.openReadOnly(file)).toThrow();
+		expect(readFileSync(file, "utf8")).toBe("");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 describe("loadEntriesFromFile", () => {
 	let tempDir: string;
 

@@ -351,6 +351,7 @@ import {
 	SessionManager,
 } from "./session-manager.js";
 import type { SessionStats } from "./session-stats.js";
+import { parseSessionMessagesInput, readSessionTranscript, type SessionMessagesResult } from "./session-transcript.js";
 import type { SettingsManager } from "./settings-manager.js";
 import { getPythonSkillRuntimeInfo, type Skill } from "./skills.js";
 import {
@@ -11182,6 +11183,17 @@ export class AgentSession {
 		}
 	}
 
+	async handleSessionMessagesHostRequest(payload: Record<string, unknown> = {}): Promise<SessionMessagesResult> {
+		const input = parseSessionMessagesInput(payload);
+		if (this._agentObserveController?.sessionMessages) {
+			return this._agentObserveController.sessionMessages(input);
+		}
+		if (input.target !== undefined && input.target !== this.sessionId && input.target !== this.sessionName) {
+			throw new Error("Family transcript reads are not available in this session");
+		}
+		return readSessionTranscript(this.sessionManager.getBranch(), input);
+	}
+
 	private _createKernelHostHandlers(): HostRequestHandlers {
 		const handlers: HostRequestHandlers = {
 			"rlm.run": createRlmRunHostHandler(async ({ prompt, kwargs, cellSourceCode, factoryChild }) => ({
@@ -11229,6 +11241,7 @@ export class AgentSession {
 				}
 				return { name };
 			},
+			"rlm.session.messages": async (payload) => ({ ...(await this.handleSessionMessagesHostRequest(payload)) }),
 			"rlm.list_subagents": createRlmListSubagentsHostHandler(() => this.listRlmSubagents()),
 			"rlm.collect": createRlmCollectHostHandler((targets, timeoutMs, includeFactoryPreview) =>
 				this._collectRlmChildren(targets, timeoutMs, includeFactoryPreview),

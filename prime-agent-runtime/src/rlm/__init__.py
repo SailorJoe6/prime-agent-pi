@@ -69,6 +69,16 @@ class RLMSubagent:
 
 
 @dataclass(frozen=True)
+class RLMMessage:
+    id: str
+    index: int
+    role: str
+    text: str
+    timestamp: int | float | None
+    message: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class RLMProgressNoteResult:
     accepted: bool
     retry_after_ms: int | None = None
@@ -611,7 +621,97 @@ class _RLMFactoryNamespace:
         return definition_graph(_harness_state._resolve(), ref)
 
 
+def _message_from_payload(payload: Any) -> RLMMessage:
+    operation = "rlm.session.messages"
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"{operation} returned an invalid message entry")
+    for field in ("id", "role", "text"):
+        if not isinstance(payload.get(field), str):
+            raise RuntimeError(f"{operation} entry has invalid {field}")
+    index = payload.get("index")
+    if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+        raise RuntimeError(f"{operation} entry has invalid index")
+    timestamp = payload.get("timestamp")
+    if timestamp is not None and (
+        not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool)
+    ):
+        raise RuntimeError(f"{operation} entry has invalid timestamp")
+    message = payload.get("message")
+    if not isinstance(message, dict):
+        raise RuntimeError(f"{operation} entry has invalid message")
+    return RLMMessage(
+        id=payload["id"], index=index, role=payload["role"], text=payload["text"],
+        timestamp=timestamp, message=message,
+    )
+
+
+def _session_target_selector(agent: Any) -> str:
+    if isinstance(agent, RLMCreateSessionHandle):
+        return agent.active_session_id
+    if isinstance(agent, dict):
+        for field in ("activeSessionId", "active_session_id", "sessionId", "session_id", "rlm_child_id"):
+            value = agent.get(field)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        raise TypeError("agent roster row must contain a non-empty session ID")
+    return _collect_target_selector(agent)
+
+
+class _RLMSessionNamespace:
+    async def _request(
+        self, start: int, limit: int, role: str | tuple[str, ...],
+        agent: str | RLMSpawnHandle | RLMCreateSessionHandle | RLMSubagent | dict[str, Any] | None,
+    ) -> tuple[list[RLMMessage], int]:
+        if not isinstance(start, int) or isinstance(start, bool):
+            raise TypeError("start must be an int")
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+            raise TypeError("limit must be a non-negative int")
+        if not isinstance(role, str) and not (
+            isinstance(role, tuple) and all(isinstance(pattern, str) for pattern in role)
+        ):
+            raise TypeError("role must be a str glob or tuple of str globs")
+        request: dict[str, Any] = {
+            "start": start, "limit": limit, "role": list(role) if isinstance(role, tuple) else role,
+        }
+        if agent is not None:
+            request["target"] = _session_target_selector(agent)
+        payload = await host_request("rlm.session.messages", request)
+        messages = payload.get("messages")
+        count = payload.get("count")
+        if not isinstance(messages, list):
+            raise RuntimeError("rlm.session.messages returned an invalid messages list")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise RuntimeError("rlm.session.messages returned an invalid count")
+        return [_message_from_payload(message) for message in messages], count
+
+    async def messages(
+        self, start: int = -10, limit: int = 10, *, role: str | tuple[str, ...] = "*",
+        agent: str | RLMSpawnHandle | RLMCreateSessionHandle | RLMSubagent | dict[str, Any] | None = None,
+    ) -> list[RLMMessage]:
+        """Read a filtered transcript slice; negative starts count from its end.
+
+        Roles are globs (a tuple matches any pattern). Indices refer to the
+        filtered transcript. Omit agent for self, or select a related agent by
+        handle, roster row, or exact name/ID. Raw messages remain available on
+        each row's message field.
+        """
+        messages, _ = await self._request(start, limit, role, agent)
+        return messages
+
+    async def count(
+        self, role: str | tuple[str, ...] = "*", *,
+        agent: str | RLMSpawnHandle | RLMCreateSessionHandle | RLMSubagent | dict[str, Any] | None = None,
+    ) -> int:
+        """Count matching transcript messages without fetching message rows."""
+        _, count = await self._request(0, 0, role, agent)
+        return count
+
+
+session = _RLMSessionNamespace()
+
+
 class _RLMNamespace:
+    session = session
     factory = _RLMFactoryNamespace()
     harness = _harness_state
     get_harness_state = staticmethod(get_harness_state)
@@ -697,6 +797,7 @@ __all__ = [
     "McpToolError",
     "RLMCreateSessionHandle",
     "RLMModel",
+    "RLMMessage",
     "RLMProgressNoteResult",
     "RLMSpawnHandle",
     "RLMSubagent",
@@ -716,6 +817,7 @@ __all__ = [
     "list_subagents",
     "progress_note",
     "rlm",
+    "session",
     "spawn",
 ]
 

@@ -33,6 +33,28 @@ function createController(): AgentObserveController {
 }
 
 describe("AgentSession agent observe host requests", () => {
+	it("PAPI-22 host transcript reads durable self history rather than live context", async () => {
+		const harness = await createHarness();
+		try {
+			const first = harness.sessionManager.appendMessage({ role: "user", content: "original", timestamp: 1 });
+			harness.sessionManager.appendCompaction("compacted", first, 100);
+			const result = await harness.session.handleSessionMessagesHostRequest({ start: 0, limit: 1, role: "user" });
+			expect(result).toMatchObject({
+				count: 1,
+				messages: [{ id: first, index: 0, text: "original", message: { content: "original" } }],
+			});
+			expect(await harness.session.handleSessionMessagesHostRequest({ limit: 0, role: "user" })).toEqual({
+				count: 1,
+				messages: [],
+			});
+			await expect(harness.session.handleSessionMessagesHostRequest({ target: "unrelated" })).rejects.toThrow(
+				"Family transcript reads are not available",
+			);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
 	it("routes list, get, and recent requests to the read-only controller", async () => {
 		const controller = createController();
 		const harness = await createHarness({ agentObserveController: controller });

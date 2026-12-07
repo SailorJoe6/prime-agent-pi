@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentFamilyRelationship, AgentFamilyStatus } from "./agent-messages.js";
+import type { SessionMessagesInput, SessionMessagesResult } from "./session-transcript.js";
 
 export const AGENT_OBSERVE_SKILL_NAME = "agent-observe";
 /** Shared cap for the message previews carried by roster rows. */
@@ -75,6 +76,7 @@ export interface AgentObserveMessagePreview {
 }
 
 export interface AgentObserveController {
+	sessionMessages?(input: SessionMessagesInput): SessionMessagesResult | Promise<SessionMessagesResult>;
 	listAgents(): AgentObserveListResult | Promise<AgentObserveListResult>;
 	getAgent(target: string): AgentObserveAgentSnapshot | Promise<AgentObserveAgentSnapshot>;
 	recentMessages(
@@ -158,7 +160,7 @@ function truncate(text: string, maxChars: number): { text: string; truncated: bo
 	return { text: text.slice(0, maxChars), truncated: true };
 }
 
-function messageText(message: AgentMessage): string {
+export function messageText(message: AgentMessage): string {
 	switch (message.role) {
 		case "user":
 		case "assistant":

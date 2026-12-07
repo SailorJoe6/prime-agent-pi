@@ -2693,6 +2693,14 @@ export class SessionManager {
 		return new SessionManager(cwd ?? process.cwd(), dir, path, true);
 	}
 
+	/** Load saved history without repairing, migrating, or creating files on disk. */
+	static openReadOnly(path: string): ReadonlySessionManager {
+		const entries = loadEntriesFromFile(path);
+		const header = entries.find((entry): entry is SessionHeader => entry.type === "session");
+		if (!header || !isSafeSessionId(header.id)) throw new Error("Saved session has no valid header");
+		return new SessionManager(header.cwd ?? process.cwd(), dirname(resolve(path)), path, false, entries);
+	}
+
 	static async openAsync(path: string, sessionDir?: string, cwdOverride?: string): Promise<SessionManager> {
 		if (!existsSync(path)) {
 			return SessionManager.open(path, sessionDir, cwdOverride);

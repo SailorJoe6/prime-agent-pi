@@ -143,6 +143,22 @@ Unknown options fail instead of being ignored. Search by model family (`astra`),
 
 RLM discovery and explicit launches use the configured model catalog, with discovery limited to active, non-expired credentials. Codex selection does not depend on a separate Codex model-list request. If the selected Codex OAuth credential has expired and cannot be refreshed, RLM omits its models and rejects explicit launches, even for the parent model. Both `rlm.spawn` and `rlm.create_session` check authentication before an explicit launch and fail rather than substituting another model. Admission does not guarantee a response from the provider. Without a requested or configured child model, a child inherits the parent model.
 
+## Transcript Pages and Counts
+
+```python
+rows = await rlm.session.messages(start=0, limit=20, role=("user", "assistant"))
+total = await rlm.session.count(role=("user", "assistant"))
+last = await rlm.session.messages(agent=child_handle)  # default: last ten rows
+```
+
+`messages(start=-10, limit=10, *, role="*", agent=None)` returns `RLMMessage` rows with `id`, `index`, `role`, `text`, `timestamp` (milliseconds), and `message` (the raw stored message, or the projected message for summary/custom entries). `count(role="*", *, agent=None)` returns the matching total using the same projection and filter without returning rows. A zero page limit also returns no rows. Limits must be nonnegative integers.
+
+Rows follow the durable active branch in oldest-first order, including messages before compaction and compaction/branch summaries at their stored positions. Housekeeping entries, other branches, and in-flight model state are excluded. Existing entry IDs and files stay unchanged. Indexes are zero-based positions **after** role filtering. Negative starts count from the filtered end and clamp at zero; starts beyond the end return no rows. Role filters are glob strings or tuples of glob strings (matching any pattern).
+
+Omit `agent` for the current session. Daemon-backed sessions can select a parent, sibling, or direct child using a handle, roster row, exact ID, or unique family name. Saved family history is read without resuming its runtime or rewriting its files. Unknown, ambiguous, and unrelated targets fail without returning rows or counts; this is not global session search. Non-daemon hosts without a family controller support self only. Existing `agent_observe` previews and list APIs are unchanged.
+
+Pages are consistent for unchanged branch history, not a snapshot across writes or branch switches. The new operation uses the internal Python host bridge, not a daemon command or startup requirement. Older hosts report an unsupported host request; existing Python callers and daemon protocol negotiation are unchanged.
+
 ## Child Execution
 
 `AgentSession.runRlmChild()` performs the following sequence:

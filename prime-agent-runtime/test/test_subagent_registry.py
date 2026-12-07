@@ -477,6 +477,92 @@ class RlmSubagentExtrasTest(unittest.TestCase):
                         asyncio.run(rlm_module.list_subagents())
 
 
+class RlmSessionMessagesTest(unittest.TestCase):
+    def test_papi_22_messages_decode_rows_and_preserve_raw_messages(self) -> None:
+        raw = {"role": "assistant", "content": [{"type": "text", "text": "hello"}], "extra": True}
+        payload = {"messages": [{
+            "id": "entry-7", "index": 7, "role": "assistant", "text": "hello",
+            "timestamp": 1757700000000, "message": raw,
+        }], "count": 8}
+        for session in (rlm_module.session, rlm_module.rlm.session):
+            host_request = AsyncMock(return_value=payload)
+            with patch.object(rlm_module, "host_request", host_request):
+                rows = asyncio.run(session.messages())
+            self.assertEqual(rows, [rlm_module.RLMMessage(
+                id="entry-7", index=7, role="assistant", text="hello",
+                timestamp=1757700000000, message=raw,
+            )])
+            self.assertIs(rows[0].message, raw)
+            host_request.assert_awaited_once_with(
+                "rlm.session.messages", {"start": -10, "limit": 10, "role": "*"},
+            )
+
+    def test_papi_22_normalizes_family_selectors_and_role_tuples(self) -> None:
+        handle = rlm_module.RLMSpawnHandle("child-id", "worker", Path("/tmp/child"), "model")
+        row = rlm_module.RLMSubagent("child-id", None, "durable", "worker", Path("/tmp/child"), "running")
+        root = rlm_module.RLMCreateSessionHandle("active-root", "durable-root", "root", Path("/tmp/root"), "model")
+        selectors = [
+            (handle, "child-id"), (row, "child-id"), (root, "active-root"),
+            ("  sibling  ", "sibling"),
+            ({"activeSessionId": "active", "sessionId": "durable"}, "active"),
+            ({"sessionId": "durable"}, "durable"),
+            ({"rlm_child_id": "child-id"}, "child-id"),
+        ]
+        for agent, expected in selectors:
+            with self.subTest(agent=agent):
+                host_request = AsyncMock(return_value={"messages": [], "count": 0})
+                with patch.object(rlm_module, "host_request", host_request):
+                    self.assertEqual(asyncio.run(rlm_module.session.messages(
+                        2, 4, role=("user", "tool*"), agent=agent,
+                    )), [])
+                host_request.assert_awaited_once_with("rlm.session.messages", {
+                    "start": 2, "limit": 4, "role": ["user", "tool*"], "target": expected,
+                })
+
+    def test_papi_22_count_requests_no_rows(self) -> None:
+        for options, expected in [({}, {"role": "*"}),
+                                  ({"role": ("assistant",), "agent": "worker"},
+                                   {"role": ["assistant"], "target": "worker"})]:
+            host_request = AsyncMock(return_value={"messages": [], "count": 23})
+            with patch.object(rlm_module, "host_request", host_request):
+                self.assertEqual(asyncio.run(rlm_module.rlm.session.count(**options)), 23)
+            host_request.assert_awaited_once_with(
+                "rlm.session.messages", {"start": 0, "limit": 0, **expected},
+            )
+
+    def test_papi_22_rejects_invalid_requests_before_host_dispatch(self) -> None:
+        for options in [
+            {"start": True}, {"start": 1.5}, {"limit": -1}, {"limit": False},
+            {"role": ["user"]}, {"role": ("user", 3)}, {"agent": " "},
+            {"agent": {}}, {"agent": 42},
+        ]:
+            with self.subTest(options=options):
+                host_request = AsyncMock()
+                with patch.object(rlm_module, "host_request", host_request):
+                    with self.assertRaises(TypeError):
+                        asyncio.run(rlm_module.session.messages(**options))
+                host_request.assert_not_awaited()
+
+    def test_papi_22_rejects_malformed_host_rows_and_counts(self) -> None:
+        row = {"id": "entry", "index": 0, "role": "user", "text": "", "timestamp": None, "message": {}}
+        payloads = [{"messages": None, "count": 0}, {"messages": [], "count": True},
+                    {"messages": [], "count": -1}, {"messages": [], "count": "1"}]
+        for field, invalid in [("id", None), ("index", True), ("index", -1),
+                               ("role", []), ("text", {}), ("timestamp", "now"),
+                               ("message", [])]:
+            payloads.append({"messages": [{**row, field: invalid}], "count": 1})
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                with patch.object(rlm_module, "host_request", AsyncMock(return_value=payload)):
+                    with self.assertRaises(RuntimeError):
+                        asyncio.run(rlm_module.session.messages())
+
+    def test_papi_22_propagates_host_access_errors(self) -> None:
+        with patch.object(rlm_module, "host_request", AsyncMock(side_effect=RuntimeError("unrelated agent"))):
+            with self.assertRaisesRegex(RuntimeError, "unrelated agent"):
+                asyncio.run(rlm_module.session.messages(agent="unrelated"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

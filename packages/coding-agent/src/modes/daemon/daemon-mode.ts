@@ -118,6 +118,11 @@ import {
 } from "../../core/session-manager.js";
 import { resolveSessionPath } from "../../core/session-resolver.js";
 import type { SessionStats } from "../../core/session-stats.js";
+import {
+	readSessionTranscript,
+	type SessionMessagesInput,
+	type SessionMessagesResult,
+} from "../../core/session-transcript.js";
 import { SettingsManager } from "../../core/settings-manager.js";
 import { type SideQuestionRun, startSideQuestion } from "../../core/side-question.js";
 import { isProcessAlive, spawnHidden, waitForChildProcess } from "../../utils/child-process.js";
@@ -3413,7 +3418,43 @@ export class AgentDaemon {
 			listAgents: () => this.createAgentObserveListResult(requireCurrentState()),
 			getAgent: (target) => this.createAgentObserveAgentSnapshot(requireCurrentState(), target),
 			recentMessages: (input) => this.createAgentObserveRecentMessages(requireCurrentState(), input),
+			sessionMessages: (input) => this.createAgentSessionMessages(requireCurrentState(), input),
 		};
+	}
+
+	private async createAgentSessionMessages(
+		currentState: ActiveSessionState,
+		input: SessionMessagesInput,
+	): Promise<SessionMessagesResult> {
+		const catalog = await this.createAgentFamilyCatalog(currentState);
+		const current = catalog.find((entry) => entry.id === currentState.runtime.session.sessionId);
+		if (!current) throw new Error("Current agent is missing from the family catalog");
+		const allowed = [current, ...selectAgentFamily(current, catalog).map((member) => member.entry)];
+		const residentById = new Map(
+			this.listTargetableSessionStates(currentState).map((state) => [state.runtime.session.sessionId, state]),
+		);
+		const matches =
+			input.target === undefined
+				? [current]
+				: allowed.filter((entry) =>
+						[
+							entry.id,
+							entry.name,
+							entry.rlmChildId,
+							entry.activeSessionId,
+							residentById.get(entry.id)?.activeSessionId,
+						].some((selector) => selector !== undefined && selector === input.target),
+					);
+		if (matches.length !== 1)
+			throw new Error("Session transcript target is unknown or ambiguous within the agent family");
+		const target = matches[0]!;
+		const resident = residentById.get(target.id);
+		if (resident) return readSessionTranscript(resident.runtime.session.sessionManager.getBranch(), input);
+		if (!target.sessionPath) throw new Error("Session transcript is unavailable for this family member");
+		const manager = SessionManager.openReadOnly(target.sessionPath);
+		if (manager.getSessionId() !== target.id)
+			throw new Error("Session transcript identity does not match the family member");
+		return readSessionTranscript(manager.getBranch(), input);
 	}
 
 	private async createAgentObserveListResult(currentState: ActiveSessionState): Promise<AgentObserveListResult> {
