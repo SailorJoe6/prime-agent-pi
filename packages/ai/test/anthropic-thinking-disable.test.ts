@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { getModel } from "../src/models.js";
-import { type AnthropicOptions, streamAnthropic } from "../src/providers/anthropic.js";
+import { type AnthropicOptions, streamAnthropic, streamSimpleAnthropic } from "../src/providers/anthropic.js";
 import { streamSimple } from "../src/stream.js";
 import type { Context, Model, SimpleStreamOptions, Tool } from "../src/types.js";
 import { getFixtureModel } from "./fixture-models.js";
@@ -172,7 +172,8 @@ interface CapturedRequest {
 async function captureAnthropicRequest(
 	model: Model<"anthropic-messages">,
 	context: Context,
-	options: AnthropicOptions,
+	options: AnthropicOptions & SimpleStreamOptions,
+	simple = false,
 ): Promise<CapturedRequest> {
 	let capturedRequest: CapturedRequest | undefined;
 	const server = createServer(async (request, response) => {
@@ -190,7 +191,8 @@ async function captureAnthropicRequest(
 	const { port } = server.address() as AddressInfo;
 
 	try {
-		const s = streamAnthropic({ ...model, baseUrl: `http://127.0.0.1:${port}` }, context, options);
+		const adapter = simple ? streamSimpleAnthropic : streamAnthropic;
+		const s = adapter({ ...model, baseUrl: `http://127.0.0.1:${port}` }, context, options);
 		for await (const event of s) {
 			if (event.type === "done" || event.type === "error") break;
 		}
@@ -216,6 +218,55 @@ const toolContext: Context = {
 };
 
 describe("Anthropic request wire contract", () => {
+	it.each(["claude-haiku-5", "claude-haiku-5.1", "claude-haiku-5-1"])(
+		"PAPI-55 sends adaptive effort and explicit off for %s through the simple adapter",
+		async (id) => {
+			const model: Model<"anthropic-messages"> = {
+				...getFixtureModel<"anthropic-messages">("anthropic", "claude-haiku-4-5")!,
+				id,
+				thinkingLevelMap: { low: "low", medium: "medium", high: "high" },
+			};
+			for (const reasoning of ["low", "high", "off"] as const) {
+				const request = await captureAnthropicRequest(
+					model,
+					makePayloadCaptureContext(),
+					{
+						apiKey: "fake-key",
+						reasoning,
+					},
+					true,
+				);
+				expect(request.body.model).toBe(id);
+				expect(request.body.thinking).toEqual(
+					reasoning === "off" ? { type: "disabled" } : { type: "adaptive", display: "summarized" },
+				);
+				expect(request.body.output_config).toEqual(reasoning === "off" ? undefined : { effort: reasoning });
+				expect(request.headers["anthropic-beta"] ?? "").not.toContain("interleaved-thinking");
+			}
+		},
+	);
+
+	it("PAPI-55 retains Haiku 4.5 budget and off requests through the simple adapter", async () => {
+		const model = getFixtureModel<"anthropic-messages">("anthropic", "claude-haiku-4-5")!;
+		for (const reasoning of ["low", "off"] as const) {
+			const request = await captureAnthropicRequest(
+				model,
+				makePayloadCaptureContext(),
+				{
+					apiKey: "fake-key",
+					reasoning,
+				},
+				true,
+			);
+			expect(request.body.thinking).toEqual(
+				reasoning === "off"
+					? { type: "disabled" }
+					: { type: "enabled", budget_tokens: 2048, display: "summarized" },
+			);
+			expect(request.body.output_config).toBeUndefined();
+		}
+	});
+
 	const testModel = {
 		...getFixtureModel<"anthropic-messages">("anthropic", "claude-opus-4-7")!,
 		provider: "test-anthropic",

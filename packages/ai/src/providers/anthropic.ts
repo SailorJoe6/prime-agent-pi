@@ -764,7 +764,7 @@ function isAlwaysOnAdaptiveThinkingModel(modelId: string): boolean {
 }
 
 /**
- * Check if a model supports adaptive thinking (Opus 4.6+, Sonnet 4.6)
+ * Check if a model supports adaptive thinking (Opus 4.6+, Sonnet 4.6+, Haiku 5+)
  */
 function supportsAdaptiveThinking(modelId: string): boolean {
 	// Adaptive-thinking model IDs (with or without date suffix).
@@ -779,6 +779,7 @@ function supportsAdaptiveThinking(modelId: string): boolean {
 		modelId.includes("sonnet-4-6") ||
 		modelId.includes("sonnet-4.6") ||
 		modelId.includes("sonnet-5") ||
+		modelId.includes("haiku-5") ||
 		modelId.includes("fable-5") ||
 		modelId.includes("mythos-5") ||
 		modelId.includes("mythos-preview")
