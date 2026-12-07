@@ -1,10 +1,10 @@
 ---
 id: PAPI-64
 title: Refine factory loopback inputs and between-turn runs
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-07T07:37:00Z'
+updated_date: '2026-12-07T07:39:00Z'
 labels: []
 milestone: m-2
 dependencies:
