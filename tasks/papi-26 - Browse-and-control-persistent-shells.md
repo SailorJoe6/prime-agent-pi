@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T14:21:00Z'
+updated_date: '2026-12-07T14:59:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -148,4 +148,14 @@ The Episode reports that shell list, selected output and explicit stop now requi
 Episode-reported offline validation, macOS arm64 / Node 25.6.0: 433/433 tests across ten suites passed directly and at each of shuffle seeds 2651 and 2652, without retries. Benign socket fixtures distinguish client, supervisor and ambient catalogs and cover routing for all three actions. The stop socket fixture checks a routing marker, not process termination. The existing owned-worker service cases passed unchanged. Four disposable source controls failed intended assertions, and final npm run check passed. Logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-client-catalog-b5g323md.
 
 The owner and coordinator independently verified the published candidate, tree, integration basis and selected task evidence. The owner also checked clean workspaces, changed paths and Episode/delegate quiescence. These checks were not test reruns or independent confirmation of repair closure. Live GUI, a deployed daemon and cross-platform behavior remain untested. PAPI-26 remains In Progress with all four ACs unchecked; no plan or Final Summary change.
+
+Shared-root membership and refresh checkpoint — cf1a1068d05ee02aeb398f979e3b5a7fb6f7036f (tree c2b40c9e205277890ecdbdf12cc3373d82dc1a81; parent 9df2c5e7e820638667d27cd5f43de60edefade5a; integration basis main e5c4410a5555fec75e1410d86511af48abe0cbdc). Independent review of the parent found that different session catalogs sharing one artifact root could expose the same shell records, and that periodic binding refresh fetched a full saved-session response. This entry records the Episode's reported response, not independent closure. Preserve earlier findings and evidence.
+
+For catalog membership (AC1–4), the Episode reports that inventory, selected output and explicit local stop now require proof that the record belongs to the selected catalog, including when catalogs share an artifact root. Ambiguous or foreign records are excluded and cannot be acted on. Proven descendant attribution preserves genuine nested orphans without moving legacy records or treating every unknown owner as foreign. Existing verified-worker stop and isolated bridge behavior were not changed.
+
+For refresh, the Episode reports that binding uses the existing negotiated saved-session page with a one-item limit, preserving socket and selected-context scope. The optional feature degrades locally without an unpaged fallback when paging is unavailable. This bounds the response sent to the client; it does not establish lower server scan or IPC cost. No new wire protocol or startup dependency is claimed.
+
+Episode-reported benign offline validation: 441/441 tests across ten files passed directly and at each of sequential shuffle seeds 2677 and 2678. Fixtures covered shared and distinct roots, explicit and attached contexts, ambiguous attribution, genuine nested orphans, and binding request size and compatibility. The stop socket fixture used a toy marker to verify routing only, not process termination. Existing owned-worker service cases passed. Six disposable controls failed their intended assertions; final npm run check passed without formatting changes. Logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-membership-7oja16hb.
+
+The owner and coordinator independently verified published code, tree, main and task evidence. The owner checked clean workspaces, changed paths and Episode/delegate quiescence. These checks were not test reruns or independent confirmation of repair closure. Live GUI, deployed-daemon and cross-platform behavior remain untested. PAPI-26 stays In Progress, all four ACs unchecked; no plan or Final Summary change.
 <!-- SECTION:NOTES:END -->
