@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerFauxProvider } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ENV_AGENT_DIR } from "../src/config.js";
+import { ENV_AGENT_DIR, getBundledSkillsDir } from "../src/config.js";
 import { AGENT_MESSAGE_SKILL_NAME, type AgentSessionMessageController } from "../src/core/agent-messages.js";
 import { AGENT_OBSERVE_SKILL_NAME, type AgentObserveController } from "../src/core/agent-observe.js";
 import { createAgentSessionFromServices, createAgentSessionServices } from "../src/core/agent-session-services.js";
@@ -11,6 +11,7 @@ import { AuthStorage } from "../src/core/auth-storage.js";
 import { McpConnectionStore } from "../src/core/mcp/connection-store.js";
 import { McpManager } from "../src/core/mcp/mcp-manager.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { createAgentSession } from "../src/core/sdk.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { createSyntheticSourceInfo } from "../src/core/source-info.js";
@@ -31,6 +32,169 @@ describe("createAgentSessionFromServices", () => {
 			}
 		}
 	});
+
+	function websearchFixture() {
+		const tempDir = mkdtempSync(join(tmpdir(), "pi-papi-45-"));
+		vi.stubEnv("HOME", tempDir);
+		cleanupPaths.push(tempDir);
+		const cwd = join(tempDir, "project");
+		const agentDir = join(tempDir, "agent");
+		mkdirSync(join(cwd, ".prime", "agent"), { recursive: true });
+		mkdirSync(agentDir, { recursive: true });
+		vi.stubEnv("SERPER_API_KEY", "");
+		vi.stubEnv("PAPI_45_SERPER_KEY", "");
+		return {
+			cwd,
+			agentDir,
+			telemetryDisabled: true as const,
+			resourceLoaderOptions: {
+				noExtensions: true,
+				noPromptTemplates: true,
+				noThemes: true,
+				noContextFiles: true,
+			},
+		};
+	}
+
+	const credentialCases = [
+		{ name: "absent credentials", ambient: undefined, stored: undefined, available: false },
+		{ name: "blank credentials", ambient: " \t ", stored: " \n ", available: false },
+		{ name: "ambient key", ambient: " offline-ambient ", stored: undefined, available: true },
+		{ name: "stored key", ambient: "", stored: " offline-stored ", available: true },
+		{ name: "blank ambient with stored key", ambient: " \t ", stored: "offline-stored", available: true },
+		{ name: "unresolved stored environment reference", ambient: "", stored: "PAPI_45_SERPER_KEY", available: false },
+	];
+
+	it.each(
+		[undefined, true, false].flatMap((enabled) => credentialCases.map((credential) => ({ enabled, ...credential }))),
+	)(
+		"PAPI-45 discovers bundled websearch with setting $enabled and $name",
+		async ({ enabled, ambient, stored, available }) => {
+			const fixture = websearchFixture();
+			vi.stubEnv("SERPER_API_KEY", ambient);
+			writeFileSync(
+				join(fixture.agentDir, "auth.json"),
+				JSON.stringify(stored === undefined ? {} : { serper: { type: "api_key", key: stored } }),
+			);
+			writeFileSync(
+				join(fixture.agentDir, "settings.json"),
+				JSON.stringify(enabled === undefined ? {} : { bundledSkills: { websearch: enabled } }),
+			);
+			const services = await createAgentSessionServices(fixture);
+			try {
+				const websearch = services.resourceLoader.getSkills().skills.filter((skill) => skill.name === "websearch");
+				expect(websearch).toHaveLength((enabled ?? available) ? 1 : 0);
+				if (enabled ?? available) {
+					expect(websearch[0]?.kind).toBe("python");
+					expect(websearch[0]?.sourceInfo.source).toBe("builtin");
+					expect(websearch[0]?.filePath).toBe(join(getBundledSkillsDir(), "websearch", "SKILL.md"));
+				}
+			} finally {
+				services.mcpManager.dispose();
+			}
+		},
+	);
+
+	it.each([false, true])(
+		"PAPI-45 preserves a user websearch override when automatic availability is %s",
+		async (available) => {
+			const fixture = websearchFixture();
+			vi.stubEnv("SERPER_API_KEY", available ? "offline-key" : "");
+			const skillDir = join(fixture.agentDir, "skills", "websearch");
+			mkdirSync(skillDir, { recursive: true });
+			const filePath = join(skillDir, "SKILL.md");
+			writeFileSync(filePath, "---\nname: websearch\ndescription: User websearch.\n---\nUser search workflow.\n");
+			const services = await createAgentSessionServices(fixture);
+			try {
+				const websearch = services.resourceLoader.getSkills().skills.filter((skill) => skill.name === "websearch");
+				expect(websearch).toHaveLength(1);
+				expect(websearch[0]?.filePath).toBe(filePath);
+				expect(websearch[0]?.kind).toBe("markdown");
+				expect(
+					services.resourceLoader
+						.getSkills()
+						.diagnostics.some(
+							(diagnostic) => diagnostic.type === "collision" && diagnostic.collision?.name === "websearch",
+						),
+				).toBe(available);
+			} finally {
+				services.mcpManager.dispose();
+			}
+		},
+	);
+
+	it("PAPI-45 observes credential changes on fresh service builds without changing settings", async () => {
+		const fixture = websearchFixture();
+		for (const credential of [undefined, "offline-key", undefined]) {
+			writeFileSync(
+				join(fixture.agentDir, "auth.json"),
+				JSON.stringify(credential ? { serper: { type: "api_key", key: credential } } : {}),
+			);
+			const services = await createAgentSessionServices(fixture);
+			try {
+				expect(services.resourceLoader.getSkills().skills.some((skill) => skill.name === "websearch")).toBe(
+					Boolean(credential),
+				);
+				expect(services.settingsManager.getGlobalSettings().bundledSkills?.websearch).toBeUndefined();
+			} finally {
+				services.mcpManager.dispose();
+			}
+		}
+	});
+
+	it.each([true, false])("PAPI-45 applies project websearch setting %s over the global setting", async (enabled) => {
+		const fixture = websearchFixture();
+		vi.stubEnv("SERPER_API_KEY", enabled ? "" : "offline-key");
+		writeFileSync(
+			join(fixture.agentDir, "settings.json"),
+			JSON.stringify({ bundledSkills: { websearch: !enabled } }),
+		);
+		writeFileSync(
+			join(fixture.cwd, ".prime", "agent", "settings.json"),
+			JSON.stringify({ bundledSkills: { websearch: enabled } }),
+		);
+		const services = await createAgentSessionServices(fixture);
+		try {
+			expect(services.resourceLoader.getSkills().skills.some((skill) => skill.name === "websearch")).toBe(enabled);
+		} finally {
+			services.mcpManager.dispose();
+		}
+	});
+
+	it.each([false, true])(
+		"PAPI-45 gates service and default SDK loaders using registry credentials (available: %s)",
+		async (available) => {
+			const fixture = websearchFixture();
+			const authStorage = AuthStorage.inMemory(available ? {} : { serper: { type: "api_key", key: "unused-key" } });
+			const registryStorage = AuthStorage.inMemory(
+				available ? { serper: { type: "api_key", key: "offline-key" } } : {},
+			);
+			const modelRegistry = ModelRegistry.inMemory(registryStorage);
+			const services = await createAgentSessionServices({ ...fixture, authStorage, modelRegistry });
+			try {
+				expect(services.resourceLoader.getSkills().skills.some((skill) => skill.name === "websearch")).toBe(
+					available,
+				);
+			} finally {
+				services.mcpManager.dispose();
+			}
+			const { session } = await createAgentSession({
+				cwd: fixture.cwd,
+				agentDir: fixture.agentDir,
+				authStorage,
+				modelRegistry,
+				settingsManager: SettingsManager.inMemory(),
+				sessionManager: SessionManager.inMemory(fixture.cwd),
+			});
+			try {
+				expect(session.resourceLoader.getSkills().skills.some((skill) => skill.name === "websearch")).toBe(
+					available,
+				);
+			} finally {
+				session.dispose();
+			}
+		},
+	);
 
 	it("enables CLI login reuse only for default services storage", async () => {
 		const tempDir = join(tmpdir(), `pi-default-services-auth-${Date.now()}`);

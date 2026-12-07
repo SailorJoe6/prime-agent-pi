@@ -1,0 +1,1 @@
+- Changed bundled web search to follow selected Serper credentials in fresh sessions unless explicitly enabled or disabled.

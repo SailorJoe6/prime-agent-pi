@@ -34,6 +34,29 @@ describe("DefaultResourceLoader", () => {
 		rmSync(tempDir, { recursive: true, force: true });
 	});
 
+	it.each([
+		{ name: "explicit true", settings: { bundledSkills: { websearch: true } }, noSkills: false, expected: true },
+		{ name: "explicit false", settings: { bundledSkills: { websearch: false } }, noSkills: false, expected: false },
+		{ name: "all builtins disabled", settings: { enableBuiltinSkills: false }, noSkills: false, expected: false },
+		{ name: "all skills disabled", settings: {}, noSkills: true, expected: false },
+	])("PAPI-45 does not resolve automatic credentials for $name", async ({ settings, noSkills, expected }) => {
+		const loader = new DefaultResourceLoader({
+			cwd,
+			agentDir,
+			settingsManager: SettingsManager.inMemory(settings),
+			noSkills,
+			noExtensions: true,
+			noPromptTemplates: true,
+			noThemes: true,
+			noContextFiles: true,
+			bundledWebsearchAvailable: () => {
+				throw new Error("Automatic credentials must not be resolved for an explicit setting or disabled discovery");
+			},
+		});
+		await loader.reload();
+		expect(loader.getSkills().skills.some((skill) => skill.name === "websearch")).toBe(expected);
+	});
+
 	describe("resource precedence", () => {
 		it("should prefer project resources over user on name collisions", async () => {
 			const userPromptsDir = join(agentDir, "prompts");
@@ -137,7 +160,11 @@ description: Project-specific web search override.
 Project override.`,
 			);
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir });
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				settingsManager: SettingsManager.inMemory({ bundledSkills: { websearch: true } }),
+			});
 			await loader.reload();
 
 			const { skills, diagnostics } = loader.getSkills();

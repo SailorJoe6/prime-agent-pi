@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -3308,17 +3308,54 @@ describe("AgentSession RLM session dir", () => {
 			websearch: true,
 			key: "resolved-secret",
 		},
-	])("exports the kernel env for $label", ({ agentDir, serperKey, websearch, key }) => {
+		{
+			label: "PAPI-45: a blank stored key",
+			agentDir: false,
+			serperKey: " \t ",
+			websearch: true,
+			key: undefined,
+		},
+		{
+			label: "PAPI-45: ambient precedence without executing a stored command",
+			agentDir: false,
+			serperKey: undefined,
+			storedCommand: true,
+			ambientKey: "  ambient-key  ",
+			websearch: true,
+			key: undefined,
+		},
+		{
+			label: "PAPI-45: an unloaded websearch skill without executing a stored command",
+			agentDir: false,
+			serperKey: undefined,
+			storedCommand: true,
+			websearch: false,
+			key: undefined,
+		},
+		{
+			label: "PAPI-45: a loaded skill resolving a stored command with blank ambient input",
+			agentDir: false,
+			serperKey: undefined,
+			storedCommand: true,
+			ambientKey: " \t ",
+			websearch: true,
+			key: "command-key",
+		},
+	])("exports the kernel env for $label", ({ agentDir, serperKey, storedCommand, ambientKey, websearch, key }) => {
 		const previousKey = process.env.SERPER_API_KEY;
 		const previousRef = process.env.MY_SERPER_REF;
-		delete process.env.SERPER_API_KEY;
+		if (ambientKey === undefined) delete process.env.SERPER_API_KEY;
+		else process.env.SERPER_API_KEY = ambientKey;
 		process.env.MY_SERPER_REF = "resolved-secret";
 		const configuredAgentDir = agentDir ? join(tempDir, "custom-agent-dir") : undefined;
+		const marker = join(tempDir, "serper-command-executed");
+		const storedKey = storedCommand ? `!printf command-key > '${marker}'; printf command-key` : serperKey;
 		try {
-			const root = createSession(SessionManager.inMemory(tempDir), configuredAgentDir, serperKey, websearch);
+			const root = createSession(SessionManager.inMemory(tempDir), configuredAgentDir, storedKey, websearch);
 			const env = (root as unknown as InspectableRlmDirSession)._rlmKernelEnv();
 			expect(env.PRIME_AGENT_CODING_AGENT_DIR).toBe(configuredAgentDir);
 			expect(env.SERPER_API_KEY).toBe(key);
+			expect(existsSync(marker)).toBe(Boolean(storedCommand && websearch && !ambientKey?.trim()));
 		} finally {
 			if (previousKey === undefined) delete process.env.SERPER_API_KEY;
 			else process.env.SERPER_API_KEY = previousKey;

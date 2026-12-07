@@ -25,6 +25,7 @@ import { getDefaultSessionDir, SessionManager } from "./session-manager.js";
 import { SettingsManager } from "./settings-manager.js";
 import { time } from "./timings.js";
 import { createBashTool, createEditTool, createIpythonTool, withFileMutationQueue } from "./tools/index.js";
+import { resolveWebsearchApiKey } from "./websearch-credential.js";
 
 export interface CreateAgentSessionOptions extends AgentSessionCreationOptions {
 	/** Working directory for project-local discovery. Default: process.cwd() */
@@ -178,6 +179,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			agentDir,
 			settingsManager,
 			extraBuiltinSkillOverrides: () => mcpManager.getDisabledBuiltinSkillOverrides(),
+			bundledWebsearchAvailable: () => Boolean(resolveWebsearchApiKey(modelRegistry.authStorage)),
 		});
 		await resourceLoader.reload();
 		time("resourceLoader.reload");

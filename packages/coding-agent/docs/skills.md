@@ -46,7 +46,7 @@ Disable discovery with `--no-skills` (explicit `--skill` paths still load).
 
 ## Built-in Skills
 
-Prime Agent ships with built-in skills that load by default:
+Prime Agent ships with built-in skills. Most load by default; `websearch` follows credential availability unless explicitly configured:
 
 - `prime-intellect` - Prime Intellect products and workflows via the prime CLI: verifiers environments and the Environments Hub, evaluations (local and hosted), Hosted Training and prime-rl, sandboxes, tunnels, Prime Inference, GPU compute, and storage. Reference docs for each area load on demand from the skill's `references/` directory.
 - `skill-creator` - teaches the agent to create new skills: markdown skill layout, frontmatter rules, placement and precedence, and the full Python-backed skill contract (package layout, `run()` convention, optional CLI, kernel venv behavior) with a working template in `references/python-skills.md`.
@@ -59,8 +59,11 @@ Built-in skills behave like any other skill but have the lowest precedence: a us
 Setup: get a free API key at [serper.dev](https://serper.dev), then run `/login`,
 switch to **MCP Connections** using the displayed tab shortcuts, and choose
 **Serper (web search)** to paste it. The key is stored alongside your other
-credentials (in `auth.json`) and read by the skill on each call — no environment
-variables required, and it works even if you add the key mid-session.
+credentials (in `auth.json`). No environment variables are required. With
+`bundledSkills.websearch` unset, a fresh session includes the bundled skill only
+when a selected Serper key is available. Start a new session after adding or
+removing credentials to apply this discovery decision; running sessions keep
+their loaded skills.
 
 Optional overrides (environment variables):
 
@@ -77,8 +80,11 @@ Once loaded, the model can call it directly in the Python kernel by import name:
 print(await websearch("latest Prime Agent release"))
 ```
 
-Until a key is configured, web search returns a clear message telling the agent
-to walk you through `/login`.
+Set `bundledSkills.websearch` to `true` to load the bundled skill even without a
+key, or `false` to omit it even with a key. Project settings override global
+settings. These overrides affect only the bundled skill; same-name user and
+project skills keep their normal precedence. If explicitly loaded without a key,
+web search returns a message directing the agent to `/login`.
 
 Disable only the built-in `websearch` skill in settings:
 

@@ -277,7 +277,6 @@ import {
 	reviewAutoRefine,
 	saveHarnessState,
 } from "./refinement/index.js";
-import { resolveConfigValue } from "./resolve-config-value.js";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
 import {
 	type CreateRlmSubagentRuntimeOptions,
@@ -380,7 +379,7 @@ import {
 	sessionUsageSummaryFrom,
 	subtractAssistantUsage,
 } from "./usage.js";
-import { SERPER_CREDENTIAL_ID, SERPER_ENV_VAR, WEBSEARCH_SKILL_NAME } from "./websearch-credential.js";
+import { resolveWebsearchApiKey, SERPER_ENV_VAR, WEBSEARCH_SKILL_NAME } from "./websearch-credential.js";
 
 export type { GoalState, GoalStatus } from "./goals.js";
 export type { SessionStats } from "./session-stats.js";
@@ -11388,11 +11387,7 @@ export class AgentSession {
 		if (!this._resourceLoader.getSkills().skills.some((skill) => skill.name === WEBSEARCH_SKILL_NAME)) {
 			return;
 		}
-		const cred = this._modelRegistry.authStorage.get(SERPER_CREDENTIAL_ID);
-		if (cred?.type !== "api_key") {
-			return;
-		}
-		const resolved = resolveConfigValue(cred.key)?.trim();
+		const resolved = resolveWebsearchApiKey(this._modelRegistry.authStorage);
 		if (resolved) {
 			env[SERPER_ENV_VAR] = resolved;
 		}

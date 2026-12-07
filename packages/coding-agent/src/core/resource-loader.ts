@@ -132,6 +132,8 @@ export interface DefaultResourceLoaderOptions {
 	bundledSkillsDir?: string | null;
 	/** Extra force-exclude patterns for built-in skills (e.g. unauthenticated MCP integrations). */
 	extraBuiltinSkillOverrides?: () => string[];
+	/** Resolve credential availability lazily when bundled websearch is in automatic mode. */
+	bundledWebsearchAvailable?: () => boolean;
 	systemPrompt?: string;
 	appendSystemPrompt?: string[];
 	extensionsOverride?: (base: LoadExtensionsResult) => LoadExtensionsResult;
@@ -222,6 +224,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			settingsManager: this.settingsManager,
 			bundledSkillsDir: this.bundledSkillsDir,
 			extraBuiltinSkillOverrides: options.extraBuiltinSkillOverrides,
+			bundledWebsearchAvailable: options.noSkills ? undefined : options.bundledWebsearchAvailable,
 		});
 		this.additionalExtensionPaths = options.additionalExtensionPaths ?? [];
 		this.additionalSkillPaths = options.additionalSkillPaths ?? [];
