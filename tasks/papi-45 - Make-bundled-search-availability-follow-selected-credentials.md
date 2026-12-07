@@ -4,7 +4,7 @@ title: Make bundled search availability follow selected credentials
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T04:54:00Z'
+updated_date: '2026-12-07T04:57:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -41,3 +41,9 @@ v0.10.2 follow credential availability; new-session skill gate/settings. This is
 3. Add offline regressions at the real session-build/resource discovery boundary using temporary auth/settings/skill fixtures and controlled environment. Observe the loaded skill by origin/path: unset setting with absent or blank credentials omits the bundled skill; synthetic ambient and stored Serper credentials each include it without relying on Eco. Cover explicit `true` with no key and explicit `false` with a key, the other two boolean/key combinations, and a same-name user skill with automatic gating both on and off. Verify a newly built session sees changed fixture availability; preserve the existing env-before-stored behavior and injection only when a search skill is loaded. Avoid live requests, live credentials and external credential commands. Update existing test fixtures that intend to test a bundled collision so the bundled skill is genuinely present. Prove the new assertions fail on the old always-on behavior and on targeted breaks to explicit precedence and collision handling. Run each modified coding-agent suite directly, then `npm run check` and `npm run check:test-policy`.
 4. Update the settings/skills docs to explain automatic behavior, explicit overrides, and when a new session applies the decision. Add a coding-agent changelog fragment. Use upstream `75ec606` for the behavior reference, not as a requirement to copy its Rust implementation or its earlier opt-in/settings-write approach.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Execution slice: implemented the selected-auth-context wiring for fresh session services and the default SDK loader; shared Serper selection and bundled-only discovery gating are being completed with offline session/resource regression coverage. Public settings getter defaults remain compatible; the discovery path reads the unset value separately. No runtime activation or merge. Validation and acceptance evidence follow in this slice.
+<!-- SECTION:NOTES:END -->
