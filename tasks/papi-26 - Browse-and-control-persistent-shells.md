@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T16:32:00Z'
+updated_date: '2026-12-07T17:02:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -45,6 +45,9 @@ modified_files:
   - packages/coding-agent/test/interactive-mode-status.test.ts
   - packages/coding-agent/test/persistent-shell-store.test.ts
   - packages/coding-agent/test/subagent-summary-line.test.ts
+  - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/src/core/tools/ipython.ts
+  - packages/coding-agent/test/ipython-provisioner.test.ts
 type: feature
 ordinal: 26000
 ---
@@ -182,4 +185,12 @@ The read-only assessment found that legacy requests and results retain the sessi
 GEN9 evidence limit and accepted change of approach — candidate 33f269422c72fd40a22d3f7882abed7b5d793ff1 remains on HOLD. GEN9 published no code. Its checked legacy request/result, managed root/session ID, saved header, ledger lineage, session lease and local worker identity do not bind the exact checked saved-owner or orphan shell records to their creating catalog. This is a specific evidence limit, not universal infeasibility or a blanket finding against legacy records. The Episode reported benign offline recovery preserved the original ID/output and record hashes, and test-policy passed; those checks do not prove catalog membership or stop behavior. No test reruns or live validation are claimed by the owning Conversation. Keep the earlier withdrawn-attempt findings and counts as history.
 
 The earlier no-new-provenance-format recommendation was a proposed means, not a product constraint. Root accepted one forward-only private catalog value on new managed records, supplied by the existing host-generated bootstrap. This is implementation direction, not a tested repair or candidate acceptance. No per-call preparation RPC, host allocation, migration, backfill or change to existing recovery is authorized.
+
+GEN10 bootstrap catalog-binding checkpoint — b4f68394632c5502521ae83236ced49f899d7eb0 (tree 83172f96ef3074047ce2af7b33590fbd482937ee; parent 33f269422c72fd40a22d3f7882abed7b5d793ff1; integration basis main e5c4410a5555fec75e1410d86511af48abe0cbdc). The Episode reports that the saved SessionManager supplies canonical creating-catalog context through the existing managed kernel bootstrap. The optional private hook binds it to the current managed root and session ID; the synchronous producer records it only at initial creation of a new matching request. Missing, unsupported or mismatched context leaves ordinary unbound start/recovery intact. No migration or backfill. One selected-catalog membership decision serves inventory, selected output and explicit local stop before existing worker checks. Unverifiable records are withheld without reporting confirmed empty; proven bound ownerless records remain eligible. Preserve prior findings: this is a candidate checkpoint, not independent repair acceptance.
+
+Reported compatibility: one additive private request field under existing schemaVersion 1, with legacy bytes/paths, Python callers and IDs, worker validation and PAPI-25 recovery unchanged. No daemon wire-shape change: protocol 7, schema 39 and startup protocol fingerprint remain unchanged; the runtime source-content fingerprint changes. The old hook may be absent without blocking startup; older inspection runtimes may leave optional browsing unavailable.
+
+Episode-reported offline validation: 479/479 TypeScript tests across eleven files directly and at each of sequential shuffle seeds 2711 and 2712; 12/12 native worker tests directly and at each of the same seeds. The disposable omission control failed the intended positive eligibility check, then passed with the exact source restored. Final npm run check passed. Shared-root socket markers verify stop routing only. Separate existing owned-worker cases cover termination; the routing marker is not termination evidence. Logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-bootstrap-binding-oifexjx3.
+
+Owner and coordinator independently checked the published candidate, main, changed paths and task evidence; the owner checked clean workspaces and Episode/delegate quiescence. These were not test reruns or a verdict on the repair. Protocol-repair fault injection, the old installed-runtime matrix, live/deployed GUI and daemon behavior, and cross-platform behavior remain untested. PAPI-26 stays In Progress, all four ACs unchecked; no plan or Final Summary change.
 <!-- SECTION:NOTES:END -->
