@@ -4,7 +4,7 @@ title: Include Bedrock cache points for recognized Claude 5 and later models
 status: In Progress
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-12-07T02:21:00Z'
+updated_date: '2026-12-07T02:24:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -41,3 +41,9 @@ v0.10.2 extends the Bedrock model match used when converting a request. Pi alrea
 2. In the existing `bedrock-thinking-payload.test.ts` suite, capture the outbound request shape before transport with a mocked Bedrock client. For Sonnet 5 and Opus 10, assert that short retention appends a default cache point after the short system text and at the end of the final user message, with no explicit TTL; long retention adds the one-hour TTL to both. Use the model ID and normalized display-name paths. Assert that `none` emits no cache points and a final assistant message gets no final-message cache point while eligible system caching remains. Keep a supported Claude 4 control and an unsupported Claude 3.5 Sonnet control. No AWS requests or credentials; the assertions prove request shape only.
 3. Show the new positive cases fail without the eligibility change, then run the modified Vitest file directly from `packages/ai` and `npm run check` (including test policy). Add a short `packages/ai/.changes/` fragment for the adapter change. No catalog, signing, credential-profile, billing, or service-side work.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented the pinned upstream generation match for Fable/Mythos/Opus/Sonnet/Haiku >=5 without changing placement/retention/routing. Offline red/green evidence: from packages/ai, `npx tsx ../../node_modules/vitest/dist/cli.js --run test/bedrock-thinking-payload.test.ts` failed 15 new positive cases before the source change (40 passed), then passed all 55 after it. Tests cover IDs and normalized display names, two-digit generations, short/long/none, assistant-ending messages, legacy supported models and unsupported controls. Corrected the SDK mock ONE_HOUR value to the actual SDK literal `1h`. No AWS requests or credentials. Added docs/bedrock-prompt-caching.md and packages/ai/.changes/papi-58-bedrock-cache.md. Full repository check is running.
+<!-- SECTION:NOTES:END -->
