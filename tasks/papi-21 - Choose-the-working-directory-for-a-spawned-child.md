@@ -1,10 +1,10 @@
 ---
 id: PAPI-21
 title: Choose the working directory for a spawned child
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T10:20:00Z'
+updated_date: '2026-12-07T10:34:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -89,5 +89,5 @@ Offline SDK admission coverage now proves positive stock discovery with a tempor
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Added cwd selection to Python child spawning across inline and daemon-backed admission. Stock inline context discovery honors disabled and override policies at the selected cwd; caller-owned loaders retain context authority. Omitted cwd still inherits. Invalid directories fail before child allocation. Documented compatibility limits and added offline SDK policy tests with regression controls. No release, runtime activation, merge, or task-status change.
+Added cwd selection to Python child spawning across inline and daemon-backed admission. Stock inline context discovery honors disabled and override policies at the selected cwd; caller-owned loaders retain context authority. Omitted cwd still inherits. Invalid directories fail before child allocation. Documented compatibility limits and added offline SDK policy tests with regression controls. Independently reviewed and Ready for Merge; awaiting separate Root authorization to merge, with no runtime activation or release.
 <!-- SECTION:FINAL_SUMMARY:END -->
