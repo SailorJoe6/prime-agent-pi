@@ -4,7 +4,7 @@ title: Select supported thinking levels for Gemini models
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T00:53:00Z'
+updated_date: '2026-12-07T00:55:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -39,3 +39,9 @@ Use model-family level metadata on Google and Vertex while preserving budget con
 2. For a level-based family, map requested effort to a supported `thinkingLevel` and omit `thinkingBudget`. When off is unsupported, send the lowest supported level without requesting thought output. Keep established legacy budget defaults and overrides, including valid zero-budget behavior where supported; do not emit both request fields.
 3. Capture offline outbound request JSON through both adapters. Cover a newer fixture alias with an enabled level and explicit off, asserting the exact supported and lowest values and absence of a budget. Use a legacy budget fixture on both adapters to verify the expected budget and absence of a level. Prove the alias regression fails without the fix, run the affected AI tests and required repository checks, and add the AI changelog fragment for the user-visible correction.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Execution trace: upstream 0a0b4c6de01742d598e49e87774424c8e313a148 routes Gemini 2.x/earlier through budgets and newer generations/latest aliases through levels, then resolves level values from thinkingLevelMap. Current adapters duplicate Gemini-3-only classification and miss Gemini 4/latest aliases. Implement shared generation routing plus metadata resolution; retain public options and legacy budgets. Offline SDK-serialized request captures will cover both adapters.
+<!-- SECTION:NOTES:END -->
