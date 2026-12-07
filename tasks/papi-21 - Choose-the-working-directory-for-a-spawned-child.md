@@ -4,7 +4,7 @@ title: Choose the working directory for a spawned child
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T09:48:00Z'
+updated_date: '2026-12-07T10:01:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -16,6 +16,19 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - packages/coding-agent/docs/rlm-runtime.md
+modified_files:
+  - packages/coding-agent/.changes/papi-21-child-cwd.md
+  - packages/coding-agent/docs/rlm-runtime.md
+  - packages/coding-agent/src/core/agent-session-runtime.ts
+  - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/src/core/rlm-runtime.ts
+  - packages/coding-agent/src/modes/daemon/daemon-mode.ts
+  - packages/coding-agent/test/agent-session-recursion.test.ts
+  - packages/coding-agent/test/daemon-mode.test.ts
+  - packages/coding-agent/test/suite/agent-session-runtime.test.ts
+  - prime-agent-runtime/src/rlm/__init__.py
+  - prime-agent-runtime/test/test_subagent_registry.py
 type: feature
 ordinal: 21000
 ---
@@ -28,9 +41,9 @@ v0.10.3 cwd on child spawn, Python spawn + daemon admission. Root-create cwd is 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A child reads a harmless cwd-specific AGENTS.md marker while parent cwd stays put.
-- [ ] #2 Omitted cwd retains old inheritance.
-- [ ] #3 Invalid directory fails without child.
+- [x] #1 A child reads a harmless cwd-specific AGENTS.md marker while parent cwd stays put.
+- [x] #2 Omitted cwd retains old inheritance.
+- [x] #3 Invalid directory fails without child.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,4 +60,29 @@ v0.10.3 cwd on child spawn, Python spawn + daemon admission. Root-create cwd is 
 2. At child spawn admission, resolve an explicit path relative to the parent session cwd (or accept an absolute path), canonicalize it, and require an existing directory before allocating or publishing a child. Pass the effective directory to the actual daemon child session/runtime and its normal tool and AGENTS.md discovery. Do not change parent or process cwd, session/child IDs, family links, or record formats. Omission follows the existing inheritance path, including inline callers; do not silently discard an explicit cwd on another supported spawn path. Root create and checkout relocation are out of scope.
 3. Trace the existing Python-host and daemon boundaries. Keep daemon wire unchanged if the option stays in the local host/runtime path. If a daemon wire extension is needed, negotiate only the optional spawn-cwd feature with the actual serving peer, apply the schema/compatibility rules, and ensure unsupported explicit requests fail clearly rather than falling back to the parent directory. Cover old callers on the new implementation and new callers against the old host or daemon seam, as applicable; omitted requests must keep working and startup/attach must not require the feature. Preserve public TypeScript extensibility and the Python-first, Orca and Prime Claw contracts.
 4. Add offline Python tests for forwarding and omission, and TypeScript tests through real child admission with a faux provider and temporary directories. Prove the explicit child sees a harmless cwd-specific AGENTS.md marker and the parent keeps its own cwd/context; omitted cwd still inherits; missing and non-directory paths fail with no child admitted or recorded. Use a regression control that fails if the selected cwd is lost, run affected files and project checks, and document the option and any actual compatibility limits. Add the package change fragment; no version, install, runtime activation, or release work.
+
+Implemented the planned cwd slice; no daemon wire extension was needed. Validation and test-isolation corrections are recorded in Implementation Notes.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented optional keyword-only cwd in both Python spawn entry points. Explicit cwd travels only when supplied, resolves relative to the parent session cwd, is canonicalized and validated before child allocation, and reaches inline, AgentSessionRuntime-hosted, and daemon-hosted child creation. Omission/None preserves inheritance. Parent cwd/context, child handles, and durable record shapes are unchanged. Inline explicit children rediscover AGENTS context while retaining inherited extensions/skills. No daemon command/event/schema changes: this is the existing local kernel-host request and in-process runtime host. Old hosts reject the explicit unsupported keyword; omission retains the old request shape.
+
+Validation:
+- Runtime root: uv run python -m unittest discover -s test -p test_subagent_registry.py (29 passed); test_factory.py (33 passed). Removing cwd forwarding caused six provided-cwd subcases to fail, then restoration passed.
+- coding-agent root: npx tsx ../../node_modules/vitest/dist/cli.js --run test/agent-session-recursion.test.ts (117 passed). Focused PAPI-21 cases passed shuffle seeds 21 and 721. Removing inline cwd selection failed the new cwd test; restored.
+- coding-agent root: same runner --run test/suite/agent-session-runtime.test.ts (40 passed unshuffled and seed22). Removing runtime-host cwd selection failed the new test; restored.
+- Daemon focused PAPI-21: seven passed. Removing daemon cwd selection failed both explicit directory cases while omitted passed; restored.
+- All new cases use temporary directories and faux/offline providers; AGENTS markers reach child context, parent context/cwd remains unchanged, and invalid paths leave no child/artifact/ledger allocation.
+
+Validation corrections: initial inline run had one startup failure while the optional agentDir fallback was being fixed; the corrected full file passed. Worker full daemon run had two unrelated inherited-depth failures (RLM_DEPTH=1). Initial runtime full run had two ambient-environment failures (depth and model cycle); its initial and incomplete-isolation runs each attempted Anthropic twice with invalid test credentials (401), so neither is offline evidence. Test-only HOME/agent-dir/depth isolation, faux model-cycle scoping and explicit faux model forwarding in replacement factories removed those live-provider attempts; final 40-test full and shuffled outputs contain no provider errors. No test skips, retries or weakened assertions were added.
+
+Final daemon validation from the Episode root with RLM_DEPTH=0: 129/129 passed; focused PAPI-21 shuffle seeds21 and721 each 7/7 passed. Final npm run check passed with no fixes (including check:test-policy, TypeScript, installer, 31 push-guard cases, and browser smoke). Source-loss controls were restored before final checks.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added cwd selection to Python child spawning across inline and daemon-backed admission, including AGENTS context discovery. Omitted cwd still inherits. Invalid directories fail before child allocation. Documented compatibility limits and added regression controls. No release, runtime activation, merge, or task-status change.
+<!-- SECTION:FINAL_SUMMARY:END -->
