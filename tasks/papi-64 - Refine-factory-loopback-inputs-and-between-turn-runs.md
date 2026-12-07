@@ -4,7 +4,7 @@ title: Refine factory loopback inputs and between-turn runs
 status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-07T05:53:00Z'
+updated_date: '2026-12-07T07:37:00Z'
 labels: []
 milestone: m-2
 dependencies:
@@ -36,7 +36,7 @@ Track the v0.10.2 follow-up to named factory runs, not the baseline executor.
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 An optional entry input is null on first entry and gets its bound output on loopback; required entry inputs are still rejected.
-- [ ] #2 The factory API remains available after import rlm. Between-turn starts deliver child prompts promptly and final provider failures surface as failures, not successful empty results.
+- [x] #2 The factory API remains available after import rlm. Between-turn starts deliver child prompts promptly and final provider failures surface as failures, not successful empty results.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,4 +58,9 @@ Slice 1 implemented (AC #1): machine entry states accept only optional inputs. E
 Validation (from prime-agent-runtime): `uv run python -m unittest discover -s test -p test_factory_spec.py -v` passed 7 tests; `uv run python -m unittest discover -s test -p test_factory.py -v` passed 33 tests. The optional-entry regressions failed on the original validator. Temporarily removing the required-entry guard made both required-input cases fail with ValueError not raised; restored production guard and reran both files successfully. Root `npm run check`, separate `npm run check:test-policy`, and `git diff --check` passed. No ordering/scheduling or wire changes were made. Docs and coding-agent changelog fragment updated.
 
 AC #2 remains unimplemented/unverified in this slice: plain import rlm exposure, between-turn child prompt delivery, and final provider-error propagation. Stop after this slice for Conversation review; task remains In Progress.
+
+Final evidence for 05dde4284efe809ce6f90f1853debd0cc13d67d2 against main dca0b6f9880a2bbf2cdf8d2e0ef00e9d9bb68182:
+- AC1: tests observe both missing-value forms on first entry and the actual output on self- and two-state loopback. Required inputs are rejected before child admission. AC2: plain import rlm exposes the existing factory operations in the real REPL, preserving named definitions and opt-in. Named run/resume delivered the actual child prompt between parent turns before any dispatch change; suppressing dispatch broke the test.
+- Independent openai-codex/gpt-6.2-astra review found skipped overflow recovery could report empty success on 956d99e0, then successful recovery could prematurely report an error on 8078d850. On the final commit the reviewer reran both offline reproductions: skipped recovery returns the original provider error; pending recovery remains unsettled, and actual recovered success wins. Terminal failure reaches collect and factory; unrelated later answers cannot replace the result. No material findings on the final candidate. Ordinary retry, active ordering and confirmed cancellation controls passed.
+- Final native uv unittest: 177 passed. Three full TypeScript files: 133/133 passed in each of normal order and shuffle seeds 64 and 6401. npm run check, check:test-policy and git diff --check passed. Old-candidate controls failed on empty success and premature settlement; broad capture through quiescence failed by returning an unrelated answer. No live providers used.
 <!-- SECTION:NOTES:END -->
