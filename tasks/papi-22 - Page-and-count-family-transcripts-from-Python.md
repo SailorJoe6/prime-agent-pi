@@ -1,10 +1,10 @@
 ---
 id: PAPI-22
 title: Page and count family transcripts from Python
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T11:30:00Z'
+updated_date: '2026-12-07T11:47:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -87,5 +87,5 @@ Validation: npm run check passed (formatter adjusted one test file; test-policy,
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Revised the unaccepted first candidate to prefer durable transcript session selectors and keep read-only legacy row identities stable across unchanged saved-history reads. Existing selector fallbacks, family authorization, stored IDs/bytes and write-side migration remain unchanged. Offline regressions and repository checks validate the revision; first review verdict is retained. Status remains In Progress; revised candidate requires Conversation review after authorized evidence publication.
+Revised the unaccepted first candidate to prefer durable transcript session selectors and keep read-only legacy row identities stable across unchanged saved-history reads. Existing selector fallbacks, family authorization, stored IDs/bytes and write-side migration remain unchanged. Offline regressions and repository checks validate the revision; first review verdict is retained. The Root-reviewed candidate is Ready for Merge and awaits a separate Root decision on the exact merge. No merge, release, or runtime activation was performed.
 <!-- SECTION:FINAL_SUMMARY:END -->
