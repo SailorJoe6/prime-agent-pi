@@ -13,7 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
-import { convertToLlm } from "../src/core/messages.js";
+import { convertToLlm, RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE } from "../src/core/messages.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import type { SubagentRuntimeHost } from "../src/core/rlm-runtime.js";
 import {
@@ -109,6 +109,7 @@ describe("AgentSession semantic edges", () => {
 			extensionsResult?: Awaited<ReturnType<typeof createTestExtensionsResult>>;
 			subagentRuntimeHost?: SubagentRuntimeHost;
 			hangMarker?: string;
+			finishOnAbort?: boolean;
 			onChildCallStarted?: () => void;
 			semanticParentSessionId?: string;
 			semanticSpawnedByRequestId?: string;
@@ -119,7 +120,24 @@ describe("AgentSession semantic edges", () => {
 		const streamFn: StreamFn = (_model, context, streamOptions) => {
 			capturedHeaders.push(streamOptions?.headers);
 			const stream = createAssistantMessageEventStream();
-			if (options.hangMarker && lastUserText(context).includes(options.hangMarker)) {
+			if (
+				options.hangMarker &&
+				lastUserText(context).includes(options.hangMarker) &&
+				(!options.finishOnAbort || lastUserText(context).startsWith("[task from parent]\n\n"))
+			) {
+				if (options.finishOnAbort) {
+					streamOptions?.signal?.addEventListener(
+						"abort",
+						() => {
+							stream.push({
+								type: "error",
+								reason: "aborted",
+								error: { ...assistantMessage(""), stopReason: "aborted" },
+							});
+						},
+						{ once: true },
+					);
+				}
 				options.onChildCallStarted?.();
 				return stream;
 			}
@@ -646,6 +664,174 @@ describe("AgentSession semantic edges", () => {
 			await root.waitForRlmQuiescence();
 		}
 	});
+
+	it("PAPI-23 persists cancellation after the actual child abort completes", async () => {
+		let started!: () => void;
+		const start = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		const { session: root } = createSession({
+			hangMarker: "abortable-child",
+			finishOnAbort: true,
+			onChildCallStarted: started,
+		});
+		await root.prompt("spawn request");
+		const requestId = root.semanticEdges.lastTurnRequestId;
+		const spawned = await spawnDuringRun(root, () => root.runRlmChild("abortable-child"));
+		await start;
+		const child = root.getRlmChildSession(spawned.rlm_child_id);
+		if (!child) throw new Error("Missing child");
+		const childId = child.sessionId;
+		expect(root.cancelRlmChildRun(spawned.rlm_child_id)).toBe(true);
+		await root.waitForRlmQuiescence();
+		expect(ledgerFor(root).filter((event) => event.type === "child_cancelled")).toEqual([
+			{
+				type: "child_cancelled",
+				session_id: root.sessionId,
+				child_session_id: childId,
+				request_id: requestId,
+				reason: "user_cancel",
+			},
+		]);
+		expect(ledgerFor(root).filter((event) => event.type === "child_returned")).toEqual([]);
+	});
+
+	it.each(["retry", "return", "parent-abort", "update-restart"])(
+		"PAPI-23 restores refused aborts unless superseded (%s)",
+		async (outcome) => {
+			function signal() {
+				let resolve!: () => void;
+				const promise = new Promise<void>((done) => {
+					resolve = done;
+				});
+				return { promise, resolve };
+			}
+			const started = signal();
+			const finishRun = signal();
+			const attemptStarted = [signal(), signal()];
+			const finishAttempt = [signal(), signal()];
+			const restored = signal();
+			const cleanupFinished = signal();
+			let child: AgentSession | undefined;
+			let attempt = 0;
+			const host: SubagentRuntimeHost = {
+				createRlmSubagentRuntime: async (options) => {
+					child = createSession({
+						sessionManager: SessionManager.create(tempDir, options.sessionDir),
+						rlmSessionDir: options.sessionDir,
+						semanticParentSessionId: options.parentSession.sessionId,
+						semanticSpawnedByRequestId: options.spawnedByRequestId,
+					}).session;
+					await child.prompt("committed child work");
+					vi.spyOn(child, "promptAndWait").mockImplementation(async () => {
+						started.resolve();
+						await finishRun.promise;
+					});
+					vi.spyOn(child, "abort").mockImplementation(async () => {
+						const index = attempt++;
+						attemptStarted[index].resolve();
+						await finishAttempt[index].promise;
+						if (index === 0) throw new Error("abort refused");
+						finishRun.resolve();
+					});
+					options.onSessionPublished?.(child);
+					return { session: child };
+				},
+				deleteRlmSubagentRuntime: async (_id, session) => {
+					await session?.disposeAsync();
+					cleanupFinished.resolve();
+				},
+			};
+			const { session: root } = createSession({ subagentRuntimeHost: host });
+			let cancellationAdmitted = false;
+			const unsubscribe = root.subscribe((event) => {
+				if (event.type !== "rlm_child_update" || !cancellationAdmitted) return;
+				if (event.child.status === "running") restored.resolve();
+			});
+			try {
+				await root.prompt("spawning request");
+				const spawnRequest = root.semanticEdges.lastTurnRequestId;
+				const spawned = await spawnDuringRun(root, () => root.runRlmChild("child work"));
+				await started.promise;
+				if (!child) throw new Error("Missing child");
+				const childSessionId = child.sessionId;
+				await root.prompt("unrelated newer request");
+				expect(root.semanticEdges.lastTurnRequestId).not.toBe(spawnRequest);
+				cancellationAdmitted = true;
+				expect(root.cancelRlmChildRun(spawned.rlm_child_id)).toBe(true);
+				await attemptStarted[0].promise;
+				expect(root.cancelRlmChildRun(spawned.rlm_child_id)).toBe(true);
+				expect(ledgerFor(root).filter((event) => event.type === "child_cancelled")).toEqual([]);
+				if (outcome === "parent-abort" || outcome === "update-restart") {
+					if (outcome === "parent-abort") await root.abort();
+					else root.abortForUpdateRestart();
+					finishAttempt[0].resolve();
+					finishRun.resolve();
+					await cleanupFinished.promise;
+					expect(root.getRlmChildRunStatus(spawned.rlm_child_id)).not.toBe("running");
+					expect(
+						ledgerFor(root).filter(
+							(event) => event.type === "child_cancelled" || event.type === "child_returned",
+						),
+					).toEqual([]);
+					return;
+				}
+				finishAttempt[0].resolve();
+				await restored.promise;
+				expect(root.getRlmChildRunStatus(spawned.rlm_child_id)).toBe("running");
+				expect(
+					ledgerFor(root).filter((event) => event.type === "child_cancelled" || event.type === "child_returned"),
+				).toEqual([]);
+				if (outcome === "return") {
+					finishRun.resolve();
+					await root.waitForRlmQuiescence();
+					const events = ledgerFor(root);
+					expect(events.filter((event) => event.type === "child_cancelled")).toEqual([]);
+					expect(events.filter((event) => event.type === "child_returned")).toEqual([
+						{
+							type: "child_returned",
+							session_id: root.sessionId,
+							child_session_id: childSessionId,
+							request_id: child.semanticEdges.lastCommittedRequestId,
+						},
+					]);
+					expect(
+						root.messages
+							.filter(
+								(message) =>
+									message.role === "custom" && message.customType === RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE,
+							)
+							.map((message) => (message.role === "custom" ? message.details : undefined)),
+					).toEqual([expect.objectContaining({ kind: "completed_without_reply", childId: spawned.rlm_child_id })]);
+					return;
+				}
+				expect(root.cancelRlmChildRun(spawned.rlm_child_id)).toBe(true);
+				await attemptStarted[1].promise;
+				// Repeated admission must not invoke a second abort or write an early claim.
+				expect(root.cancelRlmChildRun(spawned.rlm_child_id)).toBe(true);
+				expect(ledgerFor(root).filter((event) => event.type === "child_cancelled")).toEqual([]);
+				finishAttempt[1].resolve();
+				await root.waitForRlmQuiescence();
+				const events = ledgerFor(root);
+				expect(events.filter((event) => event.type === "child_cancelled")).toEqual([
+					{
+						type: "child_cancelled",
+						session_id: root.sessionId,
+						child_session_id: childSessionId,
+						request_id: spawnRequest,
+						reason: "user_cancel",
+					},
+				]);
+				expect(events.filter((event) => event.type === "child_returned")).toEqual([]);
+				expect(attempt).toBe(2);
+			} finally {
+				unsubscribe();
+				for (const gate of finishAttempt) gate.resolve();
+				finishRun.resolve();
+				await root.waitForRlmQuiescence();
+			}
+		},
+	);
 
 	async function createCompactionSession() {
 		const extensionsResult = await createTestExtensionsResult(

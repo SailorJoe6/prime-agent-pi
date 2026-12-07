@@ -12,23 +12,31 @@ parent turn. A child without that attribution produces no cancellation record.
 `reason` identifies the parent action; readers retain unknown future values.
 
 The current implementation records explicit deletion of a live in-process
-`AgentSession` child after its runtime cleanup succeeds. The nonblocking delete
-receipt and the invocation of abort do not prove that cleanup succeeded. Removing
-an already finished child does not create a cancellation record. A cancelled
+`AgentSession` child after its runtime cleanup succeeds. Explicit cancellation
+through `cancelRlmChildRun` records `user_cancel` after the child's asynchronous
+abort succeeds. Its boolean result reports admission, not confirmation. While
+abort is pending, terminal outcomes wait; a refused abort restores the prior
+live status without a cancellation claim, so callers can retry. A later parent
+abort or update restart takes precedence over that pending explicit request.
+The nonblocking delete receipt and invocation of abort do not prove that cleanup
+succeeded. Removing an already finished child does not create a cancellation
+record. A cancelled
 child does not claim a clean `child_returned` event. Cancellation claims are
 at most once per child, including recorder resume.
 
 Existing request-to-request edge folding and legacy `child_returned` records
 remain unchanged. Serving-model stream adapters preserve provenance unwrapping,
 so inherited child streams do not write requests into the parent ledger and side
-questions remain outside session provenance. Cancellation is a separate parent-to-child ledger event, not
-a fabricated return or a new request-to-request edge type. Old readers that
-ignore unknown event types can continue reading the ledger without migration.
+questions remain outside session provenance. Cancellation is a separate
+parent-to-child ledger event, not a fabricated return or a new request-to-request
+edge type. Old readers that ignore unknown event types can continue reading the
+ledger without migration.
 
 ## Coverage limits
 
-Explicit cancel, refused-abort recovery, supervisor-owned children, and parent
-session kill are not yet wired to this event. Generic disposal, daemon restart,
-and update are not evidence of a parent cancellation and do not emit it. This
-slice does not establish full upstream cancellation parity or change the daemon
-protocol or Python APIs.
+Supervisor-owned children and parent session kill are not yet wired to this
+event. Explicit cancel records the selected live child; descendant cancellation
+causes and cancellation admitted before a child runtime exists remain follow-up.
+Generic disposal, daemon restart, and update are not evidence of a parent
+cancellation and do not emit it. This slice does not establish full upstream
+cancellation parity or change the daemon protocol or Python APIs.

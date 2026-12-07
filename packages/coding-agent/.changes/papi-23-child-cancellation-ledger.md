@@ -1,2 +1,3 @@
-- Added distinct cancellation ledger records after confirmed deletion of live in-process children.
+- Added distinct cancellation ledger records after confirmed cancellation or deletion of live in-process children.
+- Fixed refused child aborts leaving explicit cancellation unretryable.
 - Fixed inherited child streams and side questions incorrectly writing parent provenance through serving-model adapters.

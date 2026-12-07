@@ -1083,6 +1083,8 @@ interface RlmChildRun {
 	lastActivityMonotonicAt?: number;
 	error?: string;
 	abort: () => void;
+	/** Explicit cancellation confirmation, joined before publishing a terminal outcome. */
+	cancellation?: Promise<void>;
 	publication: AgentMessageDeferred;
 	/** Resolves after terminal result publication and detached-run cleanup finish. */
 	settlement: AgentMessageDeferred;
@@ -11616,18 +11618,60 @@ export class AgentSession {
 		}
 	}
 
-	private _cancelRlmChildRun(run: RlmChildRun, reason: string): boolean {
+	private _cancelRlmChildRun(run: RlmChildRun, reason: string, semanticReason?: string): boolean {
 		if (run.status !== "running" && run.status !== "queued") {
+			if (!semanticReason && run.cancellation) {
+				run.error = reason;
+				if (this._sessionInputPumpSuspended) this._abandonRlmRunForQuiescence(run);
+			}
 			return false;
 		}
+		const previousStatus = run.status;
+		const previousError = run.error;
+		const child = run.session;
 		run.status = "cancelled";
-		if (this._sessionInputPumpSuspended) this._abandonRlmRunForQuiescence(run);
 		run.error = reason;
-		run.publication.reject(new Error(reason));
-		run.abort();
-		// Surface the cancellation immediately; the run's own terminal update is
-		// delayed indefinitely when the child is stuck mid-stream, which is
-		// exactly when users reach for the kill.
+		const confirm = () => {
+			if (this._sessionInputPumpSuspended) this._abandonRlmRunForQuiescence(run);
+			run.publication.reject(new Error(reason));
+			if (semanticReason && child && !run.detachedDeletion && run.error === reason) {
+				this._semanticEdges.recordChildCancelled(
+					child.sessionId,
+					child.semanticEdges.spawnedByRequestId,
+					semanticReason,
+				);
+			}
+		};
+		if (semanticReason && child) {
+			// Keep publication and settlement reversible until the abort promise confirms.
+			run.cancellation = Promise.resolve()
+				.then(() => child.abort())
+				.then(
+					() => {
+						run.cancellation = undefined;
+						confirm();
+						child.cancelRunningRlmDescendants(reason);
+					},
+					() => {
+						run.cancellation = undefined;
+						if (
+							!run.detachedDeletion &&
+							run.error === reason &&
+							!run.abandonedForQuiescence &&
+							!this._disposed &&
+							!this._disposing
+						) {
+							run.status = previousStatus;
+							run.error = previousError;
+							run.emitUpdate?.();
+						}
+					},
+				);
+		} else {
+			confirm();
+			run.abort();
+		}
+		// Surface admission immediately, but do not settle or claim a ledger edge yet.
 		run.emitUpdate?.();
 		return true;
 	}
@@ -12408,7 +12452,7 @@ export class AgentSession {
 			// cancellation so its catch/finally path cannot race a normal release or
 			// terminal notice against the physical delete.
 			run.detachedDeletion = subagent;
-			run.deletionCancelledLiveRun ||= run.status === "running" || run.status === "queued";
+			run.deletionCancelledLiveRun ||= run.status === "running" || run.status === "queued" || !!run.cancellation;
 			if (this._cancelRlmChildRun(run, "Deleted by parent orchestrator")) {
 				run.deletionNeedsCompletionNotice = true;
 			} else {
@@ -12704,21 +12748,23 @@ export class AgentSession {
 	/**
 	 * Cancel a single RLM child run by id, searching nested child sessions.
 	 *
-	 * @returns true when a live run was cancelled or its unsettled terminal notice
+	 * @returns true when cancellation was admitted or an unsettled terminal notice
 	 * was suppressed; false when the id is unknown or the run already settled.
+	 * A live child's abort may still refuse; that restores its prior status.
 	 */
 	cancelRlmChildRun(childId: string, reason = "Cancelled by user"): boolean {
 		for (const session of this._rlmSubtreeSessions()) {
 			const run = session._activeRlmChildRuns.get(childId);
 			if (run) {
+				if (run.cancellation) return true;
 				if (run.status !== "running" && run.status !== "queued" && !run.settled) {
 					if (session._sessionInputPumpSuspended) session._abandonRlmRunForQuiescence(run);
 					else run.suppressTerminalNotice = true;
 					return true;
 				}
 				// The abort cascade never reaches running work retained under a settled descendant.
-				const cancelled = session._cancelRlmChildRun(run, reason);
-				const descendantsCancelled = run.session?.cancelRunningRlmDescendants(reason) ?? false;
+				const cancelled = session._cancelRlmChildRun(run, reason, "user_cancel");
+				const descendantsCancelled = !cancelled && (run.session?.cancelRunningRlmDescendants(reason) ?? false);
 				if (cancelled || descendantsCancelled) {
 					return true;
 				}
@@ -13300,6 +13346,7 @@ export class AgentSession {
 					customMessage: spawnMessage,
 				});
 				await child.waitForRlmQuiescence();
+				await run.cancellation;
 				if (run.error) throw new Error(run.error);
 				run.factoryAnswerPreview = factoryAnswerPreview(child._findLastAssistantMessage());
 				run.status = "done";
@@ -13336,6 +13383,7 @@ export class AgentSession {
 					}
 				}
 			} catch (error) {
+				await run.cancellation;
 				const runError = error instanceof Error ? error : new Error(String(error));
 				run.publication.reject(runError);
 				if (run.status !== "cancelled") {

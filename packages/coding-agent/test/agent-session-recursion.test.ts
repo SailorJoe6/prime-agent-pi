@@ -2465,7 +2465,8 @@ describe("AgentSession rlm recursion", () => {
 		// reaches active runs, so the cancel walk must descend here itself.
 		await waitFor(() => run?.session !== undefined);
 		const deepHost = createSession({ rlmSessionDir: join(tempDir, "deep-host") });
-		const deepAbort = vi.fn();
+		const deepAborted = deferred<void>();
+		const deepAbort = vi.fn(() => deepAborted.resolve());
 		const deepRun = {
 			id: "deep-1",
 			status: "running",
@@ -2486,6 +2487,7 @@ describe("AgentSession rlm recursion", () => {
 		expect(root.cancelRlmChildRun(childId)).toBe(true);
 		expect(run?.status).toBe("cancelled");
 		expect(run?.error).toBe("Cancelled by user");
+		await deepAborted.promise;
 		expect(deepRun.status).toBe("cancelled");
 		expect(deepAbort).toHaveBeenCalled();
 		releaseChild();
