@@ -363,7 +363,7 @@ test.each([
 		setKeybindings(new KeybindingsManager());
 		vi.useFakeTimers({ toFake: ["performance"] });
 		const mode = createFakeInteractiveModeThis();
-		Object.assign(mode, { startedToolCalls: new Set<string>(), settledToolsAwaitingResult: new Map() });
+		Object.assign(mode, { startedToolCalls: new Map<string, number>(), settledToolsAwaitingResult: new Map() });
 		const definition = name === "edit" ? createEditToolDefinition("/tmp") : undefined;
 		const first = new ToolExecutionComponent(name, "first", args, {}, definition, mode.ui, "/tmp");
 		const second = new ToolExecutionComponent(name, "second", args, {}, definition, mode.ui, "/tmp");
@@ -469,7 +469,7 @@ test.each([false, true])(
 			});
 			Object.assign(mode, {
 				settingsManager: { getShowTerminalProgress: () => false, getShowImages: () => false },
-				startedToolCalls: new Set<string>(),
+				startedToolCalls: new Map<string, number>(),
 				pendingToolCreations: new Set<string>(),
 				pendingToolGeneration: 0,
 				settledToolsAwaitingResult: new Map(),
@@ -489,7 +489,10 @@ test.each([false, true])(
 					args: { path: "quiet.txt" },
 				});
 			vi.advanceTimersByTime(3_000);
-			if (startDuringLoad) await start();
+			if (startDuringLoad) {
+				await start();
+				vi.advanceTimersByTime(1_250);
+			}
 			finishLoad(definition);
 			await restoring;
 			const card = mode.pendingTools.get("snapshot-edit");
@@ -512,9 +515,9 @@ test.each([false, true])(
 				expect(rendered()).not.toMatch(/running.*\d+\.\ds/);
 				await start();
 			}
-			expect(rendered()).toMatch(/running.*0\.0s/);
+			expect(rendered()).toMatch(startDuringLoad ? /running.*1\.3s/ : /running.*0\.0s/);
 			vi.advanceTimersByTime(500);
-			expect(rendered()).toMatch(/running.*0\.5s/);
+			expect(rendered()).toMatch(startDuringLoad ? /running.*1\.8s/ : /running.*0\.5s/);
 		} finally {
 			vi.useRealTimers();
 			setKeybindings(previousKeys);

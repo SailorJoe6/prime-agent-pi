@@ -9,8 +9,10 @@ The new stock edit clock starts when this UI receives `tool_execution_start`.
 An attach/resync snapshot of streaming tool arguments does not confirm execution,
 and neither more arguments nor argument completion starts this clock. The UI
 waits for an execution-start event; elapsed time then measures from receipt of
-that event, not the snapshot or an earlier remote start. This change does not
-alter the existing Bash/IPython snapshot timing behavior or add durable timing.
+that event, not the snapshot or an earlier remote start. If the renderer is still
+loading, the first displayed elapsed time includes the interval since the observed
+start. This change does not alter the existing Bash/IPython snapshot timing
+behavior or add durable timing.
 
 Bash uses its panel header. IPython places live timing before the code preview.
 The built-in edit renderer shows a timing row above its own shell while running.
@@ -27,7 +29,8 @@ abort/reopen behavior, and staggered built-in card start/update/end events. The
 PAPI-33 table checks 80-column live rendering, independent clocks, settlement,
 and IPython's supplied final duration. Rendered regressions also cover SDK renderer
 overrides and argument snapshots, including execution starting during renderer
-loading. No daemon or persistence changes.
+loading, with fake time advanced between the start event and loader completion.
+No daemon or persistence changes.
 
 Run the focused coverage from `packages/coding-agent`:
 

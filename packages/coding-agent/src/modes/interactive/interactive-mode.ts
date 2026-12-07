@@ -1328,7 +1328,7 @@ export class InteractiveMode {
 	private ipythonToolComponents = new Map<string, ToolExecutionComponent>();
 	private lateIpythonSentAgentMessages = new Map<string, KernelSentAgentMessage[]>();
 	private pendingToolCreations = new Set<string>();
-	private startedToolCalls = new Set<string>();
+	private startedToolCalls = new Map<string, number>();
 	private pendingToolGeneration = 0;
 	private toolDefinitionCache = new Map<string, ToolExecutionDefinition | undefined>();
 	private agentRunFileChanges = new Map<string, FileChangeSummary>();
@@ -3667,8 +3667,9 @@ export class InteractiveMode {
 			);
 			component.setExpanded(this.toolOutputExpanded);
 			component.setEditDiffsExpanded(this.editDiffsExpanded);
-			if (this.startedToolCalls.has(latestToolCall.id)) {
-				component.markExecutionStarted();
+			const observedTimestamp = this.startedToolCalls.get(latestToolCall.id);
+			if (observedTimestamp !== undefined) {
+				component.markExecutionStarted(true, observedTimestamp);
 			}
 			selectLatestToolExpandHint(this.chatContainer.children, component);
 			this.chatContainer.addChild(component);
@@ -6291,7 +6292,8 @@ export class InteractiveMode {
 				break;
 
 			case "tool_execution_start": {
-				this.startedToolCalls.add(event.toolCallId);
+				const observedTimestamp = this.startedToolCalls.get(event.toolCallId) ?? performance.now();
+				this.startedToolCalls.set(event.toolCallId, observedTimestamp);
 				let component = this.pendingTools.get(event.toolCallId);
 				if (!component) {
 					component = await this.getOrCreatePendingToolComponent({
@@ -6301,7 +6303,7 @@ export class InteractiveMode {
 					});
 				}
 				if (component) {
-					component.markExecutionStarted();
+					component.markExecutionStarted(true, observedTimestamp);
 				}
 				this.ui.requestRender();
 				break;

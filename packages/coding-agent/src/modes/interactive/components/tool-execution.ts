@@ -236,9 +236,9 @@ export class ToolExecutionComponent extends Container {
 		this.updateDisplay();
 	}
 
-	markExecutionStarted(confirmed = true): void {
+	markExecutionStarted(confirmed = true, observedStartedAt = performance.now()): void {
 		this.executionStartedAt ??= performance.now();
-		if (confirmed) this.confirmedExecutionStartedAt ??= performance.now();
+		if (confirmed) this.confirmedExecutionStartedAt ??= observedStartedAt;
 		this.updateDisplay();
 		this.ui.requestRender();
 	}
