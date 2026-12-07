@@ -1,10 +1,10 @@
 ---
 id: PAPI-26
 title: Browse and control persistent shells
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T20:50:00Z'
+updated_date: '2026-12-07T20:59:00Z'
 labels: []
 milestone: m-3
 dependencies:
