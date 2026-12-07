@@ -1,2 +1,2 @@
 - Added optional factory entry inputs that use missing values initially and bind settled outputs on loopback.
-- Fixed the factory API after plain `import rlm` and propagated final child provider errors, including context-overflow errors, instead of reporting successful empty results.
+- Fixed the factory API after plain `import rlm`, propagated final child provider errors, and waited for successful context-overflow recovery before settling child results.

@@ -3502,6 +3502,120 @@ describe("PAPI-64 child prompt outcomes", () => {
 		},
 	);
 
+	async function overflowChild(outcome: "success" | "error" = "success") {
+		const child = await createHarness({
+			settings: { retry: { enabled: false }, compaction: { enabled: true, keepRecentTokens: 1 } },
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_before_compact", async (event) => ({
+						compaction: {
+							summary: "Earlier child work",
+							firstKeptEntryId: event.preparation.firstKeptEntryId,
+							tokensBefore: event.preparation.tokensBefore,
+						},
+					}));
+				},
+			],
+		});
+		harnesses.push(child);
+		child.setResponses([fauxAssistantMessage("first history"), fauxAssistantMessage("second history")]);
+		await child.session.promptAndWait("First ordinary history turn");
+		await child.session.promptAndWait("Second ordinary history turn");
+		const parent = await createHarness({
+			subagentRuntimeHost: {
+				createRlmSubagentRuntime: async () => ({ session: child.session }),
+				deleteRlmSubagentRuntime: async () => {},
+			},
+		});
+		harnesses.push(parent);
+		const recovering = deferred<void>();
+		const release = deferred<void>();
+		child.setResponses([
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: "prompt is too long" }),
+			async () => {
+				recovering.resolve();
+				await release.promise;
+				return outcome === "error"
+					? fauxAssistantMessage("", { stopReason: "error", errorMessage: "prompt is too long" })
+					: fauxAssistantMessage("recovered actual answer");
+			},
+		]);
+		const handle = await parent.session.runRlmChild("Recover this overflowing task", { name: "recovery-child" });
+		await recovering.promise;
+		expect(child.eventsOfType("compaction_end")).toContainEqual(
+			expect.objectContaining({ reason: "overflow", willRetry: true }),
+		);
+		expect((await parent.session.collectRlmChildren([handle.rlm_child_id], 0)).results[0]).toMatchObject({
+			status: "running",
+			settled: false,
+		});
+		expect(terminalNotices(parent.session)).toEqual([]);
+		expect(failureNotices(parent.session)).toEqual([]);
+		return { child, parent, handle, release };
+	}
+
+	async function collectOverflowChild(parent: Harness, id: string, timeout = 10_000) {
+		return (await (parent.session as unknown as InspectableRlmSession)._createKernelHostHandlers()["rlm.collect"]({
+			targets: [id],
+			timeout_ms: timeout,
+			include_factory_preview: true,
+		})) as unknown as RlmCollectResult;
+	}
+
+	it("PAPI-64 joins successful overflow recovery but excludes unrelated activity during quiescence", async () => {
+		const { child, parent, handle, release } = await overflowChild();
+		const quiescing = deferred<void>();
+		const finishQuiescence = deferred<void>();
+		const originalQuiescence = child.session.waitForRlmQuiescence.bind(child.session);
+		vi.spyOn(child.session, "waitForRlmQuiescence").mockImplementation(async (signal) => {
+			quiescing.resolve();
+			await finishQuiescence.promise;
+			await originalQuiescence(signal);
+		});
+		try {
+			release.resolve();
+			await quiescing.promise;
+			child.setResponses([fauxAssistantMessage("unrelated later answer")]);
+			await child.session.promptAndWait("Unrelated later task");
+			finishQuiescence.resolve();
+			const expected = { status: "done", settled: true, factory_answer_preview: "recovered actual answer" };
+			expect((await collectOverflowChild(parent, handle.rlm_child_id)).results[0]).toMatchObject(expected);
+			expect((await collectOverflowChild(parent, handle.rlm_child_id, 0)).results[0]).toMatchObject(expected);
+		} finally {
+			release.resolve();
+			finishQuiescence.resolve();
+		}
+	});
+
+	it("PAPI-64 preserves the terminal overflow error after its recovery attempt", async () => {
+		const { child, parent, handle, release } = await overflowChild("error");
+		try {
+			release.resolve();
+			const expected = { status: "error", settled: true, error: "prompt is too long" };
+			const result = await collectOverflowChild(parent, handle.rlm_child_id);
+			expect(result.results[0]).toMatchObject(expected);
+			expect(result.results[0].factory_answer_preview).toBeUndefined();
+			child.setResponses([fauxAssistantMessage("unrelated later answer")]);
+			await child.session.promptAndWait("Unrelated later task");
+			expect((await collectOverflowChild(parent, handle.rlm_child_id, 0)).results[0]).toMatchObject(expected);
+		} finally {
+			release.resolve();
+		}
+	});
+
+	it("PAPI-64 gives cancellation precedence during actual overflow recovery", async () => {
+		const { parent, handle, release } = await overflowChild();
+		try {
+			expect(parent.session.cancelRlmChildRun(handle.rlm_child_id)).toBe(true);
+			release.resolve();
+			const result = await collectOverflowChild(parent, handle.rlm_child_id);
+			expect(result.results[0]).toMatchObject({ status: "cancelled", settled: true });
+			expect(result.results[0].factory_answer_preview).toBeUndefined();
+		} finally {
+			release.resolve();
+		}
+	});
+
 	it("PAPI-64 collects the original overflow error after too-short compaction removes the assistant", async () => {
 		const child = await createHarness({
 			settings: { retry: { enabled: false }, compaction: { enabled: true } },

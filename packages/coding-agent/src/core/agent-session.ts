@@ -13331,12 +13331,15 @@ export class AgentSession {
 				emitChildUpdate();
 				let promptAssistant: AssistantMessage | undefined;
 				let capturePromptOutcome = false;
+				let promptOverflowWillRetry = false;
 				const unsubscribeChildEvents = child.subscribe((event) => {
 					if (event.type === "rlm_child_update") {
 						this._emit(event);
 						return;
 					}
-					if (event.type === "agent_start") {
+					if (event.type === "compaction_end" && event.reason === "overflow") {
+						if (capturePromptOutcome && event.willRetry) promptOverflowWillRetry = true;
+					} else if (event.type === "agent_start") {
 						run.activity = { kind: "waiting" };
 						touchRlmChildActivity(run);
 						emitChildUpdate();
@@ -13440,6 +13443,7 @@ export class AgentSession {
 				await run.cancellation;
 				throwIfCancelled();
 				const parentReplyCountBeforeRun = child._parentReplyCount;
+				const previousContinuation = child._postCompactionContinuationSettlement;
 				capturePromptOutcome = true;
 				try {
 					await child.promptAndWait(content, {
@@ -13447,6 +13451,14 @@ export class AgentSession {
 						source: "extension",
 						customMessage: spawnMessage,
 					});
+					const recovery = child._postCompactionContinuationSettlement;
+					if (promptOverflowWillRetry && recovery && recovery !== previousContinuation) {
+						// The action must finish before its scheduled continuation can start.
+						await recovery.promise;
+						await child._agentEventQueue;
+						await child.waitForRetry();
+						await child._agentEventQueue;
+					}
 				} finally {
 					capturePromptOutcome = false;
 				}

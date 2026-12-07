@@ -234,8 +234,9 @@ A final provider error from the child's actual prompt is a child failure,
 including after provider retries are exhausted or context-overflow recovery
 removes the rejected response. `rlm.collect` reports the error, and Factory
 applies the entry's failure policy instead of treating an empty answer or an
-earlier assistant message as success. A later successful retry still settles
-normally.
+earlier assistant message as success. A child stays running while its prompt
+recovers from context overflow. A successful recovery or provider retry settles
+with the recovered answer.
 
 A failed entry has no outputs. Unguarded transitions and joins can use its
 settlement under `continue`, but a required input from that failure

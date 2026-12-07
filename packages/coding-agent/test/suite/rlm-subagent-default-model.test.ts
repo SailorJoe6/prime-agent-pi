@@ -422,3 +422,109 @@ print("actual provider failure reached factory")
 		}
 	},
 );
+
+it("PAPI-64 completes a named factory after actual child overflow recovery", async () => {
+	const python =
+		process.env.PRIME_AGENT_KERNEL_PYTHON ||
+		[
+			kernelVenvPython(getKernelVenvDir()),
+			kernelVenvPython(
+				join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "prime/agent/kernel-venv"),
+			),
+		].find((candidate) => existsSync(candidate));
+	if (!python) throw new Error("Run the test:ci kernel bootstrap first or set PRIME_AGENT_KERNEL_PYTHON.");
+	const agentDir = mkdtempSync(join(tmpdir(), "pi-suite-factory-recovery-"));
+	vi.stubEnv(ENV_AGENT_DIR, agentDir);
+	vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", python);
+	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ factory: { enabled: true } }));
+	let release!: () => void;
+	const answer = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let received!: () => void;
+	const recovering = new Promise<void>((resolve) => {
+		received = resolve;
+	});
+	const child = await createHarness({
+		provider: "faux-factory-recovery-child",
+		settings: { retry: { enabled: false }, compaction: { enabled: true, keepRecentTokens: 1 } },
+		extensionFactories: [
+			(pi) => {
+				pi.on("session_before_compact", async (event) => ({
+					compaction: {
+						summary: "Earlier child work",
+						firstKeptEntryId: event.preparation.firstKeptEntryId,
+						tokensBefore: event.preparation.tokensBefore,
+					},
+				}));
+			},
+		],
+	});
+	const harness = await createHarness({
+		provider: "faux-factory-recovery-parent",
+		persistSession: true,
+		subagentRuntimeHost: {
+			createRlmSubagentRuntime: async () => ({ session: child.session }),
+			deleteRlmSubagentRuntime: async () => {},
+		},
+	});
+	try {
+		child.setResponses([fauxAssistantMessage("first history"), fauxAssistantMessage("second history")]);
+		await child.session.promptAndWait("First ordinary history turn");
+		await child.session.promptAndWait("Second ordinary history turn");
+		child.setResponses([
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: "prompt is too long" }),
+			async () => {
+				received();
+				await answer;
+				return fauxAssistantMessage("Recovered factory title");
+			},
+		]);
+		const code = `
+import asyncio
+from rlm import rlm
+rlm.harness.save_factory("overflow-recovery", {
+    "run": {"failure_policy": "fail_fast"},
+    "nodes": [{"id": "choose", "subagent": {"prompt": "Choose the recovered title"},
+               "outputs": [{"name": "title", "type": "text"}]}],
+})
+run_id = (await rlm.factory.run("overflow-recovery"))["run_id"]
+async with asyncio.timeout(12):
+    result = await rlm.factory.watch(run_id)
+    while result["state"] == "running":
+        result = await rlm.factory.watch(run_id, timeout=12)
+        assert result["changed"], result
+assert result["state"] == "done", result
+print("named factory recovered")
+`;
+		harness.session.setActiveToolsByName(["ipython"]);
+		harness.setResponses([
+			fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("Finished"),
+		]);
+		const prompt = harness.session.promptAndWait("Run the recovery machine");
+		await recovering;
+		expect(child.eventsOfType("compaction_end")).toContainEqual(
+			expect.objectContaining({ reason: "overflow", willRetry: true }),
+		);
+		expect((await harness.session.collectRlmChildren([], 0)).results).toEqual([
+			expect.objectContaining({ status: "running", settled: false }),
+		]);
+		release();
+		await prompt;
+		expect(harness.session.messages.filter((message) => message.role === "toolResult").map(getMessageText)).toEqual([
+			expect.stringContaining("named factory recovered"),
+		]);
+		expect((await harness.session.collectRlmChildren([], 0)).results).toEqual([
+			expect.objectContaining({ status: "done", settled: true, answer_preview: "Recovered factory title" }),
+		]);
+	} finally {
+		release();
+		await harness.session.disposeAsync({ kernelSnapshot: false });
+		await child.session.disposeAsync({ kernelSnapshot: false });
+		harness.cleanup();
+		child.cleanup();
+		vi.unstubAllEnvs();
+		rmSync(agentDir, { recursive: true, force: true });
+	}
+});
