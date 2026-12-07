@@ -554,6 +554,66 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(done["last_fired"], [{**join, "seq": 2, "when": None}, approved])
         self.assertEqual(rlm.harness.get_factory("format"), spec)
 
+    async def test_papi_64_optional_entry_inputs_bind_first_entry_and_loopback(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        answer = '{"note":{"revision":2}}'
+        for source in ("review", "edit"):
+            with self.subTest(source=source):
+                outputs = [{"name": "word", "type": "text"}, {"name": "note", "type": "json"}]
+                review = {
+                    "id": "review", "entry": True, "max_entries": 2,
+                    "subagent": {"prompt": "Review {word}|{note}"},
+                    "inputs": [{"name": name, "type": kind, "from": f"{source}.{name}", "optional": True}
+                               for name, kind in (("word", "text"), ("note", "json"))],
+                }
+                if source == "review":
+                    review["outputs"] = outputs
+                    states = [review]
+                    transitions = [{"from": "review", "to": "review"}]
+                else:
+                    states = [review, {"id": "edit", "subagent": {"prompt": "Edit"}, "outputs": outputs}]
+                    transitions = [{"from": "review", "to": "edit"}, {"from": "edit", "to": "review"}]
+                rlm.harness.save_factory("loopback", {"states": states, "transitions": transitions})
+                prompts = []
+
+                async def host(kind, data):
+                    if kind == "rlm.run":
+                        prompts.append(data["prompt"])
+                        return {"rlm_child_id": f"child-{len(prompts)}", "name": data["kwargs"]["name"],
+                                "session_dir": str(self.directory), "model": "fake"}
+                    self.assertEqual(kind, "rlm.collect")
+                    child, = data["targets"]
+                    return {"results": [{"rlm_child_id": child, "status": "done", "settled": True,
+                                         "factory_answer_preview": answer}]}
+
+                with patch("rlm.host_request", side_effect=host):
+                    run = (await rlm.factory.run("loopback"))["run_id"]
+                    try:
+                        async with asyncio.timeout(3):
+                            result = await rlm.factory.watch(run, timeout=2)
+                        self.assertEqual((result["state"], result["error"]), ("done", None))
+                        expected = ["Review None|null"]
+                        if source == "edit":
+                            expected.append("Edit")
+                        expected.append('Review ' + answer + '|{"revision": 2}')
+                        self.assertEqual(prompts, expected)
+                    finally:
+                        await rlm.factory.stop(run)
+
+    async def test_papi_64_required_entry_inputs_rejected_before_child_admission(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        for optional in ({}, {"optional": False}):
+            with self.subTest(optional=optional), patch("rlm.host_request") as host:
+                with self.assertRaises(ValueError):
+                    rlm.harness.save_factory("required-entry", {"states": [
+                        {"id": "review", "entry": True, "subagent": {"prompt": "Review {note}"},
+                         "inputs": [{"name": "note", "type": "json", "from": "edit.note", **optional}]},
+                        {"id": "edit", "subagent": {"prompt": "Edit"},
+                         "outputs": [{"name": "note", "type": "json"}]},
+                    ]})
+                self.assertIsNone(rlm.harness.get_factory("required-entry"))
+                host.assert_not_called()
+
     async def test_papi_13_bounded_document_reentry_uses_latest_settle(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
         spec = {

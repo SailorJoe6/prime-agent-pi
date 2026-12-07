@@ -44,6 +44,27 @@ class FactorySpecTests(unittest.TestCase):
                 worker.update(lifecycle="task", retries=1)
                 self.assertEqual(validate_factory_spec(spec), [])
 
+    def test_papi_64_optional_entry_inputs_still_validate_sources_and_types(self):
+        for changes, diagnostic in (
+            ({}, None),
+            ({"from": "missing.note"}, "unknown state"),
+            ({"from": "review.missing"}, "does not declare"),
+            ({"type": "text"}, "cannot read from"),
+            ({"optional": "yes"}, "optional must be a boolean"),
+        ):
+            with self.subTest(changes=changes):
+                spec = {"states": [{
+                    "id": "review", "entry": True, "subagent": {"prompt": "Review {note}"},
+                    "inputs": [{"name": "note", "type": "json", "from": "review.note",
+                                "optional": True, **changes}],
+                    "outputs": [{"name": "note", "type": "json"}],
+                }]}
+                errors = validate_factory_spec(spec)
+                if diagnostic is None:
+                    self.assertEqual(errors, [])
+                else:
+                    self.assertIn(diagnostic, "\n".join(errors))
+
     def test_papi_12_validation_preserves_authored_machine(self):
         spec = formatting_machine()
         snapshot = copy.deepcopy(spec)

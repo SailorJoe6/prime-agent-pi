@@ -382,7 +382,7 @@ def validate_factory_machine(machine: Any) -> list[str]:
     Returns a list of human-readable error sentences; an empty list means
     the machine is valid. Rules: states are 1..1024 with unique slug ids and
     at least one entry state; every state requires a subagent and entry
-    states declare no inputs; resident states declare no outputs, foreach,
+    states declare only optional inputs; resident states declare no outputs, foreach,
     or outgoing transitions; wait blocks are rejected (the watch host
     handlers arrive with the communication series); transitions reference
     existing states (self-loops are legal re-entry) and may carry one guard
@@ -472,8 +472,11 @@ def validate_factory_machine(machine: Any) -> list[str]:
             _is_int(state.get("max_entries")) and state.get("max_entries") >= STATE_MAX_ENTRIES_DEFAULT
         ):
             errors.append(f"state {state_id} max_entries must be an integer >= {STATE_MAX_ENTRIES_DEFAULT}")
-        if state.get("entry") is True and _port_list(state, "inputs"):
-            errors.append(f"entry state {state_id} cannot declare inputs")
+        if state.get("entry") is True and any(
+            isinstance(inp, dict) and inp.get("optional") is not True
+            for inp in _port_list(state, "inputs")
+        ):
+            errors.append(f"entry state {state_id} cannot declare required inputs")
         for inp in _port_list(state, "inputs"):
             if not isinstance(inp, dict) or inp.get("optional"):
                 continue

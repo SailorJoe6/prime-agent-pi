@@ -192,7 +192,12 @@ parallel entry finishes late, it still evaluates its own guards, but does not
 replace the newer binding or cause the same join to fire again. Each state can be entered
 up to its `max_entries` (default `1`), including its initial entry. Transitions
 to a state at its limit do not queue another child. Each entry binds from the
-latest settled outputs of its input sources. If that settle omitted a port,
+latest settled outputs of its input sources. Entry states may declare optional
+inputs (`"optional": true`), including inputs from their own outputs. Before a
+source settles, an optional JSON input renders as `null` and an optional text
+input as `None`. On loopback, the same input binds its source's latest settled
+output. Required entry inputs are rejected before any children start.
+If that settle omitted a port,
 an earlier value is not reused. `status` shows the latest child ID per state;
 `graph` and `watch` show recent fired edges in `last_fired`, newest first.
 
