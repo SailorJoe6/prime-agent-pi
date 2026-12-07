@@ -1,10 +1,10 @@
 ---
 id: PAPI-55
 title: Honor adaptive thinking for Haiku 5 on existing routes
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T02:58:00Z'
+updated_date: '2026-12-07T03:02:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -28,8 +28,8 @@ Apply Haiku 5.x adaptive effort on the existing Anthropic and Bedrock routes. Ke
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 For each supported Haiku route a captured fixture request represents the selected level as adaptive effort.
-- [ ] #2 Explicit off is disabled rather than implicit medium; a legacy model retains its existing request shape.
+- [x] #1 For each supported Haiku route a captured fixture request represents the selected level as adaptive effort.
+- [x] #2 Explicit off is disabled rather than implicit medium; a legacy model retains its existing request shape.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -53,3 +53,9 @@ Acceptance evidence: both existing routes represent selected supported Haiku 5 l
 
 Independent review evidence (separate from Episode test execution): openai-codex/gpt-6.2-astra reviewed exact candidate 9856f30a445595168924aafc0df1a811b40670cd against 30b61e70ffa8532d669248367d45b5278633b58d, inspected both routes and the validation evidence, and found no material defect. The reviewer did not rerun tests.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Source integration for upstream v0.10.2: main fast-forwarded from 30b61e70ffa8532d669248367d45b5278633b58d to 9856f30a445595168924aafc0df1a811b40670cd; direct remote main verified. Offline SDK request captures on the existing Anthropic and Bedrock routes showed selected Haiku 5.x levels use adaptive effort, explicit off disables thinking without effort, and legacy Haiku 4.5 retains its request shape. Bedrock omission remains distinct from off. Both acceptance criteria met. The Episode passed 90/90 tests on each of seeds 55, 155 and 255, verified recognition/effort/off mutations and passed npm run check and npm run check:test-policy. Independent openai-codex/gpt-6.2-astra review inspected the exact candidate and evidence, found no material defect and did not rerun tests. No live provider acceptance, runtime activation, release or backport is claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
