@@ -1,10 +1,10 @@
 ---
 id: PAPI-70
 title: Prevent file truncation when restoring saved Python handles
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-12-06T16:57:00Z'
-updated_date: '2026-12-06T17:08:00Z'
+updated_date: '2026-12-07T01:20:00Z'
 labels: []
 dependencies: []
 references:
@@ -33,17 +33,34 @@ Use the smallest justified snapshot/restore protection that preserves file bytes
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A deterministic temp-only regression reproduces file truncation without the fix and proves direct and nested closed write-mode handles cannot truncate existing bytes during normal snapshot restore.
-- [ ] #2 Restore preserves safe bindings and reports any rejected/unsupported bindings accurately; tests cover ordinary snapshot roundtrip and failed restore behavior without weakening production safety.
-- [ ] #3 Modified focused tests and required repository checks pass; exact source, failed-before and passing-after evidence and compatibility limits are recorded.
+- [x] #1 A deterministic temp-only regression reproduces file truncation without the fix and proves direct and nested closed write-mode handles cannot truncate existing bytes during normal snapshot restore.
+- [x] #2 Restore preserves safe bindings and reports any rejected/unsupported bindings accurately; tests cover ordinary snapshot roundtrip and failed restore behavior without weakening production safety.
+- [x] #3 Modified focused tests and required repository checks pass; exact source, failed-before and passing-after evidence and compatibility limits are recorded.
 <!-- AC:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Create an isolated Orca checkout at exactly 33fe25948315baf8b238be48d6886f73fc078844 (release/pi-0.10.0.3). Read full repl.py and its existing snapshot regression suite before edits; leave other checkouts and owned Episodes untouched.
-2. Add temp-only regressions for direct and nested closed write-mode handles, ordinary safe snapshot roundtrip and truthful failure diagnostics. Run against unchanged production source and retain the failing result.
-3. Implement the smallest snapshot/restore protection that prevents unsafe writable handle reopening, including old saved payloads where applicable, while preserving safe bindings and existing diagnostics. Record any unsupported binding limits rather than claiming destructive success.
-4. Run the modified focused tests directly in the project-native runtime, relevant regression suite, npm run check and npm run check:test-policy. Retain first failures, demonstrate green with protection and add the coding-agent changelog fragment.
-5. Publish exact code/test/evidence and native task updates for parent independent review/integration; leave Done, merge, release identity, activation and restart to the authorized parent/operator.
+Current disposition: upstream v0.10.2 work, separate from the PAPI-80/0.10.1 release repair.
+1. Reuse the existing PAPI-70 owner and checkout. Current-main base is cf7b33883bc0e600da6ee5f9fa68ff6b5ce6f1f0; retain historical 33fe25948315baf8b238be48d6886f73fc078844 and old d507/e764 evidence as history, not current qualification. No new worker or wholesale combined cherry-pick.
+2. Reuse the inherited PAPI-72 restore reader. Add only the minimum refusal of writable w/a/x/+ modes or dill.FILE_FMODE before open/delegation. Preserve safe named read-only/PathLike, public references, protocol/process guards and SIGINT transaction behavior. Trusted dill is not a sandbox.
+3. Prove direct/nested closed-handle and FILE_FMODE data loss using disposable files on current base, demonstrate changed-production sensitivity and exact restoration, then run the modified existing module, focused shuffled resource/SIGINT suites and normal repository checks.
+4. Independently review the exact candidate, publish only its owned branch by ordinary non-force push and record exact code/provider provenance separately. Candidate 31e8c95123e7343ae4ad3197e94960a136a8a6d0 on fix/papi-70-current-main has completed this bounded work.
+5. Keep Ready for Merge distinct from merge/Done. Main merge, any later integration tuple, release inclusion/identity, installation, activation or restart need separate parent/operator authority. No 0.10.1 backport.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Current-main candidate evidence (2026-12-07): code 31e8c95123e7343ae4ad3197e94960a136a8a6d0, parent/base cf7b33883bc0e600da6ee5f9fa68ff6b5ce6f1f0. Production delta is exactly 2 lines in the inherited PAPI-72 file reconstructor; existing test_repl.py gains 2 methods/73 lines and one coding-agent fragment. Historical fix/papi-70-file-restore=e76443eddb7f3bddbbe82616339c362e2a2ce323 and d50736a81e2eb969b69a1883af53841f14c178c8 preserved.
+Fresh temp-only base regression fails 11 cases; removing the new guard fails the same 11; exact production bytes restored(SHA25686cc643e301e2f88e24664c690f75047ba2f1ce1cf589c003ca5881b0365fd80). Focused 15 and full modified module 136 pass. Resource/file/cleanup/consistency/SIGINT subsets pass 31 cases each at seeds17,41,103. Full npm run check(926files), standalone test-policy, diffcheck and normal commit hook pass. Existing checkout-native CPython3.11.11/dill0.4.1 and dependencies used without install/sync/update. These are current source tests, not all-platform/native-release qualification.
+Evidence: /tmp/papi-70-current-main-evidence/REPORT.md, candidate.patch, red-cf7.txt, guard-revert-sensitivity-red.txt, focused-green.txt, suite-green.txt, shuffle-green.txt, check.txt, policy.txt.
+Independent read-only review used actual openai-codex/gpt-6.2-astra/high and found no material defect after tracing normal/repair restore supported paths; inspected, not reran, test logs. Report: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/papi70-current-main/independent-review-31e8c951.md. Nonblocking wording: readonly FILE_FMODE is rejected for write-on-restore although diagnostic calls handle writable; no additional guard needed.
+One authorized ordinary non-force branch push succeeded, destination initially absent, no retry. Direct candidate ref 31e8c95123e7343ae4ad3197e94960a136a8a6d0 and direct main cf7b33883bc0e600da6ee5f9fa68ff6b5ce6f1f0 verified; owned branch/worktree clean. Push/hook: /tmp/papi-70-current-main-evidence/authorized-normal-push.txt; full pre/post refs: authorized-push-ref-proof.txt. No main merge, task Done, host daemon/service action, release publication, runtime activation or PAPI-80/0.10.1 candidate change.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Ready for Merge: minimum writable-mode/FILE_FMODE refusal in published candidate 31e8c95123e7343ae4ad3197e94960a136a8a6d0 on fix/papi-70-current-main, based on cf7b33883bc0e600da6ee5f9fa68ff6b5ce6f1f0 for upstream v0.10.2 disposition. Fresh temp-only red/sensitivity/136-module/31 x 3 focused proof and required checks pass; independent Astra-high review found no material defect. Safe restoration, PAPI-72 guards and real SIGINT paths preserved. Not merged or Done; no 0.10.1 backport, release/runtime/install/restart action.
+<!-- SECTION:FINAL_SUMMARY:END -->
