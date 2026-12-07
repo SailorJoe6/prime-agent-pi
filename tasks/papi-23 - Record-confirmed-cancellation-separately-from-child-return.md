@@ -1,10 +1,10 @@
 ---
 id: PAPI-23
 title: Record confirmed cancellation separately from child return
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T05:24:00Z'
+updated_date: '2026-12-07T05:29:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -27,6 +27,7 @@ modified_files:
   - packages/coding-agent/src/modes/daemon/daemon-mode.ts
   - packages/coding-agent/test/daemon-mode.test.ts
   - packages/coding-agent/test/agent-session-recursion.test.ts
+  - packages/coding-agent/test/model-registry.test.ts
 type: feature
 ordinal: 23000
 ---
@@ -39,9 +40,9 @@ v0.10.2 records a cancellation edge (71beca9478f5), supervisor + parent semantic
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Confirmed cancel/delete-live/parent-kill records one request-anchored parent→child cancelled edge with correct cause, no clean return.
-- [ ] #2 Refused abort leaves child live/retryable with no cancel edge.
-- [ ] #3 Natural completion records normal return only.
+- [x] #1 Confirmed cancel/delete-live/parent-kill records one request-anchored parent→child cancelled edge with correct cause, no clean return.
+- [x] #2 Refused abort leaves child live/retryable with no cancel edge.
+- [x] #3 Natural completion records normal return only.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -140,3 +141,9 @@ Corrected-byte validation ran checks first: npm run check and explicit npm run c
 
 Independent Astra review of ae952d3f6d7bacb3cbb9139cb25c20dfe93b7bda against c79a091d42681e90fa0d0e20681f7f6e17b1e9fa reported no material findings, as communicated by the owning Conversation with this evidence-only window. The prior retained-teardown repair a8e194f7 also has owner-accepted independent Astra closure; earlier Notes saying that review was pending are historical. Current candidate review evidence is not full-task/upstream, supervisor-subprocess or forced-stop parity. No main merge, runtime activation, release, status/AC, ownership, finalization or cleanup is claimed. In Progress and all three unchecked acceptance criteria remain unchanged. This append uses the final evidence-only window at f557a553b19231b5b20263663015ce45605c1f9c, selected ticket blob 77fec2e30e362d7574f08ad12428b625a96d3aed, and grants no later mutation.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Merged into main at ae952d3f6d7bacb3cbb9139cb25c20dfe93b7bda. Confirmed cancel, live deletion and worker-local parent termination record one cancellation against the original parent request; refused abort leaves the child retryable, and natural completion retains its normal return. No Python or daemon wire change. All 425 affected tests passed normally and with seeds 23 and 71; registry direct 65/65, project check, test policy and commit hook passed. Independent Astra review found no material issues on the merged commit. The registry test fixture now drains its own pending request; this does not establish the cause of earlier timeouts. No forced-stop parity, activation or release is claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
