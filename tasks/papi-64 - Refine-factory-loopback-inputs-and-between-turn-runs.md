@@ -1,10 +1,10 @@
 ---
 id: PAPI-64
 title: Refine factory loopback inputs and between-turn runs
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-07T07:39:00Z'
+updated_date: '2026-12-07T07:47:00Z'
 labels: []
 milestone: m-2
 dependencies:
@@ -18,11 +18,16 @@ documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#factory-workflows-sessions-and-terminal-controls
 modified_files:
-  - prime-agent-runtime/src/rlm/factory_spec.py
-  - prime-agent-runtime/test/test_factory_spec.py
-  - prime-agent-runtime/test/test_factory.py
   - docs/factory-definitions.md
   - packages/coding-agent/.changes/papi-64-factory-loopback.md
+  - packages/coding-agent/src/core/agent-session.ts
+  - packages/coding-agent/test/agent-session-recursion.test.ts
+  - packages/coding-agent/test/suite/rlm-subagent-default-model.test.ts
+  - prime-agent-runtime/src/rlm/__init__.py
+  - prime-agent-runtime/src/rlm/factory_spec.py
+  - prime-agent-runtime/test/test_factory.py
+  - prime-agent-runtime/test/test_factory_spec.py
+  - prime-agent-runtime/test/test_repl.py
 type: feature
 ordinal: 64000
 ---
@@ -64,3 +69,11 @@ Final evidence for 05dde4284efe809ce6f90f1853debd0cc13d67d2 against main dca0b6f
 - Independent openai-codex/gpt-6.2-astra review found skipped overflow recovery could report empty success on 956d99e0, then successful recovery could prematurely report an error on 8078d850. On the final commit the reviewer reran both offline reproductions: skipped recovery returns the original provider error; pending recovery remains unsettled, and actual recovered success wins. Terminal failure reaches collect and factory; unrelated later answers cannot replace the result. No material findings on the final candidate. Ordinary retry, active ordering and confirmed cancellation controls passed.
 - Final native uv unittest: 177 passed. Three full TypeScript files: 133/133 passed in each of normal order and shuffle seeds 64 and 6401. npm run check, check:test-policy and git diff --check passed. Old-candidate controls failed on empty success and premature settlement; broad capture through quiescence failed by returning an unrelated answer. No live providers used.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Merged and published to main at 05dde4284efe809ce6f90f1853debd0cc13d67d2. Optional entry inputs use the missing-value sentinel on first entry and bind settled output on loopback; required entry inputs are rejected. Plain import rlm retains the existing named factory API and opt-in. Between-turn run/resume delivered the actual child prompt without a scheduling change. Collect and factory now distinguish final provider failures from recovered answers, preserving ordering and confirmed cancellation.
+
+Validation: 177 Python tests passed on unchanged runtime bytes. The normal 133-test TypeScript run started before Biome rewrapped the test-only collectOverflowChild chain (b5ffe93d2 to d2eeca3d7; arguments, casts and assertions unchanged). Seeds 64 and 6401 each passed all 133 tests on final bytes. Production runner 9394ab71e was unchanged. npm run check passed and reported one file fixed; check:test-policy passed. Offline negative controls exposed skipped-overflow empty success, premature failure on successful recovery and unrelated output replacing the recovered answer. Independent openai-codex/gpt-6.2-astra reviewed the exact final candidate and independently reran the skipped and successful overflow reproductions, not the full suites. No material findings remained. No live-provider or cross-platform validation is claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
