@@ -1,10 +1,10 @@
 ---
 id: PAPI-55
 title: Honor adaptive thinking for Haiku 5 on existing routes
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T02:41:00Z'
+updated_date: '2026-12-07T02:44:00Z'
 labels: []
 milestone: m-2
 dependencies: []
