@@ -4,7 +4,7 @@ title: Record confirmed cancellation separately from child return
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T02:27:00Z'
+updated_date: '2026-12-07T02:30:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -103,4 +103,6 @@ At agent-session.ts:11640-11691, cancellation before run.session exists captures
 Daemon nuance: the runtime-open guard can reject a queued cancellation before publication (daemon-mode.ts:2919 and 1688-1700); on successful binding the publication callback runs at 2943. For an already resident runtime, cancelled release at 2618-2648 calls closeSession with killed and waitForAbort=true. That existing close DOES await a second abort settlement, but abort().catch(() => undefined) at 7090-7104 swallows refusal before disposal. Therefore successful release/cleanup cannot distinguish fulfilled abort from refused abort, and must not be promoted to a confirmed user_cancel record. Missing-state and inline fallback disposeAsync paths likewise supply cleanup, not a success-only abort receipt. No claim is made that there is no awaited abort anywhere or that an actual native abort cannot fulfill; the publication-time result is discarded and daemon cleanup loses the success/refusal distinction.
 
 Disposition within this bounded focus: added no ledger append, queued confirmation helper, refusal-recovery mechanism or other code. No early event is fabricated before durable child/request attribution and confirmed abort exist. Full PAPI-23/upstream parity remains unclaimed; no new runtime-test, exactly-one ledger or refusal-recovery proof is claimed for this late-runtime case. Independent reviewer agreed with the static distinction above. npm run check:test-policy passed; existing 296/296 normal/seed23/seed71 evidence belongs to unchanged d1fba7ef and was not rerun. Source trace artifact: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-23-validation-8brr9epv/late-runtime-trace.json. Status, all acceptance criteria and all other task fields remain unchanged. This notes-only checkpoint uses the fresh coordinator window based on 36fe5df61a5e16b93efef5273c5e1529cf2528a5; no code push, main/runtime change or lifecycle action.
+
+Publication fact: the owning Conversation reports publishing the existing candidate through one ordinary code-branch push. Direct remote inspection now verifies refs/heads/JLanders/prime-agent-papi-23-episode-bbaf561c at d1fba7ef5e6a3aae68c7fc94d9d6cbba82198476. The earlier recorded push rejection remains historical evidence; this later owner publication supersedes only the candidate's previously unpublished state. No Episode code push was performed. The late-runtime findings above remain static source/review evidence only, not runtime confirmation, exactly-one ledger proof or full-task completion. Status and all acceptance criteria remain unchanged.
 <!-- SECTION:NOTES:END -->
