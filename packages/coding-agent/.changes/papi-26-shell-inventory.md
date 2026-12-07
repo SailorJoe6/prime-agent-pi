@@ -1,3 +1,4 @@
 - Added an internal read-only persistent-shell inventory and selected-output bridge that works without a session kernel.
 - Added optional capability-gated daemon reads for persistent-shell inventory and selected output without starting a session kernel.
 - Added optional authenticated stop for one selected local persistent shell without affecting other jobs.
+- Added durable persistent-shell counts in the roster and dock, selected output and stop controls, and owner navigation.

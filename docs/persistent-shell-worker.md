@@ -482,3 +482,64 @@ outputs and control logs are retained at
 `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-stop-validation-0fechztn`.
 This is bounded local stop evidence, not UI acceptance, full PAPI-26 completion,
 a live daemon restart/activation, release or cross-platform proof.
+
+## PAPI-26 shell roster and dock
+
+Agents view and the chat dock count the same daemon inventory by the durable
+`(sessionId, shellId)` pair. Duplicate records count once. Completed shells
+remain browsable but do not count as running. Per-owner counts include saved,
+idle sessions. Verified orphans are separate from unverified records; an
+unavailable record is not proof of a running orphan. Ordinary live activity
+flags are not added to these shell counts.
+
+In Agents view, the configurable `app.shells.open` action (default `Ctrl+B`)
+opens shells for the selected durable owner. `app.shells.all` (default `Alt+B`)
+opens the full shell inventory, including orphans. Use Up/Down to select a
+shell and Enter to read its output. `app.shells.refresh` (default `Ctrl+R`)
+refreshes inventory. `app.shells.owner` (default Right) returns to the roster
+and selects the durable saved/live owner, not a runtime route or a similarly
+named row.
+`app.shells.stop` (default `Ctrl+X`) explicitly stops only the selected verified,
+running app-managed shell through the existing negotiated stop helper. It does
+not stop a session or accept a PID. Escape returns to the session roster.
+
+Inventory refresh runs in the background while the view is open, without
+starting a session kernel or delaying interactive startup. A successful empty
+inventory clears counts; a failed refresh retains prior information with a
+failure indication rather than presenting it as current empty state. Older
+daemons without the optional capabilities leave shell features unavailable
+locally. Output and stop requests capture exact durable identity; late replies
+cannot switch the selected target. A stop transport failure is not automatically
+retried. Inventory, not a live kernel notification, reconciles shell exits.
+
+These controls cover local app-managed persistent shells only. They do not
+browse arbitrary processes or remote hosts. UI fixture validation is separate
+from live-daemon integration, runtime activation, release and cross-platform
+proof.
+
+UI-slice validation on macOS arm64 / Node 25.6.0 used offline owned fixtures.
+The shared store passed 13 cases, the roster/browser passed 90, and the dock
+suites passed 51. Combined runs also include the existing daemon-connection and
+keybinding-migration suites: all six files passed 278 tests under shuffle seeds
+`2611` and `2612`; the final unshuffled run also passed all 278. Final
+`npm run check` passed test-policy, types, installer, push-guard and browser smoke
+without formatting fixes. Store-only seeds `261`/`262`, roster-only seeds `26`/`2601`
+and dock seeds `17`/`83` passed separately. Each seeded series stops on its
+first failure; these are repeated passing evidence, not retry-to-green runs.
+
+Disposable source copies failed intended assertions when durable deduplication,
+stale-output guards, owner counts, inventory coalescing or view-disposal guards
+were removed. No production source was reverted for these controls. Initial
+attempts corrected test fixtures (daemon hello shape and an existing rebind
+stub); missing local runner/copy dependencies failed before assertions and are
+not negative-control proof. The shared project's installed Vitest CLI was used
+from the Episode package root, without installing dependencies. Full commands,
+outputs and controls are retained at
+`/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-ui-validation-1rf_lr0o`.
+
+The UI fixtures exercise negotiated command identity, rendered counts, selected
+output/stop routing, saved-owner navigation, deferred replies, timer cleanup,
+failed-versus-empty refresh, hidden idle owners and old-daemon degradation.
+They do not prove a live GUI/daemon integration or repeat the worker process
+stop proof; that earlier slice has separate evidence above. No live runtime
+activation/restart, release, Backlog mutation or full-task acceptance is claimed.

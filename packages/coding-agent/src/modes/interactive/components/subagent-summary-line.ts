@@ -7,6 +7,13 @@ import { theme } from "../theme/theme.js";
 import type { FactoryRunCounts } from "./factory-page.js";
 import { keyText } from "./keybinding-hints.js";
 
+export interface ShellSummaryCounts {
+	running: number;
+	orphan: number;
+	unverified: number;
+	status: "ready" | "error" | "unavailable";
+}
+
 export interface SubagentSummaryCounts {
 	total: number;
 	running: number;
@@ -69,6 +76,7 @@ export class SubagentSummaryLine implements Component, Focusable {
 	private counts: SubagentSummaryCounts = { total: 0, running: 0, idle: 0, inactive: 0 };
 	private openable = false;
 	private factoryCounts: FactoryRunCounts | undefined;
+	private shellCounts: ShellSummaryCounts | undefined;
 
 	onOpen?: () => void;
 	onCancel?: () => void;
@@ -92,12 +100,23 @@ export class SubagentSummaryLine implements Component, Focusable {
 		return true;
 	}
 
+	setShellCounts(counts: ShellSummaryCounts | undefined): void {
+		this.shellCounts = counts;
+	}
+
+	hasShellSummary(): boolean {
+		return (
+			this.shellCounts !== undefined &&
+			this.shellCounts.running + this.shellCounts.orphan + this.shellCounts.unverified > 0
+		);
+	}
+
 	setOpenable(openable: boolean): void {
 		this.openable = openable;
 	}
 
 	isSelectable(): boolean {
-		return !this.getPickerOpen() && this.counts.total > 0 && this.openable;
+		return !this.getPickerOpen() && (this.counts.total > 0 || this.hasShellSummary()) && this.openable;
 	}
 
 	handleInput(data: string): void {
@@ -125,6 +144,22 @@ export class SubagentSummaryLine implements Component, Focusable {
 			const runningText = theme.fg(running ? "success" : "dim", `Factory: ${running} running`);
 			const pausedText = paused ? theme.fg("warning", ` · ${paused} paused`) : "";
 			lines.push(truncateToWidth(runningText + pausedText, width));
+		}
+		if (this.shellCounts && this.hasShellSummary()) {
+			const { running, orphan, unverified, status } = this.shellCounts;
+			const parts = [`Shells: ${running} running`];
+			if (orphan) parts.push(`${orphan} orphan running`);
+			if (unverified) parts.push(`${unverified} unverified running`);
+			if (status !== "ready") parts.push(status === "error" ? "stale (refresh failed)" : "unavailable");
+			if (this.openable) {
+				parts.push(
+					this.focused
+						? `${keyText("tui.select.confirm")} open`
+						: `${keyText("tui.editor.cursorDown", { primaryOnly: true })} select`,
+				);
+			}
+			const text = truncateToWidth(parts.join(" · "), width);
+			lines.push(this.focused ? theme.bg("selectedBg", text) : theme.fg("muted", text));
 		}
 		if (this.counts.total === 0) return lines;
 		if (width < 2) return lines;

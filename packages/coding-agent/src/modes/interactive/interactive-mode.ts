@@ -212,6 +212,7 @@ import type {
 	AgentConnectionToolDefinition,
 } from "../agent-connection/index.js";
 import { AgentConnectionPromptAdmissionError } from "../agent-connection/index.js";
+import { projectPersistentShells } from "../agents-view/persistent-shell-store.js";
 import type { SessionSummary } from "../daemon/daemon-session-list.js";
 import { getModelArgumentCompletions } from "../model-autocomplete.js";
 import {
@@ -1335,6 +1336,7 @@ export class InteractiveMode {
 
 	// One summary line below the editor, backed by the existing child-status stream.
 	private subagentSummaryLine: SubagentSummaryLine;
+	private stopShellActivity: (() => void) | undefined;
 	private subagentSnapshots = new Map<string, AgentConnectionRlmChildAgentSnapshot>();
 	private rlmNodeId: string | undefined;
 	private rosterBar: { summaries(): SessionSummary[]; dispose(): Promise<void> } | undefined;
@@ -1947,6 +1949,7 @@ export class InteractiveMode {
 		this.initializationPromise = this.init();
 		await this.initializationPromise;
 		this.restorePromptStashOnOpen();
+		this.startShellActivity();
 
 		// Global, environment-scoped notices (app update, extension updates, tmux setup)
 		// belong on the agents view, not in a conversation. When the agents view already
@@ -3414,6 +3417,7 @@ export class InteractiveMode {
 
 	private async rebindCurrentSession(): Promise<void> {
 		this.stopFactoryActivity?.();
+		this.stopShellActivity?.();
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
 		// Sessions are independent: a rebind (new/resume/switch) restarts tok/sec stats
@@ -3457,6 +3461,7 @@ export class InteractiveMode {
 		// Optional tray metadata must not delay opening or leaving a chat.
 		void this.refreshHeartbeatCatalog().catch(() => undefined);
 		this.startFactoryActivity();
+		this.startShellActivity?.();
 		await this.updateAvailableProviderCount();
 		this.updateEditorBorderColor();
 		this.updateTerminalTitle();
@@ -6757,7 +6762,7 @@ export class InteractiveMode {
 			);
 			return;
 		}
-		await this.returnToAgentsView("scoped_agents_view");
+		await this.returnToAgentsView(this.subagentSummaryLine.hasShellSummary() ? "agents_view" : "scoped_agents_view");
 	}
 
 	private handleSubagentSummaryChatAction(data: string): void {
@@ -12163,6 +12168,54 @@ export class InteractiveMode {
 		}
 	}
 
+	private startShellActivity(): void {
+		this.stopShellActivity?.();
+		const connection = this.agentConnection;
+		const sessionId = this.connectionState?.sessionId;
+		if (!sessionId || !connection.listPersistentShells) return;
+		let stopped = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let projection = projectPersistentShells([]);
+		const isCurrent = () =>
+			!stopped &&
+			!this.isShuttingDown &&
+			!this.isReturningToAgentsView &&
+			this.agentConnection === connection &&
+			this.connectionState?.sessionId === sessionId;
+		this.stopShellActivity = () => {
+			stopped = true;
+			clearTimeout(timer);
+			this.stopShellActivity = undefined;
+			this.subagentSummaryLine.setShellCounts(undefined);
+		};
+		const refresh = async () => {
+			if (!isCurrent()) return;
+			let status: "ready" | "unavailable" | "error";
+			try {
+				const rows = await connection.listPersistentShells!();
+				if (!isCurrent()) return;
+				status = rows === undefined ? "unavailable" : "ready";
+				if (rows !== undefined) projection = projectPersistentShells(rows);
+			} catch {
+				if (!isCurrent()) return;
+				status = "error";
+			}
+			this.subagentSummaryLine.setShellCounts({
+				running: projection.runningByOwner.get(sessionId) ?? 0,
+				orphan: projection.orphanRunning,
+				unverified: projection.unverifiedRunning,
+				status,
+			});
+			if (!this.subagentSummaryLine.isSelectable() && this.subagentSummaryLine.focused) this.focusEditor();
+			this.ui.requestRender();
+			if (status !== "unavailable") {
+				timer = setTimeout(() => void refresh(), 3_000);
+				timer.unref?.();
+			}
+		};
+		void refresh();
+	}
+
 	private startFactoryActivity(): void {
 		this.stopFactoryActivity?.();
 		const connection = this.agentConnection;
@@ -12741,6 +12794,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.stopWorkingPulse();
 		this.stopGoalTrayTimer();
 		this.stopFactoryActivity?.();
+		this.stopShellActivity?.();
 		this.closeFactoryPage();
 		this.closeHeartbeatManager();
 		this.clearExtensionTerminalInputListeners();

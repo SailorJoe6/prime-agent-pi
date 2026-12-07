@@ -25,8 +25,17 @@ import {
 	resolveAgentsViewLeftResult,
 	type UnifiedSessionRecord,
 } from "../src/modes/agents-view/agents-view-state.js";
+import type { PersistentShellStore } from "../src/modes/agents-view/persistent-shell-store.js";
+import type { DaemonTransportClient } from "../src/modes/daemon/daemon-client.js";
 import { DaemonSessionRecoveringError, DaemonUpdateRestartingError } from "../src/modes/daemon/daemon-errors.js";
-import type { DaemonCommand, DaemonResponse, DaemonSavedSessionInfo } from "../src/modes/daemon/daemon-protocol.js";
+import {
+	DAEMON_PROTOCOL_VERSION,
+	DAEMON_SCHEMA_REVISION,
+	type DaemonCommand,
+	type DaemonPersistentShell,
+	type DaemonResponse,
+	type DaemonSavedSessionInfo,
+} from "../src/modes/daemon/daemon-protocol.js";
 import { DaemonControlPlaneTransportError } from "../src/modes/daemon/daemon-routed-client.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
@@ -2586,6 +2595,7 @@ describe("AgentsViewMode catalog performance", () => {
 			armSavedSearchFetch: vi.fn(),
 			resolveMissingSelectionAnchor: vi.fn(),
 			refreshHeartbeats: vi.fn(async () => true),
+			refreshPersistentShells: vi.fn(async () => undefined),
 			loadStartupNotices: vi.fn(),
 			refreshIncidentNotices: vi.fn(),
 			rebuildRows: vi.fn(),
@@ -3308,6 +3318,348 @@ describe("waitThroughDaemonUpdateRestart", () => {
 			expect(attempts).toBe(2);
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+});
+
+describe("PAPI-26 agents view persistent shells", () => {
+	function shell(
+		sessionId: string,
+		shellId: string,
+		overrides: Partial<DaemonPersistentShell> = {},
+	): DaemonPersistentShell {
+		return { sessionId, shellId, ownership: "owned", ownerSessionId: sessionId, state: "running", ...overrides };
+	}
+	function fixture(initial: DaemonPersistentShell[], saved = [savedSession("saved-owner")]) {
+		let inventory = initial;
+		let failed = false;
+		const request = vi.fn(async (command: DaemonCommand): Promise<DaemonResponse> => {
+			if (failed)
+				return {
+					type: "response",
+					id: "fixture",
+					success: false,
+					command: command.type,
+					error: "offline fixture failed",
+				};
+			const data =
+				command.type === "list_persistent_shells"
+					? { shells: inventory }
+					: command.type === "get_persistent_shell_output"
+						? {
+								sessionId: command.sessionId,
+								shellId: command.shellId,
+								output: `output-${command.sessionId}-${command.shellId}`,
+							}
+						: command.type === "stop_persistent_shell"
+							? { sessionId: command.sessionId, shellId: command.shellId, stopped: true }
+							: {};
+			return { type: "response", id: "fixture", command: command.type, success: true, data };
+		});
+		const view = new AgentsViewMode(
+			{ config: {}, uiServices: createUiServices() },
+			{
+				savedSessions: saved,
+				lastSuccessfulSavedSessions: saved,
+				savedCatalogLoaded: true,
+			},
+		);
+		const client = {
+			hello: {
+				type: "daemon_hello",
+				protocol: { name: "prime-agent.daemon", version: DAEMON_PROTOCOL_VERSION },
+				schemaRevision: DAEMON_SCHEMA_REVISION,
+				serverCapabilities: ["persistent_shells", "persistent_shell_stop"],
+			},
+			supportsServerCapability: () => false,
+			request,
+		};
+		Reflect.set(view, "client", client);
+		Object.defineProperty(Reflect.get(view, "ui").terminal, "rows", { get: () => 32 });
+		invoke("reconcileCatalogs", view);
+		const store = Reflect.get(view, "shellStore") as PersistentShellStore;
+		const refresh = vi.spyOn(store, "refresh");
+		const read = vi.spyOn(store, "readSelected");
+		const stop = vi.spyOn(store, "stopSelected");
+		return {
+			view,
+			client,
+			request,
+			store,
+			read,
+			inventory: (rows: DaemonPersistentShell[]) => {
+				inventory = rows;
+			},
+			fail: (value: boolean) => {
+				failed = value;
+			},
+			refresh: () => invoke("refreshPersistentShells", view) as Promise<void>,
+			key: async (key: string, action?: "refresh" | "read" | "stop") => {
+				view.handleInput(key);
+				if (action) await { refresh, read, stop }[action].mock.results.at(-1)!.value;
+			},
+			render: () => stripAnsi(view.render(180).join("\n")),
+			dock: () => stripAnsi((invoke("renderDock", view, 240) as string[]).join("\n")),
+		};
+	}
+
+	it("counts durable saved and idle owners once, browses exact output, stops only the selected verified shell and follows its owner", async () => {
+		const owned = shell("saved-owner", "one");
+		const rows = [
+			owned,
+			owned,
+			shell("saved-owner", "done", { state: "completed", exitCode: 0, duration: 2 }),
+			shell("idle-owner", "two"),
+			shell("lost", "three", { ownership: "orphan", ownerSessionId: undefined }),
+			shell("unknown", "four", { ownership: "unverified", ownerSessionId: undefined }),
+		];
+		const h = fixture(rows);
+		try {
+			invoke(
+				"applySessionList",
+				h.view,
+				[summary({ sessionId: "idle-owner", sessionName: "idle-owner", isSessionActive: true })],
+				true,
+			);
+			await h.refresh();
+			expect(h.dock()).toContain("4 running · 1 orphan · 1 unverified");
+			expect(
+				h
+					.render()
+					.split("\n")
+					.find((line) => line.includes("saved-owner")),
+			).toContain("1 shells");
+			expect(
+				h
+					.render()
+					.split("\n")
+					.find((line) => line.includes("idle-owner")),
+			).toContain("1 shells");
+			await h.key("\x1bb", "refresh");
+			expect(h.render()).toContain("orphan · lost/three");
+			expect(h.render()).toContain("unverified · unknown/four");
+			await h.key("\r", "read");
+			expect(h.render()).toContain("output-saved-owner-one");
+			await h.key("\x18", "stop");
+			expect(h.request).toHaveBeenCalledWith({
+				type: "stop_persistent_shell",
+				sessionId: "saved-owner",
+				shellId: "one",
+			});
+			expect(h.render()).toContain("saved-owner/one · running");
+			expect(h.render()).toContain("Stop: stopped");
+			await h.key("\x1b[B");
+			expect(h.render()).not.toContain("output-saved-owner-one");
+			const stops = h.request.mock.calls.filter(([command]) => command.type === "stop_persistent_shell").length;
+			await h.key("\x18", "stop");
+			expect(h.request.mock.calls.filter(([command]) => command.type === "stop_persistent_shell")).toHaveLength(
+				stops,
+			);
+			await h.key("\x1b[C");
+			expect(h.render()).not.toContain("Persistent shells");
+			await h.key("\x02", "refresh");
+			expect(h.render()).toContain("saved-owner/one");
+			expect(h.render()).not.toContain("idle-owner/two");
+			await h.key("\x1b");
+			const viewRows = Reflect.get(h.view, "rows") as AgentsViewRow[];
+			expect(viewRows[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("saved-owner");
+			await h.key("\x1bb", "refresh");
+			for (let i = 0; i < 3; i++) await h.key("\x1b[B");
+			await h.key("\x18", "stop");
+			expect(h.request).toHaveBeenCalledWith({ type: "stop_persistent_shell", sessionId: "lost", shellId: "three" });
+			await h.key("\x1b[B");
+			const verifiedStops = h.request.mock.calls.filter(
+				([command]) => command.type === "stop_persistent_shell",
+			).length;
+			await h.key("\x18", "stop");
+			expect(h.request.mock.calls.filter(([command]) => command.type === "stop_persistent_shell")).toHaveLength(
+				verifiedStops,
+			);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("distinguishes failed refresh, confirmed empty and unsupported inventory without losing prior counts", async () => {
+		const h = fixture([shell("saved-owner", "one")]);
+		try {
+			await h.refresh();
+			await h.key("\x02", "refresh");
+			h.fail(true);
+			await h.key("\x12", "refresh");
+			expect(h.render()).toContain("· error");
+			expect(h.dock()).toContain("1 running");
+			expect(h.render()).not.toContain("No persistent shells.");
+			await h.key("\x18", "stop");
+			expect(h.request.mock.calls.some(([command]) => command.type === "stop_persistent_shell")).toBe(false);
+			h.fail(false);
+			h.inventory([]);
+			await h.key("\x12", "refresh");
+			expect(h.render()).toContain("No persistent shells.");
+			expect(h.dock()).toContain("0 running");
+			h.client.hello.serverCapabilities = [];
+			await h.key("\x12", "refresh");
+			expect(h.render()).toContain("unavailable");
+			expect(h.render()).not.toContain("No persistent shells.");
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it("ignores late selected output after key navigation and honors remapped shell keys without intercepting search edits", async () => {
+		const h = fixture([shell("saved-owner", "one"), shell("saved-owner", "two")]);
+		let resolve!: (response: DaemonResponse) => void;
+		const late = new Promise<DaemonResponse>((res) => {
+			resolve = res;
+		});
+		try {
+			await h.refresh();
+			Reflect.set(h.view, "keybindings", new KeybindingsManager({ "app.shells.open": "ctrl+y" }));
+			await h.key("\x02");
+			expect(h.render()).not.toContain("Persistent shells");
+			await h.key("\x19", "refresh");
+			h.request.mockImplementationOnce(async () => late);
+			h.view.handleInput("\r");
+			await h.key("\x1b[B");
+			resolve({
+				type: "response",
+				id: "late",
+				command: "get_persistent_shell_output",
+				success: true,
+				data: { sessionId: "saved-owner", shellId: "one", output: "obsolete output" },
+			});
+			await h.read.mock.results.at(-1)!.value;
+			expect(h.render()).not.toContain("obsolete output");
+			await h.store.readSelected(h.client as unknown as DaemonTransportClient);
+			expect(h.render()).toContain("output-saved-owner-two");
+			expect(h.render()).not.toContain("obsolete output");
+			await h.key("\x1b");
+			h.view.handleInput("search text");
+			await h.key("\x19");
+			expect(h.render()).not.toContain("Persistent shells");
+			invoke("finish", h.view, { type: "exit" });
+			await h.refresh();
+			expect(h.store.snapshot().output).toBeUndefined();
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+	it("coalesces slow automatic inventories across view timer ticks and immediately reveals an empty saved owner", async () => {
+		vi.useFakeTimers();
+		const owner = {
+			...savedSession("empty-saved"),
+			messageCount: 0,
+			firstMessage: "(no messages)",
+			allMessagesText: "",
+		};
+		const h = fixture([], [owner]);
+		let resolveInventory!: (response: DaemonResponse) => void;
+		let signalStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			signalStarted = resolve;
+		});
+		const pending = new Promise<DaemonResponse>((resolve) => {
+			resolveInventory = resolve;
+		});
+		const refresh = vi.spyOn(
+			h.view as unknown as { refreshPersistentShells(): Promise<void> },
+			"refreshPersistentShells",
+		);
+		const ui = Reflect.get(h.view, "ui") as {
+			start(): void;
+			stop(): void;
+			requestRender(): void;
+			enterFullscreen(): void;
+		};
+		vi.spyOn(ui, "start").mockImplementation(() => undefined);
+		vi.spyOn(ui, "stop").mockImplementation(() => undefined);
+		vi.spyOn(ui, "requestRender").mockImplementation(() => undefined);
+		vi.spyOn(ui, "enterFullscreen").mockImplementation(() => undefined);
+		Reflect.set(h.view, "refreshHeartbeats", async () => true);
+		Reflect.set(h.view, "loadStartupNotices", () => undefined);
+		Reflect.set(h.view, "refreshIncidentNotices", () => undefined);
+		Reflect.set(h.view, "subscribeToClientClose", () => undefined);
+		const persistent = Reflect.get(h.view, "persistentState") as AgentsViewPersistentState;
+		persistent.rosterClient = {
+			...h.client,
+			isConnected: true,
+			onMessage: () => () => undefined,
+		} as unknown as NonNullable<AgentsViewPersistentState["rosterClient"]>;
+		persistent.rosterStore = {
+			attach: async () => true,
+			summaries: () => [],
+			onUpdate: () => () => undefined,
+		} as unknown as NonNullable<AgentsViewPersistentState["rosterStore"]>;
+		h.request.mockImplementationOnce(async () => {
+			signalStarted();
+			return pending;
+		});
+		const run = h.view.run();
+		try {
+			await started;
+			expect(h.render()).not.toContain("(no messages)");
+			await vi.advanceTimersByTimeAsync(45000);
+			expect(h.request.mock.calls.filter(([command]) => command.type === "list_persistent_shells")).toHaveLength(1);
+			resolveInventory({
+				type: "response",
+				command: "list_persistent_shells",
+				success: true,
+				data: { shells: [shell("empty-saved", "one")] },
+			});
+			await refresh.mock.results[0]!.value;
+			expect(h.render()).toContain("(no messages)");
+			expect(h.render()).toContain("1 shells");
+			await vi.advanceTimersByTimeAsync(15000);
+			expect(h.request.mock.calls.filter(([command]) => command.type === "list_persistent_shells")).toHaveLength(2);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+			resolveInventory({ type: "response", command: "list_persistent_shells", success: true, data: { shells: [] } });
+			await run;
+			expect(vi.getTimerCount()).toBe(0);
+			vi.useRealTimers();
+		}
+	});
+
+	it("invalidates a pending output and inventory when the view closes", async () => {
+		const h = fixture([shell("saved-owner", "one")]);
+		let resolveOutput!: (response: DaemonResponse) => void;
+		let resolveInventory!: (response: DaemonResponse) => void;
+		try {
+			await h.refresh();
+			await h.key("\x1bb", "refresh");
+			h.request.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveOutput = resolve;
+					}),
+			);
+			h.view.handleInput("\r");
+			const output = h.read.mock.results.at(-1)!.value;
+			h.request.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveInventory = resolve;
+					}),
+			);
+			const inventory = h.refresh();
+			invoke("finish", h.view, { type: "exit" });
+			resolveOutput({
+				type: "response",
+				command: "get_persistent_shell_output",
+				success: true,
+				data: { sessionId: "saved-owner", shellId: "one", output: "closed output" },
+			});
+			resolveInventory({
+				type: "response",
+				command: "list_persistent_shells",
+				success: true,
+				data: { shells: [shell("late-owner", "two")] },
+			});
+			await Promise.all([output, inventory]);
+			expect(h.render()).not.toContain("closed output");
+			expect(h.render()).not.toContain("late-owner");
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
 		}
 	});
 });

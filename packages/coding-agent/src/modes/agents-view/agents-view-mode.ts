@@ -42,6 +42,7 @@ import {
 	collectDaemonClientEnv,
 	type DaemonClosingReason,
 	type DaemonCommand,
+	type DaemonPersistentShell,
 	type DaemonResponse,
 	isSessionSummary,
 	isUnknownDaemonCommandError,
@@ -121,6 +122,7 @@ import {
 	type IncidentNoticeState,
 	refreshIncidentNoticeState,
 } from "./incident-notices.js";
+import { PersistentShellStore, persistentShellKey } from "./persistent-shell-store.js";
 import { AgentsViewRosterStore, STALE_ROSTER_DAEMON_MESSAGE } from "./roster-store.js";
 import { matchesSearchText } from "./session-view-search.js";
 
@@ -926,6 +928,11 @@ export class AgentsViewMode implements Component, Focusable {
 	private statusMessageSticky = false;
 	private statusMessageTimer: ReturnType<typeof setTimeout> | undefined;
 	private stopped = false;
+	private shellStore = new PersistentShellStore();
+	private unsubscribeShellUpdate: (() => void) | undefined;
+	private shellBrowser: { ownerSessionId?: string } | undefined;
+	private shellOutputOffset = 0;
+	private shellRefreshPending = false;
 
 	constructor(
 		private readonly options: AgentsViewModeOptions,
@@ -1106,6 +1113,11 @@ export class AgentsViewMode implements Component, Focusable {
 		const runPromise = new Promise<AgentsViewRunResult>((resolve) => {
 			this.resolveRun = resolve;
 		});
+		this.shellStore ??= new PersistentShellStore();
+		this.unsubscribeShellUpdate = this.shellStore.onUpdate(() => {
+			if (!this.stopped) this.ui.requestRender();
+		});
+		void this.refreshPersistentShells();
 		this.unsubscribeRosterUpdate = this.rosterStore.onUpdate(() => this.onRosterUpdate());
 		this.applySessionList(this.rosterStore.summaries(), true);
 		this.armSavedSearchFetch();
@@ -1113,7 +1125,10 @@ export class AgentsViewMode implements Component, Focusable {
 		void this.refreshHeartbeats();
 		this.loadStartupNotices();
 		this.refreshIncidentNotices();
-		this.heartbeatPollTimer = setInterval(() => void this.refreshHeartbeats(), HEARTBEAT_POLL_INTERVAL_MS);
+		this.heartbeatPollTimer = setInterval(() => {
+			void this.refreshHeartbeats();
+			void this.refreshPersistentShells();
+		}, HEARTBEAT_POLL_INTERVAL_MS);
 		this.heartbeatPollTimer.unref?.();
 		this.incidentNoticeTimer = setInterval(() => this.refreshIncidentNotices(), INCIDENT_NOTICE_POLL_INTERVAL_MS);
 		this.incidentNoticeTimer.unref?.();
@@ -1131,6 +1146,26 @@ export class AgentsViewMode implements Component, Focusable {
 
 	handleInput(data: string): void {
 		this.clearStickyStatusMessage();
+		if (this.shellBrowser) {
+			this.handleShellBrowserInput(data);
+			return;
+		}
+		if (
+			!this.replyTarget &&
+			!this.renameTarget &&
+			this.editor?.getText().length === 0 &&
+			(this.keybindings.matches(data, "app.shells.open") || this.keybindings.matches(data, "app.shells.all"))
+		) {
+			const all = this.keybindings.matches(data, "app.shells.all");
+			const ownerSessionId = this.rows[this.selectedIndex]?.summary.sessionId;
+			if (!all && !ownerSessionId) return;
+			this.shellBrowser = all ? {} : { ownerSessionId };
+			this.shellStore.select(this.browserShells()[0]);
+			this.shellOutputOffset = 0;
+			void this.refreshPersistentShells();
+			this.ui.requestRender();
+			return;
+		}
 		if (this.renameTarget) {
 			if (this.keybindings.matches(data, "tui.select.cancel")) {
 				this.exitRenameMode();
@@ -1221,6 +1256,137 @@ export class AgentsViewMode implements Component, Focusable {
 		}
 	}
 
+	private async refreshPersistentShells(): Promise<void> {
+		if (
+			this.stopped ||
+			!this.client ||
+			this.reconnectPromise ||
+			this.daemonShutdownReceived ||
+			this.shellRefreshPending
+		)
+			return;
+		this.shellRefreshPending = true;
+		try {
+			await this.shellStore.refresh(this.client);
+			if (!this.stopped) {
+				this.reconcileCatalogs();
+				this.refreshSavedSessionPageAnchors();
+			}
+		} finally {
+			this.shellRefreshPending = false;
+		}
+	}
+
+	private browserShells(): DaemonPersistentShell[] {
+		const owner = this.shellBrowser?.ownerSessionId;
+		return this.shellStore
+			.snapshot()
+			.projection.shells.filter(
+				(shell) => !owner || (shell.ownership === "owned" && shell.ownerSessionId === owner),
+			);
+	}
+
+	private handleShellBrowserInput(data: string): void {
+		if (this.keybindings.matches(data, "tui.select.cancel") || this.keybindings.matches(data, "app.agents.back")) {
+			this.shellBrowser = undefined;
+			this.shellStore.select(undefined);
+		} else if (this.keybindings.matches(data, "app.shells.refresh")) {
+			void this.refreshPersistentShells();
+		} else if (this.keybindings.matches(data, "app.shells.owner")) {
+			this.followShellOwner();
+		} else if (this.keybindings.matches(data, "app.shells.stop")) {
+			if (this.client) void this.shellStore.stopSelected(this.client);
+		} else if (this.keybindings.matches(data, "tui.select.confirm")) {
+			this.shellOutputOffset = 0;
+			if (this.client) void this.shellStore.readSelected(this.client);
+		} else if (this.keybindings.matches(data, "tui.select.up") || this.keybindings.matches(data, "tui.select.down")) {
+			const shells = this.browserShells();
+			const selected = this.shellStore.snapshot().selected;
+			const index = selected
+				? shells.findIndex((shell) => persistentShellKey(shell) === persistentShellKey(selected))
+				: -1;
+			const delta = this.keybindings.matches(data, "tui.select.up") ? -1 : 1;
+			this.shellStore.select(shells[Math.max(0, Math.min(shells.length - 1, index + delta))]);
+			this.shellOutputOffset = 0;
+		} else if (this.keybindings.matches(data, "tui.select.pageUp")) {
+			this.shellOutputOffset = Math.max(
+				0,
+				this.shellOutputOffset - Math.max(1, Math.floor(this.ui.terminal.rows / 2)),
+			);
+		} else if (this.keybindings.matches(data, "tui.select.pageDown")) {
+			this.shellOutputOffset += Math.max(1, Math.floor(this.ui.terminal.rows / 2));
+		}
+		this.ui.requestRender();
+	}
+
+	private followShellOwner(): void {
+		const shell = this.shellStore.snapshot().selected;
+		const owner = shell?.ownership === "owned" ? shell.ownerSessionId : undefined;
+		const record = owner ? this.unifiedIndex.byKey.get(`session:${owner}`) : undefined;
+		if (!record) {
+			this.setStatusMessage("Shell owner is not available in the roster", { tone: "warning" });
+			return;
+		}
+		const summary = summaryForUnifiedRecord(record);
+		this.shellBrowser = undefined;
+		this.shellStore.select(undefined);
+		this.persistentState.scopeFrames = [];
+		this.scopeKey = undefined;
+		this.scopeRootSummary = undefined;
+		this.persistentState.scopeRootSummary = undefined;
+		this.editor.setText("");
+		this.persistentState.query = "";
+		this.selectSummary(summary);
+		this.persistentState.pendingExpandedAncestorSessionIds = getUnifiedSessionAncestorSessionIds(
+			this.unifiedRecords,
+			getAgentsViewSelectionKey(summary),
+			this.unifiedIndex,
+		);
+		this.reconcileCatalogs();
+		if (this.client?.supportsServerCapability?.("saved_session_pages")) {
+			void this.refreshSavedSessions({ preserveStatusOnError: true });
+		}
+	}
+
+	private renderShellBrowser(width: number, height: number): string[] {
+		if (height <= 0) return [];
+		const snapshot = this.shellStore.snapshot();
+		const shells = this.browserShells();
+		const owner = this.shellBrowser?.ownerSessionId;
+		const lines = [`Persistent shells · ${owner ?? "all owners / orphan / unverified"} · ${snapshot.status}`];
+		if (shells.length === 0) {
+			lines.push(
+				snapshot.status === "ready"
+					? "No persistent shells."
+					: `Shell inventory ${snapshot.status}; not a confirmed empty inventory.`,
+			);
+			return lines.slice(0, height);
+		}
+		const selected = snapshot.selected;
+		const index = selected
+			? shells.findIndex((shell) => persistentShellKey(shell) === persistentShellKey(selected))
+			: -1;
+		const listHeight = Math.max(1, Math.floor((height - 3) / 2));
+		const start = Math.max(0, Math.min(shells.length - listHeight, index - Math.floor(listHeight / 2)));
+		for (const shell of shells.slice(start, start + listHeight)) {
+			const marker = selected && persistentShellKey(shell) === persistentShellKey(selected) ? ">" : " ";
+			const group = shell.ownership === "owned" ? `owner ${shell.ownerSessionId}` : shell.ownership;
+			const completion = shell.state === "completed" ? ` · exit ${shell.exitCode} · ${shell.duration}s` : "";
+			lines.push(`${marker} ${group} · ${shell.sessionId}/${shell.shellId} · ${shell.state}${completion}`);
+		}
+		lines.push(`Output: ${snapshot.outputStatus} · Stop: ${snapshot.stopStatus}`);
+		if (snapshot.output !== undefined) {
+			const outputLines = stripVTControlCharacters(snapshot.output)
+				.replace(/\r/g, "")
+				.split("\n")
+				.flatMap((line) => wrapTextWithAnsi(line.replace(/[\p{Cc}]/gu, " "), Math.max(1, width)));
+			const available = Math.max(0, height - lines.length);
+			this.shellOutputOffset = Math.min(this.shellOutputOffset, Math.max(0, outputLines.length - available));
+			lines.push(...outputLines.slice(this.shellOutputOffset, this.shellOutputOffset + available));
+		}
+		return lines.slice(0, height);
+	}
+
 	private isSearchCursorAtEnd(): boolean {
 		const lines = this.editor.getLines();
 		const cursor = this.editor.getCursor();
@@ -1243,6 +1409,7 @@ export class AgentsViewMode implements Component, Focusable {
 	}
 
 	private renderContent(width: number, height: number): string[] {
+		if (this.shellBrowser) return this.renderShellBrowser(width, height);
 		if (height <= 0) {
 			return [];
 		}
@@ -1614,6 +1781,9 @@ export class AgentsViewMode implements Component, Focusable {
 			...(this.anchorSessionId ? [this.anchorSessionId] : []),
 			...(this.scopeKey ? [this.scopeKey.sessionId] : []),
 			...this.heartbeats.map((heartbeat) => heartbeat.job.sessionId),
+			...(this.shellStore?.snapshot().projection.shells ?? []).flatMap((shell) =>
+				shell.ownership === "owned" && shell.ownerSessionId ? [shell.ownerSessionId] : [],
+			),
 		]);
 		const records = filterEmptyAgentsViewSessions(this.scopedRecords, preservedSessionIds, this.unifiedIndex);
 		const page = this.persistentState.savedSessionPage;
@@ -2657,6 +2827,9 @@ export class AgentsViewMode implements Component, Focusable {
 				...(this.persistentState.scopeFrames ?? []).map((frame) => frame.scope.sessionId),
 				...(this.persistentState.pendingExpandedAncestorSessionIds ?? []),
 				...this.heartbeats.map((heartbeat) => heartbeat.job.sessionId),
+				...(this.shellStore?.snapshot().projection.shells ?? []).flatMap((shell) =>
+					shell.ownership === "owned" && shell.ownerSessionId ? [shell.ownerSessionId] : [],
+				),
 				...this.lastListedSummaries.flatMap((session) =>
 					[session.sessionId, session.parentSessionPath, session.rosterParentSessionPath].filter(
 						(id): id is string => id !== undefined,
@@ -2948,6 +3121,9 @@ export class AgentsViewMode implements Component, Focusable {
 			return;
 		}
 		this.stopped = true;
+		this.unsubscribeShellUpdate?.();
+		this.unsubscribeShellUpdate = undefined;
+		this.shellStore?.dispose();
 		this.savedCatalogGeneration += 1;
 		this.heartbeatCatalogGeneration += 1;
 		if (this.savedCatalogReconcileTimer) {
@@ -3204,7 +3380,10 @@ export class AgentsViewMode implements Component, Focusable {
 				: row.summary.statusLabel !== undefined
 					? row.statusLabel
 					: undefined;
-		const activity = [status, row.summary.summary].filter(Boolean).join(" · ");
+		const shellCount = this.shellStore?.snapshot().projection.runningByOwner.get(row.summary.sessionId) ?? 0;
+		const activity = [shellCount > 0 ? `${shellCount} shells` : undefined, status, row.summary.summary]
+			.filter(Boolean)
+			.join(" · ");
 		const cells = [
 			formatTableCell(title, layout.nameWidth),
 			formatTableCell(theme.fg("muted", formatSessionModel(row)), layout.modelWidth),
@@ -3280,10 +3459,23 @@ export class AgentsViewMode implements Component, Focusable {
 
 	private renderDock(width: number): string[] {
 		const safeWidth = Math.max(1, width);
-		return [this.renderHints(safeWidth)].map((line) => this.finalizeRenderedLine(line, safeWidth));
+		const snapshot = this.shellStore?.snapshot();
+		const projection = snapshot?.projection;
+		const shells =
+			projection && snapshot.status !== "idle"
+				? `Shells: ${projection.totalRunning} running · ${projection.orphanRunning} orphan · ${projection.unverifiedRunning} unverified · ${snapshot.status}`
+				: undefined;
+		return [...(shells ? [shells] : []), this.renderHints(safeWidth)].map((line) =>
+			this.finalizeRenderedLine(line, safeWidth),
+		);
 	}
 
 	private renderHints(width: number): string {
+		if (this.shellBrowser)
+			return truncateToWidth(
+				`${keyText("tui.select.up")}/${keyText("tui.select.down")} select · ${keyText("tui.select.confirm")} output · ${keyText("tui.select.pageUp")}/${keyText("tui.select.pageDown")} scroll · ${keyText("app.shells.owner")} owner · ${keyText("app.shells.stop")} stop · ${keyText("app.shells.refresh")} refresh · ${keyText("tui.select.cancel")} back`,
+				width,
+			);
 		if (this.isCtrlCExitHintVisible()) {
 			const clearKey = keyText("app.clear");
 			const hint = clearKey ? `Press ${clearKey} again to exit` : "Press again to exit";
@@ -3311,6 +3503,7 @@ export class AgentsViewMode implements Component, Focusable {
 				? `${this.hiddenSavedSessionCount} older saved · navigate to end for more`
 				: undefined,
 			`${keyText("app.agents.new")} new`,
+			`${keyText("app.shells.open")} shells / ${keyText("app.shells.all")} all shells`,
 		]
 			.filter((hint): hint is string => hint !== undefined)
 			.join("   ");

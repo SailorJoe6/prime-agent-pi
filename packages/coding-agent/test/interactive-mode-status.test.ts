@@ -16,6 +16,8 @@ import type {
 	AgentConnectionSnapshot,
 	AgentConnectionState,
 } from "../src/modes/agent-connection/types.js";
+import type { DaemonPersistentShell } from "../src/modes/daemon/daemon-protocol.js";
+import { SubagentSummaryLine } from "../src/modes/interactive/components/subagent-summary-line.js";
 import type { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 import { QueueSelection } from "../src/modes/interactive/queue-selection.js";
@@ -318,6 +320,7 @@ describe("InteractiveMode connection events", () => {
 			patchConnectionState: vi.fn(),
 			refreshQueueSelectionFromState: vi.fn(),
 			updatePendingMessagesDisplay,
+			startFactoryActivity: vi.fn(),
 			refreshHeartbeatCatalog: vi.fn(async () => {
 				throw new Error("heartbeat unavailable");
 			}),
@@ -1361,6 +1364,126 @@ describe("InteractiveMode Fast mode concurrency", () => {
 			expect(context.agentConnection.setServiceTier).not.toHaveBeenCalled();
 			expect(context.patchConnectionState).not.toHaveBeenCalled();
 			expect(context.showError).toHaveBeenCalledOnce();
+		}
+	});
+});
+
+describe("PAPI-26 durable shell prompt dock", () => {
+	type ShellHarness = {
+		agentConnection: { listPersistentShells?: () => Promise<DaemonPersistentShell[] | undefined> };
+		connectionState: { sessionId: string };
+		subagentSummaryLine: SubagentSummaryLine;
+		stopShellActivity?: () => void;
+		ui: { requestRender(): void };
+		startShellActivity(): void;
+		options: { returnToAgentsView: boolean };
+		returnToAgentsView(request: string): Promise<void>;
+		openScopedAgentsView(): Promise<void>;
+	};
+	const running: DaemonPersistentShell = {
+		sessionId: "owner",
+		shellId: "shell",
+		ownerSessionId: "owner",
+		ownership: "owned",
+		state: "running",
+	};
+	beforeAll(() => initTheme("dark"));
+	afterEach(() => vi.useRealTimers());
+
+	function harness(read?: ShellHarness["agentConnection"]["listPersistentShells"]) {
+		const rendered = createDeferred<void>();
+		const state = Object.create(InteractiveMode.prototype) as ShellHarness;
+		state.agentConnection = { listPersistentShells: read };
+		state.connectionState = { sessionId: "owner" };
+		state.subagentSummaryLine = new SubagentSummaryLine();
+		state.subagentSummaryLine.setOpenable(true);
+		state.ui = { requestRender: () => rendered.resolve() };
+		state.options = { returnToAgentsView: true };
+		state.returnToAgentsView = vi.fn(async () => {});
+		return { state, rendered: rendered.promise, text: () => state.subagentSummaryLine.render(180).join("\n") };
+	}
+
+	test("counts durable pairs while idle and reconciles exits without a kernel or children", async () => {
+		vi.useFakeTimers();
+		let rows = [running, running, { ...running, sessionId: "orphan", ownership: "orphan" as const }];
+		const { state, rendered, text } = harness(async () => rows);
+		try {
+			state.startShellActivity();
+			await rendered;
+			expect(text()).toContain("Shells: 1 running · 1 orphan running");
+			await state.openScopedAgentsView();
+			expect(state.returnToAgentsView).toHaveBeenCalledWith("agents_view");
+			rows = [];
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(text()).not.toContain("Shells:");
+			state.subagentSummaryLine.setSubagentCounts({ total: 1, running: 0, idle: 1, inactive: 0 });
+			await state.openScopedAgentsView();
+			expect(state.returnToAgentsView).toHaveBeenLastCalledWith("scoped_agents_view");
+			expect(text()).not.toContain("orphan");
+		} finally {
+			state.stopShellActivity?.();
+		}
+	});
+
+	test("retains failed refresh counts as stale, not a true empty inventory", async () => {
+		vi.useFakeTimers();
+		let fail = false;
+		const { state, rendered, text } = harness(async () => {
+			if (fail) throw new Error("inventory unavailable");
+			return [running];
+		});
+		try {
+			state.startShellActivity();
+			await rendered;
+			fail = true;
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(text()).toContain("Shells: 1 running");
+			expect(text()).toContain("stale (refresh failed)");
+		} finally {
+			state.stopShellActivity?.();
+		}
+	});
+
+	test("ignores late replies after cleanup and rebind", async () => {
+		vi.useFakeTimers();
+		const pending = createDeferred<DaemonPersistentShell[] | undefined>();
+		const readStarted = createDeferred<void>();
+		const first = harness(() => {
+			readStarted.resolve();
+			return pending.promise;
+		});
+		first.state.startShellActivity();
+		await readStarted.promise;
+		first.state.stopShellActivity?.();
+		first.state.agentConnection = { listPersistentShells: async () => [] };
+		first.state.startShellActivity();
+		await first.rendered;
+		pending.resolve([running]);
+		try {
+			await vi.advanceTimersByTimeAsync(0);
+			expect(first.text()).not.toContain("Shells:");
+			first.state.stopShellActivity?.();
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(first.text()).not.toContain("Shells:");
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			first.state.stopShellActivity?.();
+		}
+	});
+
+	test("degrades unsupported and local connections without repeated requests", async () => {
+		vi.useFakeTimers();
+		const unsupported = harness(async () => undefined);
+		try {
+			unsupported.state.startShellActivity();
+			await unsupported.rendered;
+			expect(unsupported.text()).not.toContain("Shells:");
+			expect(vi.getTimerCount()).toBe(0);
+			const local = harness();
+			local.state.startShellActivity();
+			expect(local.text()).not.toContain("Shells:");
+		} finally {
+			unsupported.state.stopShellActivity?.();
 		}
 	});
 });

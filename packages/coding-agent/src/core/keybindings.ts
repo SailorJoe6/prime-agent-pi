@@ -49,6 +49,11 @@ export interface AppKeybindings {
 	"app.agents.program": true;
 	"app.agents.rename": true;
 	"app.agents.expand": true;
+	"app.shells.open": true;
+	"app.shells.all": true;
+	"app.shells.refresh": true;
+	"app.shells.stop": true;
+	"app.shells.owner": true;
 	"app.tree.foldOrUp": true;
 	"app.tree.unfoldOrDown": true;
 	"app.tree.editLabel": true;
@@ -153,6 +158,11 @@ export const KEYBINDINGS = {
 	"app.agents.program": { defaultKeys: "ctrl+o", description: "Show the program that spawned subagents" },
 	"app.agents.rename": { defaultKeys: "ctrl+r", description: "Rename selected agent session" },
 	"app.agents.expand": { defaultKeys: "alt+right", description: "Expand or collapse selected agent subagents" },
+	"app.shells.open": { defaultKeys: "ctrl+b", description: "Browse selected owner persistent shells" },
+	"app.shells.all": { defaultKeys: "alt+b", description: "Browse all persistent shells" },
+	"app.shells.refresh": { defaultKeys: "ctrl+r", description: "Refresh persistent shell inventory" },
+	"app.shells.stop": { defaultKeys: "ctrl+x", description: "Stop selected verified persistent shell" },
+	"app.shells.owner": { defaultKeys: "right", description: "Select persistent shell owner in the roster" },
 	"app.tree.foldOrUp": {
 		defaultKeys: ["ctrl+left", "alt+left"],
 		description: "Fold tree branch or move up",

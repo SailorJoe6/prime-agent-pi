@@ -29,6 +29,7 @@ import {
 	DaemonCapabilityUnavailableError,
 	type DaemonTransportClient,
 	getDaemonSocketCloseReason,
+	listDaemonPersistentShells,
 } from "../daemon/daemon-client.js";
 import { deserializeDaemonError } from "../daemon/daemon-errors.js";
 import {
@@ -40,6 +41,7 @@ import {
 	type DaemonCommand,
 	type DaemonEventCursor,
 	type DaemonOutbound,
+	type DaemonPersistentShell,
 	type DaemonReplayInfo,
 	type DaemonSessionClosedReason,
 	type DaemonSessionSnapshot,
@@ -578,6 +580,10 @@ export class DaemonAgentConnection implements AgentConnection {
 		// otherwise-recovered session. The bar degrades; the next reconnect or rebind
 		// re-attaches through this same seam.
 		if (this.rosterStore) await this.rosterStore.attach(this.client).catch(() => undefined);
+	}
+
+	async listPersistentShells(): Promise<DaemonPersistentShell[] | undefined> {
+		return listDaemonPersistentShells(this.client);
 	}
 
 	async subscribeAgentRoster(

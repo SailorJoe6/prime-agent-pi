@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { AgentConnectionRlmChildAgentSnapshot } from "../src/modes/agent-connection/types.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import {
 	countRosterSubagentStatuses,
 	countSubtreeSubagentStatuses,
+	SubagentSummaryLine,
 } from "../src/modes/interactive/components/subagent-summary-line.js";
+
+import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 function child(
 	id: string,
@@ -66,5 +69,35 @@ describe("subagent status projections", () => {
 			idle: 1,
 			inactive: 0,
 		});
+	});
+});
+
+describe("PAPI-26 shell-only prompt dock", () => {
+	beforeAll(() => initTheme("dark"));
+
+	it("renders owned, orphan and unverified counts without any child agents", () => {
+		const line = new SubagentSummaryLine();
+		line.setOpenable(true);
+		line.setShellCounts({ running: 2, orphan: 1, unverified: 3, status: "ready" });
+		expect(line.render(160).join("\n")).toContain("Shells: 2 running · 1 orphan running · 3 unverified running");
+		expect(line.isSelectable()).toBe(true);
+		line.setShellCounts({ running: 2, orphan: 1, unverified: 3, status: "error" });
+		expect(line.render(160).join("\n")).toContain("stale (refresh failed)");
+		line.setShellCounts({ running: 0, orphan: 0, unverified: 0, status: "ready" });
+		expect(line.render(160).join("\n")).not.toContain("Shells:");
+		expect(line.isSelectable()).toBe(false);
+		expect(line.render(160).join("\n")).not.toContain("stale");
+	});
+
+	it("keeps picker and in-process navigation boundaries", () => {
+		const line = new SubagentSummaryLine(undefined, undefined, undefined, () => true);
+		line.setOpenable(true);
+		line.setShellCounts({ running: 1, orphan: 0, unverified: 0, status: "ready" });
+		expect(line.isSelectable()).toBe(false);
+		expect(line.render(80)).toEqual([]);
+		const local = new SubagentSummaryLine();
+		local.setShellCounts({ running: 0, orphan: 0, unverified: 0, status: "unavailable" });
+		expect(local.render(80)).toEqual([]);
+		expect(local.isSelectable()).toBe(false);
 	});
 });
