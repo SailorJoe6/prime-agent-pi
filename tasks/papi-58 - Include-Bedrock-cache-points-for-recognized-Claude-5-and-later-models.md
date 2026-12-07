@@ -1,10 +1,10 @@
 ---
 id: PAPI-58
 title: Include Bedrock cache points for recognized Claude 5 and later models
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-07T02:10:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -33,3 +33,11 @@ v0.10.2 extends the Bedrock model match used when converting a request. Pi alrea
 - [ ] #1 In an offline request with a short system prompt and final user message, recognized Claude Sonnet 5 and Opus 10 fixtures receive default cache points at both positions with short retention. Long retention adds the one-hour TTL.
 - [ ] #2 Retention none emits no cache points. Ending on an assistant message adds no final message point. A supported Claude 4 fixture keeps its previous behavior; an unsupported 3.5 Sonnet fixture gains no point. No request is sent.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Extend `supportsPromptCaching` in `packages/ai/src/providers/amazon-bedrock.ts` using the pinned upstream Bedrock converter as the reference. Use the existing normalized model ID and display-name candidates and recognize the numeric major generation after `claude-<family>-` for Fable, Mythos, Opus, Sonnet and Haiku, enabling cache points at generation 5 or later (including two-digit generations). Keep the current Claude 4, 3.7 Sonnet, 3.5 Haiku and force-override behavior. Do not change cache-point placement, retention, or routing.
+2. In the existing `bedrock-thinking-payload.test.ts` suite, capture the outbound request shape before transport with a mocked Bedrock client. For Sonnet 5 and Opus 10, assert that short retention appends a default cache point after the short system text and at the end of the final user message, with no explicit TTL; long retention adds the one-hour TTL to both. Use the model ID and normalized display-name paths. Assert that `none` emits no cache points and a final assistant message gets no final-message cache point while eligible system caching remains. Keep a supported Claude 4 control and an unsupported Claude 3.5 Sonnet control. No AWS requests or credentials; the assertions prove request shape only.
+3. Show the new positive cases fail without the eligibility change, then run the modified Vitest file directly from `packages/ai` and `npm run check` (including test policy). Add a short `packages/ai/.changes/` fragment for the adapter change. No catalog, signing, credential-profile, billing, or service-side work.
+<!-- SECTION:PLAN:END -->
