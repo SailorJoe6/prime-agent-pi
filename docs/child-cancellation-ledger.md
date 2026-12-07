@@ -16,7 +16,10 @@ The current implementation records explicit deletion of a live in-process
 through `cancelRlmChildRun` records `user_cancel` after the child's asynchronous
 abort succeeds. Its boolean result reports admission, not confirmation. While
 abort is pending, terminal outcomes wait; a refused abort restores the prior
-live status without a cancellation claim, so callers can retry. A later parent
+live status without a cancellation claim, so callers can retry. Cancellation
+admitted during runtime startup waits for the actual child to be published and
+uses its first abort result. A refused late abort allows the original task to
+start and remains retryable through the same child handle. A later parent
 abort or update restart takes precedence over that pending explicit request.
 Explicit cancellation also follows live descendants, including descendants
 retained under a completed child. Each confirmed descendant abort records
@@ -48,8 +51,9 @@ Parent-kill recording covers the daemon's successful worker-local child-close
 path. A supervisor forwarding receipt or forced worker stop is not cancellation
 confirmation. Cancellation admitted before a child runtime exists has neither
 a durable child identity nor a confirmed abort at admission, so it writes no
-cancellation record then. Recording after a late runtime becomes available
-remains follow-up; no child identity or confirmation is fabricated. Generic
+cancellation record then. Successful late publication records cancellation only
+after the first actual abort fulfills, using the original spawn request and
+durable child identity. Failed startup without publication records none. Generic
 disposal, daemon restart, and update are not evidence of a parent cancellation
 and do not emit it. This does not establish full
 upstream cancellation parity or change the daemon protocol or Python APIs.

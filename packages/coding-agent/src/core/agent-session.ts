@@ -11647,7 +11647,7 @@ export class AgentSession {
 		}
 		const previousStatus = run.status;
 		const previousError = run.error;
-		const child = run.session;
+		let child = run.session;
 		run.status = "cancelled";
 		run.error = reason;
 		const confirm = () => {
@@ -11661,10 +11661,21 @@ export class AgentSession {
 				);
 			}
 		};
-		if (semanticReason && child) {
-			// Keep publication and settlement reversible until the abort promise confirms.
+		if (semanticReason) {
+			if (!child) {
+				if (this._sessionInputPumpSuspended) this._abandonRlmRunForQuiescence(run);
+				run.abort();
+			}
+			// A queued cancellation joins the first actual abort once the child is published.
 			run.cancellation = Promise.resolve()
-				.then(() => child._abortRlmChildWithSemanticReason(semanticReason))
+				.then(async () => {
+					if (!child) {
+						await run.publication.promise;
+						child = run.session;
+					}
+					if (!child) throw new Error("RLM child unavailable after publication");
+					await child._abortRlmChildWithSemanticReason(semanticReason);
+				})
 				.then(
 					() => {
 						run.cancellation = undefined;
@@ -11673,6 +11684,7 @@ export class AgentSession {
 					() => {
 						run.cancellation = undefined;
 						if (
+							child &&
 							!run.detachedDeletion &&
 							run.error === reason &&
 							!run.abandonedForQuiescence &&
@@ -13176,13 +13188,12 @@ export class AgentSession {
 
 		const publishChildSession = (child: AgentSession) => {
 			childSession = child;
-			if (this._activeRlmChildRuns.get(run.id) !== run) return;
+			if (this._activeRlmChildRuns.get(run.id) !== run || run.session === child) return;
 			run.session = child;
 			run.abort = () => void child.abort();
 			run.publication.resolve();
-			// Cancellation may have been admitted while runtime construction was
-			// blocked and run.abort was still a no-op.
-			if (run.status === "cancelled") run.abort();
+			// Explicit cancellation owns its first abort promise, including late publication.
+			if (run.status === "cancelled" && !run.cancellation) run.abort();
 		};
 		const subagentOptions: CreateRlmSubagentRuntimeOptions = {
 			...this._createRlmSubagentRuntimeOptions({
@@ -13268,6 +13279,8 @@ export class AgentSession {
 					releaseReservedSessionName();
 				}
 				const child = childRuntime.session;
+				if (run.cancellation && !run.session) publishChildSession(child);
+				await run.cancellation;
 				if (run.status === "cancelled") throw new Error(run.error ?? "RLM child cancelled");
 				if (child.sessionName !== sessionName) child.setSessionName(sessionName);
 				publishChildSession(child);
@@ -13423,8 +13436,10 @@ export class AgentSession {
 					}
 				}
 			} catch (error) {
-				await run.cancellation;
 				const runError = error instanceof Error ? error : new Error(String(error));
+				// Failed construction must release a queued cancellation waiting for publication.
+				if (!run.session) run.publication.reject(runError);
+				await run.cancellation;
 				run.publication.reject(runError);
 				if (run.status !== "cancelled") {
 					run.status = "error";
