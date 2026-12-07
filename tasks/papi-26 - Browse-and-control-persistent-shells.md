@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T12:12:00Z'
+updated_date: '2026-12-07T12:23:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -17,6 +17,13 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - docs/persistent-shell-worker.md
+modified_files:
+  - prime-agent-runtime/src/rlm/_persistent_shell.py
+  - prime-agent-runtime/src/rlm/persistent_shell.py
+  - prime-agent-runtime/test/test_persistent_shell.py
+  - docs/persistent-shell-worker.md
+  - packages/coding-agent/.changes/papi-26-shell-inventory.md
 type: feature
 ordinal: 26000
 ---
@@ -52,3 +59,17 @@ Use upstream 69a826f98 for behavior and PAPI-25 for Pi identity. Keep this to lo
 - Under an actual grant, perform only the permitted native update, publication and readback. Report the result and wait for owner verification and explicit window release before resuming that writer's code/tests. Do not hold a slot through that writer's implementation or tests, or freeze unrelated work.
 - If canonical bookkeeping is due without permission, report and propose it, then wait before writing. Reads and safe synchronization under the normal workflow remain permitted. Mandatory bookkeeping does not supply write authority.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Slice 1 — read-only runtime inventory/output bridge (code 6306b6b6fcb20a41cda2f46b4ef2183662e308bd).
+
+Implemented private `python -m rlm._persistent_shell --inventory ABSOLUTE_ROOT SESSION_ID` and `--output ABSOLUTE_ROOT SESSION_ID SHELL_ID` reads. Inventory projects durable IDs and sampled running/completed/unavailable state without starting a session kernel. Live reads use existing worker HMAC authentication; completed reads preserve the original result output boundary. Metadata-only inventory avoids scanning completed output. Responses exclude private request/endpoint/token fields and fail generically for unavailable selected records, relative roots and directory read failures. Fixed the concrete output completion race and rejected non-regular completed output records. Public Python callers, legacy records, positional worker launch, daemon protocol and startup are unchanged.
+
+Validation (macOS arm64, Python 3.11.11): `cd prime-agent-runtime && uv run python -m unittest test.test_persistent_shell -v` passed 10/10. All 10 cases passed serial shuffled seeds 17, 43, 91 using random.Random(seed).shuffle over loader test names, stopping on first failed seed. Five disposable-source negative controls failed their intended assertions: empty inventory, bypassed worker authentication, removed post-auth completion boundary, removed regular-output check, removed absolute-root check. `npm run check` passed including test-policy, types, installer, 31 push-guard cases and browser-smoke, with no formatting fixes. Exact logs and shuffle runner: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-validation-kqm1azkv.
+
+Read-only independent review found two concrete edges (relative-root acceptance and non-regular output metadata); both were fixed and covered before the final full-file/seed/check runs. Documentation: docs/persistent-shell-worker.md, section PAPI-26 read-only runtime bridge. No runtime activation or release.
+
+Remaining: daemon discovery and durable owner/orphan joins, negotiated daemon list/output/stop, exact authenticated stop control, common roster/dock projection and navigation, exit refresh without a live kernel, deduplication and old/new daemon compatibility tests. The private bridge authenticates serially with the existing per-endpoint five-second failure bound; it must not become an interactive startup dependency. No task AC is marked complete by this foundational slice. Status stays In Progress; no full-task candidate or Final Summary claim.
+<!-- SECTION:NOTES:END -->
