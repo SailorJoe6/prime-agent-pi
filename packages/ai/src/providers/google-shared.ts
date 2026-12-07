@@ -1,7 +1,24 @@
 /** Shared utilities for Google Generative AI and Vertex providers. */
 
-import { type Content, FinishReason, FunctionCallingConfigMode, type Part } from "@google/genai";
-import type { Context, ImageContent, Model, StopReason, TextContent, ThinkingBudgets, Tool } from "../types.js";
+import {
+	type Content,
+	FinishReason,
+	FunctionCallingConfigMode,
+	type Part,
+	ThinkingLevel as SdkThinkingLevel,
+	type ThinkingConfig,
+} from "@google/genai";
+import { getSupportedThinkingLevels } from "../models.js";
+import type {
+	Context,
+	ImageContent,
+	Model,
+	ModelThinkingLevel,
+	StopReason,
+	TextContent,
+	ThinkingBudgets,
+	Tool,
+} from "../types.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { transformMessages } from "./transform-messages.js";
 
@@ -9,6 +26,43 @@ type GoogleApiType = "google-generative-ai" | "google-vertex";
 
 /** Thinking level values accepted by Gemini 3 models. */
 export type GoogleThinkingLevel = "THINKING_LEVEL_UNSPECIFIED" | "MINIMAL" | "LOW" | "MEDIUM" | "HIGH";
+
+/** Gemini 1/2 use budgets even if catalog metadata also supplies level names. */
+export function usesGoogleThinkingLevels(model: Model<GoogleApiType>): boolean {
+	return !/gemini-[12](?:\.\d+)?(?:-|$)/i.test(model.id);
+}
+
+function mappedThinkingLevel(model: Model<GoogleApiType>, effort: ModelThinkingLevel): GoogleThinkingLevel | undefined {
+	switch (model.thinkingLevelMap?.[effort]?.toUpperCase()) {
+		case "MINIMAL":
+			return "MINIMAL";
+		case "LOW":
+			return "LOW";
+		case "MEDIUM":
+			return "MEDIUM";
+		case "HIGH":
+			return "HIGH";
+		default:
+			return undefined;
+	}
+}
+
+export function getGoogleThinkingLevel(effort: ModelThinkingLevel, model: Model<GoogleApiType>): GoogleThinkingLevel {
+	const mapped = mappedThinkingLevel(model, effort);
+	if (mapped) return mapped;
+	const lowEffort = effort === "minimal" || effort === "low";
+	if (/gemma-?4/i.test(model.id)) return lowEffort ? "MINIMAL" : "HIGH";
+	if (/gemini-3(?:\.\d+)?-pro/i.test(model.id)) return lowEffort ? "LOW" : "HIGH";
+	return lowEffort ? "LOW" : effort === "medium" ? "MEDIUM" : "HIGH";
+}
+
+export function getGoogleDisabledThinkingConfig(model: Model<GoogleApiType>): ThinkingConfig {
+	if (!usesGoogleThinkingLevels(model)) return { thinkingBudget: 0 };
+	const minimum = getSupportedThinkingLevels(model).find((level) => level !== "off");
+	const mapped = minimum ? mappedThinkingLevel(model, minimum) : undefined;
+	const level = mapped ?? (/gemma-?4/i.test(model.id) ? "MINIMAL" : "LOW");
+	return { thinkingLevel: SdkThinkingLevel[level] };
+}
 
 type GoogleBudgetThinkingLevel = "minimal" | "low" | "medium" | "high";
 

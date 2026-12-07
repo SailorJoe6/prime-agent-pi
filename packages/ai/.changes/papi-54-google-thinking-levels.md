@@ -1,0 +1,1 @@
+- Fixed Google and Vertex thinking controls for newer Gemini models and aliases using supported model levels while retaining legacy thinking budgets.
