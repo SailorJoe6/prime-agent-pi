@@ -1,10 +1,10 @@
 ---
 id: PAPI-45
 title: Make bundled search availability follow selected credentials
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-07T04:40:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -32,3 +32,12 @@ v0.10.2 follow credential availability; new-session skill gate/settings. This is
 - [ ] #2 Explicit enable/disable wins in both cases.
 - [ ] #3 A user’s same-name skill retains precedence.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. At session resource loading, treat an unset merged `bundledSkills.websearch` as automatic, not as explicit `true`. Keep existing global/project settings precedence, both explicit boolean values, and the broader built-in/no-skills controls. Apply the decision only to the bundled `websearch/SKILL.md` entry in `DefaultPackageManager`; do not filter by name after merging discovered skills or change project/user skill precedence. Use the existing resource-loader wiring rather than a new service or settings write.
+2. Use the existing Serper credential selection behavior as the source of availability. The code in `AgentSession._addWebsearchKeyEnv` currently prefers nonblank ambient `SERPER_API_KEY`, else checks the active model registry's `serper` API-key slot and trims the existing `resolveConfigValue` result. Share the relevant internal resolution rather than independently parsing auth files or changing source precedence, stored-key resolution semantics, login, or per-kernel key injection. Keep selection lazy when an explicit setting or broad skill opt-out settles the gate; expose only availability to discovery, never key material in prompts, diagnostics or settings. Wire the session's selected auth context into default discovery before `reload()` in `createAgentSessionServices` (CLI/daemon startup and `/new` rebuild through the runtime factory) and the default SDK `createAgentSession` path. Leave caller-supplied loader behavior and unrelated skills/MCP/Eco unchanged. Reevaluate at fresh session build, not by mutating a running session.
+3. Add offline regressions at the real session-build/resource discovery boundary using temporary auth/settings/skill fixtures and controlled environment. Observe the loaded skill by origin/path: unset setting with absent or blank credentials omits the bundled skill; synthetic ambient and stored Serper credentials each include it without relying on Eco. Cover explicit `true` with no key and explicit `false` with a key, the other two boolean/key combinations, and a same-name user skill with automatic gating both on and off. Verify a newly built session sees changed fixture availability; preserve the existing env-before-stored behavior and injection only when a search skill is loaded. Avoid live requests, live credentials and external credential commands. Update existing test fixtures that intend to test a bundled collision so the bundled skill is genuinely present. Prove the new assertions fail on the old always-on behavior and on targeted breaks to explicit precedence and collision handling. Run each modified coding-agent suite directly, then `npm run check` and `npm run check:test-policy`.
+4. Update the settings/skills docs to explain automatic behavior, explicit overrides, and when a new session applies the decision. Add a coding-agent changelog fragment. Use upstream `75ec606` for the behavior reference, not as a requirement to copy its Rust implementation or its earlier opt-in/settings-write approach.
+<!-- SECTION:PLAN:END -->
