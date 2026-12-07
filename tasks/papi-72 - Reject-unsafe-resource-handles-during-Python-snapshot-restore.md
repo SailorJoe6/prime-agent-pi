@@ -1,10 +1,10 @@
 ---
 id: PAPI-72
 title: Reject unsafe resource handles during Python snapshot restore
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06T17:03:00Z'
-updated_date: '2026-12-07T15:22:00Z'
+updated_date: '2026-12-07T15:43:00Z'
 labels: []
 dependencies: []
 references:
@@ -33,9 +33,9 @@ Use one existing repl.py implementor coordinated with PAPI-70 to avoid overlappi
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A disposable child-kernel regression reproduces raw-descriptor restore false success and subsequent liveness failure without the guard, then proves rejection/reporting and working next execution with the guard; all processes and descriptors are closed in finally.
-- [ ] #2 Off-cell completed bash process handles, including nested handles, are not falsely saved/restored as safe bindings; unsupported handles have truthful actionable reporting, without inferring a restore outcome from snapshot-only evidence.
-- [ ] #3 Ordinary safe bindings and supported handle behavior stay correct; named-file data-loss protection is covered distinctly under PAPI-70, modified tests and required checks pass, and combined exact-source review records both evidence sets.
+- [x] #1 A disposable child-kernel regression reproduces raw-descriptor restore false success and subsequent liveness failure without the guard, then proves rejection/reporting and working next execution with the guard; all processes and descriptors are closed in finally.
+- [x] #2 Off-cell completed bash process handles, including nested handles, are not falsely saved/restored as safe bindings; unsupported handles have truthful actionable reporting, without inferring a restore outcome from snapshot-only evidence.
+- [x] #3 Ordinary safe bindings and supported handle behavior stay correct; named-file data-loss protection is covered distinctly under PAPI-70, modified tests and required checks pass, and combined exact-source review records both evidence sets.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -54,4 +54,12 @@ Use one existing repl.py implementor coordinated with PAPI-70 to avoid overlappi
 Maintenance reconciliation (historical evidence; no tests rerun): resource-only candidate 7b575c68dc0fd6cb5cd0dd18b13a682bda8f526c was integrated by merge 8119ff0ed07e0dda1fba42786f5857046f821a49. /tmp/papi-72-only-implementation-evidence/PROTOCOL-REPORT.md records final-source validation: 126 runtime tests, 29 focused tests under each of seeds 17/41/103, npm run check and check:test-policy passed historically. These are reported historical results, not fresh maintenance executions. Earlier d80 candidate and PAUSED checkpoint are superseded historical evidence, not the integrated review target.
 
 PAPI-70 named-file data-loss protection is separate from this resource-only correction. Older combined-scope wording in AC #3 remains unresolved here; this note does not amend or accept any AC. Status remains In Progress with all three ACs unchecked. Integration and focused evidence do not establish whole-release qualification, current PAPI-80/0.10.1 qualification, release publication or runtime activation.
+
+Current parent acceptance disposition: Root reviewed the complete task and retained initial/final reports, the coordinator semantic acceptance at 2026-12-06T18:45:54.585Z, independent review CLEAR and published integration records. Root accepts AC1-3 for integrated resource-only candidate 7b575c68dc0fd6cb5cd0dd18b13a682bda8f526c via 8119ff0ed07e0dda1fba42786f5857046f821a49. AC3 is satisfied by the integrated reviewed safe-binding evidence with named-file protection covered distinctly under separately Done PAPI-70; no P70 behavior is added to the resource-only scope. This current disposition supersedes the earlier unresolved maintenance assessment without deleting its history. Historical test/check results were not rerun. This closes the source task only; it does not establish current 0.10.1 whole qualification, release publication or runtime activation.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Completed the reviewed resource-only raw-descriptor/BashHandle snapshot and restore correction at 7b575c68dc0fd6cb5cd0dd18b13a682bda8f526c, integrated via 8119ff0ed07e0dda1fba42786f5857046f821a49. Root accepted all three ACs from retained red/green, safe-binding and integration evidence; PAPI-70 named-file protection remains separate. No tests rerun or current whole-release qualification claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
