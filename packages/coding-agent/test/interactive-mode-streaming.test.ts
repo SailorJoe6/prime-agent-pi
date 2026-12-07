@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { type AssistantMessage, fauxAssistantMessage, fauxToolCall, type Usage } from "@earendil-works/pi-ai";
-import { Container, getKeybindings, type MarkdownTheme, setKeybindings, type TUI } from "@earendil-works/pi-tui";
+import { Container, getKeybindings, type MarkdownTheme, setKeybindings, Text, type TUI } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { Type } from "typebox";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -11,13 +11,14 @@ import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
 import type { ReadonlyFooterDataProvider } from "../src/core/footer-data-provider.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { FileEntry } from "../src/core/session-manager.js";
+import { createEditToolDefinition } from "../src/core/tools/edit.js";
 import { InProcessAgentConnection } from "../src/modes/agent-connection/in-process-agent-connection.js";
 import type { AgentConnectionSessionEvent } from "../src/modes/agent-connection/index.js";
 import { AgentActivityTracker } from "../src/modes/interactive/agent-activity.js";
 import type { AssistantMessageComponent } from "../src/modes/interactive/components/assistant-message.js";
 import type { FileChangeSummary } from "../src/modes/interactive/components/edit-summary.js";
 import { FooterComponent } from "../src/modes/interactive/components/footer.js";
-import type { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.js";
+import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 import { createInteractiveModeUiServices } from "../src/modes/interactive/interactive-mode-services.js";
 import { getMarkdownTheme, initTheme, onThemeChange, stopThemeWatcher } from "../src/modes/interactive/theme/theme.js";
@@ -350,3 +351,97 @@ test.each([
 		}
 	},
 );
+
+test.each([
+	{ name: "bash", args: { command: "echo quiet" } },
+	{ name: "edit", args: { path: "quiet.txt", edits: [{ oldText: "old", newText: "new" }] } },
+	{ name: "ipython", args: { code: `await quiet_operation("${"x".repeat(160)}")` } },
+])("PAPI-33 keeps staggered $name clocks independent and settles only the finished card", async ({ name, args }) => {
+	const previousKeys = getKeybindings();
+	try {
+		initTheme("dark");
+		setKeybindings(new KeybindingsManager());
+		vi.useFakeTimers({ toFake: ["performance"] });
+		const mode = createFakeInteractiveModeThis();
+		Object.assign(mode, { startedToolCalls: new Set<string>(), settledToolsAwaitingResult: new Map() });
+		const definition = name === "edit" ? createEditToolDefinition("/tmp") : undefined;
+		const first = new ToolExecutionComponent(name, "first", args, {}, definition, mode.ui, "/tmp");
+		const second = new ToolExecutionComponent(name, "second", args, {}, definition, mode.ui, "/tmp");
+		for (const [id, card] of [
+			["first", first],
+			["second", second],
+		] as const) {
+			mode.pendingTools.set(id, card);
+			mode.chatContainer.addChild(card);
+		}
+		const handleEvent = (InteractiveMode.prototype as unknown as { handleEvent: HandleEvent }).handleEvent;
+		const start = (id: string) =>
+			handleEvent.call(mode, { type: "tool_execution_start", toolCallId: id, toolName: name, args });
+		const row = (card: ToolExecutionComponent) => stripAnsi(card.render(80)[0]);
+		expect(row(second)).not.toMatch(/running.*\d+\.\ds/);
+		await start("first");
+		vi.advanceTimersByTime(1_000);
+		await start("second");
+		vi.advanceTimersByTime(500);
+		expect(row(first)).toMatch(/running.*1\.5s/);
+		expect(row(second)).toMatch(/running.*0\.5s/);
+		// Partial output must not reset either call's start.
+		await handleEvent.call(mode, {
+			type: "tool_execution_update",
+			toolCallId: "first",
+			toolName: name,
+			args,
+			partialResult: { content: [{ type: "text", text: "partial" }], details: {} },
+		});
+		expect(row(first)).toMatch(/running.*1\.5s/);
+		await handleEvent.call(mode, {
+			type: "tool_execution_end",
+			toolCallId: "first",
+			toolName: name,
+			isError: false,
+			result: { content: [], details: { status: "ok", durationMs: 125 } },
+		});
+		const settled = row(first);
+		expect(settled).not.toContain("running");
+		if (name === "ipython") {
+			// The completed layout intentionally leaves the supplied duration after the preview.
+			expect(stripAnsi(first.render(300).join("\n"))).toContain("125ms");
+		} else if (name === "bash") {
+			expect(settled).toContain("done");
+		} else {
+			expect(stripAnsi(first.render(80).join("\n"))).toContain("quiet.txt");
+		}
+		vi.advanceTimersByTime(2_000);
+		expect(row(first)).toBe(settled);
+		expect(row(second)).toMatch(/running.*2\.5s/);
+	} finally {
+		vi.useRealTimers();
+		setKeybindings(previousKeys);
+		vi.restoreAllMocks();
+	}
+});
+
+test("PAPI-33 leaves a custom edit shell unchanged while running", () => {
+	initTheme("dark");
+	const mode = createFakeInteractiveModeThis();
+	const card = new ToolExecutionComponent(
+		"edit",
+		"custom",
+		{},
+		{},
+		{
+			name: "edit",
+			label: "Custom edit",
+			description: "Custom renderer",
+			parameters: {},
+			renderShell: "self",
+			renderCall: () => new Text("Custom edit view", 0, 0),
+		},
+		mode.ui,
+		"/tmp",
+	);
+	const queued = card.render(80);
+	expect(stripAnsi(queued.join("\n"))).toContain("Custom edit view");
+	card.markExecutionStarted();
+	expect(card.render(80)).toEqual(queued);
+});

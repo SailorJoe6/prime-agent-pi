@@ -1,6 +1,6 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
-import { type Component, Container, Image, Text, type TUI } from "@earendil-works/pi-tui";
+import { type Component, Container, Image, Text, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import type { ToolDefinition, ToolRenderContext, ToolRenderResultOptions } from "../../../core/extensions/types.js";
 import type { KernelSentAgentMessage } from "../../../core/kernel/index.js";
 import { createBashToolDefinition } from "../../../core/tools/bash.js";
@@ -378,7 +378,10 @@ export class ToolExecutionComponent extends Container {
 		if (this.isStatusAnimating() && !this.usesSelfRenderShell()) {
 			this.contentPanel.setHeader(this.panelHeader());
 		}
+		const editTiming =
+			this.isBuiltInEditTool() && this.usesSelfRenderShell() && this.isStatusAnimating() && !this.interrupted;
 		const lines = super.render(width);
+		if (editTiming) lines.unshift(truncateToWidth(` ${this.panelHeader()}`, width, ""));
 		// The header row toggles only this component: panel header line for the
 		// default shell, the fixed summary line for self-rendered ipython cells.
 		// That ipython shell prepends a blank row, so aggregated child regions
@@ -387,7 +390,10 @@ export class ToolExecutionComponent extends Container {
 		this.clickRegions =
 			lines.length > 0
 				? [
-						...this.clickRegions.map((region) => ({ ...region, line: region.line + leadingBlank })),
+						...this.clickRegions.map((region) => ({
+							...region,
+							line: region.line + leadingBlank + (editTiming ? 1 : 0),
+						})),
 						{ line: leadingBlank, col: 0, width, height: 1, onClick: () => this.setExpanded(!this.expanded) },
 					]
 				: [];

@@ -1,0 +1,1 @@
+- Added elapsed time to running built-in edit cards while preserving their completed layout.
