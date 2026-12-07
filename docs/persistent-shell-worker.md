@@ -353,7 +353,13 @@ Inventory uses the existing app-managed persistent-shell records and the private
 runtime bridge. It associates owners by durable session ID, including saved or
 idle owners, without opening a session kernel. Discovery follows the daemon's
 configured saved-session artifact root and the existing nested RLM child layout,
-not caller-supplied filesystem paths. It does not bootstrap or install Python;
+not caller-supplied filesystem paths. Shell discovery, owner joins, output and
+stop share the same selected catalog: an explicit configured session directory,
+or the session directory resolved for the configured agent directory. A custom
+agent directory does not silently fall back to the ambient agent catalog. The
+app-managed bridge runs with Python isolated mode (`-I`), retaining the selected
+interpreter’s installed runtime while excluding ambient `PYTHONPATH`, user-site
+packages and the working directory from import lookup. It does not bootstrap or install Python;
 explicit reads fail if the configured runtime is unavailable. A verified record
 without a known owner is an orphan. Unavailable records are not proof of a live orphan. Route IDs,
 labels, cwd and numeric process IDs are not shell ownership or control authority.
@@ -503,10 +509,18 @@ named row.
 running app-managed shell through the existing negotiated stop helper. It does
 not stop a session or accept a PID. Escape returns to the session roster.
 
+Shell rows put the shell ID and state before owner metadata so jobs remain
+distinguishable at normal terminal widths. Following an owner clears the local
+scope and resolves the exact durable owner in the global roster, including an
+unloaded saved owner. It does not open chat or hydrate a kernel.
+
 Inventory refresh runs in the background while the view is open, without
 starting a session kernel or delaying interactive startup. A successful empty
 inventory clears counts; a failed refresh retains prior information with a
-failure indication rather than presenting it as current empty state. Older
+failure indication rather than presenting it as current empty state. An initial
+dock failure also shows an unavailable notice; a confirmed empty inventory stays
+quiet. Valid selected output remains visible across unchanged inventory refreshes,
+while selection changes and late replies retain their identity fences. Older
 daemons without the optional capabilities leave shell features unavailable
 locally. Output and stop requests capture exact durable identity; late replies
 cannot switch the selected target. A stop transport failure is not automatically
@@ -543,3 +557,25 @@ failed-versus-empty refresh, hidden idle owners and old-daemon degradation.
 They do not prove a live GUI/daemon integration or repeat the worker process
 stop proof; that earlier slice has separate evidence above. No live runtime
 activation/restart, release, Backlog mutation or full-task acceptance is claimed.
+
+### Defensive revision validation
+
+A later offline revision kept shell identity/state visible at 80 columns, followed
+out-of-scope idle and saved owners without opening chat, retained selected output
+through unchanged refresh, exposed initial dock failure, and bound shell actions
+to the configured catalog. Its bridge uses isolated Python imports. A positive
+origin fixture observes the installed checkout runtime and standard library in
+the real bridge process, without placing import payloads in ambient directories.
+The catalog socket fixture uses benign completed records and a bridge stub; it
+proves root selection, not a new live-stop integration.
+
+All ten focused suites passed 427 tests directly and under sequential shuffle
+seeds `2631` and `2632`. These include all six modified test files plus the
+existing client, protocol, connection and keybinding suites. Benign disposable
+source controls failed when the corresponding behavior was removed; production
+source was not reverted. One import-control copy initially lacked sibling source
+aliases and failed before test assertions. Final repository checks and complete
+commands, outputs and controls are recorded at
+`/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-defensive-validation-37x__3kr`.
+This remains offline macOS arm64 / Node 25.6.0 evidence, not live activation,
+release, cross-platform proof or full-task acceptance. No Backlog write occurred.

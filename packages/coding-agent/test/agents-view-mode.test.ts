@@ -3381,6 +3381,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 		const refresh = vi.spyOn(store, "refresh");
 		const read = vi.spyOn(store, "readSelected");
 		const stop = vi.spyOn(store, "stopSelected");
+		const owner = vi.spyOn(view as unknown as { followShellOwner(): Promise<void> }, "followShellOwner");
 		return {
 			view,
 			client,
@@ -3394,11 +3395,11 @@ describe("PAPI-26 agents view persistent shells", () => {
 				failed = value;
 			},
 			refresh: () => invoke("refreshPersistentShells", view) as Promise<void>,
-			key: async (key: string, action?: "refresh" | "read" | "stop") => {
+			key: async (key: string, action?: "refresh" | "read" | "stop" | "owner") => {
 				view.handleInput(key);
-				if (action) await { refresh, read, stop }[action].mock.results.at(-1)!.value;
+				if (action) await { refresh, read, stop, owner }[action].mock.results.at(-1)!.value;
 			},
-			render: () => stripAnsi(view.render(180).join("\n")),
+			render: (width = 180) => stripAnsi(view.render(width).join("\n")),
 			dock: () => stripAnsi((invoke("renderDock", view, 240) as string[]).join("\n")),
 		};
 	}
@@ -3436,8 +3437,8 @@ describe("PAPI-26 agents view persistent shells", () => {
 					.find((line) => line.includes("idle-owner")),
 			).toContain("1 shells");
 			await h.key("\x1bb", "refresh");
-			expect(h.render()).toContain("orphan · lost/three");
-			expect(h.render()).toContain("unverified · unknown/four");
+			expect(h.render()).toContain("three · running · orphan · lost");
+			expect(h.render()).toContain("four · running · unverified · unknown");
 			await h.key("\r", "read");
 			expect(h.render()).toContain("output-saved-owner-one");
 			await h.key("\x18", "stop");
@@ -3446,7 +3447,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 				sessionId: "saved-owner",
 				shellId: "one",
 			});
-			expect(h.render()).toContain("saved-owner/one · running");
+			expect(h.render()).toContain("one · running · owner saved-owner");
 			expect(h.render()).toContain("Stop: stopped");
 			await h.key("\x1b[B");
 			expect(h.render()).not.toContain("output-saved-owner-one");
@@ -3458,8 +3459,8 @@ describe("PAPI-26 agents view persistent shells", () => {
 			await h.key("\x1b[C");
 			expect(h.render()).not.toContain("Persistent shells");
 			await h.key("\x02", "refresh");
-			expect(h.render()).toContain("saved-owner/one");
-			expect(h.render()).not.toContain("idle-owner/two");
+			expect(h.render()).toContain("one · running · owner saved-owner");
+			expect(h.render()).not.toContain("two · running · owner idle-owner");
 			await h.key("\x1b");
 			const viewRows = Reflect.get(h.view, "rows") as AgentsViewRow[];
 			expect(viewRows[Reflect.get(h.view, "selectedIndex") as number]?.summary.sessionId).toBe("saved-owner");
@@ -3662,4 +3663,136 @@ describe("PAPI-26 agents view persistent shells", () => {
 			invoke("finish", h.view, { type: "exit" });
 		}
 	});
+	it("PAPI-26 keeps two job identities and their states readable at 80 columns with exact selected output", async () => {
+		const ownerId = "11111111-2222-3333-4444-555555555555";
+		const firstId = "aaaaaaaa-bbbb-cccc-dddd-111111111111";
+		const secondId = "aaaaaaaa-bbbb-cccc-dddd-222222222222";
+		const h = fixture([
+			shell(ownerId, firstId),
+			shell(ownerId, secondId, { state: "completed", exitCode: 0, duration: 2 }),
+		]);
+		try {
+			await h.refresh();
+			await h.key("\x1bb", "refresh");
+			const rendered = h.render(80).split("\n");
+			expect(rendered.find((line) => line.includes(firstId))).toContain("running");
+			expect(rendered.find((line) => line.includes(secondId))).toContain("completed");
+			await h.key("\r", "read");
+			expect(h.render(80)).toContain(`output-${ownerId}-${firstId}`);
+			await h.key("\x1b[B");
+			await h.key("\r", "read");
+			expect(h.render(80)).toContain(`output-${ownerId}-${secondId}`);
+			expect(
+				h.request.mock.calls
+					.filter(([command]) => command.type === "get_persistent_shell_output")
+					.map(([command]) => command),
+			).toEqual([
+				{ type: "get_persistent_shell_output", sessionId: ownerId, shellId: firstId },
+				{ type: "get_persistent_shell_output", sessionId: ownerId, shellId: secondId },
+			]);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
+	it.each(["idle", "saved"] as const)(
+		"PAPI-26 follows the exact out-of-scope %s owner into the global roster without opening chat",
+		async (kind) => {
+			const root = summary({ sessionId: "scope-root", sessionName: "scope root" });
+			const child = summary({
+				id: "scope-child",
+				activeSessionId: "scope-child",
+				sessionId: "scope-child",
+				sessionName: "scope child",
+				parentActiveSessionId: root.activeSessionId,
+				runtimeKind: "subagent",
+			});
+			const context = summary({
+				id: "global-context",
+				activeSessionId: "global-context",
+				sessionId: "global-context",
+				sessionName: "global context",
+				sessionFile: "/tmp/global-context.jsonl",
+			});
+			const targetId = `${kind}-durable-owner`;
+			const target = summary({
+				id: "target-runtime",
+				activeSessionId: "target-runtime",
+				sessionId: targetId,
+				sessionName: "exact target owner",
+				sessionFile: `/tmp/${targetId}.jsonl`,
+				activity: "idle",
+			});
+			const savedTarget = { ...savedSession(targetId), name: "exact target owner" };
+			const h = fixture([shell(targetId, "target-job")], []);
+			const transitions: unknown[] = [];
+			Reflect.set(h.view, "resolveRun", (result: unknown) => transitions.push(result));
+			const persistent = Reflect.get(h.view, "persistentState") as AgentsViewPersistentState;
+			persistent.scopeFrames = [{ scope: { sessionId: root.sessionId, activeSessionId: root.activeSessionId } }];
+			Reflect.set(h.view, "scopeKey", persistent.scopeFrames[0]!.scope);
+			try {
+				invoke("applySessionList", h.view, [root, child, context, ...(kind === "idle" ? [target] : [])], true);
+				expect(h.render(80)).toContain("scope child");
+				await h.refresh();
+				await h.key("\x1bb", "refresh");
+				if (kind === "saved") {
+					Reflect.set(
+						h.client,
+						"supportsServerCapability",
+						(capability: string) => capability === "saved_session_pages",
+					);
+					h.request.mockImplementation(async (command) => ({
+						type: "response",
+						command: command.type,
+						success: true,
+						data:
+							command.type === "list_saved_sessions_page"
+								? {
+										sessions: [
+											{
+												...savedTarget,
+												created: savedTarget.created.toISOString(),
+												modified: savedTarget.modified.toISOString(),
+											},
+										],
+										total: 1,
+									}
+								: { shells: [shell(targetId, "target-job")] },
+					}));
+				}
+				await h.key("\x1b[C", "owner");
+				const global = h.render(80);
+				expect(global).toContain("global context");
+				expect(global).toContain("exact target owner");
+				expect(transitions).toEqual([]);
+				if (kind === "saved") {
+					const pages = h.request.mock.calls
+						.map(([command]) => command)
+						.filter((command) => command.type === "list_saved_sessions_page");
+					expect(pages).toHaveLength(1);
+					expect(pages[0]).toMatchObject({
+						type: "list_saved_sessions_page",
+						anchors: expect.arrayContaining([targetId]),
+						offset: 0,
+					});
+					expect(pages[0]?.scopeSessionId).toBeUndefined();
+				}
+				await h.key("\x02", "refresh");
+				expect(h.render(80)).toContain(`Persistent shells · ${targetId}`);
+				expect(h.render(80)).toContain("target-job · running");
+				expect(h.request.mock.calls.map(([command]) => command.type)).toEqual(
+					kind === "saved"
+						? [
+								"list_persistent_shells",
+								"list_persistent_shells",
+								"list_saved_sessions_page",
+								"list_persistent_shells",
+							]
+						: ["list_persistent_shells", "list_persistent_shells", "list_persistent_shells"],
+				);
+			} finally {
+				invoke("finish", h.view, { type: "exit" });
+			}
+		},
+	);
 });

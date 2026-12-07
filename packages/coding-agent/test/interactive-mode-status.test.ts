@@ -1444,6 +1444,26 @@ describe("PAPI-26 durable shell prompt dock", () => {
 		}
 	});
 
+	test("PAPI-26: displays initial inventory failure and recovers to a quiet successful empty snapshot", async () => {
+		vi.useFakeTimers();
+		let ready = false;
+		const { state, rendered, text } = harness(async () => {
+			if (!ready) throw new Error("inventory unavailable");
+			return [];
+		});
+		try {
+			state.startShellActivity();
+			await rendered;
+			expect(text()).toContain("inventory unavailable");
+			expect(state.subagentSummaryLine.isSelectable()).toBe(false);
+			ready = true;
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(state.subagentSummaryLine.render(180)).toEqual([]);
+		} finally {
+			state.stopShellActivity?.();
+		}
+	});
+
 	test("ignores late replies after cleanup and rebind", async () => {
 		vi.useFakeTimers();
 		const pending = createDeferred<DaemonPersistentShell[] | undefined>();

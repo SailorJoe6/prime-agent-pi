@@ -160,6 +160,8 @@ export class SubagentSummaryLine implements Component, Focusable {
 			}
 			const text = truncateToWidth(parts.join(" · "), width);
 			lines.push(this.focused ? theme.bg("selectedBg", text) : theme.fg("muted", text));
+		} else if (this.shellCounts?.status === "error") {
+			lines.push(theme.fg("warning", truncateToWidth("Shells: inventory unavailable (refresh failed)", width)));
 		}
 		if (this.counts.total === 0) return lines;
 		if (width < 2) return lines;

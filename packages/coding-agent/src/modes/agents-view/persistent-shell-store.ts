@@ -82,19 +82,21 @@ export class PersistentShellStore {
 		if (!this.disposed) for (const listener of this.listeners) listener();
 	}
 
-	private invalidateActions(): void {
+	private invalidateActions(preserveOutput = false): void {
 		this.selectionGeneration++;
 		this.readGeneration++;
 		this.stopGeneration++;
-		this.output = undefined;
-		this.outputStatus = "idle";
+		if (!preserveOutput || this.outputStatus !== "ready") {
+			this.output = undefined;
+			this.outputStatus = "idle";
+		}
 		this.stopStatus = "idle";
 	}
 
 	async refresh(client: DaemonTransportClient): Promise<void> {
 		if (this.disposed) return;
 		const generation = ++this.refreshGeneration;
-		this.invalidateActions();
+		this.invalidateActions(true);
 		this.status = "loading";
 		this.notify();
 		try {
@@ -102,9 +104,12 @@ export class PersistentShellStore {
 			if (this.disposed || generation !== this.refreshGeneration) return;
 			if (rows === undefined) {
 				this.status = "unavailable";
+				this.invalidateActions();
 			} else {
 				this.projection = projectPersistentShells(rows);
 				this.status = "ready";
+				const selected = this.snapshot().selected;
+				if (!selected || selected.state === "unavailable") this.invalidateActions();
 			}
 		} catch {
 			if (this.disposed || generation !== this.refreshGeneration) return;

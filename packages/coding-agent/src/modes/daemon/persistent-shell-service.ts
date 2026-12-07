@@ -71,6 +71,7 @@ async function validateRecord(root: string, sessionId: string, shellId: string):
 function bridge(root: string, sessionId: string, shellId?: string, stop = false): Promise<unknown> {
 	const python = process.env.PRIME_AGENT_KERNEL_PYTHON || kernelVenvPython(getKernelVenvDir());
 	const args = [
+		"-I",
 		"-m",
 		"rlm._persistent_shell",
 		stop ? "--stop" : shellId === undefined ? "--inventory" : "--output",

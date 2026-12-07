@@ -89,6 +89,16 @@ describe("PAPI-26 shell-only prompt dock", () => {
 		expect(line.render(160).join("\n")).not.toContain("stale");
 	});
 
+	it("PAPI-26: distinguishes an unavailable initial inventory from a successful empty inventory", () => {
+		const line = new SubagentSummaryLine();
+		line.setOpenable(true);
+		line.setShellCounts({ running: 0, orphan: 0, unverified: 0, status: "error" });
+		expect(line.render(160).join("\n")).toContain("inventory unavailable");
+		expect(line.isSelectable()).toBe(false);
+		line.setShellCounts({ running: 0, orphan: 0, unverified: 0, status: "ready" });
+		expect(line.render(160)).toEqual([]);
+	});
+
 	it("keeps picker and in-process navigation boundaries", () => {
 		const line = new SubagentSummaryLine(undefined, undefined, undefined, () => true);
 		line.setOpenable(true);

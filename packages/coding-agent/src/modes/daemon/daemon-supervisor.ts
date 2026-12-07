@@ -693,6 +693,7 @@ export class DaemonSupervisor {
 	private readonly generation = randomUUID();
 	private readonly supervisorConfigPath: string;
 	private readonly defaultSessionConfig: AgentSessionRuntimeConfig;
+	private readonly persistentShellSessionDir: string;
 	private readonly snapshotCacheRoot: string;
 	private commandJournal!: CommandRecoveryJournal;
 	private readonly streamReconstructor = new CompactAssistantStreamReconstructor();
@@ -753,6 +754,8 @@ export class DaemonSupervisor {
 			options.defaultSessionConfig,
 			this.loadPersistedSupervisorConfig(),
 		);
+		this.persistentShellSessionDir =
+			this.defaultSessionConfig.sessionDir ?? getSessionsDir(this.defaultSessionConfig.agentDir);
 		this.snapshotCacheRoot = join(this.descriptorDir, "snapshot-cache", this.generation);
 		this.catalog = new DaemonCatalogClient((message) => this.log(message));
 		this.settingsManager = SettingsManager.create(process.cwd(), this.defaultSessionConfig.agentDir ?? agentDir);
@@ -2198,12 +2201,15 @@ export class DaemonSupervisor {
 				return this.handleList(client, command);
 			case "list_persistent_shells": {
 				try {
-					const saved = await this.catalog.list(undefined, this.defaultSessionConfig.sessionDir);
-					const sessions = await withPassiveRlmDescendantInfos(saved, this.rlmSpawnLedger());
+					const saved = await this.catalog.list(undefined, this.persistentShellSessionDir);
+					const sessions = await withPassiveRlmDescendantInfos(
+						saved,
+						this.rlmSpawnLedgerFor(this.persistentShellSessionDir),
+					);
 					const known = new Set(sessions.map((session) => session.id));
 					for (const entry of this.roster().values()) known.add(entry.summary.sessionId);
 					return success(command.id, command.type, {
-						shells: await listPersistentShells(known, this.defaultSessionConfig.sessionDir),
+						shells: await listPersistentShells(known, this.persistentShellSessionDir),
 					});
 				} catch {
 					return failure(command.id, command.type, "Persistent shell inventory unavailable");
@@ -2214,11 +2220,7 @@ export class DaemonSupervisor {
 					return success(
 						command.id,
 						command.type,
-						await readPersistentShellOutput(
-							command.sessionId,
-							command.shellId,
-							this.defaultSessionConfig.sessionDir,
-						),
+						await readPersistentShellOutput(command.sessionId, command.shellId, this.persistentShellSessionDir),
 					);
 				} catch {
 					return failure(command.id, command.type, "Persistent shell output unavailable");
@@ -2228,7 +2230,7 @@ export class DaemonSupervisor {
 					return success(
 						command.id,
 						command.type,
-						await stopPersistentShell(command.sessionId, command.shellId, this.defaultSessionConfig.sessionDir),
+						await stopPersistentShell(command.sessionId, command.shellId, this.persistentShellSessionDir),
 					);
 				} catch {
 					return failure(command.id, command.type, "Persistent shell stop unavailable");

@@ -1293,7 +1293,7 @@ export class AgentsViewMode implements Component, Focusable {
 		} else if (this.keybindings.matches(data, "app.shells.refresh")) {
 			void this.refreshPersistentShells();
 		} else if (this.keybindings.matches(data, "app.shells.owner")) {
-			this.followShellOwner();
+			void this.followShellOwner();
 		} else if (this.keybindings.matches(data, "app.shells.stop")) {
 			if (this.client) void this.shellStore.stopSelected(this.client);
 		} else if (this.keybindings.matches(data, "tui.select.confirm")) {
@@ -1319,15 +1319,13 @@ export class AgentsViewMode implements Component, Focusable {
 		this.ui.requestRender();
 	}
 
-	private followShellOwner(): void {
+	private async followShellOwner(): Promise<void> {
 		const shell = this.shellStore.snapshot().selected;
 		const owner = shell?.ownership === "owned" ? shell.ownerSessionId : undefined;
-		const record = owner ? this.unifiedIndex.byKey.get(`session:${owner}`) : undefined;
-		if (!record) {
+		if (!owner) {
 			this.setStatusMessage("Shell owner is not available in the roster", { tone: "warning" });
 			return;
 		}
-		const summary = summaryForUnifiedRecord(record);
 		this.shellBrowser = undefined;
 		this.shellStore.select(undefined);
 		this.persistentState.scopeFrames = [];
@@ -1336,6 +1334,26 @@ export class AgentsViewMode implements Component, Focusable {
 		this.persistentState.scopeRootSummary = undefined;
 		this.editor.setText("");
 		this.persistentState.query = "";
+		// The durable anchor can resolve after the global catalog page arrives.
+		this.selectedRowIdentity = `session:${owner}`;
+		this.selectedActiveSessionId = undefined;
+		this.selectedSessionKey = { sessionId: owner };
+		this.persistentState.selectedRowIdentity = this.selectedRowIdentity;
+		this.persistentState.selectedSessionKey = this.selectedSessionKey;
+		this.reconcileCatalogs();
+		if (
+			this.client?.supportsServerCapability?.("saved_session_pages") ||
+			!this.unifiedIndex.byKey.has(`session:${owner}`)
+		) {
+			await this.refreshSavedSessions({ preserveStatusOnError: true });
+		}
+		if (this.stopped || this.shellBrowser || this.selectedSessionKey?.sessionId !== owner) return;
+		const record = this.unifiedIndex.byKey.get(`session:${owner}`);
+		if (!record) {
+			this.setStatusMessage("Shell owner is not available in the global roster", { tone: "warning" });
+			return;
+		}
+		const summary = summaryForUnifiedRecord(record);
 		this.selectSummary(summary);
 		this.persistentState.pendingExpandedAncestorSessionIds = getUnifiedSessionAncestorSessionIds(
 			this.unifiedRecords,
@@ -1343,9 +1361,6 @@ export class AgentsViewMode implements Component, Focusable {
 			this.unifiedIndex,
 		);
 		this.reconcileCatalogs();
-		if (this.client?.supportsServerCapability?.("saved_session_pages")) {
-			void this.refreshSavedSessions({ preserveStatusOnError: true });
-		}
 	}
 
 	private renderShellBrowser(width: number, height: number): string[] {
@@ -1372,7 +1387,9 @@ export class AgentsViewMode implements Component, Focusable {
 			const marker = selected && persistentShellKey(shell) === persistentShellKey(selected) ? ">" : " ";
 			const group = shell.ownership === "owned" ? `owner ${shell.ownerSessionId}` : shell.ownership;
 			const completion = shell.state === "completed" ? ` · exit ${shell.exitCode} · ${shell.duration}s` : "";
-			lines.push(`${marker} ${group} · ${shell.sessionId}/${shell.shellId} · ${shell.state}${completion}`);
+			const state = `${shell.state}${completion}`;
+			const identity = truncateToWidth(shell.shellId, Math.max(1, width - visibleWidth(state) - 5));
+			lines.push(`${marker} ${identity} · ${state} · ${group} · ${shell.sessionId}`);
 		}
 		lines.push(`Output: ${snapshot.outputStatus} · Stop: ${snapshot.stopStatus}`);
 		if (snapshot.output !== undefined) {

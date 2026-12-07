@@ -303,6 +303,38 @@ describe("PAPI-26 persistent shell store", () => {
 		});
 	});
 
+	it("preserves ready selected output through unchanged refreshes and clears it when selection changes", async () => {
+		await withStore(async (store, client, socket) => {
+			const a = row("a");
+			const b = row("b");
+			await inventory(store, client, socket, [a, b]);
+			store.select(b);
+			const read = await capture(socket, () => store.readSelected(client));
+			reply(socket, read.request, { ...b, output: "saved output" });
+			await read.done;
+			const refresh = await capture(socket, () => store.refresh(client));
+			expect(store.snapshot().output).toBe("saved output");
+			expect(store.snapshot().outputStatus).toBe("ready");
+			reply(socket, refresh.request, { shells: [b, a] });
+			await refresh.done;
+			expect(store.snapshot().selected?.sessionId).toBe("b");
+			expect(store.snapshot().output).toBe("saved output");
+			expect(store.snapshot().outputStatus).toBe("ready");
+			await inventory(store, client, socket, [a, b]);
+			expect(store.snapshot().output).toBe("saved output");
+			store.select(a);
+			expect(store.snapshot().output).toBeUndefined();
+			expect(store.snapshot().outputStatus).toBe("idle");
+			const selectedRead = await capture(socket, () => store.readSelected(client));
+			reply(socket, selectedRead.request, { ...a, output: "selected output" });
+			await selectedRead.done;
+			await inventory(store, client, socket, [b]);
+			expect(store.snapshot().selected).toBeUndefined();
+			expect(store.snapshot().output).toBeUndefined();
+			expect(store.snapshot().outputStatus).toBe("idle");
+		});
+	});
+
 	it("stops only the selected verified running record and waits for authoritative inventory", async () => {
 		await withStore(async (store, client, socket) => {
 			const a = row("a");

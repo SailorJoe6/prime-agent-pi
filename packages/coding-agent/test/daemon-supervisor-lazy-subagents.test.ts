@@ -1,8 +1,10 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ENV_AGENT_DIR, ENV_LEGACY_SESSION_DIR, ENV_SESSION_DIR } from "../src/config.js";
 import {
 	type AgentFamilyCatalogEntry,
 	assertAgentFamilyReach,
@@ -24,6 +26,7 @@ import {
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import { listDaemonSavedSessionsPage } from "../src/modes/daemon/saved-session-catalog.js";
+import * as childProcess from "../src/utils/child-process.js";
 import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
@@ -916,6 +919,114 @@ describe("daemon supervisor passive subagent topology", () => {
 			await supervisor.cleanupSupervisorResources();
 		}
 	});
+
+	it.each([false, true])(
+		"PAPI-26 uses the configured agentDir shell catalog with omitted sessionDir (records=%s)",
+		async (hasSelectedRecords) => {
+			const directory = mkdtempSync(join(tmpdir(), "prime-shell-catalog-"));
+			tempDirs.push(directory);
+			const selected = join(directory, "selected");
+			const ambient = join(directory, "ambient");
+			vi.stubEnv(ENV_AGENT_DIR, ambient);
+			vi.stubEnv(ENV_SESSION_DIR, "");
+			vi.stubEnv(ENV_LEGACY_SESSION_DIR, "");
+			const writeRecord = (agentDir: string, output: string) => {
+				const saved = SessionManager.create(agentDir, join(agentDir, "sessions"));
+				saved.flushNow();
+				const sessionId = saved.getSessionId();
+				const record = join(
+					agentDir,
+					"session-artifacts",
+					sessionId,
+					"persistent-shells",
+					sessionId,
+					"saved-shell",
+				);
+				mkdirSync(record, { recursive: true });
+				writeFileSync(join(record, "output"), output);
+				writeFileSync(
+					join(record, "result.json"),
+					JSON.stringify({ schemaVersion: 1, sessionId, shellId: "saved-shell", exitCode: 0, duration: 0.25 }),
+				);
+				return sessionId;
+			};
+			writeRecord(ambient, "ambient output");
+			const owner = hasSelectedRecords ? writeRecord(selected, "selected output") : undefined;
+			// Benign bridge fixture: read only these completed records; launch no shell process.
+			vi.spyOn(childProcess, "execFileHidden").mockImplementation((_file, args, _options, callback) => {
+				const index = args.indexOf("rlm._persistent_shell");
+				if (index < 0) throw new Error("Unexpected fixture bridge command");
+				const [action, shellRoot, sessionId, shellId] = args.slice(index + 1);
+				if (!shellRoot || !sessionId) throw new Error("Missing fixture shell identity");
+				const readRecord = (id: string) =>
+					JSON.parse(readFileSync(join(shellRoot, sessionId, id, "result.json"), "utf8")) as {
+						sessionId: string;
+						shellId: string;
+						exitCode: number;
+						duration: number;
+					};
+				const result =
+					action === "--inventory"
+						? {
+								schemaVersion: 1,
+								shells: readdirSync(join(shellRoot, sessionId)).map((id) => ({
+									...readRecord(id),
+									state: "completed",
+								})),
+							}
+						: action === "--output" && shellId
+							? {
+									schemaVersion: 1,
+									...readRecord(shellId),
+									state: "completed",
+									output: readFileSync(join(shellRoot, sessionId, shellId, "output"), "utf8"),
+								}
+							: { schemaVersion: 1, sessionId, shellId, stopped: true };
+				callback(null, JSON.stringify(result), "");
+				return new ChildProcess();
+			});
+			const supervisor = new DaemonSupervisor(join(directory, "daemon.sock"), {
+				defaultSessionConfig: { agentDir: selected, cwd: selected },
+				descriptorDir: join(selected, "workers"),
+			}) as unknown as SupervisorInternals;
+			const client = new DaemonClient(join(directory, "daemon.sock"));
+			try {
+				await supervisor.start();
+				await client.connect();
+				await client.waitForHello();
+				const shells = await listDaemonPersistentShells(client);
+				if (hasSelectedRecords) {
+					if (!owner) throw new Error("Missing selected fixture owner");
+					expect(shells).toEqual([
+						{
+							sessionId: owner,
+							shellId: "saved-shell",
+							ownerSessionId: owner,
+							ownership: "owned",
+							state: "completed",
+							exitCode: 0,
+							duration: 0.25,
+						},
+					]);
+					await expect(readDaemonPersistentShellOutput(client, owner, "saved-shell")).resolves.toEqual({
+						sessionId: owner,
+						shellId: "saved-shell",
+						output: "selected output",
+					});
+					await expect(stopDaemonPersistentShell(client, owner, "saved-shell")).resolves.toEqual({
+						sessionId: owner,
+						shellId: "saved-shell",
+						stopped: true,
+					});
+				} else {
+					expect(shells).toEqual([]);
+				}
+			} finally {
+				client.close();
+				await supervisor.cleanupSupervisorResources();
+			}
+		},
+	);
 
 	it("PAPI-31 bounds actual socket pages, searches the full roster, and preserves legacy listing", async () => {
 		const directory = mkdtempSync(join(tmpdir(), "prime-supervisor-pages-"));

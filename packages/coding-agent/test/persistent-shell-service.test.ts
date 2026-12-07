@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -12,6 +12,7 @@ import {
 	readPersistentShellOutput,
 	stopPersistentShell,
 } from "../src/modes/daemon/persistent-shell-service.js";
+import * as childProcess from "../src/utils/child-process.js";
 import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
 
 const runtime = fileURLToPath(new URL("../../../prime-agent-runtime", import.meta.url));
@@ -158,6 +159,7 @@ describe("PAPI-26 persistent shell read-only service", () => {
 		vi.stubEnv("PYTHONPATH", join(runtime, "src"));
 	});
 	afterEach(async () => {
+		vi.restoreAllMocks();
 		vi.unstubAllEnvs();
 		await rm(temp, { recursive: true, force: true });
 	});
@@ -229,6 +231,51 @@ describe("PAPI-26 persistent shell read-only service", () => {
 		} finally {
 			await pair.close();
 		}
+	});
+
+	it("PAPI-26 imports the app-managed bridge in isolated Python with positive runtime origins", async () => {
+		await completed("session", "job", "isolated output");
+		const ambient = join(temp, "ambient");
+		await mkdir(ambient);
+		vi.stubEnv("PYTHONPATH", ambient);
+		const originsFile = join(temp, "origins.json");
+		const execute = childProcess.execFileHidden;
+		const probe = [
+			"import json, pathlib, rlm, runpy, sys",
+			"pathlib.Path(sys.argv[1]).write_text(json.dumps({'runtime': rlm.__file__, 'json': json.__file__, 'paths': sys.path, 'isolated': sys.flags.isolated, 'noUserSite': sys.flags.no_user_site, 'ignoreEnvironment': sys.flags.ignore_environment, 'basePrefix': sys.base_prefix}))",
+			"sys.argv = sys.argv[2:]",
+			"runpy.run_module(sys.argv[0], run_name='__main__')",
+		].join("; ");
+		// Observe origins inside the real bridge process, retaining its interpreter flags.
+		vi.spyOn(childProcess, "execFileHidden").mockImplementation((file, args, options, callback) => {
+			const moduleIndex = args.indexOf("-m");
+			return execute(
+				file,
+				[...args.slice(0, moduleIndex), "-c", probe, originsFile, ...args.slice(moduleIndex + 1)],
+				options,
+				callback,
+			);
+		});
+		expect(await readPersistentShellOutput("session", "job")).toEqual({
+			sessionId: "session",
+			shellId: "job",
+			output: "isolated output",
+		});
+		const origins = JSON.parse(await readFile(originsFile, "utf8")) as {
+			runtime: string;
+			json: string;
+			paths: string[];
+			isolated: number;
+			noUserSite: number;
+			ignoreEnvironment: number;
+			basePrefix: string;
+		};
+		expect(origins.runtime).toBe(await realpath(join(runtime, "src", "rlm", "__init__.py")));
+		expect(origins.json.startsWith(join(origins.basePrefix, "lib"))).toBe(true);
+		expect(origins).toMatchObject({ isolated: 1, noUserSite: 1, ignoreEnvironment: 1 });
+		expect(origins.paths).not.toContain(ambient);
+		expect(origins.paths).not.toContain(process.cwd());
+		expect(origins.paths).not.toContain("");
 	});
 
 	it("joins saved idle owners and verified orphans and isolates sessions and jobs through the real bridge", async () => {
