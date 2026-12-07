@@ -4,7 +4,7 @@ title: Refine factory loopback inputs and between-turn runs
 status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-07T05:50:00Z'
+updated_date: '2026-12-07T05:53:00Z'
 labels: []
 milestone: m-2
 dependencies:
@@ -17,6 +17,12 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#factory-workflows-sessions-and-terminal-controls
+modified_files:
+  - prime-agent-runtime/src/rlm/factory_spec.py
+  - prime-agent-runtime/test/test_factory_spec.py
+  - prime-agent-runtime/test/test_factory.py
+  - docs/factory-definitions.md
+  - packages/coding-agent/.changes/papi-64-factory-loopback.md
 type: feature
 ordinal: 64000
 ---
@@ -29,7 +35,7 @@ Track the v0.10.2 follow-up to named factory runs, not the baseline executor.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An optional entry input is null on first entry and gets its bound output on loopback; required entry inputs are still rejected.
+- [x] #1 An optional entry input is null on first entry and gets its bound output on loopback; required entry inputs are still rejected.
 - [ ] #2 The factory API remains available after import rlm. Between-turn starts deliver child prompts promptly and final provider failures surface as failures, not successful empty results.
 <!-- AC:END -->
 
@@ -46,4 +52,10 @@ Track the v0.10.2 follow-up to named factory runs, not the baseline executor.
 
 <!-- SECTION:NOTES:BEGIN -->
 Slice 1 selected: optional entry inputs on first entry and loopback (AC #1). Keep the existing renderer and output bindings; change machine validation only if runtime evidence supports it. Imported factory API and between-turn/provider-failure behavior (AC #2) remain for later slices.
+
+Slice 1 implemented (AC #1): machine entry states accept only optional inputs. Existing factory prompt rendering/output settlement already provides JSON null/text None before a source settles and the bound output on loopback; no executor change was needed. Self-loop and two-state named-machine regressions cover both port types; required entry inputs (omitted optional and explicit false) are refused before child admission. Source existence, output existence, type, and optional-flag validation remain covered.
+
+Validation (from prime-agent-runtime): `uv run python -m unittest discover -s test -p test_factory_spec.py -v` passed 7 tests; `uv run python -m unittest discover -s test -p test_factory.py -v` passed 33 tests. The optional-entry regressions failed on the original validator. Temporarily removing the required-entry guard made both required-input cases fail with ValueError not raised; restored production guard and reran both files successfully. Root `npm run check`, separate `npm run check:test-policy`, and `git diff --check` passed. No ordering/scheduling or wire changes were made. Docs and coding-agent changelog fragment updated.
+
+AC #2 remains unimplemented/unverified in this slice: plain import rlm exposure, between-turn child prompt delivery, and final provider-error propagation. Stop after this slice for Conversation review; task remains In Progress.
 <!-- SECTION:NOTES:END -->
