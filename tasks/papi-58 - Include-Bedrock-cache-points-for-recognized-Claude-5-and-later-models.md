@@ -18,6 +18,12 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/977e7a68c68068e159efa2d8a8e77b25841c8aed/docs/upstream-feature-inventory.md#adapter-and-mcp-findings
+  - docs/bedrock-prompt-caching.md
+modified_files:
+  - packages/ai/src/providers/amazon-bedrock.ts
+  - packages/ai/test/bedrock-thinking-payload.test.ts
+  - docs/bedrock-prompt-caching.md
+  - packages/ai/.changes/papi-58-bedrock-cache.md
 type: feature
 ordinal: 58000
 ---
@@ -30,8 +36,8 @@ v0.10.2 extends the Bedrock model match used when converting a request. Pi alrea
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 In an offline request with a short system prompt and final user message, recognized Claude Sonnet 5 and Opus 10 fixtures receive default cache points at both positions with short retention. Long retention adds the one-hour TTL.
-- [ ] #2 Retention none emits no cache points. Ending on an assistant message adds no final message point. A supported Claude 4 fixture keeps its previous behavior; an unsupported 3.5 Sonnet fixture gains no point. No request is sent.
+- [x] #1 In an offline request with a short system prompt and final user message, recognized Claude Sonnet 5 and Opus 10 fixtures receive default cache points at both positions with short retention. Long retention adds the one-hour TTL.
+- [x] #2 Retention none emits no cache points. Ending on an assistant message adds no final message point. A supported Claude 4 fixture keeps its previous behavior; an unsupported 3.5 Sonnet fixture gains no point. No request is sent.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,4 +52,12 @@ v0.10.2 extends the Bedrock model match used when converting a request. Pi alrea
 
 <!-- SECTION:NOTES:BEGIN -->
 Implemented the pinned upstream generation match for Fable/Mythos/Opus/Sonnet/Haiku >=5 without changing placement/retention/routing. Offline red/green evidence: from packages/ai, `npx tsx ../../node_modules/vitest/dist/cli.js --run test/bedrock-thinking-payload.test.ts` failed 15 new positive cases before the source change (40 passed), then passed all 55 after it. Tests cover IDs and normalized display names, two-digit generations, short/long/none, assistant-ending messages, legacy supported models and unsupported controls. Corrected the SDK mock ONE_HOUR value to the actual SDK literal `1h`. No AWS requests or credentials. Added docs/bedrock-prompt-caching.md and packages/ai/.changes/papi-58-bedrock-cache.md. Full repository check is running.
+
+Validation complete: all 55 tests passed again after Biome formatting. `npm run check` exited 0: Biome, check:test-policy, tsgo --noEmit, installer, push-guard (31 cases), browser-smoke. Reused the primary checkout node_modules through a temporary local symlink; no dependency or catalog files changed. Both acceptance criteria are supported by offline outbound request-shape assertions only.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Extended Bedrock cache eligibility to numeric generations >=5 for recognized Claude families using existing normalized ID/name candidates. Kept previous model matching, cache positions and retention behavior unchanged. Added offline regression coverage, adapter documentation and an ai changelog fragment. All 55 focused tests and npm run check pass; no live AWS or service-side caching claims. Candidate awaits Conversation review; status remains In Progress.
+<!-- SECTION:FINAL_SUMMARY:END -->
