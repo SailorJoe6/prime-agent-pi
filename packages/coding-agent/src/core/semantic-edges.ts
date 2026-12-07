@@ -79,6 +79,17 @@ export interface ChildReturnedEvent {
 	request_id: string;
 }
 
+/** A confirmed parent action, not a successful child return. */
+export interface ChildCancelledEvent {
+	type: "child_cancelled";
+	session_id: string;
+	child_session_id: string;
+	/** The parent request associated with this child. */
+	request_id: string;
+	/** Known actors are parent_delete, user_cancel and close:killed; retain future values. */
+	reason: string;
+}
+
 export type SemanticEdgeLedgerEvent =
 	| SessionRegisteredEvent
 	| RequestStartedEvent
@@ -86,7 +97,8 @@ export type SemanticEdgeLedgerEvent =
 	| RequestFailedEvent
 	| CompactionBegunEvent
 	| CompactionFinishedEvent
-	| ChildReturnedEvent;
+	| ChildReturnedEvent
+	| ChildCancelledEvent;
 
 export interface SemanticEdge {
 	source_request_id: string;
@@ -188,6 +200,8 @@ export class SemanticEdgeRecorder {
 	private _parkedRetry?: { requestId: string; epoch: number; bodyHash?: string };
 	private _lastCommittedRequestId?: string;
 	private _openCompactions = new Set<string>();
+	private _cancelledChildren = new Set<string>();
+	private _spawnedByRequestId?: string;
 
 	constructor(options: {
 		ledgerPath?: string;
@@ -233,6 +247,10 @@ export class SemanticEdgeRecorder {
 		console.warn(
 			`semantic-edge ledger disabled at ${this._ledgerPath}: ${error instanceof Error ? error.message : String(error)}`,
 		);
+	}
+
+	get spawnedByRequestId(): string | undefined {
+		return this._spawnedByRequestId;
 	}
 
 	get lastTurnRequestId(): string | undefined {
@@ -318,7 +336,7 @@ export class SemanticEdgeRecorder {
 
 	/** The parent claims a successfully returned child; failed or cancelled children never return. */
 	recordChildReturned(childSessionId: string, childLastCommittedRequestId: string | undefined): void {
-		if (childLastCommittedRequestId === undefined) return;
+		if (childLastCommittedRequestId === undefined || this._cancelledChildren.has(childSessionId)) return;
 		this._append({
 			type: "child_returned",
 			session_id: this.sessionId,
@@ -327,8 +345,26 @@ export class SemanticEdgeRecorder {
 		});
 	}
 
+	/** Call only after cancellation is confirmed; an unanchored child produces no line. */
+	recordChildCancelled(childSessionId: string, requestId: string | undefined, reason: string): void {
+		if (requestId === undefined || this._cancelledChildren.has(childSessionId)) return;
+		this._append({
+			type: "child_cancelled",
+			session_id: this.sessionId,
+			child_session_id: childSessionId,
+			request_id: requestId,
+			reason,
+		});
+	}
+
 	private _replay(event: SemanticEdgeLedgerEvent): void {
 		switch (event.type) {
+			case "session_registered":
+				if (event.session_id === this.sessionId) this._spawnedByRequestId = event.spawned_by_request_id;
+				break;
+			case "child_cancelled":
+				if (event.session_id === this.sessionId) this._cancelledChildren.add(event.child_session_id);
+				break;
 			case "request_started":
 				// Restores spawn attribution after resume; the body hash is unknowable, so
 				// a parked retry from a replayed request can never be reused.
@@ -549,6 +585,13 @@ const SEMANTIC_INNER_STREAM_FN = Symbol.for("prime-agent.semantic-edges.inner-st
 /** Unwrap a semantic-edge-bound stream function; aux calls outside session history use this. */
 export function unwrapSemanticEdgeStreamFn(streamFn: StreamFn): StreamFn {
 	return ((streamFn as { [SEMANTIC_INNER_STREAM_FN]?: StreamFn })[SEMANTIC_INNER_STREAM_FN] ?? streamFn) as StreamFn;
+}
+
+/** Keep provenance unwrappable when a session adds an outer serving-model adapter. */
+export function preserveSemanticEdgeStreamUnwrap(wrapper: StreamFn, wrapped: StreamFn): StreamFn {
+	(wrapper as { [SEMANTIC_INNER_STREAM_FN]?: StreamFn })[SEMANTIC_INNER_STREAM_FN] =
+		unwrapSemanticEdgeStreamFn(wrapped);
+	return wrapper;
 }
 
 /**

@@ -199,6 +199,73 @@ describe("SemanticEdgeRecorder", () => {
 		expect(resumed.lastTurnRequestId).toBe(turnId);
 	});
 
+	it("PAPI-23 persists one cancellation across resume without changing legacy returns", () => {
+		const parent = createRecorder();
+		const spawnRequest = parent.startTurnRequest();
+		parent.finishRequest(spawnRequest);
+		const child = new SemanticEdgeRecorder({
+			ledgerPath: join(tempDir, "child.jsonl"),
+			sessionId: "child",
+			parentSessionId: parent.sessionId,
+			spawnedByRequestId: spawnRequest,
+		});
+		const childRequest = child.startTurnRequest();
+		child.finishRequest(childRequest);
+		const unrelatedRequest = parent.startTurnRequest();
+		parent.finishRequest(unrelatedRequest);
+		parent.recordChildCancelled("child", child.spawnedByRequestId, "parent_delete");
+		parent.recordChildCancelled("child", spawnRequest, "user_cancel");
+		const resumed = createRecorder();
+		resumed.recordChildCancelled("child", spawnRequest, "close:killed");
+		resumed.recordChildReturned("child", childRequest);
+		resumed.recordChildReturned("legacy-child", "legacy-commit");
+		const next = resumed.startTurnRequest();
+		resumed.finishRequest(next);
+
+		expect(ledger().filter((event) => event.type === "child_cancelled")).toEqual([
+			{
+				type: "child_cancelled",
+				session_id: parent.sessionId,
+				child_session_id: "child",
+				request_id: spawnRequest,
+				reason: "parent_delete",
+			},
+		]);
+		expect(ledger().filter((event) => event.type === "child_returned")).toEqual([
+			{
+				type: "child_returned",
+				session_id: parent.sessionId,
+				child_session_id: "legacy-child",
+				request_id: "legacy-commit",
+			},
+		]);
+		expect(deriveSemanticEdges([ledger()]).edges.filter((edge) => edge.type === "subagent_return")).toEqual([
+			{ source_request_id: "legacy-commit", target_request_id: next, type: "subagent_return" },
+		]);
+		const resumedChild = new SemanticEdgeRecorder({ ledgerPath: join(tempDir, "child.jsonl"), sessionId: "child" });
+		expect(resumedChild.spawnedByRequestId).toBe(spawnRequest);
+	});
+
+	it("PAPI-23 leaves unanchored children alone and preserves unknown cancellation reasons", () => {
+		const parent = createRecorder();
+		parent.recordChildCancelled("unanchored", undefined, "user_cancel");
+		parent.recordChildCancelled("future-child", "parent-request", "future_actor");
+		const resumed = createRecorder();
+		resumed.recordChildCancelled("future-child", "different-request", "user_cancel");
+		const request = resumed.startTurnRequest();
+		resumed.finishRequest(request);
+		expect(ledger().filter((event) => event.type === "child_cancelled")).toEqual([
+			{
+				type: "child_cancelled",
+				session_id: parent.sessionId,
+				child_session_id: "future-child",
+				request_id: "parent-request",
+				reason: "future_actor",
+			},
+		]);
+		expect(resumed.lastCommittedRequestId).toBe(request);
+	});
+
 	it("rejects finishing an unknown compaction", () => {
 		const recorder = createRecorder();
 		expect(() => recorder.finishCompaction("ghost", "completed")).toThrow(/unknown semantic-edge compaction/);

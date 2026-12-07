@@ -110,6 +110,8 @@ describe("AgentSession semantic edges", () => {
 			subagentRuntimeHost?: SubagentRuntimeHost;
 			hangMarker?: string;
 			onChildCallStarted?: () => void;
+			semanticParentSessionId?: string;
+			semanticSpawnedByRequestId?: string;
 		} = {},
 	) {
 		const capturedHeaders: Array<Record<string, string> | undefined> = [];
@@ -158,6 +160,8 @@ describe("AgentSession semantic edges", () => {
 			),
 			rlmSessionDir: options.rlmSessionDir,
 			subagentRuntimeHost: options.subagentRuntimeHost,
+			semanticParentSessionId: options.semanticParentSessionId,
+			semanticSpawnedByRequestId: options.semanticSpawnedByRequestId,
 		});
 		sessions.push(session);
 		return { session, sessionManager, capturedHeaders };
@@ -561,6 +565,86 @@ describe("AgentSession semantic edges", () => {
 
 		// Cancelled runs return nothing, even when the child had committed work.
 		expect(ledgerFor(root).filter((event) => event.type === "child_returned")).toEqual([]);
+	});
+
+	it.each([true, false])("PAPI-23 records confirmed deletion only for live work (live=%s)", async (live) => {
+		function signal() {
+			let resolve!: () => void;
+			const promise = new Promise<void>((done) => {
+				resolve = done;
+			});
+			return { promise, resolve };
+		}
+		const runStarted = signal();
+		const finishRun = signal();
+		const cleanupStarted = signal();
+		const finishCleanup = signal();
+		let child: AgentSession | undefined;
+		const host: SubagentRuntimeHost = {
+			createRlmSubagentRuntime: async (options) => {
+				child = createSession({
+					sessionManager: SessionManager.create(tempDir, options.sessionDir),
+					rlmSessionDir: options.sessionDir,
+					semanticParentSessionId: options.parentSession.sessionId,
+					semanticSpawnedByRequestId: options.spawnedByRequestId,
+				}).session;
+				await child.prompt("committed child work");
+				vi.spyOn(child, "promptAndWait").mockImplementation(async () => {
+					runStarted.resolve();
+					await finishRun.promise;
+				});
+				options.onSessionPublished?.(child);
+				return { session: child };
+			},
+			deleteRlmSubagentRuntime: async (_id, session) => {
+				cleanupStarted.resolve();
+				await finishCleanup.promise;
+				await session?.disposeAsync();
+			},
+		};
+		const { session: root } = createSession({ subagentRuntimeHost: host });
+		try {
+			await root.prompt("spawning request");
+			const spawnRequest = root.semanticEdges.lastTurnRequestId;
+			const spawned = await spawnDuringRun(root, () => root.runRlmChild("child work"));
+			await runStarted.promise;
+			if (!child) throw new Error("Missing child");
+			const childSessionId = child.sessionId;
+			if (!live) {
+				finishRun.resolve();
+				await root.waitForRlmQuiescence();
+			}
+			await root.prompt("unrelated newer request");
+			expect(root.semanticEdges.lastTurnRequestId).not.toBe(spawnRequest);
+			const deletion = root.deleteRlmSubagent(spawned.rlm_child_id);
+			await cleanupStarted.promise;
+			if (live) await deletion;
+			// An accepted receipt and an invoked abort are not confirmed cleanup.
+			expect(ledgerFor(root).filter((event) => event.type === "child_cancelled")).toEqual([]);
+			finishCleanup.resolve();
+			finishRun.resolve();
+			await deletion;
+			await root.waitForRlmQuiescence();
+			const events = ledgerFor(root);
+			expect(events.filter((event) => event.type === "child_cancelled")).toEqual(
+				live
+					? [
+							{
+								type: "child_cancelled",
+								session_id: root.sessionId,
+								child_session_id: childSessionId,
+								request_id: spawnRequest,
+								reason: "parent_delete",
+							},
+						]
+					: [],
+			);
+			expect(events.filter((event) => event.type === "child_returned")).toHaveLength(live ? 0 : 1);
+		} finally {
+			finishRun.resolve();
+			finishCleanup.resolve();
+			await root.waitForRlmQuiescence();
+		}
 	});
 
 	async function createCompactionSession() {

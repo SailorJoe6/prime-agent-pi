@@ -312,6 +312,7 @@ import {
 } from "./rlm-runtime.js";
 import {
 	modelRequestHeaders,
+	preserveSemanticEdgeStreamUnwrap,
 	SemanticEdgeRecorder,
 	semanticEdgeLedgerPath,
 	wrapStreamFnWithSemanticEdges,
@@ -1095,6 +1096,8 @@ interface RlmChildRun {
 	abandonedForQuiescence?: boolean;
 	/** Selector snapshot for an admitted explicit delete. */
 	detachedDeletion?: RlmSubagentRegistryEntry;
+	/** Explicit deletion targeted live work, rather than removing a finished child. */
+	deletionCancelledLiveRun?: boolean;
 	/** Shared physical runtime cleanup owned by the explicit-delete path. */
 	deletionCleanup?: Promise<void>;
 	deletionCleanupObserver?: Promise<boolean>;
@@ -1901,15 +1904,18 @@ export class AgentSession {
 					context.messages.some(messageCarriesImages);
 			},
 		);
-		this.agent.streamFn = (model, context, options) =>
-			streamWithSemanticEdges(
-				model,
-				{
-					...context,
-					systemPrompt: this._systemPromptForServingModel(context.systemPrompt, model),
-				},
-				options,
-			);
+		this.agent.streamFn = preserveSemanticEdgeStreamUnwrap(
+			(model, context, options) =>
+				streamWithSemanticEdges(
+					model,
+					{
+						...context,
+						systemPrompt: this._systemPromptForServingModel(context.systemPrompt, model),
+					},
+					options,
+				),
+			streamWithSemanticEdges,
+		);
 		// A resumed child may have replied before this process started; false would
 		// claim knowledge that is not present in the session transcript.
 		this._repliedToParentSinceTask =
@@ -12214,7 +12220,14 @@ export class AgentSession {
 
 	private _ensureRlmRunDeletionCleanup(run: RlmChildRun, session: AgentSession): Promise<void> {
 		if (run.deletionCleanup) return run.deletionCleanup;
-		const cleanup = Promise.resolve().then(() => this._deleteRlmSubagentSession(run.id, session));
+		const childSessionId = session.sessionId;
+		const spawnedByRequestId = session.semanticEdges.spawnedByRequestId;
+		const cleanup = Promise.resolve().then(async () => {
+			await this._deleteRlmSubagentSession(run.id, session);
+			if (run.deletionCancelledLiveRun) {
+				this._semanticEdges.recordChildCancelled(childSessionId, spawnedByRequestId, "parent_delete");
+			}
+		});
 		run.deletionCleanup = cleanup;
 		// Deletion admission is intentionally nonblocking. The detached run owner
 		// joins this exact promise before settlement and records any failure.
@@ -12395,6 +12408,7 @@ export class AgentSession {
 			// cancellation so its catch/finally path cannot race a normal release or
 			// terminal notice against the physical delete.
 			run.detachedDeletion = subagent;
+			run.deletionCancelledLiveRun ||= run.status === "running" || run.status === "queued";
 			if (this._cancelRlmChildRun(run, "Deleted by parent orchestrator")) {
 				run.deletionNeedsCompletionNotice = true;
 			} else {
