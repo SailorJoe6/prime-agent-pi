@@ -1,1 +1,2 @@
 - Added optional `cwd` selection to Python child spawning without changing the parent working directory.
+- Fixed explicit child working directories to honor disabled, overridden, and custom project context policies.

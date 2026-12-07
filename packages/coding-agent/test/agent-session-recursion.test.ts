@@ -34,11 +34,17 @@ import { type HostRequestHandler, type HostRequestHandlers, ReplKernelManager } 
 import { ASYNC_BASH_COMPLETION_CUSTOM_TYPE, convertToLlm } from "../src/core/messages.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import {
+	DefaultResourceLoader,
+	type DefaultResourceLoaderOptions,
+	type ResourceLoader,
+} from "../src/core/resource-loader.js";
+import {
 	createDefaultRlmSubagentSessionName,
 	createRlmRunHostHandler,
 	type RlmCollectResult,
 	type SubagentRuntimeHost,
 } from "../src/core/rlm-runtime.js";
+import { createAgentSession } from "../src/core/sdk.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import type { Skill } from "../src/core/skills.js";
@@ -197,6 +203,7 @@ describe("AgentSession rlm recursion", () => {
 	const originalRlmMaxDepth = process.env.RLM_MAX_DEPTH;
 	let tempDir: string;
 	let session: AgentSession | undefined;
+	const sdkHarnesses: Harness[] = [];
 
 	beforeEach(() => {
 		delete process.env.RLM_DEPTH;
@@ -205,9 +212,10 @@ describe("AgentSession rlm recursion", () => {
 		mkdirSync(tempDir, { recursive: true });
 	});
 
-	afterEach(() => {
-		session?.dispose();
+	afterEach(async () => {
+		await session?.disposeAsync();
 		session = undefined;
+		for (const harness of sdkHarnesses.splice(0)) harness.cleanup();
 		if (originalRlmDepth === undefined) delete process.env.RLM_DEPTH;
 		else process.env.RLM_DEPTH = originalRlmDepth;
 		if (originalRlmMaxDepth === undefined) delete process.env.RLM_MAX_DEPTH;
@@ -355,12 +363,51 @@ describe("AgentSession rlm recursion", () => {
 		return handler;
 	}
 
-	it("PAPI-21: inline children select cwd and context without changing their parent", async () => {
+	async function createSdkSession(
+		options: Pick<DefaultResourceLoaderOptions, "noContextFiles" | "agentsFilesOverride"> = {},
+		customLoader?: ResourceLoader,
+	): Promise<AgentSession> {
+		const harness = await createHarness();
+		sdkHarnesses.push(harness);
+		harness.setResponses(Array.from({ length: 8 }, () => fauxAssistantMessage("offline child answer")));
+		const agentDir = join(tempDir, "agent-config");
+		mkdirSync(agentDir);
+		writeFileSync(join(agentDir, "AGENTS.md"), "PAPI21_GLOBAL_DISK_MARKER");
+		const loader =
+			customLoader ??
+			new DefaultResourceLoader({
+				cwd: tempDir,
+				agentDir,
+				settingsManager: harness.settingsManager,
+				noExtensions: true,
+				noSkills: true,
+				noPromptTemplates: true,
+				noThemes: true,
+				bundledSkillsDir: null,
+				...options,
+			});
+		await loader.reload();
+		({ session } = await createAgentSession({
+			cwd: tempDir,
+			agentDir,
+			authStorage: harness.authStorage,
+			modelRegistry: ModelRegistry.inMemory(harness.authStorage),
+			model: harness.getModel(),
+			settingsManager: harness.settingsManager,
+			resourceLoader: loader,
+			noTools: "all",
+			rlmDepth: 0,
+			rlmMaxDepth: 2,
+		}));
+		return session;
+	}
+
+	it("PAPI-21: inline children select cwd and stock context without changing their SDK parent", async () => {
 		const childDir = join(tempDir, "child workspace");
 		mkdirSync(childDir);
 		writeFileSync(join(childDir, "AGENTS.md"), "PAPI21_CHILD_CONTEXT_MARKER");
 		const processCwd = process.cwd();
-		const root = createSession();
+		const root = await createSdkSession();
 		const parentPrompt = root.systemPrompt;
 		const explicit = await root.runRlmChild("inspect cwd", { name: "explicit", cwd: "child workspace" });
 		const inherited = await root.runRlmChild("inherit cwd", { name: "inherited" });
@@ -378,6 +425,57 @@ describe("AgentSession rlm recursion", () => {
 		expect(root.systemPrompt).toBe(parentPrompt);
 		expect(process.cwd()).toBe(processCwd);
 	});
+
+	it.each(["disabled", "override", "virtual"] as const)(
+		"PAPI-21: inline SDK children preserve %s context policy at child cwd",
+		async (policy) => {
+			const childDir = join(tempDir, "child");
+			mkdirSync(childDir);
+			writeFileSync(join(childDir, "AGENTS.md"), "PAPI21_CHILD_DISK_MARKER");
+			const virtualLoader: ResourceLoader = {
+				...createTestResourceLoader(),
+				getAgentsFiles: () => ({
+					agentsFiles: [{ path: "virtual://instructions/AGENTS.md", content: "PAPI21_VIRTUAL_CONTEXT_MARKER" }],
+				}),
+			};
+			const root = await createSdkSession(
+				{
+					noContextFiles: policy === "disabled",
+					agentsFilesOverride:
+						policy === "override"
+							? ({ agentsFiles }) => ({
+									agentsFiles: agentsFiles.map((file) => ({
+										...file,
+										content: file.content.replace("PAPI21_CHILD_DISK_MARKER", "PAPI21_CHILD_OVERRIDE_MARKER"),
+									})),
+								})
+							: undefined,
+				},
+				policy === "virtual" ? virtualLoader : undefined,
+			);
+			const parentPrompt = root.systemPrompt;
+			const handle = await root.runRlmChild("inspect context policy", { name: "worker", cwd: childDir });
+			expect((await root.collectRlmChildren([handle.rlm_child_id], 10_000)).results[0]).toMatchObject({
+				status: "done",
+				settled: true,
+			});
+			const child = root.getRlmChildSession(handle.rlm_child_id)!;
+			expect(child.sessionManager.getCwd()).toBe(realpathSync(childDir));
+			expect(child.systemPrompt).not.toContain("PAPI21_CHILD_DISK_MARKER");
+			if (policy === "override") {
+				expect(child.systemPrompt).toContain("PAPI21_CHILD_OVERRIDE_MARKER");
+				expect(root.systemPrompt).not.toContain("PAPI21_CHILD_OVERRIDE_MARKER");
+			} else {
+				expect(child.systemPrompt).not.toContain("PAPI21_GLOBAL_DISK_MARKER");
+				expect(root.systemPrompt).not.toContain("PAPI21_GLOBAL_DISK_MARKER");
+				if (policy === "virtual") {
+					expect(child.systemPrompt).toContain("PAPI21_VIRTUAL_CONTEXT_MARKER");
+					expect(root.systemPrompt).toContain("PAPI21_VIRTUAL_CONTEXT_MARKER");
+				}
+			}
+			expect(root.systemPrompt).toBe(parentPrompt);
+		},
+	);
 
 	it.each(["missing", "AGENTS.md", "", 7])("PAPI-21: invalid cwd %s admits no inline child", async (cwd) => {
 		writeFileSync(join(tempDir, "AGENTS.md"), "file, not a directory");

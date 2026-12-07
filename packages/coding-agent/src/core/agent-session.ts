@@ -277,7 +277,7 @@ import {
 	reviewAutoRefine,
 	saveHarnessState,
 } from "./refinement/index.js";
-import { loadProjectContextFiles, type ResourceExtensionPaths, type ResourceLoader } from "./resource-loader.js";
+import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
 import {
 	type CreateRlmSubagentRuntimeOptions,
 	createAsyncBashCompletionHostHandler,
@@ -11534,9 +11534,7 @@ export class AgentSession {
 						getSkills: () => inheritedResources.getSkills(),
 						getPrompts: () => inheritedResources.getPrompts(),
 						getThemes: () => inheritedResources.getThemes(),
-						getAgentsFiles: () => ({
-							agentsFiles: loadProjectContextFiles({ cwd, agentDir: this._agentDir ?? getAgentDir() }),
-						}),
+						getAgentsFiles: (contextCwd = cwd) => inheritedResources.getAgentsFiles(contextCwd),
 						getSystemPrompt: () => inheritedResources.getSystemPrompt(),
 						getAppendSystemPrompt: () => inheritedResources.getAppendSystemPrompt(),
 						extendResources: (paths) => inheritedResources.extendResources(paths),

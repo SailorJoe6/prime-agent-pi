@@ -33,7 +33,8 @@ export interface ResourceLoader {
 	getSkills(): { skills: Skill[]; diagnostics: ResourceDiagnostic[] };
 	getPrompts(): { prompts: PromptTemplate[]; diagnostics: ResourceDiagnostic[] };
 	getThemes(): { themes: Theme[]; diagnostics: ResourceDiagnostic[] };
-	getAgentsFiles(): { agentsFiles: Array<{ path: string; content: string }> };
+	/** Optional cwd selects stock context discovery; custom loaders retain their own context policy. */
+	getAgentsFiles(cwd?: string): { agentsFiles: Array<{ path: string; content: string }> };
 	getSystemPrompt(): string | undefined;
 	getAppendSystemPrompt(): string[];
 	extendResources(paths: ResourceExtensionPaths): void;
@@ -291,8 +292,15 @@ export class DefaultResourceLoader implements ResourceLoader {
 		return { themes: this.themes, diagnostics: this.themeDiagnostics };
 	}
 
-	getAgentsFiles(): { agentsFiles: Array<{ path: string; content: string }> } {
-		return { agentsFiles: this.agentsFiles };
+	getAgentsFiles(cwd?: string): { agentsFiles: Array<{ path: string; content: string }> } {
+		return cwd === undefined ? { agentsFiles: this.agentsFiles } : this.loadAgentsFiles(cwd);
+	}
+
+	private loadAgentsFiles(cwd: string): { agentsFiles: Array<{ path: string; content: string }> } {
+		const base = {
+			agentsFiles: this.noContextFiles ? [] : loadProjectContextFiles({ cwd, agentDir: this.agentDir }),
+		};
+		return this.agentsFilesOverride ? this.agentsFilesOverride(base) : base;
 	}
 
 	getSystemPrompt(): string | undefined {
@@ -485,11 +493,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			}
 		}
 
-		const agentsFiles = {
-			agentsFiles: this.noContextFiles ? [] : loadProjectContextFiles({ cwd: this.cwd, agentDir: this.agentDir }),
-		};
-		const resolvedAgentsFiles = this.agentsFilesOverride ? this.agentsFilesOverride(agentsFiles) : agentsFiles;
-		this.agentsFiles = resolvedAgentsFiles.agentsFiles;
+		this.agentsFiles = this.loadAgentsFiles(this.cwd).agentsFiles;
 
 		const baseSystemPrompt = resolvePromptInput(
 			this.systemPromptSource ?? this.discoverSystemPromptFile(),
