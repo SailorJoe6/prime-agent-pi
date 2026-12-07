@@ -1,10 +1,10 @@
 ---
 id: PAPI-33
 title: Show elapsed time on each running tool card
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T07:57:00Z'
+updated_date: '2026-12-07T08:06:00Z'
 labels: []
 milestone: m-3
 dependencies: []
