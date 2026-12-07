@@ -4,7 +4,7 @@ title: Record confirmed cancellation separately from child return
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T00:22:00Z'
+updated_date: '2026-12-07T00:26:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -46,4 +46,6 @@ v0.10.2 records a cancellation edge (71beca9478f5), supervisor + parent semantic
 
 <!-- SECTION:NOTES:BEGIN -->
 Slice 1: add durable child_cancelled records and wire the in-process AgentSession explicit-cancel/live-delete boundary. Use the child-associated parent request and durable child session ID; retain parent_delete/user_cancel reason values, replay deduplication and legacy return folding. Supervisor/daemon cancellation confirmation, parent-kill coverage and full acceptance remain follow-up, not claimed complete. Upstream reference inspected locally with git show 71beca9478f552dc6fc898bba9685f9ce00515cf. No daemon wire change is planned for this slice.
+
+Slice 1 refinement: inspection showed run.abort discards the asynchronous child.abort promise; a synchronous callback return is not confirmation. Narrowed implementation to explicit deletion of live in-process children after runtime cleanup fulfills. Removing finished children emits no cancel event. Cancel/refused-abort recovery, parent-kill and supervisor paths remain unfinished; no acceptance criterion is marked complete. Added durable replay/dedup/unknown-reason tests and deletion tests using explicit start/cleanup/settlement signals, without new delays/polling. Initial focused test invocation could not start because this isolated worktree had no node_modules; installing the locked native dependency environment with npm ci before validation. Catalog snapshots generated successfully via npm run catalog:assets (1369 models, 69 services); generated files remain ignored.
 <!-- SECTION:NOTES:END -->
