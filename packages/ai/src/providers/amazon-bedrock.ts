@@ -54,7 +54,7 @@ export interface BedrockOptions extends StreamOptions {
 	profile?: string;
 	toolChoice?: "auto" | "any" | "none" | { type: "tool"; name: string };
 	/* See https://docs.aws.amazon.com/bedrock/latest/userguide/inference-reasoning.html for supported models. */
-	reasoning?: ThinkingLevel;
+	reasoning?: ThinkingLevel | "off";
 	/* Custom token budgets per thinking level. Overrides default budgets. */
 	thinkingBudgets?: ThinkingBudgets;
 	/* Only supported by Claude 4.x models, see https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-extended-thinking.html#claude-messages-extended-thinking-tool-use-interleaved */
@@ -317,7 +317,7 @@ export const streamSimpleBedrock: StreamFunction<"bedrock-converse-stream", Simp
 ): AssistantMessageEventStream => {
 	const base = buildBaseOptions(model, options, undefined);
 	if (!options?.reasoning || options.reasoning === "off") {
-		return streamBedrock(model, context, { ...base, reasoning: undefined } satisfies BedrockOptions);
+		return streamBedrock(model, context, { ...base, reasoning: options?.reasoning } satisfies BedrockOptions);
 	}
 
 	if (isAnthropicClaudeModel(model)) {
@@ -479,7 +479,7 @@ function handleContentBlockStop(
 }
 
 /**
- * Check if the model supports adaptive thinking (Opus 4.6+, Sonnet 4.6).
+ * Normalize model identifiers and display names for family recognition.
  * Checks both model ID and model name to support application inference profiles
  * whose ARNs don't contain the model name.
  */
@@ -489,6 +489,10 @@ function getModelMatchCandidates(modelId: string, modelName?: string): string[] 
 		const lower = value.toLowerCase();
 		return [lower, lower.replace(/[\s_.:]+/g, "-")];
 	});
+}
+
+function isHaiku5(modelId: string, modelName?: string): boolean {
+	return getModelMatchCandidates(modelId, modelName).some((s) => s.includes("haiku-5"));
 }
 
 function supportsAdaptiveThinking(modelId: string, modelName?: string): boolean {
@@ -501,6 +505,7 @@ function supportsAdaptiveThinking(modelId: string, modelName?: string): boolean 
 			s.includes("opus-5") ||
 			s.includes("sonnet-4-6") ||
 			s.includes("sonnet-5") ||
+			s.includes("haiku-5") ||
 			s.includes("fable-5") ||
 			s.includes("mythos-5") ||
 			s.includes("mythos-preview"),
@@ -584,7 +589,7 @@ function isAnthropicClaudeModel(model: Model<"bedrock-converse-stream">): boolea
 
 /**
  * Check if the model supports prompt caching.
- * Supported: Claude 3.5 Haiku, Claude 3.7 Sonnet, Claude 4.x models
+ * Supported: Claude 3.5 Haiku, Claude 3.7 Sonnet, Claude 4.x and recognized 5+ families
  *
  * For base models and system-defined inference profiles the model ID / ARN
  * contains the model name, so we can decide locally.
@@ -607,7 +612,10 @@ function supportsPromptCaching(model: Model<"bedrock-converse-stream">): boolean
 	if (candidates.some((s) => s.includes("-4-"))) return true;
 	if (candidates.some((s) => s.includes("claude-3-7-sonnet"))) return true;
 	if (candidates.some((s) => s.includes("claude-3-5-haiku"))) return true;
-	return false;
+	return candidates.some((s) => {
+		const generation = s.match(/claude-(?:fable|mythos|opus|sonnet|haiku)-(\d+)/)?.[1];
+		return generation !== undefined && Number(generation) >= 5;
+	});
 }
 
 /**
@@ -903,6 +911,12 @@ function buildAdditionalModelRequestFields(
 ): Record<string, any> | undefined {
 	if (!options.reasoning || !model.reasoning) {
 		return undefined;
+	}
+
+	if (options.reasoning === "off") {
+		return isAnthropicClaudeModel(model) && isHaiku5(model.id, model.name)
+			? { thinking: { type: "disabled" } }
+			: undefined;
 	}
 
 	if (isAnthropicClaudeModel(model)) {

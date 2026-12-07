@@ -108,7 +108,7 @@ interface AcpPendingTerminal {
 	outcome: "result" | "error";
 	abort: AbortController;
 	status?: AgentAutonomousStatus;
-	turnFailure?: string;
+	turnFailure?: ModelTurnFailure;
 	assistantStopReason?: StopReason;
 	failure?: string;
 	task?: Promise<void>;
@@ -470,6 +470,53 @@ function isPreTurn(message: unknown, boundary: TurnBoundary): boolean {
 	return key !== undefined && boundary.keys.has(key);
 }
 
+interface ModelTurnFailure {
+	details: string;
+	category: "network" | "timeout" | "unknown";
+}
+
+function modelTurnFailure(assistant: AssistantMessage): ModelTurnFailure {
+	const message = assistant.errorMessage?.trim() ?? "";
+	const diagnostics = assistant.diagnostics?.filter((diagnostic) => diagnostic.type === "provider_stream_failure");
+	const hasHttpError = diagnostics?.some((diagnostic) => {
+		const status = diagnostic.details?.status;
+		return typeof status === "number" && status >= 400;
+	});
+	let category: ModelTurnFailure["category"] = "unknown";
+	if (!hasHttpError) {
+		// The proxy can retain the socket code even when the display text omits it.
+		const code = diagnostics?.find(
+			({ details }) => details?.providerErrorType === "ECONNRESET" || details?.providerErrorType === "ETIMEDOUT",
+		)?.details?.providerErrorType;
+		if (code === "ECONNRESET") {
+			category = "network";
+		} else if (code === "ETIMEDOUT") {
+			category = "timeout";
+		} else if (
+			/^(?:connection error\.?$|connection reset by peer\.?$|(?:read |write )?ECONNRESET\b)/i.test(message)
+		) {
+			category = "network";
+		} else if (/^request timed out\.?$/i.test(message)) {
+			category = "timeout";
+		}
+	}
+	return { category, details: `prime-agent turn failed: ${assistant.errorMessage || "the model request failed"}` };
+}
+
+function modelPromptError({ category, details }: ModelTurnFailure): acp.RequestError {
+	const retryable = category !== "unknown";
+	return acp.RequestError.internalError({
+		details,
+		kind: retryable ? "model_transport" : "model",
+		category,
+		retryable,
+	});
+}
+
+function harnessPromptError(details: string): acp.RequestError {
+	return acp.RequestError.internalError({ details, kind: "harness", category: "internal", retryable: false });
+}
+
 /**
  * Latest assistant message this turn produced, excluding earlier turns.
  *
@@ -695,8 +742,7 @@ export async function runAcpModeWithConnection(
 				const status = await connection.waitForHeadlessCompletion({ waitForRlmQuiescence: true });
 				if (pending.abort.signal.aborted || session !== entry || entry.pendingTerminal !== pending) return;
 				const assistant = await turnAssistantMessage(connection, pending.boundary);
-				const finalFailure =
-					assistant?.stopReason === "error" ? assistant.errorMessage || "the model request failed" : undefined;
+				const finalFailure = assistant?.stopReason === "error" ? modelTurnFailure(assistant) : undefined;
 				if (pending.abort.signal.aborted || session !== entry || entry.pendingTerminal !== pending) return;
 				const liveChildren = await connection.getRlmChildSnapshots();
 				if (pending.abort.signal.aborted || session !== entry || entry.pendingTerminal !== pending) return;
@@ -961,19 +1007,24 @@ export async function runAcpModeWithConnection(
 			if (!entry) throw new Error(`Unknown ACP session: ${params.sessionId}`);
 			if (sessionCloseInFlight) throw new Error(`ACP session is closing: ${params.sessionId}`);
 			if (entry.cancelling) throw new Error(`ACP session is cancelling: ${params.sessionId}`);
-			await entry.inputPauseRelease?.promise;
+			try {
+				await entry.inputPauseRelease?.promise;
+			} catch (error) {
+				throw harnessPromptError(error instanceof Error ? error.message : String(error));
+			}
 			// A prompt response precedes its correlated terminal update. Serialize the
 			// next turn behind that lifecycle so it cannot overwrite terminal ownership.
-			await entry.pendingTerminal?.task;
+			const pendingAdmission = entry.pendingTerminal;
+			await pendingAdmission?.task;
 			if (session !== entry) throw new Error(`Unknown ACP session: ${params.sessionId}`);
 			if (sessionCloseInFlight) throw new Error(`ACP session is closing: ${params.sessionId}`);
 			// This prompt was admitted before the cancellation started; it is dropped
 			// by the cancel rather than malformed, so report the protocol stop reason
 			// instead of a request error.
 			if (entry.cancelling) return { stopReason: "cancelled" satisfies AcpStopReason };
-			if (entry.stopFailure) throw new Error(`ACP session stop failed: ${entry.stopFailure}`);
-			if (entry.pendingTerminal?.failure) {
-				throw new Error(`ACP lifecycle reconciliation failed: ${entry.pendingTerminal.failure}`);
+			if (entry.stopFailure !== undefined) throw harnessPromptError(`ACP session stop failed: ${entry.stopFailure}`);
+			if (pendingAdmission?.failure !== undefined) {
+				throw harnessPromptError(`ACP lifecycle reconciliation failed: ${pendingAdmission.failure}`);
 			}
 			if (entry.abort) throw new Error("A prompt turn is already running for this ACP session");
 
@@ -1017,8 +1068,7 @@ export async function runAcpModeWithConnection(
 					return { stopReason: "cancelled" satisfies AcpStopReason };
 				}
 				const assistant = await turnAssistantMessage(connection, priorMessages);
-				const failure =
-					assistant?.stopReason === "error" ? assistant.errorMessage || "the model request failed" : undefined;
+				const failure = assistant?.stopReason === "error" ? modelTurnFailure(assistant) : undefined;
 				if (abort.signal.aborted) {
 					await entry.producer.drain();
 					return { stopReason: "cancelled" satisfies AcpStopReason };
@@ -1068,12 +1118,12 @@ export async function runAcpModeWithConnection(
 						throw new Error(`ACP lifecycle reconciliation failed: ${pending.failure}`);
 					}
 					if (pending.turnFailure) {
-						throw new Error(`prime-agent turn failed: ${pending.turnFailure}`);
+						throw modelPromptError(pending.turnFailure);
 					}
 					terminalStatus = pending.status ?? status;
 					assistantStopReason = pending.assistantStopReason;
 				}
-				if (failure) throw new Error(`prime-agent turn failed: ${failure}`);
+				if (failure) throw modelPromptError(failure);
 				return {
 					stopReason: acpStopReason({
 						cancelled: terminalSettlementCancelled,
@@ -1100,7 +1150,8 @@ export async function runAcpModeWithConnection(
 					);
 				}
 				await entry.producer.drain();
-				throw error;
+				if (error instanceof acp.RequestError) throw error;
+				throw harnessPromptError(error instanceof Error ? error.message : String(error));
 			} finally {
 				entry.producer.finishPrompt(promptTurnId);
 				if (entry.promptTask === promptTask) {

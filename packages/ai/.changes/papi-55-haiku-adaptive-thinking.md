@@ -1,0 +1,1 @@
+- Fixed Haiku 5.x adaptive reasoning effort and explicit thinking off on existing Anthropic and Amazon Bedrock routes.

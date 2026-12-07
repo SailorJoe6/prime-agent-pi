@@ -1,0 +1,2 @@
+- Fixed Google and Vertex thinking controls for newer Gemini models and aliases using supported model levels while retaining legacy thinking budgets.
+- Fixed Gemini 3 Flash off reasoning to resolve its lowest supported effort while retaining `MINIMAL` when minimal effort is supported.

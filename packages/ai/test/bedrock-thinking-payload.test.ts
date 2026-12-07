@@ -1,10 +1,12 @@
+import type { ConverseStreamCommandInput } from "@aws-sdk/client-bedrock-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type BedrockOptions, streamBedrock } from "../src/providers/amazon-bedrock.js";
+import { type BedrockOptions, streamBedrock, streamSimpleBedrock } from "../src/providers/amazon-bedrock.js";
 import type { Context, Model } from "../src/types.js";
 import { getFixtureModel } from "./fixture-models.js";
 
 const bedrockMock = vi.hoisted(() => ({
 	constructorCalls: [] as Array<Record<string, unknown>>,
+	commandInputs: [] as unknown[],
 }));
 
 vi.mock("@aws-sdk/client-bedrock-runtime", () => {
@@ -15,7 +17,8 @@ vi.mock("@aws-sdk/client-bedrock-runtime", () => {
 			bedrockMock.constructorCalls.push(config);
 		}
 
-		send(): Promise<never> {
+		send(command: { input: unknown }): Promise<never> {
+			bedrockMock.commandInputs.push(command.input);
 			return Promise.reject(new Error("mock send"));
 		}
 	}
@@ -40,14 +43,14 @@ vi.mock("@aws-sdk/client-bedrock-runtime", () => {
 			TOOL_USE: "tool_use",
 		},
 		CachePointType: { DEFAULT: "default" },
-		CacheTTL: { ONE_HOUR: "ONE_HOUR" },
+		CacheTTL: { ONE_HOUR: "1h" },
 		ConversationRole: { ASSISTANT: "assistant", USER: "user" },
 		ImageFormat: { JPEG: "jpeg", PNG: "png", GIF: "gif", WEBP: "webp" },
 		ToolResultStatus: { ERROR: "error", SUCCESS: "success" },
 	};
 });
 
-interface BedrockThinkingPayload {
+interface BedrockThinkingPayload extends Pick<ConverseStreamCommandInput, "system" | "messages"> {
 	inferenceConfig?: { maxTokens?: number; temperature?: number };
 	additionalModelRequestFields?: {
 		thinking?: { type: string; budget_tokens?: number; display?: string };
@@ -65,17 +68,11 @@ function makeContext(): Context {
 async function capturePayload(
 	model: Model<"bedrock-converse-stream">,
 	options?: BedrockOptions,
+	context: Context = makeContext(),
+	adapter: typeof streamBedrock = streamBedrock,
 ): Promise<BedrockThinkingPayload> {
-	let capturedPayload: BedrockThinkingPayload | undefined;
-	const s = streamBedrock(model, makeContext(), {
-		...options,
-		reasoning: options?.reasoning ?? "high",
-		signal: AbortSignal.abort(),
-		onPayload: (payload) => {
-			capturedPayload = payload as BedrockThinkingPayload;
-			return payload;
-		},
-	});
+	const commandIndex = bedrockMock.commandInputs.length;
+	const s = adapter(model, context, { reasoning: "high", ...options });
 
 	for await (const event of s) {
 		if (event.type === "error") {
@@ -83,11 +80,11 @@ async function capturePayload(
 		}
 	}
 
-	if (!capturedPayload) {
-		throw new Error("Expected Bedrock payload to be captured before request abort");
+	if (bedrockMock.commandInputs.length !== commandIndex + 1) {
+		throw new Error("Expected one Bedrock command at the SDK boundary");
 	}
 
-	return capturedPayload;
+	return bedrockMock.commandInputs[commandIndex] as BedrockThinkingPayload;
 }
 
 describe("Bedrock thinking payload", () => {
@@ -196,6 +193,92 @@ describe("Bedrock thinking payload", () => {
 	});
 });
 
+describe("Bedrock Haiku 5 thinking (PAPI-55)", () => {
+	const baseModel = getFixtureModel<"bedrock-converse-stream">(
+		"amazon-bedrock",
+		"global.anthropic.claude-opus-4-6-v1",
+	);
+	const model: Model<"bedrock-converse-stream"> = {
+		...baseModel,
+		id: "global.anthropic.claude-haiku-5",
+		name: "Claude Haiku 5 (Global)",
+		thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null },
+	};
+
+	it.each(["low", "medium", "high"] as const)(
+		"sends adaptive thinking with %s effort through the simple adapter",
+		async (reasoning) => {
+			const payload = await capturePayload(
+				model,
+				{ reasoning, maxTokens: 4096, thinkingBudgets: { high: 1234 } },
+				makeContext(),
+				streamSimpleBedrock,
+			);
+
+			expect(payload.additionalModelRequestFields).toEqual({
+				thinking: { type: "adaptive", display: "summarized" },
+				output_config: { effort: reasoning },
+			});
+			expect(payload.inferenceConfig?.maxTokens).toBe(4096);
+		},
+	);
+
+	it.each([
+		{ id: "us.anthropic.claude-haiku-5-v1:0", name: "Model" },
+		{ id: "eu.anthropic.claude-haiku-5-v1:0", name: "Model" },
+		{
+			id: "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/haiku-profile",
+			name: "Claude Haiku 5",
+		},
+	])("recognizes $id / $name for adaptive thinking and explicit off", async ({ id, name }) => {
+		const target = { ...model, id, name };
+		const enabled = await capturePayload(target, { reasoning: "high" }, makeContext(), streamSimpleBedrock);
+		expect(enabled.additionalModelRequestFields).toEqual({
+			thinking: { type: "adaptive", display: "summarized" },
+			output_config: { effort: "high" },
+		});
+
+		const disabled = await capturePayload(
+			target,
+			{ reasoning: "off", thinkingBudgets: { high: 1234 } },
+			makeContext(),
+			streamSimpleBedrock,
+		);
+		expect(disabled.additionalModelRequestFields).toEqual({ thinking: { type: "disabled" } });
+	});
+
+	it.each([streamBedrock, streamSimpleBedrock])("preserves omitted reasoning and explicit off", async (adapter) => {
+		const omitted = await capturePayload(model, { reasoning: undefined }, makeContext(), adapter);
+		expect(omitted.additionalModelRequestFields).toBeUndefined();
+		const disabled = await capturePayload(model, { reasoning: "off" }, makeContext(), adapter);
+		expect(disabled.additionalModelRequestFields).toEqual({ thinking: { type: "disabled" } });
+	});
+
+	it.each([
+		{ id: "anthropic.claude-haiku-4-5", name: "Claude Haiku 4.5", adaptive: false },
+		{ id: "anthropic.claude-sonnet-4-5", name: "Claude Sonnet 4.5", adaptive: false },
+		{ id: baseModel.id, name: baseModel.name, adaptive: true },
+	])("keeps legacy behavior for $name", async ({ id, name, adaptive }) => {
+		const target = { ...baseModel, id, name };
+		const enabled = await capturePayload(target, { reasoning: "high" }, makeContext(), streamSimpleBedrock);
+		expect(enabled.additionalModelRequestFields).toEqual(
+			adaptive
+				? {
+						thinking: { type: "adaptive", display: "summarized" },
+						output_config: { effort: "high" },
+					}
+				: {
+						thinking: { type: "enabled", budget_tokens: 16384, display: "summarized" },
+						anthropic_beta: ["interleaved-thinking-2025-05-14"],
+					},
+		);
+		for (const reasoning of ["off", undefined] as const) {
+			const payload = await capturePayload(target, { reasoning }, makeContext(), streamSimpleBedrock);
+			expect(payload.additionalModelRequestFields).toBeUndefined();
+		}
+	});
+});
+
 describe("Application inference profile support", () => {
 	it("uses adaptive thinking when model.name contains the model name but ARN does not", async () => {
 		const baseModel = getFixtureModel<"bedrock-converse-stream">(
@@ -271,6 +354,86 @@ describe("Application inference profile support", () => {
 			budget_tokens: expect.any(Number),
 		});
 		expect(payload.additionalModelRequestFields?.anthropic_beta).toEqual(["interleaved-thinking-2025-05-14"]);
+	});
+});
+
+describe("Bedrock prompt caching (PAPI-58)", () => {
+	const profileId = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/cache-test";
+	const baseModel = getFixtureModel<"bedrock-converse-stream">(
+		"amazon-bedrock",
+		"global.anthropic.claude-opus-4-6-v1",
+	);
+	const models = [
+		{ id: "us.anthropic.claude-sonnet-5-5-v1:0", name: "Model", eligible: true },
+		{ id: "global.anthropic.claude-opus-10-0", name: "Model", eligible: true },
+		{ id: profileId, name: "Claude Sonnet 5.5", eligible: true },
+		{ id: profileId, name: "Claude Opus 10.0", eligible: true },
+		{ id: "global.anthropic.claude-fable-5-1", name: "Model", eligible: true },
+		{ id: "global.anthropic.claude-mythos-6", name: "Model", eligible: true },
+		{ id: "global.anthropic.claude-haiku-5", name: "Model", eligible: true },
+		{ id: baseModel.id, name: "Model", eligible: true },
+		{ id: "anthropic.claude-3-7-sonnet-v1:0", name: "Model", eligible: true },
+		{ id: "anthropic.claude-3-5-haiku-v1:0", name: "Model", eligible: true },
+		{ id: "anthropic.claude-3-5-sonnet-v1:0", name: "Model", eligible: false },
+		{ id: "anthropic.claude-sonnet-3", name: "Model", eligible: false },
+		{ id: "anthropic.claude-unknown-5", name: "Model", eligible: false },
+	];
+
+	it.each(
+		models.flatMap((model) =>
+			(["short", "long", "none"] as const).map((cacheRetention) => ({ ...model, cacheRetention })),
+		),
+	)(
+		"places cache points for $id / $name with $cacheRetention retention",
+		async ({ id, name, eligible, cacheRetention }) => {
+			const payload = await capturePayload(
+				{ ...baseModel, id, name },
+				{ cacheRetention },
+				{ systemPrompt: "Be helpful.", messages: [{ role: "user", content: "Hello", timestamp: 0 }] },
+			);
+			const cachePoints =
+				eligible && cacheRetention !== "none"
+					? [{ cachePoint: { type: "default", ...(cacheRetention === "long" ? { ttl: "1h" } : {}) } }]
+					: [];
+			expect(payload.system).toEqual([{ text: "Be helpful." }, ...cachePoints]);
+			expect(payload.messages).toEqual([{ role: "user", content: [{ text: "Hello" }, ...cachePoints] }]);
+		},
+	);
+
+	it("keeps system caching but adds no message cache point when ending on an assistant", async () => {
+		const model = { ...baseModel, id: "global.anthropic.claude-sonnet-5", name: "Model" };
+		const payload = await capturePayload(
+			model,
+			{ cacheRetention: "short" },
+			{
+				systemPrompt: "Be helpful.",
+				messages: [
+					{ role: "user", content: "Hello", timestamp: 0 },
+					{
+						role: "assistant",
+						content: [{ type: "text", text: "Hi" }],
+						api: model.api,
+						provider: model.provider,
+						model: model.id,
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+						stopReason: "stop",
+						timestamp: 0,
+					},
+				],
+			},
+		);
+		expect(payload.system).toEqual([{ text: "Be helpful." }, { cachePoint: { type: "default" } }]);
+		expect(payload.messages).toEqual([
+			{ role: "user", content: [{ text: "Hello" }] },
+			{ role: "assistant", content: [{ text: "Hi" }] },
+		]);
 	});
 });
 

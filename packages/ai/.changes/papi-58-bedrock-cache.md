@@ -1,0 +1,1 @@
+- Fixed Bedrock cache-point eligibility for recognized Claude 5 and later model families, including inference-profile display names.
