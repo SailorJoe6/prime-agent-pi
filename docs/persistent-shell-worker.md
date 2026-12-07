@@ -991,3 +991,33 @@ Commands, logs, controls and source hashes: `/var/folders/4_/twy0wz3s1mq650wnqzn
 This is Episode-reported offline evidence, not independent repair closure,
 deployed GUI/daemon, installed-runtime matrix, protocol injection, cross-platform,
 release or activation proof. No task content or lifecycle state changed.
+
+
+### Dock totals while inventory is unknown
+
+The shell dock shows inventory status without running, orphan or unverified
+numbers while a read is loading, failed or unavailable. This includes missing
+capability or catalog access and refreshes of unknown-only coverage. Retained
+rows do not establish current totals in those states. A successful complete
+response can confirm zero; successful partial responses retain explicitly
+incomplete verified counts and their existing rows and actions. Browser status
+and empty-state handling are unchanged. This is a presentation-only correction;
+service, wire, catalog membership and selected-action checks are unchanged.
+
+The modified agents-view suite passed all 103 cases. Six focused UI, store and
+client/protocol compatibility files passed 282 cases directly and at each of
+sequential shuffle seeds `2851` and `2852`. Deferred inventory replies gate the
+loading checks without sleeps or readiness polling. First unsupported, missing
+catalog and failed reads omit numbers. Refresh cases retain initial, unknown-only,
+complete-empty, complete-known and partial-known states without advertising
+current totals during loading, error or unavailability. Successful partial rows
+and actions, known positive counts and complete-empty zeros remain covered.
+
+Restoring the original numeric fallback in a disposable copy failed all nine
+targeted cases; exact production-source restoration passed all nine. The
+production checkout was never reverted. No unexpected test failures or retries
+occurred. The first `npm run check` passed and formatted the test file. Full
+commands, outputs, source hashes and control patch: `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-dock-presentation-gnvcu221`.
+This is offline macOS arm64 / Node 25.6.0 fixture evidence, not independent
+acceptance, deployed daemon/GUI, installed-runtime matrix, other-platform,
+release or activation proof. No task content or lifecycle state changed.

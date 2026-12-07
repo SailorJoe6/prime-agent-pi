@@ -3487,7 +3487,9 @@ export class AgentsViewMode implements Component, Focusable {
 					? projection.shells.length === 0
 						? "Shells: inventory incomplete; not confirmed empty"
 						: `Shells: incomplete · ${projection.totalRunning} verified running · ${projection.orphanRunning} orphan`
-					: `Shells: ${projection.totalRunning} running · ${projection.orphanRunning} orphan · ${projection.unverifiedRunning} unverified · ${snapshot.status}`
+					: snapshot.status === "ready"
+						? `Shells: ${projection.totalRunning} running · ${projection.orphanRunning} orphan · ${projection.unverifiedRunning} unverified · ${snapshot.status}`
+						: `Shells: inventory ${snapshot.status}`
 				: undefined;
 		return [...(shells ? [shells] : []), this.renderHints(safeWidth)].map((line) =>
 			this.finalizeRenderedLine(line, safeWidth),

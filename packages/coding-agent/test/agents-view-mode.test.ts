@@ -3416,6 +3416,99 @@ describe("PAPI-26 agents view persistent shells", () => {
 		};
 	}
 
+	it.each(["capability", "catalog", "read"] as const)(
+		"PAPI-26 omits dock totals when the first inventory has unavailable %s",
+		async (missing) => {
+			const h = fixture([]);
+			const fixtureRequest = h.request.getMockImplementation()!;
+			if (missing === "capability") h.client.hello.serverCapabilities = [];
+			else
+				h.request.mockImplementation(async (command) => {
+					if (missing === "catalog" && command.type === "list_saved_sessions_page")
+						return { type: "response", command: command.type, success: true, data: { sessions: [] } };
+					if (missing === "read" && command.type === "list_persistent_shells")
+						return { type: "response", command: command.type, success: false, error: "offline read failed" };
+					return fixtureRequest(command);
+				});
+			try {
+				await h.key("\x1bb", "refresh");
+				const status = missing === "read" ? "error" : "unavailable";
+				expect(h.dock()).toContain(status);
+				expect(h.dock()).not.toMatch(/\b\d+ (?:verified )?(?:running|orphan|unverified)\b/);
+				expect(h.render()).toContain(status);
+				expect(h.render()).not.toContain("No persistent shells.");
+			} finally {
+				invoke("finish", h.view, { type: "exit" });
+			}
+		},
+	);
+
+	it.each(["initial", "unknown-only", "complete-empty", "complete-known", "partial-known"] as const)(
+		"PAPI-26 omits dock totals during a deferred %s refresh and after failure or unavailability",
+		async (prior) => {
+			const hasRows = prior === "complete-known" || prior === "partial-known";
+			const partial = prior === "unknown-only" || prior === "partial-known";
+			const h = fixture(
+				hasRows
+					? [
+							shell("saved-owner", "verified"),
+							shell("lost", "orphan", { ownership: "orphan", ownerSessionId: undefined }),
+						]
+					: [],
+				[savedSession("saved-owner")],
+				partial,
+			);
+			let signalStarted!: () => void;
+			const started = new Promise<void>((resolve) => {
+				signalStarted = resolve;
+			});
+			let resolveInventory!: (response: DaemonResponse) => void;
+			const pending = new Promise<DaemonResponse>((resolve) => {
+				resolveInventory = resolve;
+			});
+			let refresh: Promise<void> | undefined;
+			try {
+				if (prior !== "initial") await h.refresh();
+				const fixtureRequest = h.request.getMockImplementation()!;
+				h.request.mockImplementation(async (command) => {
+					if (command.type !== "list_persistent_shells") return fixtureRequest(command);
+					signalStarted();
+					return pending;
+				});
+				refresh = h.refresh();
+				await started;
+				expect(h.dock()).toContain("loading");
+				expect(h.dock()).not.toMatch(/\b\d+ (?:verified )?(?:running|orphan|unverified)\b/);
+				await h.key("\x1bb");
+				expect(h.render()).toContain("loading");
+				expect(h.render()).not.toContain("No persistent shells.");
+				resolveInventory({
+					type: "response",
+					command: "list_persistent_shells",
+					success: false,
+					error: "offline read failed",
+				});
+				await refresh;
+				expect(h.dock()).toContain("error");
+				expect(h.dock()).not.toMatch(/\b\d+ (?:verified )?(?:running|orphan|unverified)\b/);
+				expect(h.store.snapshot().projection.totalRunning).toBe(hasRows ? 2 : 0);
+				h.client.hello.serverCapabilities = [];
+				await h.refresh();
+				expect(h.dock()).toContain("unavailable");
+				expect(h.dock()).not.toMatch(/\b\d+ (?:verified )?(?:running|orphan|unverified)\b/);
+			} finally {
+				resolveInventory({
+					type: "response",
+					command: "list_persistent_shells",
+					success: false,
+					error: "fixture closed",
+				});
+				await refresh;
+				invoke("finish", h.view, { type: "exit" });
+			}
+		},
+	);
+
 	it.each([true, false])(
 		"PAPI-26 renders incomplete coverage without losing verified rows or claiming empty (rows=%s)",
 		async (hasRows) => {
@@ -3427,12 +3520,14 @@ describe("PAPI-26 agents view persistent shells", () => {
 				expect(h.dock()).not.toContain("0 running");
 				await h.key("\x1bb", "refresh");
 				if (hasRows) {
+					expect(h.dock()).toContain("1 verified running");
 					expect(h.render()).toContain("verified");
 					await h.key("\r", "read");
 					expect(h.render()).toContain("output-saved-owner-verified");
 					await h.key("\x18", "stop");
 					expect(h.store.snapshot().stopStatus).toBe("stopped");
 				} else {
+					expect(h.dock()).not.toMatch(/\b\d+ (?:running|orphan|unverified)\b/);
 					expect(h.render()).toContain("not a confirmed empty inventory");
 					expect(h.render()).not.toContain("No persistent shells.");
 				}
@@ -3441,6 +3536,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 				await h.refresh();
 				expect(h.store.snapshot().status).toBe("ready");
 				expect(h.dock()).not.toContain("incomplete");
+				expect(h.dock()).toContain("0 running · 0 orphan · 0 unverified");
 			} finally {
 				invoke("finish", h.view, { type: "exit" });
 			}
@@ -3530,7 +3626,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 		}
 	});
 
-	it("distinguishes failed refresh, confirmed empty and unsupported inventory without losing prior counts", async () => {
+	it("PAPI-26 distinguishes unknown dock totals from confirmed empty while retaining stored rows", async () => {
 		const h = fixture([shell("saved-owner", "one")]);
 		try {
 			await h.refresh();
@@ -3538,7 +3634,8 @@ describe("PAPI-26 agents view persistent shells", () => {
 			h.fail(true);
 			await h.key("\x12", "refresh");
 			expect(h.render()).toContain("· error");
-			expect(h.dock()).toContain("1 running");
+			expect(h.dock()).not.toMatch(/\b\d+ (?:running|orphan|unverified)\b/);
+			expect(h.store.snapshot().projection.totalRunning).toBe(1);
 			expect(h.render()).not.toContain("No persistent shells.");
 			await h.key("\x18", "stop");
 			expect(h.request.mock.calls.some(([command]) => command.type === "stop_persistent_shell")).toBe(false);

@@ -11,3 +11,4 @@
 - Fixed attached shell catalogs for initial saved opens, file-less resident replacements, and summary-first metadata updates while retaining explicit selection.
 - Fixed attached shell counts after same-file resume and recognized current resident owners in their effective catalog.
 - Fixed incomplete shell inventory coverage to retain verified rows and actions without reporting unknown catalogs as empty.
+- Fixed the shell dock to omit unknown or stale totals while inventory is loading, failed, or unavailable.
