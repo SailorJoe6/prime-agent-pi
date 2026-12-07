@@ -1,10 +1,10 @@
 ---
 id: PAPI-39
 title: Classify ACP prompt failures for hosts
-status: Ready for Merge
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-11-29T19:24:00Z'
+updated_date: '2026-12-07T00:20:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -60,6 +60,8 @@ PAPI-1 (formerly TASK-1) tracks the related repair; this slice changes only the 
 Offline ACP SDK round trips establish -32603/Internal error and unchanged details. Model reset and timeout use model_transport with network/timeout and retryable=true; an HTTP timeout response and a reset-looking harness snapshot fault are non-retryable. Retry-disabled faux fixtures model exhausted failures and leave the sentinel response unconsumed. Terminal-only failure and existing cancellation and prior-turn isolation passed. From packages/coding-agent: `npx tsx ../../node_modules/vitest/dist/cli.js --run test/suite/acp-features.test.ts test/suite/acp-mode.test.ts test/acp-events.test.ts test/acp-mcp.test.ts` (73 passed); PAPI-39 filtered shuffle runs with seeds 39 and 390 (5 passed each). Root `npm run check` passed including test-policy.
 
 Revision from 45ed05901529709b8466a6bcb6d3faa84c0051a7: the offline PAPI-39 baseline filter gave 4 failed, 7 passed, 30 skipped. Both socket-code cases returned model/unknown and both pre-turn stop and pause-release cases returned unstructured details. The HTTP 408 with ETIMEDOUT and ambiguous TimeoutError controls remained non-retryable. With the revision, the four focused ACP suites passed (79 tests) and the PAPI-39 filtered shuffle runs passed with seeds 391 and 392 (11 passed each). Root npm run check passed including test-policy; git diff --check passed. Pending reconciliation uses the specific lifecycle awaited by the follow-up; separate wire controls cover failed stop and pause-release rejection, not pending reconciliation. No live provider calls.
+
+Accepted integration finding: published main 7589a5d4a02e1ca84c6763b530d95cb6b62ad5c7 inherits PAPI-71 (d09aa737b and c97dd4a38). An ordinary three-way preview against PAPI-39 candidate 98e1dbbcedf20fda6a6355777f357ec407fdc33f conflicts in acp-mode.ts final-assistant observation and settlement/response handling. Integrate that exact target only into the existing PAPI-39 Episode branch. Preserve PAPI-71 max_tokens and committed-cancellation/next-command behavior alongside PAPI-39 structured failure fields, original details and no ACP retry. Revalidate both over the offline ACP boundary with negative controls, focused suites, shuffle seeds and repository checks; obtain independent review of the new exact commit. No main merge or release authorized.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
