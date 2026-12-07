@@ -1,10 +1,10 @@
 ---
 id: PAPI-58
 title: Include Bedrock cache points for recognized Claude 5 and later models
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T23:25:00Z'
-updated_date: '2026-12-07T02:24:00Z'
+updated_date: '2026-12-07T02:29:00Z'
 labels: []
 milestone: m-2
 dependencies: []
