@@ -1,10 +1,10 @@
 ---
 id: PAPI-21
 title: Choose the working directory for a spawned child
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T09:45:00Z'
+updated_date: '2026-12-07T09:48:00Z'
 labels: []
 milestone: m-3
 dependencies: []
