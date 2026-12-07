@@ -5,3 +5,4 @@
 - Fixed normal-width shell identity, global owner navigation, output retention across refresh, initial dock error visibility, and isolated bridge imports.
 - Fixed shell listing, output and stop to use the client roster’s approved catalog when it differs from the supervisor default, without a fallback.
 - Fixed shell authorization for catalogs that share an artifact root, and bounded binding refreshes to one-row catalog pages.
+- Fixed shell-ineligible saved IDs hiding eligible shells and retained ledger-linked children whose parent has no saved roster row.

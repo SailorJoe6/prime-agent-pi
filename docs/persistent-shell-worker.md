@@ -678,3 +678,47 @@ checks on 933 files without formatting fixes. Full commands and outputs are in
 This is Episode-reported benign offline evidence, not independent acceptance,
 live GUI/deployed-daemon integration, cross-platform proof, activation or release.
 No native task write, lifecycle change, new allocation or extra dispatch occurred.
+
+
+### Catalog attribution correction and remaining provenance gap
+
+Shell-ineligible saved IDs are filtered individually. Public saved-session ID
+rules and the Python worker's stricter component validation are unchanged.
+Eligible records remain readable when another saved session uses an ID outside
+the shell component syntax. Live ledger children follow roster membership:
+the parent must be an existing file, but need not have a readable saved row.
+A child still needs its own readable header; filenames alone do not prove IDs.
+Connected deleted-child attribution is retained.
+
+This checkpoint does **not** complete the attribution repair. The existing
+sibling-directory scan remains, including its dependency on unrelated directory
+access. Existing shell requests and results identify the session and shell,
+not their creating session catalog. A unique result in a partial scan cannot
+prove exclusive catalog provenance. The previous shared-root validation is not
+proof that unknown provenance or inaccessible catalogs are safe.
+
+Removing that scan alone would weaken ambiguity handling. Adding provenance
+for future records while withholding older records in shared namespaces can
+reduce existing UI visibility, even when an owner transcript survives. That
+legacy-visibility tradeoff needs owner disposition before a broader repair;
+this checkpoint neither migrates old records nor treats unknown provenance as
+new authorization. Local worker authentication/stop, negotiated compatibility,
+one-row binding refresh, navigation and refresh behavior are unchanged.
+
+
+The corrected service file passed all 29 tests directly. It and the unchanged
+supervisor socket suite passed all 57 tests directly and at each of sequential
+shuffle seeds `2691` and `2692`, stopping on failure rather than retrying.
+Two disposable-source controls failed the targeted cases when individual ID
+filtering or support for ledger children without visible parent rows was
+removed. Production source was not reverted. An initial fixture incorrectly
+removed the parent file entirely; the native roster correctly excluded that
+edge. The corrected fixture uses an existing empty parent file, with no readable
+saved row. This is not a new missing-parent-file membership guarantee.
+
+`npm run check` passed on 933 files without formatting fixes, including required
+test-policy, types, installer, 31 push-guard cases and browser smoke. Commands,
+full outputs and controls: `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-attribution-3pnz99xr`.
+This is partial offline macOS arm64 evidence, not independent repair closure,
+a completed provenance repair, live activation, cross-platform proof or release.
+No Backlog write occurred.

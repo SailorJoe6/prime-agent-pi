@@ -6,12 +6,14 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_SESSION_DIR } from "../src/config.js";
-import { getSessionArtifactsRoot } from "../src/core/session-manager.js";
+import { getSessionArtifactsRoot, SessionManager } from "../src/core/session-manager.js";
 import {
 	listPersistentShells as listCatalogShells,
+	persistentShellCatalogRoots,
 	readPersistentShellOutput as readCatalogOutput,
 	stopPersistentShell as stopCatalogShell,
 } from "../src/modes/daemon/persistent-shell-service.js";
+import { RlmSpawnLedger, withPassiveRlmDescendantInfos } from "../src/modes/daemon/rlm-ledger.js";
 import * as childProcess from "../src/utils/child-process.js";
 import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
 
@@ -172,6 +174,66 @@ describe("PAPI-26 persistent shell read-only service", () => {
 		vi.restoreAllMocks();
 		vi.unstubAllEnvs();
 		await rm(temp, { recursive: true, force: true });
+	});
+
+	it.each(["legacy.id", "legacy id", "legacy-π"])(
+		"PAPI-26 filters shell-ineligible saved ID %j without losing eligible records",
+		async (id) => {
+			const sessionDir = join(temp, "sessions");
+			for (const savedId of [id, "eligible"]) {
+				const session = SessionManager.create(temp, sessionDir);
+				session.newSession({ id: savedId });
+				session.flushNow();
+			}
+			await completed("eligible", "job", "eligible output");
+			const saved = await SessionManager.listAll(undefined, sessionDir);
+			expect(saved.map((session) => session.id).sort()).toEqual([id, "eligible"].sort());
+			const roots = await persistentShellCatalogRoots(sessionDir, saved, []);
+			const known = new Set(saved.map((session) => session.id));
+			expect((await listCatalogShells(known, sessionDir, roots)).map((shell) => shell.sessionId)).toEqual([
+				"eligible",
+			]);
+			await expect(readCatalogOutput("eligible", "job", sessionDir, roots)).resolves.toMatchObject({
+				output: "eligible output",
+			});
+			await expect(readCatalogOutput(id, "job", sessionDir, roots)).rejects.toThrow(
+				"Persistent shell read unavailable",
+			);
+			await expect(stopCatalogShell(id, "job", sessionDir, roots)).rejects.toThrow(
+				"Persistent shell stop unavailable",
+			);
+		},
+	);
+
+	it("PAPI-26 retains a ledger-linked roster child when its parent has no saved row", async () => {
+		const sessionDir = join(temp, "sessions");
+		await mkdir(sessionDir);
+		// An existing parent file with no readable header is not a saved roster row.
+		await writeFile(join(sessionDir, "missing-parent.jsonl"), "");
+		const childDir = join(artifacts, "missing-parent", "sub-1234abcd");
+		const child = SessionManager.create(temp, childDir);
+		child.flushNow();
+		const id = child.getSessionId();
+		await completed(id, "job", "ledger child output", getSessionArtifactsRoot(childDir));
+		const ledger = new RlmSpawnLedger(join(temp, "agent"), sessionDir);
+		await ledger.appendSpawn({
+			childId: "sub-1234abcd",
+			parent: join(sessionDir, "missing-parent.jsonl"),
+			child: child.getSessionFile()!,
+			depth: 1,
+			name: "surviving child",
+		});
+		const saved = await SessionManager.listAll(undefined, sessionDir);
+		const roster = await withPassiveRlmDescendantInfos(saved, ledger);
+		expect(roster.map((session) => session.id)).toEqual([id]);
+		const roots = await persistentShellCatalogRoots(sessionDir, saved, await ledger.edges(true));
+		const known = new Set(roster.map((session) => session.id));
+		expect(await listCatalogShells(known, sessionDir, roots)).toEqual([
+			expect.objectContaining({ sessionId: id, ownership: "owned", ownerSessionId: id }),
+		]);
+		await expect(readCatalogOutput(id, "job", sessionDir, roots)).resolves.toMatchObject({
+			output: "ledger child output",
+		});
 	});
 
 	it("PAPI-26 requires catalog attribution before inventory, output or stop", async () => {

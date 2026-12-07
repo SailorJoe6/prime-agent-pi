@@ -1,4 +1,4 @@
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getSessionsDir } from "../../config.js";
 import { getKernelVenvDir, kernelVenvPython } from "../../core/kernel/bootstrap.js";
@@ -44,16 +44,22 @@ export async function persistentShellCatalogRoots(
 	const selected = canonicalSessionPath(sessionDir);
 	const paths = new Map(
 		saved
-			.filter((s) => canonicalSessionPath(dirname(s.path)) === selected)
+			.filter((s) => COMPONENT.test(s.id) && canonicalSessionPath(dirname(s.path)) === selected)
 			.map((s) => [canonicalSessionPath(s.path), s.id]),
 	);
 	const pending = [...edges];
-	// Surviving ledger-linked headers prove child identity; never infer it from a missing file.
+	// Roster live edges require existing parent/child files, not a visible ancestor row.
+	// Retain connected tombstones for orphan attribution; never infer IDs from filenames.
 	while (pending.length) {
 		let advanced = false;
 		for (let i = pending.length - 1; i >= 0; i--) {
 			const edge = pending[i]!;
-			if (!paths.has(canonicalSessionPath(edge.parent))) continue;
+			const parent = canonicalSessionPath(edge.parent);
+			if (!paths.has(parent)) {
+				if (edge.deleted) continue;
+				const parentFile = await stat(parent).catch(() => undefined);
+				if (!parentFile?.isFile()) continue;
+			}
 			const info = await readSessionInfo(edge.child);
 			if (info && COMPONENT.test(info.id)) paths.set(canonicalSessionPath(edge.child), info.id);
 			pending.splice(i, 1);
