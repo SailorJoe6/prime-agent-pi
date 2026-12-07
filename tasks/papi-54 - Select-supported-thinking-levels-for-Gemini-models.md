@@ -4,7 +4,7 @@ title: Select supported thinking levels for Gemini models
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T00:59:00Z'
+updated_date: '2026-12-07T01:08:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -37,7 +37,7 @@ Use model-family level metadata on Google and Vertex while preserving budget con
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 A captured request for a newer fixture alias uses its supported level rather than an unconditional budget.
-- [x] #2 Unsupported off selects the lowest supported level. A legacy budget model keeps its valid budget request.
+- [ ] #2 Unsupported off selects the lowest supported level. A legacy budget model keeps its valid budget request.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -56,10 +56,12 @@ Execution trace: upstream 0a0b4c6de01742d598e49e87774424c8e313a148 routes Gemini
 Implemented shared generation routing, case-insensitive thinkingLevelMap resolution and minimum-level off fallback for Google and Vertex. Offline SDK request matrix: 29 tests pass; focused Google suites: 62 tests pass across google-vertex-gemma4-thinking, google-shared-convert-tools and google-vertex-api-key-resolution. Final regression proof temporarily restored all three original provider files: 16/29 cases failed with the expected dynamic/zero budgets or wrong MINIMAL; candidate restored, shuffle seeds 54 and 540 each pass 29/29. Existing auth suite logs incomplete SDK-mock FinishReason errors but its 8 client-construction assertions pass; no live-provider behavior is claimed. Full npm run check passed once; final recheck in progress after test expansion. Dependencies reused via temporary node_modules link only after verifying byte-identical lockfiles; no dependency changes.
 
 Candidate published at code commit 473fe07094208e3705c2458782b4cc98a80e8271 on JLanders/prime-agent-papi-54-episode-92eef1b8. Final npm run check passed (format/lint, test-policy, typecheck, installer, push guard and browser-smoke). AC1: captured alias medium maps to HIGH on both adapters with no budget. AC2: explicit off selects LOW or mapped MINIMAL without includeThoughts; legacy 2.5 flash sends budget 2048, custom zero, or off zero without a level. No provider selection/authentication/public stream option or daemon wire changes. Documentation: docs/google-thinking-levels.md. No runtime activation, merge or lifecycle status mutation.
+
+Owner review correction at 473fe070: AC2 is not yet met. Realistic gemini-3-flash-preview thinkingLevelMap {off:null} serializes LOW instead of supported MINIMAL for off and explicit minimal on Google and Vertex. Four offline SDK request regressions reproduce the defect (4 failed, 33 passed); explicit mapped LOW overrides remain green. Restore the known Flash family minimum only when the wire value is unmapped, retain explicit mappings and no thought output for off. Prior candidate completion claims are superseded by this finding; no lifecycle change.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Updated Google and Vertex simple-stream reasoning to share Gemini generation routing and model thinking-level metadata. Newer aliases now send supported levels, unsupported off sends the lowest supported level without thought output, and legacy budget controls remain intact. Offline validation: 62 focused tests pass; 29-case matrix passes shuffle seeds 54/540; restoring original providers makes 16 regression cases fail; npm run check passes. Candidate 473fe07094208e3705c2458782b4cc98a80e8271 awaits Conversation review; status remains In Progress.
+Prior candidate 473fe070 is under revision for the accepted Gemini 3 Flash minimum fallback defect. AC2 remains open pending corrected code and offline evidence. Status remains In Progress.
 <!-- SECTION:FINAL_SUMMARY:END -->
