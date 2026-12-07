@@ -4,7 +4,7 @@ title: Make bundled search availability follow selected credentials
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T05:58:00Z'
+updated_date: '2026-12-07T06:09:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -81,6 +81,8 @@ Final combined candidate and review evidence (2026-12-07):
 - Expanded validation was NOT fully green: 525/535 passed, with ten model-registry assertions failing against missing fixture catalog models (one Anthropic model versus an expectation of more than one; absent Google/OpenRouter models). Existing package-manager tests attempted npm/git lookups for nonexistent packages/repositories; expanded model-registry tests executed synthetic credential commands. This overbroad run receives no offline or release-validation credit. No live credentials or paid provider calls are claimed. Tests were not weakened or retried to hide these failures; fixture catalog assets are not release evidence.
 - The owning Conversation reports that its existing same-provider Astra review examined exact candidate dca0b6f9880a2bbf2cdf8d2e0ef00e9d9bb68182 against main ae952d3f6d7bacb3cbb9139cb25c20dfe93b7bda with no material findings; original SDK and preview regressions were resolved. This is owner-attributed review evidence, not a new review performed during this notes-only pass.
 - Complete final evidence is under /tmp/papi-45-offline-boundary/: loader-baseline.log, public-baseline.log, loader-fixed.log, expanded-suites.log, focused-shuffles.log, public-whole.log, public-shuffle45.log, public-shuffle46.log, npm-run-check.log, test-policy.log, commit-check.log, push.log, candidate.diff and provenance.txt. Earlier 152-test notes and Final Summary above are historical; final focused totals are the 166/116 results recorded here. This pass appends evidence only: status remains In Progress; no code/main changes, runtime activation, release, ownership changes or cleanup.
+
+Evidence qualification (2026-12-07): The preceding “Final offline focused suites” normal-run claim needs qualification. The normal resource-loader 28, agent-session-services 35 and agent-session-recursion 103 passes were components of the expanded 525/535 run, not a separate offline focused normal 166-test run. The standalone focused runs with shuffle seeds 45 and 46 each passed 166/166. Public-command passed 116/116 normally and with each shuffle seed 45 and 46. The expanded run retains all ten missing-catalog model-registry failures, npm/git lookup attempts for nonexistent packages/repositories, and synthetic model-registry credential command execution; it receives no offline or release-validation credit. Recursion tests used a controlled local printf/marker command fixture, distinct from real external credential helpers. The preview sentinel credential helper was blocked before launch. These results do not support a blanket claim that no commands ran. This append clarifies existing evidence only; no validation was rerun.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
