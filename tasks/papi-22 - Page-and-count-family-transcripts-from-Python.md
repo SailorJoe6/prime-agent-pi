@@ -1,10 +1,10 @@
 ---
 id: PAPI-22
 title: Page and count family transcripts from Python
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T10:50:00Z'
+updated_date: '2026-12-07T10:54:00Z'
 labels: []
 milestone: m-3
 dependencies: []
