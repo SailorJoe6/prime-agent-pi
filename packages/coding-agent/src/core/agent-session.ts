@@ -1054,6 +1054,11 @@ type AutonomousRuntimeSnapshot = Pick<
 	"continuationsUsed" | "gateAttempts" | "lastGateFailure" | "lastGateFailureSnapshot"
 >;
 
+export interface RlmChildCloseCancellation {
+	confirm(reason: string): void;
+	discard(): void;
+}
+
 interface RlmChildRun {
 	id: string;
 	prompt: string;
@@ -1769,6 +1774,7 @@ export class AgentSession {
 	private _rlmUnindexedChildUsage = new WeakMap<AssistantMessage, Usage>();
 	private _activeRlmChildRuns = new Map<string, RlmChildRun>();
 	private _rlmAbortSemanticReason?: string;
+	private readonly _rlmCloseInterruptionObservers = new Set<() => void>();
 	/** Wall-clock ms of the last accepted progress note; throttles rlm.progress.note. */
 	private _lastRlmProgressNoteAt: number | undefined;
 	private _unsettledRlmChildRuns = new Set<RlmChildRun>();
@@ -5250,6 +5256,7 @@ export class AgentSession {
 		if (this._disposed) {
 			return;
 		}
+		this._observeRlmCloseInterruption();
 		this._disposed = true;
 		for (const run of this._unsettledRlmChildRuns) run.suppressTerminalNotice = true;
 		for (const controller of this._rlmQuiescenceWaitAborts) controller.abort();
@@ -8345,6 +8352,7 @@ export class AgentSession {
 	}
 
 	requestAbort(): void {
+		this._observeRlmCloseInterruption();
 		for (const run of [...this._unsettledRlmChildRuns]) {
 			if (run.status === "cancelled") this._abandonRlmRunForQuiescence(run);
 		}
@@ -11707,7 +11715,7 @@ export class AgentSession {
 	}
 
 	/** Reserve one exact live child before daemon-owned parent-kill teardown awaits. */
-	prepareRlmChildClose(childId: string, child: AgentSession): boolean {
+	prepareRlmChildClose(childId: string, child: AgentSession): RlmChildCloseCancellation | undefined {
 		const run = this._activeRlmChildRuns.get(childId);
 		if (
 			!run ||
@@ -11715,7 +11723,9 @@ export class AgentSession {
 			run.settled ||
 			(run.status !== "running" && run.status !== "queued" && !(run.status === "cancelled" && run.cancellation))
 		) {
-			return this._rlmChildSessions.get(childId)?.session === child && child.isSessionActive;
+			return this._rlmChildSessions.get(childId)?.session === child
+				? this._prepareRetainedRlmChildClose(child)
+				: undefined;
 		}
 		run.status = "cancelled";
 		run.error = "Parent session killed";
@@ -11725,7 +11735,41 @@ export class AgentSession {
 		this._unsettledRlmChildRuns.delete(run);
 		run.publication.reject(new Error(run.error));
 		run.settlement.resolve();
-		return true;
+		const childSessionId = child.sessionId;
+		const requestId = child.semanticEdges.spawnedByRequestId;
+		return {
+			confirm: (reason) => this._semanticEdges.recordChildCancelled(childSessionId, requestId, reason),
+			discard: () => undefined,
+		};
+	}
+
+	private _observeRlmCloseInterruption(): void {
+		for (const observe of [...this._rlmCloseInterruptionObservers]) observe();
+	}
+
+	private _prepareRetainedRlmChildClose(child: AgentSession): RlmChildCloseCancellation {
+		let interrupted = false;
+		let finished = false;
+		const childSessionId = child.sessionId;
+		const requestId = child.semanticEdges.spawnedByRequestId;
+		// Teardown preflight may await while the follow-up finishes naturally.
+		const observe = () => {
+			child._rlmCloseInterruptionObservers.delete(observe);
+			interrupted = child.isSessionActive;
+		};
+		child._rlmCloseInterruptionObservers.add(observe);
+		const discard = () => {
+			finished = true;
+			child._rlmCloseInterruptionObservers.delete(observe);
+		};
+		return {
+			confirm: (reason) => {
+				if (finished) return;
+				discard();
+				if (interrupted) this._semanticEdges.recordChildCancelled(childSessionId, requestId, reason);
+			},
+			discard,
+		};
 	}
 
 	getRlmChildRunStatus(childId: string): RlmChildAgentStatus | undefined {
@@ -12532,15 +12576,11 @@ export class AgentSession {
 
 		this._emitRlmSubagentRemoval(subagent);
 		const retained = this._rlmChildSessions.get(childId);
-		const cancelledFollowUp = retained?.session.isSessionActive
-			? {
-					childSessionId: retained.session.sessionId,
-					spawnedByRequestId: retained.session.semanticEdges.spawnedByRequestId,
-				}
-			: undefined;
+		const cancelledFollowUp = retained ? this._prepareRetainedRlmChildClose(retained.session) : undefined;
 		try {
 			await this._deleteRlmSubagentSession(childId, retained?.session);
 		} catch (error) {
+			cancelledFollowUp?.discard();
 			if (this._disposed || this._disposing) {
 				this._removeRlmSubagentTracking(childId);
 				void retained?.session.disposeAsync().catch(() => undefined);
@@ -12549,13 +12589,7 @@ export class AgentSession {
 			}
 			throw error;
 		}
-		if (cancelledFollowUp) {
-			this._semanticEdges.recordChildCancelled(
-				cancelledFollowUp.childSessionId,
-				cancelledFollowUp.spawnedByRequestId,
-				"parent_delete",
-			);
-		}
+		cancelledFollowUp?.confirm("parent_delete");
 		this._deletedRlmChildIds.add(childId);
 		// The receipt promises a collectable cancelled envelope, so a child deleted
 		// without an active run still needs its accepted-delete tombstone.

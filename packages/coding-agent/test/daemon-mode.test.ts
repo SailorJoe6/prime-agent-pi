@@ -152,6 +152,7 @@ describe("daemon startup and model admission", () => {
 			}
 		});
 		return {
+			daemon,
 			provider,
 			states: daemon.sessions,
 			close: (state: ActiveSessionState, reason: "shutdown" | "update") => daemon.closeSession(state, reason),
@@ -906,6 +907,188 @@ describe("daemon startup and model admission", () => {
 				);
 			} finally {
 				releaseFollowUp?.();
+			}
+		},
+	);
+
+	it.each(["parent-kill", "retained-delete"] as const)(
+		"PAPI-23 does not cancel a retained follow-up that finishes before its own close (%s)",
+		async (path) => {
+			const fixture = setup();
+			const parent = await fixture.start(first, false);
+			const session = parent.runtime.session;
+			let targetHandle!: Awaited<ReturnType<typeof session.runRlmChild>>;
+			let siblingHandle!: Awaited<ReturnType<typeof session.runRlmChild>>;
+			let originalRequest: string | undefined;
+			let releaseSibling!: () => void;
+			let markSiblingStarted!: () => void;
+			const siblingStarted = new Promise<void>((resolve) => {
+				markSiblingStarted = resolve;
+			});
+			fixture.setResponses([
+				async () => {
+					originalRequest = session.semanticEdges.lastTurnRequestId;
+					siblingHandle = await session.runRlmChild("remain active until interrupted", {
+						name: "preceding-sibling",
+						model: first,
+					});
+					await siblingStarted;
+					targetHandle = await session.runRlmChild("return before follow-up", {
+						name: "stale-target",
+						model: first,
+					});
+					return fauxAssistantMessage("parent continues");
+				},
+				async (_context, options) => {
+					await new Promise<void>((resolve) => {
+						releaseSibling = resolve;
+						if (options?.signal?.aborted) resolve();
+						else options?.signal?.addEventListener("abort", () => resolve(), { once: true });
+						markSiblingStarted();
+					});
+					return fauxAssistantMessage("sibling interrupted");
+				},
+				fauxAssistantMessage("initial natural return"),
+			]);
+			let releaseFollowUp!: () => void;
+			let releaseClose!: () => void;
+			try {
+				await session.promptAndWait("spawn sibling then target");
+				expect(originalRequest).toBeTypeOf("string");
+				const collected = await session.collectRlmChildren([targetHandle.rlm_child_id], 10_000);
+				expect(collected.results).toEqual([
+					expect.objectContaining({ rlm_child_id: targetHandle.rlm_child_id, status: "done", settled: true }),
+				]);
+				const rows = (await session.listRlmSubagents()).subagents;
+				const targetRow = rows.find((row) => row.rlm_child_id === targetHandle.rlm_child_id);
+				const siblingRow = rows.find((row) => row.rlm_child_id === siblingHandle.rlm_child_id);
+				if (!targetRow?.session_id || !siblingRow?.session_id) throw new Error("Missing durable child IDs");
+				const targetState = [...fixture.states.values()].find(
+					(state) => state.runtime.session.sessionId === targetRow.session_id,
+				);
+				const siblingState = [...fixture.states.values()].find(
+					(state) => state.runtime.session.sessionId === siblingRow.session_id,
+				);
+				if (!targetState || !siblingState) throw new Error("Missing resident children");
+				const child = targetState.runtime.session;
+				expect(
+					readSemanticEdgeLedger(semanticEdgeLedgerPath({ rlmSessionDir: targetHandle.session_dir })!),
+				).toContainEqual({
+					type: "session_registered",
+					session_id: targetRow.session_id,
+					parent_session_id: session.sessionId,
+					spawned_by_request_id: originalRequest,
+				});
+				const ledgerPath = semanticEdgeLedgerPath({
+					sessionArtifactDir: session.sessionManager.getSessionArtifactDir(),
+				})!;
+				const priorReturns = readSemanticEdgeLedger(ledgerPath).filter((event) => event.type === "child_returned");
+				expect(priorReturns).toEqual([expect.objectContaining({ child_session_id: targetRow.session_id })]);
+				let markFollowUpStarted!: () => void;
+				const followUpStarted = new Promise<void>((resolve) => {
+					markFollowUpStarted = resolve;
+				});
+				fixture.setResponses([
+					async () => {
+						await new Promise<void>((resolve) => {
+							releaseFollowUp = resolve;
+							markFollowUpStarted();
+						});
+						return fauxAssistantMessage("follow-up finished naturally before target close");
+					},
+				]);
+				const receipt = await session.handleAgentMessageHostRequest("agent_message.send", {
+					target: targetHandle.rlm_child_id,
+					message: "continue naturally",
+				});
+				expect(receipt).toMatchObject({ deliveryStatus: "delivered", target: { sessionId: targetRow.session_id } });
+				await followUpStarted;
+				expect(child.isSessionActive).toBe(true);
+				const order: string[] = [];
+				let markCloseStarted!: () => void;
+				const closeStarted = new Promise<void>((resolve) => {
+					markCloseStarted = resolve;
+				});
+				const closeGate = new Promise<void>((resolve) => {
+					releaseClose = resolve;
+				});
+				const gateLabel = path === "parent-kill" ? "sibling close deferred" : "delete preflight deferred";
+				if (path === "parent-kill") {
+					const dispose = siblingState.runtime.dispose.bind(siblingState.runtime);
+					vi.spyOn(siblingState.runtime, "dispose").mockImplementation(async (options) => {
+						order.push(gateLabel);
+						markCloseStarted();
+						await closeGate;
+						await dispose(options);
+					});
+				} else {
+					const daemon = fixture.daemon as unknown as {
+						recordRlmSubagentDeletion(parent: ActiveSessionState, childId: string): Promise<void>;
+					};
+					const record = daemon.recordRlmSubagentDeletion.bind(daemon);
+					vi.spyOn(daemon, "recordRlmSubagentDeletion").mockImplementation(async (state, childId) => {
+						expect(state).toBe(parent);
+						expect(childId).toBe(targetHandle.rlm_child_id);
+						order.push(gateLabel);
+						markCloseStarted();
+						await closeGate;
+						await record(state, childId);
+					});
+				}
+				const abort = child.abort.bind(child);
+				vi.spyOn(child, "abort").mockImplementation(async () => {
+					order.push("target close abort");
+					await abort();
+				});
+				const closing =
+					path === "parent-kill"
+						? fixture.control({ type: "kill", activeSessionId: parent.activeSessionId })
+						: session.deleteRlmSubagent(targetHandle.rlm_child_id);
+				await closeStarted;
+				expect(child.isSessionActive).toBe(true);
+				expect(order).toEqual([gateLabel]);
+				releaseFollowUp();
+				await child.waitForIdle();
+				expect(child.isSessionActive).toBe(false);
+				expect(child.messages).toContainEqual(
+					expect.objectContaining({
+						role: "assistant",
+						content: [{ type: "text", text: "follow-up finished naturally before target close" }],
+					}),
+				);
+				order.push("target naturally idle");
+				releaseClose();
+				const result = await closing;
+				if (path === "parent-kill") expect(result).toMatchObject({ success: true, command: "kill" });
+				expect(order).toEqual([gateLabel, "target naturally idle", "target close abort"]);
+				const events = readSemanticEdgeLedger(ledgerPath);
+				expect(events.filter((event) => event.type === "child_returned")).toEqual(priorReturns);
+				expect(
+					events.filter(
+						(event) => event.type === "child_cancelled" && event.child_session_id === siblingRow.session_id,
+					),
+				).toEqual(
+					path === "parent-kill"
+						? [
+								{
+									type: "child_cancelled",
+									session_id: session.sessionId,
+									child_session_id: siblingRow.session_id,
+									request_id: originalRequest,
+									reason: "close:killed",
+								},
+							]
+						: [],
+				);
+				expect(
+					events.filter(
+						(event) => event.type === "child_cancelled" && event.child_session_id === targetRow.session_id,
+					),
+				).toEqual([]);
+			} finally {
+				releaseFollowUp?.();
+				releaseSibling?.();
+				releaseClose?.();
 			}
 		},
 	);

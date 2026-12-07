@@ -31,7 +31,10 @@ The nonblocking delete receipt and invocation of abort do not prove that cleanup
 succeeded. Removing an idle retained child does not create a cancellation
 record. If a naturally returned child receives an active follow-up through
 `agent_message.send`, successful live deletion or daemon parent-kill closure
-records cancellation using its original spawn attribution. Its legitimate prior
+records cancellation using its original spawn attribution. Activity is sampled
+at the child's first actual abort or synchronous disposal, not at the earlier
+delete preflight or parent-kill reservation. A follow-up that finishes naturally
+before that interruption produces no cancellation record. Its legitimate prior
 return remains intact. A cancelled run does not claim a clean `child_returned` event.
 Cancellation claims are at most once per child, including recorder resume.
 

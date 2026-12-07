@@ -6,3 +6,4 @@
 - Fixed cancellation during child startup to use the first published child abort result and keep refused cancellations retryable.
 - Fixed refused cancellation before task dispatch preventing the original child task from starting.
 - Fixed missing cancellation records when deleting or parent-killing active follow-ups in returned children.
+- Fixed false child cancellation records when a retained follow-up finished naturally during teardown preflight.
