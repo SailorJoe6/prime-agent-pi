@@ -3,10 +3,10 @@ id: PAPI-47
 title: >-
   Honor endpoint thinking-signature requirements for unsigned
   Anthropic-compatible history
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T03:43:00Z'
+updated_date: '2026-12-07T03:49:00Z'
 labels: []
 milestone: m-2
 dependencies: []
