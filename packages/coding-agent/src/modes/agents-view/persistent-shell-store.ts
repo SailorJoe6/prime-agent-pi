@@ -94,6 +94,16 @@ export class PersistentShellStore {
 		this.stopStatus = "idle";
 	}
 
+	invalidate(): void {
+		if (this.disposed) return;
+		this.refreshGeneration++;
+		this.invalidateActions();
+		this.status = "unavailable";
+		this.projection = projectPersistentShells([]);
+		this.selectedKey = undefined;
+		this.notify();
+	}
+
 	async refresh(
 		client: DaemonTransportClient,
 		catalog: string | undefined | Promise<string | undefined> = undefined,

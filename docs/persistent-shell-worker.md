@@ -1021,3 +1021,45 @@ commands, outputs, source hashes and control patch: `/var/folders/4_/twy0wz3s1mq
 This is offline macOS arm64 / Node 25.6.0 fixture evidence, not independent
 acceptance, deployed daemon/GUI, installed-runtime matrix, other-platform,
 release or activation proof. No task content or lifecycle state changed.
+
+
+### Shell observations after daemon disconnect
+
+The registered agents-view daemon-close callback invalidates shell inventory
+before shutdown or reconnect handling. Browser and dock show unavailable
+inventory, not a confirmed empty catalog or current totals. Selected output and
+actions are cleared. Pending catalog, inventory, output and stop replies from
+the old connection cannot restore these observations. A disconnected refresh
+sends no request. Reconnection alone does not make inventory current; a fresh
+successful connected inventory read is required. Normal complete and qualified
+partial reads retain their existing rows, counts and selected actions.
+
+This changes only agents-view/store presentation and generation guards. No
+service, wire, worker, capability, schema, RPC, timer or startup behavior changed.
+
+Eight new cases use the actual registered close callback after complete empty
+and positive inventories, through shutdown and deferred reconnect. Fresh
+connected reads restore current totals; deferred old catalog, inventory, output
+and stop replies cannot do so. The modified full view suite passed 111 cases.
+Six focused view/store/status/summary/client/protocol files passed 290 cases
+directly and at each of sequential shuffle seeds `2871` and `2872`. Deferred
+events gate ordering; no sleeps, readiness polling or larger timeouts were added.
+
+A disposable control removing close-callback invalidation failed all eight
+intended cases. Exact source restoration passed all eight (103 other cases
+deselected for this filtered control, not conditional CI exclusions). All 1395
+tracked source paths matched before mutation; production was never reverted.
+The first development run passed 107/111: four new fixtures attempted selected
+output before initial inventory was loaded. Preloading inventory corrected the
+fixture without changing production selection guards; the next full file passed.
+An exact-string edit attempt matched no bytes and made no change. No unchanged
+retry-to-green or shared environment mutation was used.
+
+The first `npm run check` passed and formatted the modified test file. The final
+check passed 933 files without fixes, including test-policy, types, installer,
+31 push-guard cases and browser smoke. Full commands, failures, controls and
+source hashes: `/var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-disconnect-726733w6`.
+No worker or broad historical rerun is claimed. This is offline macOS arm64 /
+Node 25.6.0 fixture evidence, not independent acceptance, deployed daemon/GUI,
+installed-runtime combinations, protocol injection, other-platform, release or
+activation proof. No task content or lifecycle state changed.

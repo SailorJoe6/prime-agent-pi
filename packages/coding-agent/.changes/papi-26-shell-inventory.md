@@ -12,3 +12,4 @@
 - Fixed attached shell counts after same-file resume and recognized current resident owners in their effective catalog.
 - Fixed incomplete shell inventory coverage to retain verified rows and actions without reporting unknown catalogs as empty.
 - Fixed the shell dock to omit unknown or stale totals while inventory is loading, failed, or unavailable.
+- Fixed shell browser and dock observations to become unavailable on daemon disconnect until a fresh connected read succeeds.

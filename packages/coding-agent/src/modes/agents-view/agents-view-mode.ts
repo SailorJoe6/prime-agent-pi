@@ -1259,7 +1259,7 @@ export class AgentsViewMode implements Component, Focusable {
 	private async refreshPersistentShells(): Promise<void> {
 		if (
 			this.stopped ||
-			!this.client ||
+			!this.client?.isConnected ||
 			this.reconnectPromise ||
 			this.daemonShutdownReceived ||
 			this.shellRefreshPending
@@ -3184,6 +3184,8 @@ export class AgentsViewMode implements Component, Focusable {
 	private subscribeToClientClose(client: DaemonClient): void {
 		this.unsubscribeClientClose?.();
 		this.unsubscribeClientClose = client.onClose((error) => {
+			if (this.stopped || client !== this.client) return;
+			this.shellStore.invalidate();
 			if (!shouldReconnectAgentsViewDaemon(getDaemonSocketCloseReason(error))) {
 				this.handleDaemonShutdown(client, error);
 				return;

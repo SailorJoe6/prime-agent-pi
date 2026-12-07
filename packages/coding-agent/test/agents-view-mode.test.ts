@@ -26,7 +26,7 @@ import {
 	type UnifiedSessionRecord,
 } from "../src/modes/agents-view/agents-view-state.js";
 import type { PersistentShellStore } from "../src/modes/agents-view/persistent-shell-store.js";
-import type { DaemonTransportClient } from "../src/modes/daemon/daemon-client.js";
+import { DaemonSocketClosedError, type DaemonTransportClient } from "../src/modes/daemon/daemon-client.js";
 import { DaemonSessionRecoveringError, DaemonUpdateRestartingError } from "../src/modes/daemon/daemon-errors.js";
 import {
 	DAEMON_PROTOCOL_VERSION,
@@ -3332,6 +3332,7 @@ describe("PAPI-26 agents view persistent shells", () => {
 	}
 	function fixture(initial: DaemonPersistentShell[], saved = [savedSession("saved-owner")], coverage = false) {
 		let incomplete = coverage;
+		let closeListener: ((error: Error) => void) | undefined;
 		let inventory = initial;
 		let failed = false;
 		const request = vi.fn(async (command: DaemonCommand): Promise<DaemonResponse> => {
@@ -3368,6 +3369,13 @@ describe("PAPI-26 agents view persistent shells", () => {
 			},
 		);
 		const client = {
+			isConnected: true,
+			onClose: (listener: (error: Error) => void) => {
+				closeListener = listener;
+				return () => {
+					closeListener = undefined;
+				};
+			},
 			hello: {
 				type: "daemon_hello",
 				protocol: { name: "prime-agent.daemon", version: DAEMON_PROTOCOL_VERSION },
@@ -3396,6 +3404,11 @@ describe("PAPI-26 agents view persistent shells", () => {
 			client,
 			request,
 			store,
+			disconnect: (error: Error) => {
+				if (!closeListener) throw new Error("Close listener was not registered");
+				client.isConnected = false;
+				closeListener(error);
+			},
 			read,
 			coverage: (value: boolean) => {
 				incomplete = value;
@@ -3415,6 +3428,171 @@ describe("PAPI-26 agents view persistent shells", () => {
 			dock: () => stripAnsi((invoke("renderDock", view, 240) as string[]).join("\n")),
 		};
 	}
+
+	it.each([
+		{ reason: "shutdown", populated: false },
+		{ reason: "shutdown", populated: true },
+		{ reason: "reconnect", populated: false },
+		{ reason: "reconnect", populated: true },
+	] as const)(
+		"PAPI-26 marks browser and dock noncurrent on $reason (populated=$populated)",
+		async ({ reason, populated }) => {
+			const h = fixture(populated ? [shell("saved-owner", "old-job")] : []);
+			let finishReconnect!: () => void;
+			const reconnectGate = new Promise<void>((resolve) => {
+				finishReconnect = resolve;
+			});
+			Reflect.set(h.client, "reconnect", () => reconnectGate);
+			Reflect.set(h.view, "rosterStore", { attach: async () => true, summaries: () => [] });
+			Reflect.set(h.view, "refreshHeartbeats", async () => true);
+			let reconnect: Promise<void> | undefined;
+			let refresh: Promise<void> | undefined;
+			let finishRead!: (response: DaemonResponse) => void;
+			const readGate = new Promise<DaemonResponse>((resolve) => {
+				finishRead = resolve;
+			});
+			let readStarted!: () => void;
+			const started = new Promise<void>((resolve) => {
+				readStarted = resolve;
+			});
+			const noncurrent = () => {
+				expect(h.render()).toMatch(/\b(?:unavailable|disconnected|stale)\b/);
+				expect(h.render()).not.toMatch(/No persistent shells\./);
+				expect(h.render()).not.toContain("old-job");
+				expect(h.dock()).toMatch(/\b(?:unavailable|disconnected|stale)\b/);
+				expect(h.dock()).not.toMatch(/\b\d+ (?:verified )?(?:running|orphan|unverified)\b/);
+			};
+			try {
+				await h.key("\x1bb", "refresh");
+				expect(h.store.snapshot().status).toBe("ready");
+				expect(h.dock()).toMatch(new RegExp(`\\b${populated ? 1 : 0} running\\b`));
+				invoke("subscribeToClientClose", h.view, h.client);
+				h.disconnect(
+					new DaemonSocketClosedError("/offline-fixture.sock", reason === "shutdown" ? "shutdown" : undefined),
+				);
+				reconnect = Reflect.get(h.view, "reconnectPromise") as Promise<void> | undefined;
+				noncurrent();
+				const count = h.request.mock.calls.length;
+				await h.refresh();
+				await h.key("\r", "read");
+				await h.key("\x18", "stop");
+				expect(h.request.mock.calls).toHaveLength(count);
+				noncurrent();
+				if (reason === "shutdown") {
+					expect(reconnect).toBeUndefined();
+					return;
+				}
+				expect(reconnect).toBeInstanceOf(Promise);
+				h.client.isConnected = true;
+				finishReconnect();
+				await reconnect;
+				noncurrent();
+				const fixtureRequest = h.request.getMockImplementation()!;
+				h.request.mockImplementation(async (command) => {
+					if (command.type !== "list_persistent_shells") return fixtureRequest(command);
+					readStarted();
+					return readGate;
+				});
+				refresh = h.refresh();
+				await started;
+				expect(h.store.snapshot().status).toBe("loading");
+				expect(h.dock()).not.toMatch(/\b\d+ (?:verified )?(?:running|orphan|unverified)\b/);
+				finishRead({
+					type: "response",
+					command: "list_persistent_shells",
+					success: true,
+					data: { shells: populated ? [shell("saved-owner", "fresh-job")] : [] },
+				});
+				await refresh;
+				expect(h.store.snapshot().status).toBe("ready");
+				expect(h.dock()).toMatch(new RegExp(`\\b${populated ? 1 : 0} running\\b`));
+				if (populated) expect(h.render()).toContain("fresh-job");
+				else expect(h.store.snapshot().projection.shells).toEqual([]);
+			} finally {
+				invoke("finish", h.view, { type: "exit" });
+				finishReconnect();
+				finishRead({
+					type: "response",
+					command: "list_persistent_shells",
+					success: false,
+					error: "fixture closed",
+				});
+				await Promise.all([reconnect, refresh]);
+			}
+		},
+	);
+
+	it.each(["catalog", "inventory", "output", "stop"] as const)(
+		"PAPI-26 rejects an old connection's deferred %s after its registered close callback",
+		async (operation) => {
+			const h = fixture([shell("saved-owner", "old-job")]);
+			let finish!: (response: DaemonResponse) => void;
+			const gate = new Promise<DaemonResponse>((resolve) => {
+				finish = resolve;
+			});
+			let signalStarted!: () => void;
+			const started = new Promise<void>((resolve) => {
+				signalStarted = resolve;
+			});
+			let pending: Promise<void> | undefined;
+			try {
+				await h.refresh();
+				await h.key("\x1bb", "refresh");
+				await h.key("\r", "read");
+				expect(h.render()).toContain("output-saved-owner-old-job");
+				const commandType =
+					operation === "catalog"
+						? "list_saved_sessions_page"
+						: operation === "inventory"
+							? "list_persistent_shells"
+							: operation === "output"
+								? "get_persistent_shell_output"
+								: "stop_persistent_shell";
+				const fixtureRequest = h.request.getMockImplementation()!;
+				h.request.mockImplementation(async (command) => {
+					if (command.type !== commandType) return fixtureRequest(command);
+					signalStarted();
+					return gate;
+				});
+				pending =
+					operation === "catalog" || operation === "inventory"
+						? h.refresh()
+						: h.key(operation === "output" ? "\r" : "\x18", operation === "output" ? "read" : "stop");
+				await started;
+				invoke("subscribeToClientClose", h.view, h.client);
+				h.disconnect(new DaemonSocketClosedError("/offline-fixture.sock", "shutdown"));
+				const count = h.request.mock.calls.length;
+				finish({
+					type: "response",
+					command: commandType,
+					success: true,
+					data:
+						operation === "catalog"
+							? { sessions: [], shellCatalogId: "fixture-catalog" }
+							: operation === "inventory"
+								? { shells: [shell("saved-owner", "late-job")] }
+								: operation === "output"
+									? { sessionId: "saved-owner", shellId: "old-job", output: "late output" }
+									: { sessionId: "saved-owner", shellId: "old-job", stopped: true },
+				});
+				await pending;
+				expect(h.store.snapshot()).toMatchObject({
+					status: "unavailable",
+					output: undefined,
+					selected: undefined,
+					stopStatus: "idle",
+				});
+				expect(h.request.mock.calls).toHaveLength(count);
+				expect(h.render()).toMatch(/\b(?:unavailable|disconnected|stale)\b/);
+				expect(h.render()).not.toMatch(/old-job|late-job|late output|No persistent shells\./);
+				expect(h.dock()).not.toMatch(/\b\d+ (?:verified )?(?:running|orphan|unverified)\b/);
+			} finally {
+				invoke("finish", h.view, { type: "exit" });
+				finish({ type: "response", command: "list_persistent_shells", success: false, error: "fixture closed" });
+				await pending;
+			}
+		},
+	);
 
 	it.each(["capability", "catalog", "read"] as const)(
 		"PAPI-26 omits dock totals when the first inventory has unavailable %s",
