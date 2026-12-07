@@ -2,10 +2,12 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getBundledSkillsDir } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ExtensionRunner } from "../src/core/extensions/runner.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { DefaultResourceLoader } from "../src/core/resource-loader.js";
+import { createAgentSession } from "../src/core/sdk.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
@@ -33,6 +35,91 @@ describe("DefaultResourceLoader", () => {
 		}
 		rmSync(tempDir, { recursive: true, force: true });
 	});
+
+	it.each([
+		{
+			name: "ambient credential",
+			ambient: " offline-key ",
+			stored: "",
+			settings: {},
+			noSkills: false,
+			expected: true,
+		},
+		{
+			name: "stored credential",
+			ambient: "",
+			stored: "offline-stored",
+			settings: {},
+			noSkills: false,
+			expected: true,
+		},
+		{ name: "no credential", ambient: "", stored: "", settings: {}, noSkills: false, expected: false },
+		{ name: "blank credentials", ambient: " \t ", stored: " ", settings: {}, noSkills: false, expected: false },
+		{
+			name: "explicit enable",
+			ambient: "",
+			stored: "",
+			settings: { bundledSkills: { websearch: true } },
+			noSkills: false,
+			expected: true,
+		},
+		{
+			name: "explicit disable",
+			ambient: "offline-key",
+			stored: "",
+			settings: { bundledSkills: { websearch: false } },
+			noSkills: false,
+			expected: false,
+		},
+		{
+			name: "builtins disabled",
+			ambient: "offline-key",
+			stored: "",
+			settings: { enableBuiltinSkills: false },
+			noSkills: false,
+			expected: false,
+		},
+		{ name: "skills disabled", ambient: "offline-key", stored: "", settings: {}, noSkills: true, expected: false },
+	])(
+		"PAPI-45: caller-created SDK loader needs no availability callback with $name",
+		async ({ ambient, stored, settings, noSkills, expected }) => {
+			process.env.SERPER_API_KEY = ambient;
+			writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ serper: { type: "api_key", key: stored } }));
+			const settingsManager = SettingsManager.inMemory(settings);
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				settingsManager,
+				noSkills,
+				noExtensions: true,
+				noThemes: true,
+				noContextFiles: true,
+				systemPromptOverride: () => "Unrelated custom system prompt.",
+			});
+			await loader.reload();
+			const { session } = await createAgentSession({
+				cwd,
+				agentDir,
+				settingsManager,
+				resourceLoader: loader,
+				modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
+				authStorage: AuthStorage.inMemory(),
+				sessionManager: SessionManager.inMemory(cwd),
+			});
+			try {
+				expect(session.resourceLoader).toBe(loader);
+				expect(session.resourceLoader.getSystemPrompt()).toBe("Unrelated custom system prompt.");
+				expect(
+					session.resourceLoader
+						.getSkills()
+						.skills.filter((skill) => skill.name === "websearch")
+						.map((skill) => skill.filePath),
+				).toEqual(expected ? [join(getBundledSkillsDir(), "websearch", "SKILL.md")] : []);
+			} finally {
+				session.dispose();
+			}
+		},
+	);
 
 	it.each([
 		{ name: "explicit true", settings: { bundledSkills: { websearch: true } }, noSkills: false, expected: true },

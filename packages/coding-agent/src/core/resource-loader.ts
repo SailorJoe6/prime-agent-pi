@@ -9,6 +9,7 @@ import type { ResourceDiagnostic } from "./diagnostics.js";
 export type { ResourceCollision, ResourceDiagnostic } from "./diagnostics.js";
 
 import { canonicalizePath, isLocalPath, isUnderPath } from "../utils/paths.js";
+import { AuthStorage } from "./auth-storage.js";
 import { createEventBus, type EventBus } from "./event-bus.js";
 import { createExtensionRuntime, loadExtensionFromFactory, loadExtensions } from "./extensions/loader.js";
 import type { Extension, ExtensionFactory, ExtensionRuntime, LoadExtensionsResult } from "./extensions/types.js";
@@ -19,6 +20,7 @@ import { SettingsManager } from "./settings-manager.js";
 import type { Skill } from "./skills.js";
 import { loadSkills } from "./skills.js";
 import { createSourceInfo, type SourceInfo } from "./source-info.js";
+import { resolveWebsearchApiKey } from "./websearch-credential.js";
 
 export interface ResourceExtensionPaths {
 	skillPaths?: Array<{ path: string; metadata: PathMetadata }>;
@@ -132,7 +134,7 @@ export interface DefaultResourceLoaderOptions {
 	bundledSkillsDir?: string | null;
 	/** Extra force-exclude patterns for built-in skills (e.g. unauthenticated MCP integrations). */
 	extraBuiltinSkillOverrides?: () => string[];
-	/** Resolve credential availability lazily when bundled websearch is in automatic mode. */
+	/** Override automatic availability. Defaults to ambient Serper or agentDir/auth.json, resolved lazily on reload. */
 	bundledWebsearchAvailable?: () => boolean;
 	systemPrompt?: string;
 	appendSystemPrompt?: string[];
@@ -224,7 +226,10 @@ export class DefaultResourceLoader implements ResourceLoader {
 			settingsManager: this.settingsManager,
 			bundledSkillsDir: this.bundledSkillsDir,
 			extraBuiltinSkillOverrides: options.extraBuiltinSkillOverrides,
-			bundledWebsearchAvailable: options.noSkills ? undefined : options.bundledWebsearchAvailable,
+			bundledWebsearchAvailable: options.noSkills
+				? undefined
+				: (options.bundledWebsearchAvailable ??
+					(() => Boolean(resolveWebsearchApiKey(AuthStorage.create(join(this.agentDir, "auth.json")))))),
 		});
 		this.additionalExtensionPaths = options.additionalExtensionPaths ?? [];
 		this.additionalSkillPaths = options.additionalSkillPaths ?? [];

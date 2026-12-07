@@ -61,9 +61,17 @@ switch to **MCP Connections** using the displayed tab shortcuts, and choose
 **Serper (web search)** to paste it. The key is stored alongside your other
 credentials (in `auth.json`). No environment variables are required. With
 `bundledSkills.websearch` unset, a fresh session includes the bundled skill only
-when a selected Serper key is available. Start a new session after adding or
-removing credentials to apply this discovery decision; running sessions keep
-their loaded skills.
+when a selected Serper key is available. Credential changes do not automatically
+change a running session's loaded skills. Start a new session or explicitly
+reload resources to reevaluate availability.
+
+A caller-created SDK `DefaultResourceLoader` also applies this automatic gate
+on `reload()`, even when customized only for unrelated prompts. Without an
+availability callback, it uses `SERPER_API_KEY`, then its `agentDir/auth.json`.
+The default session loaders use the selected model registry's credential store;
+callers with a different store can supply `bundledWebsearchAvailable` to their
+`DefaultResourceLoader`. Third-party resource loaders retain their own skill
+lists.
 
 Optional overrides (environment variables):
 
