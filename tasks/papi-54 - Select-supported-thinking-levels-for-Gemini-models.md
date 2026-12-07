@@ -1,10 +1,10 @@
 ---
 id: PAPI-54
 title: Select supported thinking levels for Gemini models
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T01:45:00Z'
+updated_date: '2026-12-07T01:58:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -76,5 +76,5 @@ Published combined HEAD only to the existing Episode branch JLanders/prime-agent
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Combined Episode 040f2e999df24c4da315c05646882180fba68afd merges exact main 31e8c95123e7343ae4ad3197e94960a136a8a6d0 into correction 88931cc06099d6fedd3077b9f0499ef34ddbe0e0 without conflicts. PAPI-54 blobs unchanged; PAPI-70 guard/tests/fragment match main. Actual combined HEAD passed 72 focused tests, 39-case matrix seeds 54/540 and npm run check including test-policy. Published only Episode branch; pending extension of independent review. In Progress, ACs unchanged; no main/runtime/lifecycle/release action.
+Google and Vertex select family-supported thinking levels, including the lowest supported effort without thought output when off is unavailable. Explicit wire overrides and legacy budgets, including zero, are preserved. Approved main fast-forward 31e8c95123e7343ae4ad3197e94960a136a8a6d0 -> 040f2e999df24c4da315c05646882180fba68afd: normal push succeeded and local, upstream, and direct remote main matched. Independent reviewer sub-1b9e182d found no material defect on that exact combined head (owner log f9ba0d68); all six PAPI-54 files matched the reviewed correction and the PAPI-70 guard/test/fragment matched main. Episode validation: 72/72 focused offline tests, 39/39 at each shuffle seed 54 and 540, and npm run check including test-policy passed. Reviewer inspected evidence and did not rerun tests. No live-provider or corpus replay, backport, runtime activation, or release.
 <!-- SECTION:FINAL_SUMMARY:END -->
