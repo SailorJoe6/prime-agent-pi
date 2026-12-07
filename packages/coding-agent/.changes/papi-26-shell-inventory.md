@@ -1,0 +1,1 @@
+- Added an internal read-only persistent-shell inventory and selected-output bridge that works without a session kernel.

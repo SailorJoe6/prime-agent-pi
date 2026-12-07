@@ -37,6 +37,9 @@ class PersistentShellHandle:
         if result is not None:
             return result.output
         _authenticate(self._record)
+        result = self.poll()
+        if result is not None:
+            return result.output
         buffer = _BoundedBuffer()
         try:
             with (self._record.directory / "output").open("rb") as stream:

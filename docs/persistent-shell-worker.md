@@ -22,8 +22,8 @@ string; recovery does not deserialize a process handle. `poll()` reads a
 completed result or returns `None`. `output()` reads a bounded snapshot from a
 completed result or an authenticated live worker. Awaiting waits for completion
 without polling. Cancellation detaches that waiter; it does not terminate the
-persistent command. There is no persistent PID, signal, kill, listing, or
-browsing API in this slice. These handles do not issue ordinary transient-job
+persistent command. These Python handles have no persistent PID, signal, kill,
+listing, or browsing API. These handles do not issue ordinary transient-job
 completion follow-ups.
 
 `bash(command)` is unchanged, including ordinary cancellation, background
@@ -276,3 +276,65 @@ closed notification pipes, original completed-result reading and invalid paths
 confined to an outer disposable fixture. Its launcher-exit ordering is not
 kernel/daemon restart evidence. Current execution evidence is macOS arm64,
 Python 3.11; it is not coverage of untested platforms or release parity.
+
+## PAPI-26 read-only runtime bridge (first slice)
+
+The private runtime CLI can inspect one existing artifact root and durable
+session ID without loading a saved session or starting a Python session kernel.
+From `prime-agent-runtime`, using the same local runtime environment:
+
+```sh
+uv run python -m rlm._persistent_shell --inventory /absolute/persistent-shells SESSION_ID
+uv run python -m rlm._persistent_shell --output /absolute/persistent-shells SESSION_ID SHELL_ID
+```
+
+These operations never create records or launch the recorded command. Inventory
+returns `schemaVersion: 1` and `shells`, with `sessionId`, `shellId` and `state`
+for each direct shell record. `completed` requires matching durable completion
+metadata and a regular output file at least as long as its recorded byte boundary;
+`exitCode` and `duration` accompany that state. Inventory checks metadata and
+file length, not output contents, so it does not scan every completed output.
+`running` means the exact worker authenticated and no valid completed result was
+observed at that checkpoint. It is a sampled state, not a guarantee that the
+shell has not exited during the read. A record without verified completion or a
+verifiable worker is `unavailable`, not running or ownerless. Missing owner
+directories return an empty inventory; other directory read failures return an
+error rather than a successful empty result.
+
+Selected output requires exact session/shell IDs and uses the existing bounded
+output reader. A completed read uses `result.json`'s original byte boundary,
+including when completion becomes visible during authentication. A live read is
+a bounded snapshot. Another worker at a stale record's port cannot authenticate
+with that record's secret. Responses contain no request token, endpoint, command
+text or private record path. An unavailable selected read exits nonzero with a
+generic JSON error. Relative roots and non-directory owner entries also fail
+with that error. Existing positional worker launch arguments and public
+Python callers remain unchanged.
+
+This is an internal local read-only bridge, not a daemon wire or public Python
+API. It does not yet provide daemon discovery, owner/orphan joins, UI counts,
+roster/dock navigation, refresh notifications or explicit stop. No daemon
+capability, schema revision or startup requirement changes in this slice.
+Authentication is serial with the existing five-second per-endpoint failure
+bound; a future daemon integration must not block interactive startup on this
+scan. Same-user writable session records retain the existing trust model.
+
+Validation uses the existing `test.test_persistent_shell` suite. The new
+process-boundary case runs two real workers with distinct output and no session
+kernel, reads inventory and selected output, rejects a foreign worker endpoint,
+and observes one job's completion while the other remains live. A deterministic
+regression publishes completion during authentication and checks that later
+output bytes do not enter the completed result. Daemon/UI/stop acceptance
+criteria remain open; these tests do not establish full PAPI-26 completion.
+
+First-slice validation on macOS arm64 / Python 3.11.11 passed all 10 worker-file
+cases using `uv run python -m unittest test.test_persistent_shell -v`. The same
+10 cases passed in shuffled order for seeds `17`, `43`, `91` (Python
+`random.Random(seed).shuffle()` on the loader's test-name list, serial unittest
+execution, stop on the first failed seed). Disposable runtime copies failed the
+new cases when inventory returned no rows, HMAC verification was bypassed, or
+the post-authentication completion check was removed. Further controls failed
+when the absolute-root or regular-output-file checks were removed. The live source was not
+mutated for these controls. `npm run check` passed, including required
+test-policy; no formatting fixes were applied. This is local worker/bridge
+validation, not daemon, UI, release or cross-platform proof.

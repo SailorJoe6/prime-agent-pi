@@ -18,6 +18,7 @@ from unittest import mock
 from rlm import recover_shell
 
 from rlm._persistent_shell import ShellRecord, load_completed, prepare
+from rlm.persistent_shell import PersistentShellHandle
 
 
 def worker_args(record: ShellRecord) -> list[str]:
@@ -340,6 +341,130 @@ class PersistentShellTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 listener.close()
                 await asyncio.to_thread(sentinel_thread.join, 10)
+
+    async def test_papi_26_inventory_and_selected_output_without_session_kernel(self):
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
+            root = Path(tmp) / "shells"
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(5)
+            records = []
+            workers = []
+            gates = []
+
+            async def read_cli(*args):
+                response = await asyncio.to_thread(
+                    subprocess.run, [sys.executable, "-m", "rlm._persistent_shell", *map(str, args)],
+                    capture_output=True, timeout=10,
+                )
+                self.assertEqual(response.stderr, b"")
+                return response.returncode, json.loads(response.stdout)
+
+            try:
+                # Durable ownership is distinct from the process running the read.
+                for name in ("first", "second"):
+                    toy = (
+                        "import socket; "
+                        f"print({name!r}, flush=True); "
+                        f"s = socket.create_connection({listener.getsockname()!r}, timeout=5); "
+                        "s.sendall(b'ready'); s.recv(1); s.close(); exit(7)"
+                    )
+                    record = prepare(root, "idle-owner", f"exec {shlex.quote(sys.executable)} -c {shlex.quote(toy)}")
+                    records.append(record)
+                    workers.append(subprocess.Popen(worker_args(record), stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+                    gate, _ = await asyncio.to_thread(listener.accept)
+                    gates.append(gate)
+                    gate.settimeout(5)
+                    self.assertEqual(await asyncio.to_thread(gate.recv, 5), b"ready")
+                unavailable = prepare(root, "idle-owner", "echo must-not-run")
+                code, view = await read_cli("--inventory", root, "idle-owner")
+                self.assertEqual(code, 0)
+                self.assertEqual(view["schemaVersion"], 1)
+                rows = {row["shellId"]: row for row in view["shells"]}
+                self.assertEqual(set(rows), {r.shell_id for r in [*records, unavailable]})
+                for record in records:
+                    self.assertEqual(rows[record.shell_id], {
+                        "sessionId": "idle-owner", "shellId": record.shell_id, "state": "running",
+                    })
+                self.assertEqual(rows[unavailable.shell_id]["state"], "unavailable")
+                for record, expected in zip(records, ("first\n", "second\n"), strict=True):
+                    code, view = await read_cli("--output", root, "idle-owner", record.shell_id)
+                    self.assertEqual(code, 0)
+                    self.assertEqual((view["shellId"], view["output"]), (record.shell_id, expected))
+
+                # A real worker at another record's port is still foreign.
+                endpoint_path = records[0].directory / "endpoint.json"
+                original = endpoint_path.read_bytes()
+                endpoint = json.loads(original)
+                endpoint["port"] = json.loads((records[1].directory / "endpoint.json").read_text())["port"]
+                try:
+                    endpoint_path.write_text(json.dumps(endpoint))
+                    code, view = await read_cli("--output", root, "idle-owner", records[0].shell_id)
+                    self.assertEqual((code, view), (1, {
+                        "schemaVersion": 1, "error": "persistent shell read unavailable",
+                    }))
+                finally:
+                    endpoint_path.write_bytes(original)
+
+                gates[0].sendall(b"x")
+                await asyncio.to_thread(workers[0].communicate, timeout=5)
+                self.assertEqual(workers[0].returncode, 0)
+                code, view = await read_cli("--inventory", root, "idle-owner")
+                self.assertEqual(code, 0)
+                rows = {row["shellId"]: row for row in view["shells"]}
+                self.assertEqual(rows[records[0].shell_id]["state"], "completed")
+                self.assertEqual(rows[records[0].shell_id]["exitCode"], 7)
+                self.assertGreaterEqual(rows[records[0].shell_id]["duration"], 0)
+                self.assertEqual(rows[records[1].shell_id]["state"], "running")
+                self.assertEqual(sum(row["state"] == "running" for row in rows.values()), 1)
+                code, view = await read_cli("--output", root, "idle-owner", records[0].shell_id)
+                self.assertEqual((code, view["output"], view["exitCode"]), (0, "first\n", 7))
+                code, view = await read_cli("--inventory", root, "other-owner")
+                self.assertEqual((code, view), (0, {"schemaVersion": 1, "shells": []}))
+                code, view = await read_cli("--output", root, "other-owner", records[1].shell_id)
+                self.assertEqual(code, 1)
+                self.assertEqual(view, {"schemaVersion": 1, "error": "persistent shell read unavailable"})
+                self.assertFalse((unavailable.directory / "claimed").exists())
+                self.assertFalse((unavailable.directory / "output").exists())
+                (unavailable.directory / "output").mkdir()
+                (unavailable.directory / "result.json").write_text(json.dumps({
+                    "schemaVersion": 1, "sessionId": unavailable.session_id, "shellId": unavailable.shell_id,
+                    "exitCode": 0, "duration": 0, "outputBytes": 0,
+                }))
+                code, view = await read_cli("--inventory", root, "idle-owner")
+                self.assertEqual(code, 0)
+                rows = {row["shellId"]: row for row in view["shells"]}
+                self.assertEqual(rows[unavailable.shell_id]["state"], "unavailable")
+                (root / "not-a-directory").write_text("invalid owner")
+                for args in (("--inventory", root, "not-a-directory"), ("--inventory", ".", "idle-owner")):
+                    code, view = await read_cli(*args)
+                    self.assertEqual((code, view), (1, {
+                        "schemaVersion": 1, "error": "persistent shell read unavailable",
+                    }))
+            finally:
+                for gate in gates:
+                    gate.close()
+                cleanup = await asyncio.gather(*(close_worker(worker) for worker in workers), return_exceptions=True)
+                for outcome in cleanup:
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+
+    def test_papi_26_output_uses_completion_boundary_when_authentication_races_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = prepare(Path(tmp), "session", "echo must-not-run")
+            (record.directory / "output").write_bytes(b"before\nafter\n")
+
+            def publish_completion(selected):
+                self.assertEqual(selected, record)
+                (record.directory / "result.json").write_text(json.dumps({
+                    "schemaVersion": 1, "sessionId": record.session_id, "shellId": record.shell_id,
+                    "exitCode": 7, "duration": 1, "outputBytes": len(b"before\n"),
+                }))
+
+            with mock.patch("rlm._persistent_shell._authenticate", side_effect=publish_completion):
+                self.assertEqual(PersistentShellHandle(record).output(), "before\n")
+            self.assertEqual((record.directory / "output").read_bytes(), b"before\nafter\n")
+            self.assertFalse((record.directory / "claimed").exists())
 
     def test_papi_25_session_identity_cannot_escape_store(self):
         with tempfile.TemporaryDirectory() as tmp:

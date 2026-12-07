@@ -12,6 +12,7 @@ import secrets
 import select
 import socket
 import socketserver
+import stat
 import subprocess
 import sys
 import threading
@@ -107,8 +108,8 @@ def _matches(value: object, record: ShellRecord) -> bool:
     )
 
 
-def load_completed(record: ShellRecord) -> BashResult | None:
-    """Read a completed result; absent/invalid records are unavailable, never restarted."""
+def _completed_metadata(record: ShellRecord) -> dict[str, object] | None:
+    """Validate completion identity and byte boundary without scanning output."""
     try:
         result = json.loads((record.directory / "result.json").read_text(encoding="utf-8"))
         if not _matches(result, record):
@@ -123,16 +124,30 @@ def load_completed(record: ShellRecord) -> BashResult | None:
             or size < 0
         ):
             return None
+        output_stat = (record.directory / "output").stat()
+        if not stat.S_ISREG(output_stat.st_mode) or output_stat.st_size < size:
+            return None
+        return result
+    except (OSError, ValueError, TypeError, OverflowError):
+        return None
+
+
+def load_completed(record: ShellRecord) -> BashResult | None:
+    """Read a completed result; absent/invalid records are unavailable, never restarted."""
+    result = _completed_metadata(record)
+    if result is None:
+        return None
+    try:
         buffer = _BoundedBuffer()
         with (record.directory / "output").open("rb") as stream:
-            remaining = size
+            remaining = result["outputBytes"]
             while remaining:
                 chunk = stream.read(min(65536, remaining))
                 if not chunk:
                     return None
                 buffer.write(chunk)
                 remaining -= len(chunk)
-        return BashResult(exit_code, buffer.text(), duration)
+        return BashResult(result["exitCode"], buffer.text(), result["duration"])
     except (OSError, ValueError, TypeError, OverflowError):
         return None
 
@@ -233,7 +248,7 @@ def _authenticate(record: ShellRecord) -> None:
                 raise ValueError("identity mismatch")
     except (OSError, ValueError) as exc:
         # Never fall back to a saved process ID or relaunch a missing worker.
-        if load_completed(record) is None:
+        if _completed_metadata(record) is None:
             raise RuntimeError("persistent shell live identity is unavailable") from exc
 
 
@@ -326,7 +341,76 @@ def run(record: ShellRecord, *, gated: bool = False) -> None:
             serving.join()
 
 
+def _record_at(root: Path, session_id: str, shell_id: str) -> ShellRecord:
+    _component(session_id)
+    _component(shell_id)
+    directory = root / session_id / shell_id
+    if directory.parent.is_symlink() or directory.is_symlink():
+        raise ValueError("shell record must be a local directory")
+    return ShellRecord(directory, session_id, shell_id)
+
+
+def inspect_shell(record: ShellRecord) -> dict[str, object]:
+    """Project identity and verified state, never the private request or endpoint."""
+    result = _completed_metadata(record)
+    if result is None:
+        try:
+            _authenticate(record)
+        except RuntimeError:
+            return {"sessionId": record.session_id, "shellId": record.shell_id, "state": "unavailable"}
+        result = _completed_metadata(record)
+    row: dict[str, object] = {
+        "sessionId": record.session_id, "shellId": record.shell_id,
+        "state": "completed" if result is not None else "running",
+    }
+    if result is not None:
+        row.update(exitCode=result["exitCode"], duration=result["duration"])
+    return row
+
+
+def inventory(root: Path, session_id: str) -> list[dict[str, object]]:
+    """Inspect one artifact root and durable owner without loading its session/kernel."""
+    _component(session_id)
+    directory = root / session_id
+    if directory.is_symlink():
+        raise ValueError("shell owner must be a local directory")
+    try:
+        entries = sorted(directory.iterdir())
+    except FileNotFoundError:
+        return []
+    rows = []
+    for entry in entries:
+        if not entry.is_dir() or entry.is_symlink() or re.fullmatch(r"[A-Za-z0-9_-]+", entry.name) is None:
+            continue
+        rows.append(inspect_shell(_record_at(root, session_id, entry.name)))
+    return rows
+
+
+def _read_cli(args: list[str]) -> None:
+    try:
+        if len(args) < 2 or not Path(args[1]).is_absolute():
+            raise ValueError("shell root must be absolute")
+        if len(args) == 3 and args[0] == "--inventory":
+            value: object = {"schemaVersion": 1, "shells": inventory(Path(args[1]), args[2])}
+        elif len(args) == 4 and args[0] == "--output":
+            record = _record_at(Path(args[1]), args[2], args[3])
+            row = inspect_shell(record)
+            if row["state"] == "unavailable":
+                raise RuntimeError("shell unavailable")
+            value = {"schemaVersion": 1, **row, "output": PersistentShellHandle(record).output()}
+        else:
+            raise ValueError("invalid read request")
+    except (OSError, ValueError, RuntimeError):
+        # Keep private file paths and transport details off the bridge response.
+        print(json.dumps({"schemaVersion": 1, "error": "persistent shell read unavailable"}))
+        raise SystemExit(1) from None
+    print(json.dumps(value))
+
+
 def main() -> None:
+    if sys.argv[1:2] in (["--inventory"], ["--output"]):
+        _read_cli(sys.argv[1:])
+        return
     root, session_id, shell_id = sys.argv[1:4]
     gated = sys.argv[4:] == ["--gated"]
     if sys.argv[4:] and not gated:
