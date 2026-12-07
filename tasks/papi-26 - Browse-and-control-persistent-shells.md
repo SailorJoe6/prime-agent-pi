@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T13:02:00Z'
+updated_date: '2026-12-07T13:27:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -33,6 +33,18 @@ modified_files:
   - packages/coding-agent/test/daemon-supervisor-lazy-subagents.test.ts
   - packages/coding-agent/test/fixtures/persistent-shell-runtime.ts
   - packages/coding-agent/test/persistent-shell-service.test.ts
+  - packages/coding-agent/src/core/keybindings.ts
+  - packages/coding-agent/src/modes/agent-connection/daemon-agent-connection.ts
+  - packages/coding-agent/src/modes/agent-connection/types.ts
+  - packages/coding-agent/src/modes/agents-view/agents-view-mode.ts
+  - packages/coding-agent/src/modes/agents-view/persistent-shell-store.ts
+  - >-
+    packages/coding-agent/src/modes/interactive/components/subagent-summary-line.ts
+  - packages/coding-agent/src/modes/interactive/interactive-mode.ts
+  - packages/coding-agent/test/agents-view-mode.test.ts
+  - packages/coding-agent/test/interactive-mode-status.test.ts
+  - packages/coding-agent/test/persistent-shell-store.test.ts
+  - packages/coding-agent/test/subagent-summary-line.test.ts
 type: feature
 ordinal: 26000
 ---
@@ -105,4 +117,13 @@ Episode-reported validation, not owner reruns (macOS arm64, Python 3.11.11): the
 Four disposable-source negative controls failed intended assertions: direct-child kill instead of group kill left the descendant gate open; removing exact worker selection matching killed the foreign toy and failed its liveness assertion; false service stop success left the selected job running; wrong client result identity failed the supported-stop case. Production source was not reverted for controls. Initial attempts caught a child OS-session regression and an incorrect completed-stop test assumption; both were corrected before final validation. A copied-control module-resolution error and a chained relative-directory command error preceded behavioral assertions and are not negative-control evidence. One successful runtime shuffle emitted an existing asyncio slow-task diagnostic. Final npm run check passed, including test-policy, types, installer, 31 push-guard cases and browser smoke, without formatting changes; the first check formatted the two service files. Exact commands, outputs and controls: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-stop-validation-0fechztn.
 
 Documentation and the existing change fragment are in the published code. This is one bounded local stop checkpoint, not full PAPI-26 completion, UI acceptance, live-daemon stop integration, cross-platform proof, release or runtime activation. No Backlog write occurred during the implementation slice. Task status stays In Progress, all four ACs remain unchecked, and the plan and Final Summary are unchanged.
+
+Combined offline candidate — c2d0861298213f68b7b92f42f4724559c81e6d7f (tree 77ccc208bdb68d8101dd2b26ccebce97e4c042f9; integration basis e5c4410a5555fec75e1410d86511af48abe0cbdc). The final roster/dock slice shares the durable session/shell projection, distinguishes orphan and unverified records, and wires selected output, explicit verified local stop, durable owner navigation and daemon-driven exit refresh through optional negotiated helpers. This records evidence for review, not acceptance.
+
+AC 1 — counts and orphan distinction: Episode-reported offline service, store and roster cases cover durable owner and orphan classification, counting owned records separately, and duplicate/unknown record handling.
+AC 2 — selected output: Episode-reported runtime, daemon, store and roster fixtures distinguish jobs with the same label, verify output for the selected identity, and ignore late output after selection changes.
+AC 3 — explicit stop isolation: Episode-reported offline owned worker fixtures show the selected verified job stops while its peer remains responsive and rejected requests leave jobs untouched. Service, wire, store and roster fixtures cover negotiated stop, exact selection and stale/unsupported rejection. No arbitrary process or remote stop is evidenced or in scope.
+AC 4 — idle owner, deduplication, navigation and exit: Episode-reported roster, dock and store fixtures cover idle saved owners, single counting across projections, navigation to the durable owner, and daemon refresh updating counts without a live kernel. Failed refresh remains distinct from an empty result.
+
+Episode-reported validation: the final roster/dock checkpoint passed 278/278 tests across six suites directly and at each of seeds 2611 and 2612, targeted disposable negative controls, and npm run check. The preceding stop checkpoint reported 12 worker tests and 140 integrated TypeScript tests; earlier runtime and daemon checkpoint results remain recorded above. These are offline fixture results, including owned local worker and socket fixtures, not owner or coordinator reruns. The owner independently verified publication, candidate/tree and changed paths, task blob and quiescence, and spot-checked named committed test cases for the mapping. The coordinator separately confirmed publication and exact main/task evidence. Independent full-candidate review, live interactive roster/dock against a deployed daemon, cross-platform behavior, release and runtime activation are not established. PAPI-26 stays In Progress with all four ACs unchecked; no Final Summary or plan change.
 <!-- SECTION:NOTES:END -->
