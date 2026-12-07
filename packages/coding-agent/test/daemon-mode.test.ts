@@ -18,7 +18,15 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { type Api, fauxAssistantMessage, type Model, registerFauxProvider } from "@earendil-works/pi-ai";
+import {
+	type Api,
+	fauxAssistantMessage,
+	fauxToolCall,
+	getApiProvider,
+	type Model,
+	registerFauxProvider,
+	Type,
+} from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONFIG_DIR_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import { AGENT_FAMILY_REACH_ERROR, type AgentSessionMessageController } from "../src/core/agent-messages.js";
@@ -30,6 +38,7 @@ import { type AgentCronJob, AgentCronJobStore } from "../src/core/cron-jobs.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { PRIME_AGENT_TRACES_PROVIDER_ID } from "../src/core/prime-inference-auth.js";
 import type { CreateRlmSubagentRuntimeOptions, SubagentRuntimeHost } from "../src/core/rlm-runtime.js";
+import { readSemanticEdgeLedger, semanticEdgeLedgerPath } from "../src/core/semantic-edges.js";
 import { canonicalSessionPath } from "../src/core/session-lease.js";
 import {
 	getSessionArtifactPathForFile,
@@ -97,6 +106,7 @@ describe("daemon startup and model admission", () => {
 		vi.stubEnv(ENV_AGENT_DIR, tempDir);
 		vi.stubEnv("PI_OFFLINE", "1");
 		const provider = faux.getModel().provider;
+		const fauxStreamSimple = getApiProvider(faux.api)!.streamSimple;
 		const config = {
 			cwd: tempDir,
 			agentDir: tempDir,
@@ -111,10 +121,18 @@ describe("daemon startup and model admission", () => {
 			defaultSessionConfig: config,
 			createRuntime: createDefaultRuntimeFactory(config, [
 				(pi) => {
+					pi.registerTool({
+						name: "test_checkpoint",
+						label: "Checkpoint",
+						description: "Finish a deterministic test turn",
+						parameters: Type.Object({}),
+						execute: async () => ({ content: [{ type: "text", text: "done" }], details: {} }),
+					});
 					pi.registerProvider(provider, {
 						baseUrl: faux.getModel().baseUrl,
 						apiKey: "faux-key",
 						api: faux.api,
+						streamSimple: fauxStreamSimple,
 						models: [...faux.models],
 					});
 				},
@@ -123,7 +141,7 @@ describe("daemon startup and model admission", () => {
 			sessions: Map<string, ActiveSessionState>;
 			createRuntime(command: Extract<DaemonCommand, { type: "create" }>): Promise<ActiveSessionState>;
 			handleCommand(client: DaemonSocketClient, command: DaemonCommand): Promise<DaemonResponse | undefined>;
-			closeSession(state: ActiveSessionState, reason: "shutdown"): Promise<void>;
+			closeSession(state: ActiveSessionState, reason: "shutdown" | "update"): Promise<void>;
 		};
 		cleanups.push(async () => {
 			try {
@@ -135,6 +153,8 @@ describe("daemon startup and model admission", () => {
 		});
 		return {
 			provider,
+			states: daemon.sessions,
+			close: (state: ActiveSessionState, reason: "shutdown" | "update") => daemon.closeSession(state, reason),
 			fixtureModels: faux.models,
 			settingsPath,
 			writeSettings: (settings: object) => writeFileSync(settingsPath, JSON.stringify(settings)),
@@ -587,6 +607,159 @@ describe("daemon startup and model admission", () => {
 			const handle = await session.runRlmChild("do the work", { name, model: first });
 			expect(handle).toMatchObject({ name, model: `${fixture.provider}/${first}` });
 			await session.collectRlmChildren([handle.rlm_child_id], 10_000);
+		},
+	);
+
+	it.each([
+		"closed",
+		"dispose-failed",
+		"update",
+		"shutdown",
+		"completed",
+		"joined-shutdown",
+		"joined-dispose-failed",
+	] as const)(
+		"PAPI-23 records only confirmed parent kill against the original spawn request without a child return (%s)",
+		async (outcome) => {
+			const fixture = setup();
+			const parent = await fixture.start(first, false);
+			const session = parent.runtime.session;
+			let markChildBlocked!: () => void;
+			const childBlocked = new Promise<void>((resolve) => {
+				markChildBlocked = resolve;
+			});
+			let releaseChild!: () => void;
+			let childHandle!: Awaited<ReturnType<typeof session.runRlmChild>>;
+			fixture.setResponses([
+				async () => {
+					childHandle = await session.runRlmChild("work until stopped", { name: "kill-child", model: first });
+					await Promise.race([
+						childBlocked,
+						session.collectRlmChildren([childHandle.rlm_child_id], 10_000).then((result) => {
+							throw new Error(`Child did not reach blocked request: ${JSON.stringify(result)}`);
+						}),
+					]);
+					return fauxAssistantMessage("parent continues");
+				},
+				fauxAssistantMessage(fauxToolCall("test_checkpoint", {}, { id: "committed-child-tool" }), {
+					stopReason: "toolUse",
+				}),
+				async (_context, options) => {
+					await new Promise<void>((resolve) => {
+						releaseChild = resolve;
+						if (options?.signal?.aborted) resolve();
+						else options?.signal?.addEventListener("abort", () => resolve(), { once: true });
+						markChildBlocked();
+					});
+					return fauxAssistantMessage("interrupted child");
+				},
+				fauxAssistantMessage("later parent request"),
+			]);
+			try {
+				await session.promptAndWait("spawn child");
+				const originalRequest = session.semanticEdges.lastTurnRequestId;
+				expect(originalRequest).toBeTypeOf("string");
+				const childRow = (await session.listRlmSubagents()).subagents.find(
+					(child) => child.rlm_child_id === childHandle.rlm_child_id,
+				);
+				if (!childRow?.session_id) throw new Error("Missing durable child session ID");
+				const childLedgerPath = semanticEdgeLedgerPath({ rlmSessionDir: childHandle.session_dir })!;
+				const childEvents = readSemanticEdgeLedger(childLedgerPath);
+				expect(childEvents).toContainEqual({
+					type: "session_registered",
+					session_id: childRow.session_id,
+					parent_session_id: session.sessionId,
+					spawned_by_request_id: originalRequest,
+				});
+				expect(childEvents.some((event) => event.type === "request_finished")).toBe(true);
+				await session.promptAndWait("continue parent");
+				expect(session.semanticEdges.lastTurnRequestId).not.toBe(originalRequest);
+
+				const childState = [...fixture.states.values()].find(
+					(state) => state.runtime.session.sessionId === childRow.session_id,
+				);
+				if (!childState) throw new Error("Missing resident child");
+				if (outcome === "dispose-failed" || outcome === "joined-dispose-failed") {
+					const dispose = childState.runtime.dispose.bind(childState.runtime);
+					vi.spyOn(childState.runtime, "dispose").mockImplementation(async (options) => {
+						await dispose(options);
+						throw new Error("child close failed after disposal");
+					});
+				}
+				const childSettled = session.collectRlmChildren([childHandle.rlm_child_id], 10_000);
+				if (outcome === "completed") {
+					releaseChild();
+					await childSettled;
+				}
+				if (outcome === "joined-shutdown" || outcome === "joined-dispose-failed") {
+					let markAbortStarted!: () => void;
+					const abortStarted = new Promise<void>((resolve) => {
+						markAbortStarted = resolve;
+					});
+					let releaseAbort!: () => void;
+					const abortGate = new Promise<void>((resolve) => {
+						releaseAbort = resolve;
+					});
+					const abort = childState.runtime.session.abort.bind(childState.runtime.session);
+					vi.spyOn(childState.runtime.session, "abort").mockImplementation(async () => {
+						markAbortStarted();
+						await abortGate;
+						await abort();
+					});
+					const shuttingDown = fixture.close(parent, "shutdown");
+					await abortStarted;
+					try {
+						const killing = fixture.control({ type: "kill", activeSessionId: parent.activeSessionId });
+						releaseAbort();
+						expect(await killing).toMatchObject({ success: true, command: "kill" });
+						await shuttingDown;
+					} finally {
+						releaseAbort();
+					}
+				} else if (outcome === "update" || outcome === "shutdown") {
+					await fixture.close(parent, outcome);
+				} else {
+					const killing = fixture.control({ type: "kill", activeSessionId: parent.activeSessionId });
+					if (outcome === "dispose-failed") {
+						await expect(killing).rejects.toThrow("child close failed after disposal");
+					} else {
+						expect(await killing).toMatchObject({ success: true, command: "kill" });
+					}
+				}
+				await childSettled;
+				const parentLedgerPath = semanticEdgeLedgerPath({
+					sessionArtifactDir: session.sessionManager.getSessionArtifactDir(),
+				})!;
+				const events = readSemanticEdgeLedger(parentLedgerPath);
+				expect(events.filter((event) => event.type === "child_cancelled")).toEqual(
+					outcome === "closed" || outcome === "joined-shutdown"
+						? [
+								{
+									type: "child_cancelled",
+									session_id: session.sessionId,
+									child_session_id: childRow.session_id,
+									request_id: originalRequest,
+									reason: "close:killed",
+								},
+							]
+						: [],
+				);
+				const returns = events.filter((event) => event.type === "child_returned");
+				if (outcome === "completed") {
+					expect(returns).toEqual([
+						expect.objectContaining({ session_id: session.sessionId, child_session_id: childRow.session_id }),
+					]);
+				} else if (
+					outcome === "closed" ||
+					outcome === "dispose-failed" ||
+					outcome === "joined-shutdown" ||
+					outcome === "joined-dispose-failed"
+				) {
+					expect(returns).toEqual([]);
+				}
+			} finally {
+				releaseChild?.();
+			}
 		},
 	);
 
@@ -3931,6 +4104,7 @@ function makeRuntimeSession(
 		},
 		setSubagentRuntimeHost: vi.fn(),
 		getRlmChildRunStatus: vi.fn(() => "running"),
+		prepareRlmChildClose: vi.fn(() => false),
 		getRlmChildSnapshots: vi.fn(() => []),
 		registerRlmChildSession: vi.fn(() => true),
 		releaseRlmChildSession: vi.fn(() => vi.fn()),

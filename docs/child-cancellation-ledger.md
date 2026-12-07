@@ -20,9 +20,15 @@ live status without a cancellation claim, so callers can retry. A later parent
 abort or update restart takes precedence over that pending explicit request.
 The nonblocking delete receipt and invocation of abort do not prove that cleanup
 succeeded. Removing an already finished child does not create a cancellation
-record. A cancelled
-child does not claim a clean `child_returned` event. Cancellation claims are
-at most once per child, including recorder resume.
+record. A cancelled child does not claim a clean `child_returned` event.
+Cancellation claims are at most once per child, including recorder resume.
+
+A daemon parent kill reserves its live, resident child runs before teardown can
+release them. After each child's close succeeds, its direct parent's recorder
+writes `close:killed` using the durable child ID and original spawn-associated
+request. A failed close does not confirm a cancellation record. This also
+prevents child work that already committed a request from claiming a clean
+return while the parent is being killed.
 
 Existing request-to-request edge folding and legacy `child_returned` records
 remain unchanged. Serving-model stream adapters preserve provenance unwrapping,
@@ -34,9 +40,10 @@ ledger without migration.
 
 ## Coverage limits
 
-Supervisor-owned children and parent session kill are not yet wired to this
-event. Explicit cancel records the selected live child; descendant cancellation
-causes and cancellation admitted before a child runtime exists remain follow-up.
-Generic disposal, daemon restart, and update are not evidence of a parent
-cancellation and do not emit it. This slice does not establish full upstream
-cancellation parity or change the daemon protocol or Python APIs.
+Parent-kill recording covers the daemon's successful worker-local child-close
+path. A supervisor forwarding receipt or forced worker stop is not cancellation
+confirmation. Explicit cancel records the selected live child; explicit-cancel
+descendant causes and cancellation admitted before a child runtime exists
+remain follow-up. Generic disposal, daemon restart, and update are not evidence
+of a parent cancellation and do not emit it. This does not establish full
+upstream cancellation parity or change the daemon protocol or Python APIs.

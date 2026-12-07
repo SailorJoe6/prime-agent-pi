@@ -11676,6 +11676,28 @@ export class AgentSession {
 		return true;
 	}
 
+	/** Reserve one exact live child before daemon-owned parent-kill teardown awaits. */
+	prepareRlmChildClose(childId: string, child: AgentSession): boolean {
+		const run = this._activeRlmChildRuns.get(childId);
+		if (
+			!run ||
+			run.session !== child ||
+			run.settled ||
+			(run.status !== "running" && run.status !== "queued" && !(run.status === "cancelled" && run.cancellation))
+		) {
+			return false;
+		}
+		run.status = "cancelled";
+		run.error = "Parent session killed";
+		run.suppressTerminalNotice = true;
+		run.abandonedForQuiescence = true;
+		this._abandonedRlmQuiescenceChildIds.add(run.id);
+		this._unsettledRlmChildRuns.delete(run);
+		run.publication.reject(new Error(run.error));
+		run.settlement.resolve();
+		return true;
+	}
+
 	getRlmChildRunStatus(childId: string): RlmChildAgentStatus | undefined {
 		return this._activeRlmChildRuns.get(childId)?.status;
 	}

@@ -1,3 +1,4 @@
 - Added distinct cancellation ledger records after confirmed cancellation or deletion of live in-process children.
 - Fixed refused child aborts leaving explicit cancellation unretryable.
 - Fixed inherited child streams and side questions incorrectly writing parent provenance through serving-model adapters.
+- Added request-anchored cancellation records after successful daemon parent-kill child closure.
