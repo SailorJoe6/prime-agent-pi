@@ -5800,12 +5800,17 @@ export class InteractiveMode {
 		this.unsubscribe = this.agentConnection.subscribe(async (event) => {
 			try {
 				if (event.type === "session_event") {
+					// Capture receipt time before async rendering can delay ordered processing.
+					const toolExecutionStartTimestamp =
+						event.event.type === "tool_execution_start" ? performance.now() : undefined;
 					// Connection adapters dispatch without awaiting, so serialize events.
 					// Replacement advances the generation before entering this queue, which
 					// prevents already-queued source events from mutating the target UI.
 					const generation = this.sessionEventGeneration;
 					const run = this.sessionEventQueue.then(() =>
-						generation === this.sessionEventGeneration ? this.handleEvent(event.event) : undefined,
+						generation === this.sessionEventGeneration
+							? this.handleEvent(event.event, toolExecutionStartTimestamp)
+							: undefined,
 					);
 					this.sessionEventQueue = run.catch(() => {});
 					await run;
@@ -6047,7 +6052,7 @@ export class InteractiveMode {
 		}
 	}
 
-	private async handleEvent(event: AgentConnectionSessionEvent): Promise<void> {
+	private async handleEvent(event: AgentConnectionSessionEvent, toolExecutionStartTimestamp?: number): Promise<void> {
 		if (!this.isInitialized) {
 			await this.init();
 		}
@@ -6292,7 +6297,8 @@ export class InteractiveMode {
 				break;
 
 			case "tool_execution_start": {
-				const observedTimestamp = this.startedToolCalls.get(event.toolCallId) ?? performance.now();
+				const observedTimestamp =
+					this.startedToolCalls.get(event.toolCallId) ?? toolExecutionStartTimestamp ?? performance.now();
 				this.startedToolCalls.set(event.toolCallId, observedTimestamp);
 				let component = this.pendingTools.get(event.toolCallId);
 				if (!component) {

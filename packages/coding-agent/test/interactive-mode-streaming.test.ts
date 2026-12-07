@@ -13,7 +13,7 @@ import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { FileEntry } from "../src/core/session-manager.js";
 import { createEditToolDefinition } from "../src/core/tools/edit.js";
 import { InProcessAgentConnection } from "../src/modes/agent-connection/in-process-agent-connection.js";
-import type { AgentConnectionSessionEvent } from "../src/modes/agent-connection/index.js";
+import type { AgentConnectionEventListener, AgentConnectionSessionEvent } from "../src/modes/agent-connection/index.js";
 import { AgentActivityTracker } from "../src/modes/interactive/agent-activity.js";
 import type { AssistantMessageComponent } from "../src/modes/interactive/components/assistant-message.js";
 import type { FileChangeSummary } from "../src/modes/interactive/components/edit-summary.js";
@@ -525,3 +525,107 @@ test.each([false, true])(
 		}
 	},
 );
+
+test("PAPI-33 counts execution-start receipt time while argument rendering blocks the subscription queue", async () => {
+	const previousKeys = getKeybindings();
+	let finishLoad!: (value: ReturnType<typeof createEditToolDefinition>) => void;
+	let argumentEvent: void | Promise<void> = Promise.resolve();
+	let startEvent: void | Promise<void> = Promise.resolve();
+	try {
+		initTheme("dark");
+		setKeybindings(new KeybindingsManager());
+		vi.useFakeTimers({ toFake: ["performance"] });
+		const mode = createFakeInteractiveModeThis();
+		const prototype = InteractiveMode.prototype as unknown as {
+			subscribeToAgent(this: HandleEventThis): void;
+			getOrCreatePendingToolComponent: HandleEventThis["getOrCreatePendingToolComponent"];
+		};
+		let listener!: AgentConnectionEventListener;
+		let signalLoading!: () => void;
+		const loading = new Promise<void>((resolve) => {
+			signalLoading = resolve;
+		});
+		const loaded = new Promise<ReturnType<typeof createEditToolDefinition>>((resolve) => {
+			finishLoad = resolve;
+		});
+		const startedToolCalls = new Map<string, number>();
+		const showError = vi.fn();
+		Object.assign(mode, {
+			agentConnection: {
+				subscribe: (callback: AgentConnectionEventListener) => {
+					listener = callback;
+					return () => {};
+				},
+			},
+			sessionEventGeneration: 0,
+			sessionEventQueue: Promise.resolve(),
+			settingsManager: { getShowTerminalProgress: () => false, getShowImages: () => false },
+			startedToolCalls,
+			pendingToolCreations: new Set<string>(),
+			pendingToolGeneration: 0,
+			settledToolsAwaitingResult: new Map(),
+			loadToolDefinition: () => {
+				signalLoading();
+				return loaded;
+			},
+			getOrCreatePendingToolComponent: prototype.getOrCreatePendingToolComponent,
+			showError,
+		});
+		prototype.subscribeToAgent.call(mode);
+		const args = { path: "queued.txt" };
+		const message = {
+			...createAssistantMessage(""),
+			content: [fauxToolCall("edit", args, { id: "queued-edit" })],
+		};
+		argumentEvent = listener({
+			type: "session_event",
+			event: {
+				type: "message_update",
+				message,
+				assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: "", partial: message },
+			},
+		});
+		await loading;
+		vi.advanceTimersByTime(3_000);
+		startEvent = listener({
+			type: "session_event",
+			event: { type: "tool_execution_start", toolCallId: "queued-edit", toolName: "edit", args },
+		});
+		vi.advanceTimersByTime(1_250);
+		// Receipt records time, but card state must still follow the serialized event order.
+		expect(mode.pendingTools.size).toBe(0);
+		expect(startedToolCalls.size).toBe(0);
+		finishLoad(createEditToolDefinition("/tmp"));
+		await argumentEvent;
+		await startEvent;
+		const card = mode.pendingTools.get("queued-edit");
+		if (!card) throw new Error("Expected the queued edit card");
+		const rendered = () => stripAnsi(card.render(80).join("\n"));
+		expect(rendered()).toContain("queued.txt");
+		expect(rendered()).toMatch(/running.*1\.3s/);
+		vi.advanceTimersByTime(500);
+		expect(rendered()).toMatch(/running.*1\.8s/);
+		await listener({
+			type: "session_event",
+			event: {
+				type: "tool_execution_end",
+				toolCallId: "queued-edit",
+				toolName: "edit",
+				isError: false,
+				result: { content: [], details: {} },
+			},
+		});
+		const settled = rendered();
+		expect(settled).not.toContain("running");
+		vi.advanceTimersByTime(2_000);
+		expect(rendered()).toBe(settled);
+		expect(showError).not.toHaveBeenCalled();
+	} finally {
+		finishLoad(createEditToolDefinition("/tmp"));
+		await argumentEvent;
+		await startEvent;
+		vi.useRealTimers();
+		setKeybindings(previousKeys);
+		vi.restoreAllMocks();
+	}
+});
