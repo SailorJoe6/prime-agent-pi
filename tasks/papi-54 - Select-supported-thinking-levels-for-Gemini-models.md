@@ -4,7 +4,7 @@ title: Select supported thinking levels for Gemini models
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-07T01:23:00Z'
+updated_date: '2026-12-07T01:29:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -37,7 +37,7 @@ Use model-family level metadata on Google and Vertex while preserving budget con
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 A captured request for a newer fixture alias uses its supported level rather than an unconditional budget.
-- [x] #2 Unsupported off selects the lowest supported level. A legacy budget model keeps its valid budget request.
+- [ ] #2 Unsupported off selects the lowest supported level. A legacy budget model keeps its valid budget request.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,10 +62,12 @@ Owner review correction at 473fe070: AC2 is not yet met. Realistic gemini-3-flas
 Correction complete at code 7d13b9de1830ec9470676809ec3bd9f75511793e: unmapped Gemini 3 Flash off and explicit minimal select MINIMAL on Google and Vertex; explicit mapped LOW still wins. Off JSON omits includeThoughts. Shared family matching retains original Gemini 3.x Flash/Flash-Lite handling; corrected the speculative 3.7 fixture accordingly. Legacy 2.5 default/custom-zero/off budgets, newer aliases, Gemma4 and Pro cases remain covered. Corrected docs/google-thinking-levels.md and AI fragment. Before fix, four realistic gemini-3-flash-preview {off:null} SDK-serialized request cases failed LOW vs MINIMAL (33 others passed); after fix 70/70 focused tests pass. From packages/ai: npx tsx ../../node_modules/vitest/dist/cli.js --run test/google-vertex-gemma4-thinking.test.ts test/google-shared-convert-tools.test.ts test/google-vertex-api-key-resolution.test.ts. Matrix alone passes 37/37 with --sequence.shuffle --sequence.seed=54 and =540. npm run check passed exit 0 (926 files, no format fixes; test policy, typecheck, installer, 31 push-guard cases and browser smoke). Existing mock FinishReason/payload-captured stderr is unchanged; no live provider calls or credentials used. Candidate pushed and direct remote code head verified; no selection/auth/public API, lifecycle, main or runtime action. Prior candidate's AC2 claim is superseded by this corrected evidence.
 
 Owner accepted Request Changes on 7d13b9de1830ec9470676809ec3bd9f75511793e after independent review (sub-caf8d09c). AC2: for Gemini Flash with thinkingLevelMap {off:null,minimal:null}, low is the first supported effort, but google-shared.ts discards it without an explicit wire mapping and sends unsupported MINIMAL on Google and Vertex. Resolve that effort via the enabled-level resolver and capture LOW without thought output on both adapters. Preserve explicit mappings, prior Flash minima and legacy budgets.
+
+Accepted AC2 finding reproduced on 7d13b9de1830ec9470676809ec3bd9f75511793e: added gemini-3-flash-preview off fixtures with thinkingLevelMap {off:null,minimal:null}. SDK-serialized outbound JSON sends MINIMAL instead of LOW on both Google and Vertex; 2 failed, 37 passed. Command from packages/ai: npx tsx ../../node_modules/vitest/dist/cli.js --run test/google-vertex-gemma4-thinking.test.ts. Existing original MINIMAL and explicit wire override cases remain green. AC2 reopened; prior completion/summary is superseded pending routing the lowest supported effort through getGoogleThinkingLevel. No lifecycle change or live provider validation.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Corrected Gemini 3 Flash fallback for unmapped off/minimal on Google and Vertex, preserving recognized metadata overrides and no thought output for off. Legacy budgets and existing provider selection/auth/public API unchanged. Realistic offline requests prove four failures before fix and 70 focused tests pass after fix; 37-case matrix passes shuffle seeds 54/540; npm run check passes. Revised published candidate 7d13b9de1830ec9470676809ec3bd9f75511793e awaits Conversation review. In Progress unchanged.
+Candidate 7d13b9de is under revision for accepted AC2 lowest-supported-effort defect. Two serialized off regressions fail; AC2 remains open pending resolver correction and offline evidence. Status remains In Progress.
 <!-- SECTION:FINAL_SUMMARY:END -->
