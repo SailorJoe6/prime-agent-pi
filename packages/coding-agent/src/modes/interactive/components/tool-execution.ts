@@ -4,7 +4,7 @@ import { type Component, Container, Image, Text, type TUI, truncateToWidth } fro
 import type { ToolDefinition, ToolRenderContext, ToolRenderResultOptions } from "../../../core/extensions/types.js";
 import type { KernelSentAgentMessage } from "../../../core/kernel/index.js";
 import { createBashToolDefinition } from "../../../core/tools/bash.js";
-import { createEditToolDefinition } from "../../../core/tools/edit.js";
+import { createEditToolDefinition, hasStockEditRenderers } from "../../../core/tools/edit.js";
 import { createAllToolDefinitions } from "../../../core/tools/index.js";
 import { getTextOutput as getRenderedTextOutput } from "../../../core/tools/render-utils.js";
 import type { AgentConnectionToolDefinition } from "../../agent-connection/index.js";
@@ -98,6 +98,7 @@ export class ToolExecutionComponent extends Container {
 	private ui: TUI;
 	private cwd: string;
 	private executionStartedAt?: number;
+	private confirmedExecutionStartedAt?: number;
 	private interrupted?: ToolResultMessage["interrupted"];
 	private argsComplete = false;
 	private pendingSentAgentMessages: KernelSentAgentMessage[] = [];
@@ -235,8 +236,9 @@ export class ToolExecutionComponent extends Container {
 		this.updateDisplay();
 	}
 
-	markExecutionStarted(): void {
+	markExecutionStarted(confirmed = true): void {
 		this.executionStartedAt ??= performance.now();
+		if (confirmed) this.confirmedExecutionStartedAt ??= performance.now();
 		this.updateDisplay();
 		this.ui.requestRender();
 	}
@@ -379,9 +381,15 @@ export class ToolExecutionComponent extends Container {
 			this.contentPanel.setHeader(this.panelHeader());
 		}
 		const editTiming =
-			this.isBuiltInEditTool() && this.usesSelfRenderShell() && this.isStatusAnimating() && !this.interrupted;
+			this.toolName === "edit" &&
+			hasStockEditRenderers({ renderCall: this.getCallRenderer(), renderResult: this.getResultRenderer() }) &&
+			this.usesSelfRenderShell() &&
+			this.confirmedExecutionStartedAt !== undefined &&
+			this.isStatusAnimating() &&
+			!this.interrupted;
 		const lines = super.render(width);
-		if (editTiming) lines.unshift(truncateToWidth(` ${this.panelHeader()}`, width, ""));
+		if (editTiming)
+			lines.unshift(truncateToWidth(` ${this.panelHeader(this.confirmedExecutionStartedAt)}`, width, ""));
 		// The header row toggles only this component: panel header line for the
 		// default shell, the fixed summary line for self-rendered ipython cells.
 		// That ipython shell prepends a blank row, so aggregated child regions
@@ -559,9 +567,9 @@ export class ToolExecutionComponent extends Container {
 		return hasContent;
 	}
 
-	private panelHeader(): string {
+	private panelHeader(executionStartedAt = this.executionStartedAt): string {
 		const label = this.toolDefinition?.label ?? this.builtInToolDefinition?.label ?? this.toolName;
-		return `${theme.fg("muted", label)}${theme.fg("dim", " · ")}${this.panelStatus()}`;
+		return `${theme.fg("muted", label)}${theme.fg("dim", " · ")}${this.panelStatus(executionStartedAt)}`;
 	}
 
 	showInterruption(interrupted: NonNullable<ToolResultMessage["interrupted"]>): void {
@@ -574,7 +582,7 @@ export class ToolExecutionComponent extends Container {
 		return `${(elapsedMs / 1_000).toFixed(1)}s`;
 	}
 
-	private panelStatus(): string {
+	private panelStatus(executionStartedAt = this.executionStartedAt): string {
 		if (this.interrupted) return theme.fg("error", `aborted · ${this.formatElapsed(this.interrupted.elapsedMs)}`);
 		if (this.result && !this.isPartial) {
 			return this.result.isError ? theme.fg("error", "error") : theme.fg("success", "done");
@@ -582,10 +590,10 @@ export class ToolExecutionComponent extends Container {
 		if (this.result?.isError) {
 			return theme.fg("error", "error");
 		}
-		if (this.executionStartedAt !== undefined) {
+		if (executionStartedAt !== undefined) {
 			return theme.fg(
 				"bashMode",
-				`${workingIconFrame(getWorkingPulseFrame())} running · ${this.formatElapsed(performance.now() - this.executionStartedAt)}`,
+				`${workingIconFrame(getWorkingPulseFrame())} running · ${this.formatElapsed(performance.now() - executionStartedAt)}`,
 			);
 		}
 		return theme.fg("muted", "queued");

@@ -1,1 +1,1 @@
-- Added elapsed time to running built-in edit cards while preserving their completed layout.
+- Added elapsed time to running stock edit cards from confirmed execution events while preserving custom renderers and completed layouts.

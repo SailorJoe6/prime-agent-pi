@@ -7421,8 +7421,8 @@ export class InteractiveMode {
 			this.startAssistantStreamingMessage(message);
 			for (const content of message.content) {
 				if (content.type === "toolCall") {
-					this.startedToolCalls.add(content.id);
-					await this.getOrCreatePendingToolComponent(content);
+					const component = await this.getOrCreatePendingToolComponent(content);
+					component?.markExecutionStarted(false);
 				}
 			}
 		}

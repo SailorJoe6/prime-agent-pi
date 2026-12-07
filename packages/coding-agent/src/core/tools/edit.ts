@@ -326,6 +326,16 @@ function setEditPreview(
 	return changed;
 }
 
+const stockEditRenderers = new WeakMap<object, object>();
+
+export function hasStockEditRenderers(definition: { renderCall?: unknown; renderResult?: unknown }): boolean {
+	return (
+		typeof definition.renderCall === "function" &&
+		typeof definition.renderResult === "function" &&
+		stockEditRenderers.get(definition.renderCall) === definition.renderResult
+	);
+}
+
 export function createEditToolDefinition(
 	cwd: string,
 	options?: EditToolOptions,
@@ -512,6 +522,7 @@ export function createEditToolDefinition(
 			return component;
 		},
 	};
+	stockEditRenderers.set(definition.renderCall!, definition.renderResult!);
 	return Object.assign(definition, { replayBuiltInToolName: "edit" as const });
 }
 

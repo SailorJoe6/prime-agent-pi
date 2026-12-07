@@ -421,27 +421,104 @@ test.each([
 	}
 });
 
-test("PAPI-33 leaves a custom edit shell unchanged while running", () => {
-	initTheme("dark");
-	const mode = createFakeInteractiveModeThis();
-	const card = new ToolExecutionComponent(
-		"edit",
-		"custom",
-		{},
-		{},
-		{
-			name: "edit",
-			label: "Custom edit",
-			description: "Custom renderer",
-			parameters: {},
-			renderShell: "self",
-			renderCall: () => new Text("Custom edit view", 0, 0),
-		},
-		mode.ui,
-		"/tmp",
-	);
-	const queued = card.render(80);
-	expect(stripAnsi(queued.join("\n"))).toContain("Custom edit view");
-	card.markExecutionStarted();
-	expect(card.render(80)).toEqual(queued);
-});
+test.each(["standalone", "SDK call override", "SDK result override"])(
+	"PAPI-33 leaves a custom edit self shell unchanged while running: %s",
+	(kind) => {
+		initTheme("dark");
+		const mode = createFakeInteractiveModeThis();
+		const stock = createEditToolDefinition("/tmp");
+		const definition =
+			kind === "SDK result override"
+				? { ...stock, renderResult: () => new Text("Custom edit view", 0, 0) }
+				: {
+						...(kind === "SDK call override" ? stock : {}),
+						name: "edit",
+						label: "Custom edit",
+						description: "Custom renderer",
+						parameters: {},
+						renderShell: "self" as const,
+						renderCall: () => new Text("Custom edit view", 0, 0),
+					};
+		const card = new ToolExecutionComponent("edit", "custom", {}, {}, definition, mode.ui, "/tmp");
+		card.updateResult({ content: [], isError: false }, true);
+		const queued = card.render(80);
+		expect(stripAnsi(queued.join("\n"))).toContain("Custom edit view");
+		card.markExecutionStarted();
+		expect(card.render(80)).toEqual(queued);
+	},
+);
+
+test.each([false, true])(
+	"PAPI-33 starts the stock edit clock only from an execution event after a streaming snapshot (start during load: %s)",
+	async (startDuringLoad) => {
+		const previousKeys = getKeybindings();
+		try {
+			initTheme("dark");
+			setKeybindings(new KeybindingsManager());
+			vi.useFakeTimers({ toFake: ["performance"] });
+			const mode = createFakeInteractiveModeThis();
+			const prototype = InteractiveMode.prototype as unknown as {
+				restoreStreamingMessageFromSnapshot(this: HandleEventThis, message: AssistantMessage): Promise<void>;
+				getOrCreatePendingToolComponent: HandleEventThis["getOrCreatePendingToolComponent"];
+				handleEvent: HandleEvent;
+			};
+			const definition = createEditToolDefinition("/tmp");
+			let finishLoad!: (value: typeof definition) => void;
+			const loaded = new Promise<typeof definition>((resolve) => {
+				finishLoad = resolve;
+			});
+			Object.assign(mode, {
+				settingsManager: { getShowTerminalProgress: () => false, getShowImages: () => false },
+				startedToolCalls: new Set<string>(),
+				pendingToolCreations: new Set<string>(),
+				pendingToolGeneration: 0,
+				settledToolsAwaitingResult: new Map(),
+				loadToolDefinition: () => loaded,
+				getOrCreatePendingToolComponent: prototype.getOrCreatePendingToolComponent,
+			});
+			const message = {
+				...createAssistantMessage(""),
+				content: [fauxToolCall("edit", { path: "quiet.txt" }, { id: "snapshot-edit" })],
+			};
+			const restoring = prototype.restoreStreamingMessageFromSnapshot.call(mode, message);
+			const start = () =>
+				prototype.handleEvent.call(mode, {
+					type: "tool_execution_start",
+					toolCallId: "snapshot-edit",
+					toolName: "edit",
+					args: { path: "quiet.txt" },
+				});
+			vi.advanceTimersByTime(3_000);
+			if (startDuringLoad) await start();
+			finishLoad(definition);
+			await restoring;
+			const card = mode.pendingTools.get("snapshot-edit");
+			if (!card) throw new Error("Expected the snapshot edit card");
+			const rendered = () => stripAnsi(card.render(80).join("\n"));
+			expect(rendered()).toContain("quiet.txt");
+			if (!startDuringLoad) {
+				vi.advanceTimersByTime(2_000);
+				expect(rendered()).not.toMatch(/running.*\d+\.\ds/);
+				await prototype.handleEvent.call(mode, {
+					type: "message_update",
+					message,
+					assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: "", partial: message },
+				});
+				expect(rendered()).not.toMatch(/running.*\d+\.\ds/);
+				await prototype.handleEvent.call(mode, {
+					type: "message_end",
+					message: { ...message, stopReason: "toolUse" },
+				});
+				expect(rendered()).not.toMatch(/running.*\d+\.\ds/);
+				await start();
+			}
+			expect(rendered()).toMatch(/running.*0\.0s/);
+			vi.advanceTimersByTime(500);
+			expect(rendered()).toMatch(/running.*0\.5s/);
+		} finally {
+			vi.useRealTimers();
+			setKeybindings(previousKeys);
+			vi.restoreAllMocks();
+		}
+	},
+);
