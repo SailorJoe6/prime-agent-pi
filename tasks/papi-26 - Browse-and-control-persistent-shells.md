@@ -4,7 +4,7 @@ title: Browse and control persistent shells
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T12:23:00Z'
+updated_date: '2026-12-07T12:43:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -24,6 +24,15 @@ modified_files:
   - prime-agent-runtime/test/test_persistent_shell.py
   - docs/persistent-shell-worker.md
   - packages/coding-agent/.changes/papi-26-shell-inventory.md
+  - packages/coding-agent/src/modes/daemon/daemon-client.ts
+  - packages/coding-agent/src/modes/daemon/daemon-protocol.ts
+  - packages/coding-agent/src/modes/daemon/daemon-supervisor.ts
+  - packages/coding-agent/src/modes/daemon/persistent-shell-service.ts
+  - packages/coding-agent/test/daemon-client.test.ts
+  - packages/coding-agent/test/daemon-protocol.test.ts
+  - packages/coding-agent/test/daemon-supervisor-lazy-subagents.test.ts
+  - packages/coding-agent/test/fixtures/persistent-shell-runtime.ts
+  - packages/coding-agent/test/persistent-shell-service.test.ts
 type: feature
 ordinal: 26000
 ---
@@ -72,4 +81,16 @@ Validation (macOS arm64, Python 3.11.11): `cd prime-agent-runtime && uv run pyth
 Read-only independent review found two concrete edges (relative-root acceptance and non-regular output metadata); both were fixed and covered before the final full-file/seed/check runs. Documentation: docs/persistent-shell-worker.md, section PAPI-26 read-only runtime bridge. No runtime activation or release.
 
 Remaining: daemon discovery and durable owner/orphan joins, negotiated daemon list/output/stop, exact authenticated stop control, common roster/dock projection and navigation, exit refresh without a live kernel, deduplication and old/new daemon compatibility tests. The private bridge authenticates serially with the existing per-endpoint five-second failure bound; it must not become an interactive startup dependency. No task AC is marked complete by this foundational slice. Status stays In Progress; no full-task candidate or Final Summary claim.
+
+Slice 2 — optional daemon read-only inventory and selected output (code 5975db30bf573fc8b785d1f5d4430c6c625fcf67; parent 6306b6b6fcb20a41cda2f46b4ef2183662e308bd).
+
+Added supervisor-only persistent_shells capability, list_persistent_shells and get_persistent_shell_output, plus capability/schema-gated client helpers. This additive change raises DAEMON_SCHEMA_REVISION to 37 while retaining protocol 7 and the existing startup schema fingerprint. Missing capability/schema degrades locally without sending unsupported requests. Explicit reads reuse the private runtime bridge; they do not install Python, hydrate a session kernel, or become a startup dependency.
+
+Discovery follows the daemon-selected saved-session artifact root and established nested RLM child layout. Inventory joins live/saved/idle owners by durable session ID, including passive descendants, and distinguishes verified orphans from unavailable records. Custom daemon sessionDir is honored independently of the ambient session directory. Selected output uses the exact session/shell identity and original completion byte boundary. Generic wire errors expose no private record paths or authentication secrets. Stop control and roster/dock UI remain deferred.
+
+Episode-reported validation, not owner reruns (macOS arm64): all 21 service tests and all 112 client/protocol/supervisor tests passed. The three existing wire suites passed shuffled seeds 17, 43, 91; service seeds 26 and 2602 passed after native fixture setup correction, with the final shared helper included in 2602. A disposable runtime copy with no .venv passed all 21 service cases using UV_OFFLINE=1 and cached dependencies. Four disposable-source negative controls failed intended assertions: selected-output projection (5), service ownership join (2), unsupported read falsely returning empty inventory (3), and omitted supervisor catalog owner IDs (1). Production source was not mutated for controls.
+
+Tests used the canonical same-project installed Vitest CLI from the Episode package cwd because this worktree has no node_modules. Fixtures await locked native uv setup pinned to the checkout-local development .venv, never shared kernel bootstrap. Initial missing-runner and copied-layout dependency errors preceded behavioral assertions and are not negative-control evidence. An initial client test readiness failure was fixed by awaiting the concrete command-write event, without sleeps or polling. Final npm run check passed including test-policy, types, installer, 31 push-guard cases and browser smoke, with no formatting fixes. Exact commands, full outputs and control logs: /var/folders/4_/twy0wz3s1mq650wnqzn1b8rr0000gq/T/papi-26-daemon-validation-o_kkcjlp. Documentation and change fragment are in the published code.
+
+This is a bounded read-only daemon checkpoint, not full PAPI-26 completion, live-worker daemon integration, UI acceptance, stop isolation, release or runtime activation proof. Task status stays In Progress and all four ACs remain unchecked. No plan or Final Summary change. No Backlog write was made during the implementation slice while PAPI-80 held the shared write slot.
 <!-- SECTION:NOTES:END -->
