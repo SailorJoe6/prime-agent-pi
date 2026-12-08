@@ -3,11 +3,22 @@ id: doc-2
 title: Upstream stable parity coverage — release-indexed intake
 type: other
 created_date: '2026-12-07T17:06:00Z'
-updated_date: '2026-12-07T17:31:00Z'
+updated_date: '2026-12-08T17:05:00Z'
 ---
 # Upstream stable parity coverage
 
-Observation cutoff: 2026-12-07T17:29:55.018970+00:00. Pi source inspected: `e5c4410a5555fec75e1410d86511af48abe0cbdc`. This is an intake record, not parity or release qualification. Product publication remains held. No tests, upstream code, installer or runtime action is authorized by this record.
+Initial intake cutoff: 2026-12-07T17:29:55.018970+00:00. Initial Pi source inspected: `e5c4410a5555fec75e1410d86511af48abe0cbdc`. This is an intake record, not parity or release qualification. Product publication remains held. No tests, upstream code, installer or runtime action is authorized by this record.
+
+## Latest daily recheck — 2026-12-08
+
+Observation cutoff: 2026-12-08T17:05:03.771059+00:00. Current Pi source reviewed: `fe5c8d6a9d07e5f2a330c0162bb85c09ccfa9ae8`. The original tables below and doc-3/doc-4 retain their dated source/evidence boundaries; the new pin does not silently renew every behavioral verdict.
+
+- Enumerated all GitHub Releases pages again (`per_page=100`: 68 records on one terminal page), including a final rescan. Same eight published stable releases v0.10.0–v0.10.7; no newer stable, changed release identity, publication/update timestamp or release-body content. Re-resolved all eight tag refs to peeled commits, matching the release identity table exactly. All eight bodies remain empty; unchanged tagged changelog/fragment and adjacent-source maps in doc-2–doc-4 are reused, not replaced by empty release bodies.
+- Native milestone list included completed milestones and matched each exact release title/identity. All 220 task IDs cited by the coverage documents resolve in the current native task list. All 149 PAPI-81–229 intake records remain In Design, unassigned and in their recorded first-stable milestones. No duplicate ticket, new milestone or new task was needed. PAPI-1 is the retained cross-release audit record, not a release outcome ticket.
+- Product changes since the initial Pi pin are the 15 PAPI-26 persistent-shell commits ending at the current pin. Read current full native PAPI-26/PAPI-27 records and changed-path/ancestry evidence. PAPI-26 is now Done in m-3 and its exact GEN16 source is at current main HEAD; doc-3's “In Progress / live task” wording is historical to its initial pin, not current status. This is source inclusion and native status, not a rerun of shell behavior or independent release qualification. Its final-summary “Not merged” sentence is stale relative to current source inclusion; leave owned history untouched and report to the supervisor. PAPI-27 is In Planning; its later .3 interrupting design does not settle the separate .2 PAPI-97 advisory investigation. Neither task was edited.
+- Rechecked PAPI-87 against current locked and installed SDK source. Appended exact source locations and narrowed the unresolved outcome to offline wire captures: openai 6.47.0 excludes Responses from Azure deployment-path rewriting; @google/genai 1.52.0 converts normal systemInstruction strings to top-level Content in both MLDev and Vertex serializers. No invalid request established and no acceptance criterion closed. The three Pi provider sources and lockfiles are unchanged since the initial pin. PAPI-87 remains an investigation in m-2, not a new fix or implementation assignment.
+- Remaining gaps: all 114 prior applicability investigations still require their stated source/fixture decisions; PAPI-87 is narrower but remains open. Existing feature/fix tickets remain unimplemented unless their own native evidence says otherwise. PAPI-89/PAPI-157 compatibility questions remain with Joe/supervisor; preserve existing Pi behavior. Existing PAPI-24 first-stable milestone mismatch (historical .1 outcome in m-3) remains reported, not rewritten. No new wrong-release assignment was found in the 149-record routing check; no parity or milestone closure is claimed.
+- Exact supervisor start check-in was delivered. Store read/sync checks found clean, aligned `prime-claw/tasks` before edits; active task ownership and PAPI-26 writer restrictions were preserved. Only PAPI-87 notes and this existing coverage document are changed in this run. GitHub identity verified as SailorJoe6 without switching. No product edit, test/build, upstream execution, installation, activation, restart, release or monitoring heartbeat. Publication outcome is reported by the daily worker after exact-path commit/push verification, not assumed here.
 
 ## Release identities
 
@@ -25,7 +36,7 @@ GitHub Releases API enumerated every page (`per_page=100`, 68 records, one termi
 | [v0.10.7](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.7) | 464556449 / 2026-12-01T09:48:34Z | `e955fba0803be8450ade01644e3d8082052ae763` | [v0.10.6](https://github.com/PrimeIntellect-ai/prime-agent/compare/51f4ce239eb087b742ace5b17c0c7548550e8677...e955fba0803be8450ade01644e3d8082052ae763) |
 
 
-## Run outcome and open evidence
+## Initial 2026-12-07 intake outcome and open evidence
 
 - Created 149 concrete same-release records: PAPI-81–229. All are In Design and unassigned: 21 feature outcomes, 14 source-supported fix outcomes, 114 scoped applicability investigations. No implementation plan, code, test, build, installer or runtime action was performed.
 - Created exact-release milestones `Upstream parity: v0.10.6` (m-7) and `Upstream parity: v0.10.7` (m-8), with their full intake routes; neither is a parity claim. Existing milestone numbers were not treated as release identity.
@@ -162,3 +173,4 @@ No separate persistence fix is inferred from #4359’s title. PAPI-95 retains th
 - `backlog doc view doc-3 --plain`: v0.10.2–v0.10.5 exact notes and adjacent commits.
 - `backlog doc view doc-4 --plain`: v0.10.6 notes, adjacent commits and folded fragments.
 - Each new task links doc-2 and the standing product contract; its immutable upstream and Pi references provide the bounded next investigation. Future daily runs update these records rather than create daily ticket copies.
+
