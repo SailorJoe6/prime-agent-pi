@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentMessage, ShouldStopAfterTurnContext } from "@earendil-works/pi-agent-core";
+import { Agent, type AgentMessage, type ShouldStopAfterTurnContext } from "@earendil-works/pi-agent-core";
 import {
 	type AssistantMessage,
 	fauxAssistantMessage,
@@ -1418,36 +1418,50 @@ describe("AgentSession compaction", () => {
 		expect(harness.eventsOfType("compaction_end")[0]?.errorMessage).toContain("skipped");
 	});
 
-	it("PAPI-193 #3968: retries an empty final reply after threshold compaction interrupts a tool loop", async () => {
-		const harness = await createHarness({
-			tools: [bigTool],
-			settings: { compaction: { enabled: true, reserveTokens: 14_000, keepRecentTokens: 1_000_000 } },
-			models: [{ id: "faux-1", contextWindow: 24_000 }],
-			persistSession: true,
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage(fauxToolCall("big", {}), { stopReason: "toolUse" }),
-			fauxAssistantMessage([]),
-			fauxAssistantMessage("Final answer after compaction."),
-		]);
+	it.each([false, true])(
+		"PAPI-193 #3968: retries an empty final reply after threshold compaction (early SDK observer: %s)",
+		async (earlyObserver) => {
+			const observe = vi.fn<Parameters<Agent["subscribe"]>[0]>();
+			const subscribe = Agent.prototype.subscribe;
+			let unsubscribe: (() => void) | undefined;
+			const subscription = earlyObserver
+				? vi.spyOn(Agent.prototype, "subscribe").mockImplementationOnce(function (this: Agent, listener) {
+						// Register the real SDK observer before the session installs its listener.
+						unsubscribe = subscribe.call(this, observe);
+						return subscribe.call(this, listener);
+					})
+				: undefined;
+			const harness = await createHarness({
+				tools: [bigTool],
+				settings: { compaction: { enabled: true, reserveTokens: 14_000, keepRecentTokens: 1_000_000 } },
+				models: [{ id: "faux-1", contextWindow: 24_000 }],
+				persistSession: true,
+			}).finally(() => subscription?.mockRestore());
+			if (unsubscribe) onTestFinished(unsubscribe);
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("big", {}), { stopReason: "toolUse" }),
+				fauxAssistantMessage([]),
+				fauxAssistantMessage("Final answer after compaction."),
+			]);
 
-		await harness.session.prompt("Run the tool, then summarize the result");
-		await harness.session.waitForHeadlessIdle();
+			await harness.session.prompt("Run the tool, then summarize the result");
+			await harness.session.waitForHeadlessIdle();
 
-		expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toContain("threshold");
-		expect(harness.eventsOfType("compaction_end")[0]?.errorMessage).toContain("skipped");
-		const reply = harness.session.messages.filter((message) => message.role === "assistant").at(-1);
-		expect({
-			calls: harness.faux.state.callCount,
-			stopReason: reply?.stopReason,
-			text: getMessageText(reply),
-		}).toEqual({
-			calls: 3,
-			stopReason: "stop",
-			text: "Final answer after compaction.",
-		});
-	});
+			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toContain("threshold");
+			expect(harness.eventsOfType("compaction_end")[0]?.errorMessage).toContain("skipped");
+			const reply = harness.session.messages.filter((message) => message.role === "assistant").at(-1);
+			expect({
+				calls: harness.faux.state.callCount,
+				stopReason: reply?.stopReason,
+				text: getMessageText(reply),
+			}).toEqual({
+				calls: 3,
+				stopReason: "stop",
+				text: "Final answer after compaction.",
+			});
+		},
+	);
 
 	it("e2e: headless idle includes a successful post-compaction continuation", async () => {
 		const harness = await createHarness({
