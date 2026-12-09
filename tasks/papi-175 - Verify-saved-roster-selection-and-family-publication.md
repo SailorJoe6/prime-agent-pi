@@ -1,10 +1,10 @@
 ---
 id: PAPI-175
 title: Verify saved roster selection and family publication
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
-updated_date: '2026-12-09T21:00:00Z'
+updated_date: '2026-12-09T21:34:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -38,9 +38,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Returning from switch/new/fork/resume selects the exact session left, including late-loaded rows, and reopening publishes saved passive children before the first relevant roster snapshot.
-- [ ] #2 Use delayed catalog/worker-publication fixtures and a disconnected opener; require durable identity selection and no lost passive child without hydrating unrelated kernels.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Returning from switch/new/fork/resume selects the exact session left, including late-loaded rows, and reopening publishes saved passive children before the first relevant roster snapshot.
+- [x] #2 Use delayed catalog/worker-publication fixtures and a disconnected opener; require durable identity selection and no lost passive child without hydrating unrelated kernels.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -51,3 +51,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 3. Use `daemon-mode.test.ts` / `daemon-session-list.test.ts` and the existing disposable daemon and synthetic saved-ledger/session fixtures. Seed a reopened root with an already persisted passive child and an unrelated saved family. Exercise Pi's actual saved-session open (`create`/resume and `attach` as applicable) and roster read path, including `list`/saved catalog and passive-family projection as used by the view. Gate the relevant worker/open publication at an existing async seam; wait for that gate to be reached, disconnect the opening client in that interval, and observe independently with a second client. Release the gate in a controlled order. Capture the first snapshot or list response that exposes the reopened root, not a later refresh; it must already identify the saved child exactly once with the correct parent and passive state. An unrelated pre-open list is not the result. Check zero unrelated kernel/runtime hydration at the existing factory/provisioning seam; metadata reads are allowed. Include an ungated connected control. If Pi has no independent worker-publication boundary on this route, document the source-backed difference and exercise the equivalent delayed open/projection ordering; do not count a fake worker signal alone as proof.
 4. When execution is separately authorized, run the focused existing suites from the coding-agent package with the repository's Vitest command, concrete deferred/event gates (no sleeps or retries), isolated temporary state and faux provider only. Record source/fixture hashes, commands, observed gate and snapshot order, selected IDs and hydration counts, and any uncovered routes. Use a fixture sensitivity check where practical to distinguish wrong-row or late-child behavior from a working assertion. Classify each outcome as already safe, architecture-specific N/A with evidence, or demonstrated defect with a finite separate follow-up. Inconclusive evidence stays open. No production repair, release claim, live provider/account or user-session access, new framework, or protocol/schema change is in this spike.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Already safe at the observed boundaries on Pi `47eb52aa3229c37cf2559e9c05d15662df478fe1` (tree `eac4d49130109fa9f9a8745270ad6066b1902deb`), against the two v0.10.2 source references in this task. Offline TUI fixtures exercised the switch, New, fork and resume handlers with synthetic replacement state and verified exact durable selection when the target row arrived late. The direct daemon list included the passive child and invoked only the root runtime factory. In the supervisor fixture, the opener departed through the real close handler while worker snapshot apply awaited the ledger; the first root-visible `roster_update` included the saved child exactly once under the correct parent, with no active child handle or unrelated worker admission or request.
+
+Original evidence manifest SHA-256 `288dda1039d651fd401bef41c822312b94837b6a622a1305a476f20c628385f1`; supervisor supplement SHA-256 `43fb48c94321d14045344bdb8e88437d36501cf88cae6ae28da17961c542b730`. Both retain exact fixture sources, source hashes, commands and logs. Original focused checks passed 8/8 and the supervisor suite passed 31/31, each at shuffle seeds 175 and 3722. Test policy and restored `npm run check` passed. Fixture-only negative controls caught wrong selection and missing-child assertions, including a withheld ledger edge; they were not production mutations. Synthetic replacement state, worker admission, frame transport and in-memory sockets do not prove full PTY, physical socket or worker-process behavior. No demonstrated Pi defect, architecture N/A finding, production change, repair, or full parity claim.
+<!-- SECTION:FINAL_SUMMARY:END -->
