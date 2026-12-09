@@ -1,10 +1,10 @@
 ---
 id: PAPI-84
 title: Account for auxiliary model calls in session spend
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T11:16:00Z'
+updated_date: '2026-12-09T12:40:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -40,10 +40,10 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Synthetic fixed usage from side-question, refinement and review requests reaches the owning session total exactly once without inserting side-thread conversation into the main transcript.
-- [ ] #2 Bounded investigation records how billed completed summary work is retained when no summary commits, and fixes only an analogous demonstrated omission; committed summaries and child spend are not double charged.
-- [ ] #3 Applicable branch totals, stats, goal and captured telemetry agree on the synthetic charges across compaction/reattach; unbilled cancellation is not assumed charged.
-- [ ] #4 Focused offline boundary regressions demonstrate failure when the corresponding production accounting is absent.
+- [x] #1 Synthetic fixed usage from side-question, refinement and review requests reaches the owning session total exactly once without inserting side-thread conversation into the main transcript.
+- [x] #2 Bounded investigation records how billed completed summary work is retained when no summary commits, and fixes only an analogous demonstrated omission; committed summaries and child spend are not double charged.
+- [x] #3 Applicable branch totals, stats, goal and captured telemetry agree on the synthetic charges across compaction/reattach; unbilled cancellation is not assumed charged.
+- [x] #4 Focused offline boundary regressions demonstrate failure when the corresponding production accounting is absent.
 <!-- AC:END -->
 
 ## Implementation Plan
