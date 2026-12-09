@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import {
 	appendFileSync,
 	existsSync,
@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import type { Socket } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
@@ -29,6 +29,7 @@ import {
 	Type,
 } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { handleDaemonCommand } from "../src/cli/daemon-command.js";
 import { CONFIG_DIR_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import { AGENT_FAMILY_REACH_ERROR, type AgentSessionMessageController } from "../src/core/agent-messages.js";
 import type { AgentObserveController } from "../src/core/agent-observe.js";
@@ -68,7 +69,11 @@ import {
 } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
-import { type DaemonWorkerFrameHeader, isDaemonWorkerFrameHeader } from "../src/modes/daemon/daemon-worker-protocol.js";
+import {
+	type DaemonWorkerCommand,
+	type DaemonWorkerFrameHeader,
+	isDaemonWorkerFrameHeader,
+} from "../src/modes/daemon/daemon-worker-protocol.js";
 import { RlmSpawnLedger, rlmLedgerPath } from "../src/modes/daemon/rlm-ledger.js";
 import {
 	createSnapshotTranscriptChunks,
@@ -95,7 +100,7 @@ describe("daemon startup and model admission", () => {
 		}
 	});
 
-	function setup() {
+	function setup(worker = false) {
 		const tempDir = mkdtempSync(join(tmpdir(), "papi7-daemon-"));
 		const sessionDir = join(tempDir, "sessions");
 		const settingsPath = join(tempDir, "settings.json");
@@ -118,7 +123,10 @@ describe("daemon startup and model admission", () => {
 			noThemes: true,
 			telemetryDisabled: true as const,
 		};
-		const daemon = new AgentDaemon(join(tempDir, "daemon.sock"), {
+		const socketPath =
+			process.platform === "win32" ? `\\\\.\\pipe\\${basename(tempDir)}` : join(tempDir, "daemon.sock");
+		const daemon = new AgentDaemon(socketPath, {
+			...(worker ? { worker: { authenticationToken: "fixture-worker-token" } } : {}),
 			defaultSessionConfig: config,
 			createRuntime: createDefaultRuntimeFactory(config, [
 				(pi) => {
@@ -142,6 +150,8 @@ describe("daemon startup and model admission", () => {
 			sessions: Map<string, ActiveSessionState>;
 			createRuntime(command: Extract<DaemonCommand, { type: "create" }>): Promise<ActiveSessionState>;
 			handleCommand(client: DaemonSocketClient, command: DaemonCommand): Promise<DaemonResponse | undefined>;
+			handleWorkerCommand(client: DaemonSocketClient, command: DaemonWorkerCommand): Promise<void>;
+			handleConnection(socket: Socket): void;
 			closeSession(state: ActiveSessionState, reason: "shutdown" | "update"): Promise<void>;
 		};
 		cleanups.push(async () => {
@@ -159,6 +169,7 @@ describe("daemon startup and model admission", () => {
 			close: (state: ActiveSessionState, reason: "shutdown" | "update") => daemon.closeSession(state, reason),
 			fixtureModels: faux.models,
 			settingsPath,
+			socketPath,
 			writeSettings: (settings: object) => writeFileSync(settingsPath, JSON.stringify(settings)),
 			start: (model: string, noSession = true) =>
 				daemon.createRuntime({ type: "create", noSession, config: { provider, model } }),
@@ -363,6 +374,118 @@ describe("daemon startup and model admission", () => {
 		} finally {
 			wait.mockRestore();
 		}
+	});
+
+	it.each([
+		["CLI", undefined],
+		["CLI", "steer"],
+		["CLI", "follow_up"],
+		["routed worker", undefined],
+		["routed worker", "steer"],
+		["routed worker", "follow_up"],
+	] as const)("PAPI-190 delivers a busy %s send at the correct boundary (mode=%s)", async (route, deliveryMode) => {
+		const fixture = setup(route === "routed worker");
+		const target = await fixture.start(first);
+		const message = "papi190 message sent while busy";
+		let markStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		let release!: () => void;
+		const releaseGate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const deliveries: boolean[] = [];
+		fixture.setResponses([
+			async () => {
+				markStarted();
+				await releaseGate;
+				return fauxAssistantMessage(fauxToolCall("test_checkpoint", {}, { id: "papi190-tool" }), {
+					stopReason: "toolUse",
+				});
+			},
+			(context) => {
+				deliveries.push(JSON.stringify(context.messages).includes(message));
+				return fauxAssistantMessage("finished original tool work");
+			},
+			(context) => {
+				deliveries.push(JSON.stringify(context.messages).includes(message));
+				return fauxAssistantMessage("finished follow-up work");
+			},
+		]);
+		const busyTurn = fixture.control({
+			type: "prompt_and_wait",
+			activeSessionId: target.activeSessionId,
+			message: "Do the checkpoint tool work",
+		});
+		try {
+			await Promise.race([
+				started,
+				busyTurn.then(() => {
+					throw new Error("Target turn finished before reaching the faux model barrier");
+				}),
+			]);
+			const send = {
+				targetActiveSessionId: target.activeSessionId,
+				message,
+				...(deliveryMode === undefined ? {} : { deliveryMode }),
+			};
+			const queued = { success: true, data: { deliveryStatus: "queued" } };
+			if (route === "CLI") {
+				// Use real daemon connections without starting process-wide daemon lifecycle handlers.
+				const sockets = new Set<Socket>();
+				const server = createServer((socket) => {
+					sockets.add(socket);
+					socket.once("close", () => sockets.delete(socket));
+					fixture.daemon.handleConnection(socket);
+				});
+				const exitCode = process.exitCode;
+				const log = vi.spyOn(console, "log").mockImplementation(() => {});
+				try {
+					const listening = once(server, "listening");
+					server.listen(fixture.socketPath);
+					await listening;
+					const flags =
+						deliveryMode === "follow_up" ? ["--follow-up"] : deliveryMode === "steer" ? ["--steer"] : [];
+					await expect(
+						handleDaemonCommand([
+							"daemon",
+							"--socket",
+							fixture.socketPath,
+							"--json",
+							"send",
+							...flags,
+							target.activeSessionId,
+							message,
+						]),
+					).resolves.toBe(true);
+					expect(process.exitCode).toBe(exitCode);
+					expect(log).toHaveBeenCalledOnce();
+					expect(JSON.parse(log.mock.calls[0][0])).toMatchObject(queued.data);
+				} finally {
+					log.mockRestore();
+					process.exitCode = exitCode;
+					for (const socket of sockets) socket.destroy();
+					await new Promise<void>((resolve) => server.close(() => resolve()));
+				}
+			} else {
+				const client = makeClient("fixture-supervisor", target.activeSessionId);
+				const write = vi.fn((_line: string) => true);
+				client.socket.write = write;
+				await fixture.daemon.handleWorkerCommand(client, {
+					type: "worker_deliver_message",
+					...send,
+					sender: { activeSessionId: "fixture-sender", clientId: "fixture-client" },
+				});
+				expect(write).toHaveBeenCalledOnce();
+				expect(JSON.parse(write.mock.calls[0][0])).toMatchObject(queued);
+			}
+		} finally {
+			release();
+			await busyTurn;
+			await target.runtime.session.waitForIdle();
+		}
+		expect(deliveries).toEqual(deliveryMode === "follow_up" ? [false, true] : [true]);
 	});
 
 	it("PAPI-29 creates a fresh user session in the saved scope cwd and reports its roster parent", async () => {
