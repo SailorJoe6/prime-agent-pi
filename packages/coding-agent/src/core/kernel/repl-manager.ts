@@ -183,6 +183,7 @@ interface ActiveExecution {
 	error?: ExecuteResult["error"];
 	status: ExecuteResult["status"];
 	doneFields?: Record<string, unknown>;
+	endTurn?: true;
 	settled: boolean;
 	resolve: (result: InternalExecuteResult) => void;
 	reject: (error: Error) => void;
@@ -1372,6 +1373,7 @@ export class ReplKernelManager {
 				backgroundOutput: backgroundOutput.length > 0 ? backgroundOutput : undefined,
 				error: execution.error,
 				status,
+				...(status === "ok" && execution.endTurn ? { endTurn: true } : {}),
 				durationMs: Date.now() - execution.started,
 				doneFields: execution.doneFields,
 			});
@@ -1526,6 +1528,20 @@ export class ReplKernelManager {
 		}
 		if (typeof data.type !== "string" || data.type.length === 0) {
 			throw new Error("host request payload must have a string type");
+		}
+
+		if (data.type === "rlm.end_turn") {
+			const execution = this.activeExecution;
+			if (
+				!execution?.opts.allowEndTurn ||
+				execution.settled ||
+				execution.status !== "ok" ||
+				execution.opts.signal?.aborted
+			) {
+				throw new Error("rlm.end_turn requires an active Python tool cell");
+			}
+			execution.endTurn = true;
+			return { endedTurn: true };
 		}
 
 		const handler = this.options.hostHandlers?.[data.type];

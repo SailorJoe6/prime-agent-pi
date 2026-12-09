@@ -25,6 +25,7 @@ import { getLocalHarnessStateDir, loadHarnessState, type RefinementResult } from
 import type { ActionStore, SessionAction } from "../../src/core/session-action-store.js";
 import { parseSessionSlashCommand } from "../../src/core/slash-commands.js";
 import type { BashOperations } from "../../src/core/tools/bash.js";
+import { selectHeadlessTerminalResult } from "../../src/modes/headless-completion.js";
 import {
 	conversationMessages,
 	createHarness,
@@ -2116,6 +2117,58 @@ describe("AgentSession queue regressions", () => {
 
 		expect(providerSawRestoreContext).toBe(true);
 		expect(getUserTexts(harness)).toEqual(["start", "stop the heartbeat"]);
+	});
+
+	it("PAPI-28: a marked Python cell ends after its sibling and the next prompt replays both results", {
+		tags: ["kernel-heavy"],
+	}, async () => {
+		const harness = await createHarness({ rlmDepth: 1 });
+		try {
+			harness.setResponses([
+				fauxAssistantMessage(
+					[
+						{ type: "text", text: "answer before tool batch" },
+						fauxToolCall("ipython", { code: "print('before'); await rlm.end_turn()" }, { id: "papi28-end" }),
+						fauxToolCall("ipython", { code: "print('sibling finished')" }, { id: "papi28-sibling" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("unexpected extra response"),
+			]);
+			await harness.session.prompt("finish this turn");
+			const results = harness.session.messages.filter((message) => message.role === "toolResult");
+			expect(results.map((result) => result.toolCallId)).toEqual(["papi28-end", "papi28-sibling"]);
+			expect(results[0]?.content).toEqual([
+				expect.objectContaining({ text: expect.stringContaining("turn ended") }),
+			]);
+			expect(results[1]?.content).toEqual([
+				expect.objectContaining({ text: expect.stringContaining("sibling finished") }),
+			]);
+			expect(results[0]?.isError).toBe(false);
+			expect(harness.getPendingResponseCount()).toBe(1);
+			expect(selectHeadlessTerminalResult(harness.session.messages).primary).toMatchObject({
+				role: "assistant",
+				content: expect.arrayContaining([{ type: "text", text: "answer before tool batch" }]),
+			});
+			harness.setResponses([
+				(context) => {
+					expect(
+						context.messages
+							.filter((message) => message.role === "toolResult")
+							.map((message) => message.toolCallId),
+					).toEqual(["papi28-end", "papi28-sibling"]);
+					return fauxAssistantMessage("next turn answered");
+				},
+			]);
+			await harness.session.prompt("next turn");
+			expect(getAssistantTexts(harness)).toContain("next turn answered");
+		} finally {
+			try {
+				await harness.session.disposeAsync({ kernelSnapshot: false });
+			} finally {
+				harness.cleanup();
+			}
+		}
 	});
 
 	it("#2068: consumes shell steering at the next tool boundary without waiting for idle", async () => {

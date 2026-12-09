@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
-import { agentLoop, agentLoopContinue, runAgentLoop } from "../src/agent-loop.js";
+import { agentLoop, agentLoopContinue, markEndTurnToolResult, runAgentLoop } from "../src/agent-loop.js";
 import type { AgentContext, AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "../src/types.js";
 
 class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
@@ -1834,6 +1834,69 @@ describe("agentLoop with AgentMessage", () => {
 		expect(messages.map((message) => message.role)).toEqual(["user", "assistant", "toolResult"]);
 		expect(events.filter((event) => event.type === "turn_end")).toHaveLength(1);
 	});
+
+	it.each(["sequential", "parallel"] as const)(
+		"PAPI-28: ends a %s batch only after sibling results",
+		async (toolExecution) => {
+			const toolSchema = Type.Object({});
+			const actual: AgentTool<typeof toolSchema> = {
+				name: "mark",
+				label: "Mark",
+				description: "Mark the turn",
+				parameters: toolSchema,
+				async execute() {
+					return markEndTurnToolResult({ content: [{ type: "text", text: "marked" }], details: {} });
+				},
+			};
+			const sibling: AgentTool<typeof toolSchema> = {
+				...actual,
+				name: "sibling",
+				async execute() {
+					return { content: [{ type: "text", text: "sibling finished" }], details: {} };
+				},
+			};
+			const konfig: AgentLoopConfig = {
+				model: createModel(),
+				convertToLlm: identityConverter,
+				toolExecution,
+				afterToolCall: async ({ toolCall }) =>
+					toolCall.name === "mark" ? { details: { changedByHook: true } } : undefined,
+			};
+			let requests = 0;
+			const stream = agentLoop(
+				[createUserMessage("finish both")],
+				{ systemPrompt: "", messages: [], tools: [actual, sibling] },
+				konfig,
+				undefined,
+				() => {
+					const response = new MockAssistantStream();
+					const first = requests++ === 0;
+					queueMicrotask(() => {
+						const message = first
+							? createAssistantMessage(
+									[
+										{ type: "toolCall", id: "mark-1", name: "mark", arguments: {} },
+										{ type: "toolCall", id: "sibling-1", name: "sibling", arguments: {} },
+									],
+									"toolUse",
+								)
+							: createAssistantMessage([{ type: "text", text: "unexpected extra reply" }]);
+						response.push({ type: "done", reason: first ? "toolUse" : "stop", message });
+					});
+					return response;
+				},
+			);
+			const events: AgentEvent[] = [];
+			for await (const event of stream) events.push(event);
+			expect(requests).toBe(1);
+			const turns = events.filter((event) => event.type === "turn_end");
+			expect(turns).toHaveLength(1);
+			expect(turns[0]?.toolResults).toMatchObject([
+				{ toolCallId: "mark-1", details: { changedByHook: true } },
+				{ toolCallId: "sibling-1", content: [{ type: "text", text: "sibling finished" }] },
+			]);
+		},
+	);
 
 	it("should continue after parallel tool calls when not all tool results terminate", async () => {
 		const toolSchema = Type.Object({ value: Type.String() });

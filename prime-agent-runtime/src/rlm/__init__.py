@@ -164,6 +164,15 @@ async def host_request(request_type: str, payload: dict[str, Any] | None = None)
     return _parse_host_reply(request_type, reply)
 
 
+async def end_turn() -> dict[str, Any]:
+    """Ask the host to end this turn once the current tool batch finishes.
+
+    This does not interrupt the cell or stop existing background work.
+    Raises RuntimeError if the host cannot mark an active tool cell.
+    """
+    return await host_request("rlm.end_turn")
+
+
 def emit(data: dict[str, Any]) -> None:
     """Ship one display event (dict of MIME type -> JSON payload) to the host."""
     from . import repl
@@ -717,6 +726,7 @@ class _RLMNamespace:
     factory = _RLMFactoryNamespace()
     harness = _harness_state
     get_harness_state = staticmethod(get_harness_state)
+    end_turn = staticmethod(end_turn)
 
     async def spawn(
         self,
@@ -811,6 +821,7 @@ __all__ = [
     "delete_subagent",
     "rename",
     "emit",
+    "end_turn",
     "find_models",
     "factory",
     "get_harness_state",

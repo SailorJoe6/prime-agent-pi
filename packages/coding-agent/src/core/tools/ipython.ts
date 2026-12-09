@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { type AgentTool, markEndTurnToolResult } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type Static, Type } from "typebox";
 import { IMAGE_MIME_TYPES } from "../../utils/mime.js";
@@ -680,6 +680,7 @@ async function executeWithBusyKernelChoice(
 		try {
 			return {
 				result: await m.execute(code, {
+					allowEndTurn: true,
 					signal,
 					onStream,
 					onLateSentAgentMessage: onLateSentAgentMessage
@@ -726,7 +727,7 @@ export function createIpythonToolDefinition(
 		name: "ipython",
 		label: "ipython",
 		description:
-			"Execute Python code in a persistent Python REPL. Top-level `await` is supported. Variables, imports, and loaded data persist across calls, and are revived on a best-effort basis when a session is resumed (objects that cannot be serialized are dropped and reported). Run shell commands with `bash('cmd')` / `await bash('cmd')`. Project imports, tests, scripts, CLIs, and dependency checks should run through the target project's own environment.",
+			"Execute Python code in a persistent Python REPL. Top-level `await` is supported. Variables, imports, and loaded data persist across calls, and are revived on a best-effort basis when a session is resumed (objects that cannot be serialized are dropped and reported). Run shell commands with `bash('cmd')` / `await bash('cmd')`. Project imports, tests, scripts, CLIs, and dependency checks should run through the target project's own environment. Use await rlm.end_turn() to finish the turn after this tool batch when no further assistant reply is needed.",
 		promptSnippet: "ipython - persistent Python REPL for code, state, and bash() orchestration",
 		// The kernel is single-threaded — pi must not run two ipython calls in parallel within a batch.
 		executionMode: "sequential",
@@ -776,10 +777,12 @@ export function createIpythonToolDefinition(
 					text = text ? `${KERNEL_RESTART_NOTICE}\n\n${text}` : KERNEL_RESTART_NOTICE;
 				}
 
+				if (r.endTurn && r.status === "ok") text += `${text ? "\n" : ""}turn ended`;
+
 				const imageBlocks = imageBlocksFromAttachments(r.attachments);
 				const content: (TextContent | ImageContent)[] = [{ type: "text", text: text || "" }, ...imageBlocks];
 
-				return {
+				const result = {
 					content,
 					details: {
 						durationMs: r.durationMs,
@@ -798,6 +801,7 @@ export function createIpythonToolDefinition(
 					},
 					isError: r.status === "error" || r.status === "aborted",
 				};
+				return r.endTurn && !result.isError ? markEndTurnToolResult(result) : result;
 			} finally {
 				if (hasWorkingMessage) {
 					setToolWorkingMessage();

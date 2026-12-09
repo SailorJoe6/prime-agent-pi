@@ -1,0 +1,1 @@
+- Added support for ending a turn after the current tool batch without changing public tool termination rules.

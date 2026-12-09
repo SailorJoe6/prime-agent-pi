@@ -25,6 +25,14 @@ import type {
 
 export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
 
+const endTurnToolResults = new WeakSet<AgentToolResult<unknown>>();
+
+/** @internal Register a successful result of the built-in Python end-turn request. */
+export function markEndTurnToolResult<T extends AgentToolResult<unknown>>(result: T): T {
+	endTurnToolResults.add(result);
+	return result;
+}
+
 const ABORT_ERROR_MESSAGE = "Request was aborted";
 const EMPTY_USAGE: AssistantMessage["usage"] = {
 	input: 0,
@@ -349,11 +357,13 @@ async function runLoop(
 			const toolCalls = message.content.filter((c) => c.type === "toolCall");
 
 			const toolResults: ToolResultMessage[] = [];
+			let endTurn = false;
 			hasMoreToolCalls = false;
 			if (toolCalls.length > 0) {
 				const executedToolBatch = await executeToolCalls(currentContext, message, config, signal, emit);
 				toolResults.push(...executedToolBatch.messages);
 				hasMoreToolCalls = !executedToolBatch.terminate;
+				endTurn = executedToolBatch.endTurn;
 
 				for (const result of toolResults) {
 					currentContext.messages.push(result);
@@ -389,7 +399,7 @@ async function runLoop(
 				await emit({ type: "agent_end", messages: newMessages });
 				return;
 			}
-			if (shouldStopResult.value || shouldStopBeforeTurn()) {
+			if (endTurn || shouldStopResult.value || shouldStopBeforeTurn()) {
 				await emit({ type: "agent_end", messages: newMessages });
 				return;
 			}
@@ -602,6 +612,7 @@ async function executeToolCalls(
 type ExecutedToolCallBatch = {
 	messages: ToolResultMessage[];
 	terminate: boolean;
+	endTurn: boolean;
 };
 
 async function executeToolCallsSequential(
@@ -661,6 +672,7 @@ async function executeToolCallsSequential(
 	return {
 		messages,
 		terminate: shouldTerminateToolBatch(finalizedCalls),
+		endTurn: finalizedCalls.some((call) => call.endTurn),
 	};
 }
 
@@ -722,6 +734,7 @@ async function executeToolCallsParallel(
 	return {
 		messages,
 		terminate: shouldTerminateToolBatch(orderedFinalizedCalls),
+		endTurn: orderedFinalizedCalls.some((call) => call.endTurn),
 	};
 }
 
@@ -744,7 +757,7 @@ type ExecutedToolCallOutcome = {
 	interrupted?: ToolResultMessage["interrupted"];
 };
 
-type FinalizedToolCallOutcome = ExecutedToolCallOutcome & { toolCall: AgentToolCall };
+type FinalizedToolCallOutcome = ExecutedToolCallOutcome & { toolCall: AgentToolCall; endTurn?: boolean };
 
 type FinalizedToolCallEntry = FinalizedToolCallOutcome | (() => Promise<FinalizedToolCallOutcome>);
 
@@ -922,6 +935,7 @@ async function finalizeExecutedToolCall(
 	signal: AbortSignal | undefined,
 ): Promise<FinalizedToolCallOutcome> {
 	let result = executed.result;
+	const endTurn = endTurnToolResults.delete(result) && !executed.isError && !executed.interrupted;
 	let isError = executed.isError;
 
 	if (config.afterToolCall) {
@@ -959,6 +973,7 @@ async function finalizeExecutedToolCall(
 		result,
 		isError,
 		interrupted: executed.interrupted,
+		endTurn: endTurn && !isError,
 	};
 }
 

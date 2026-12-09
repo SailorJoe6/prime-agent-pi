@@ -52,6 +52,20 @@ export function selectHeadlessTerminalResult(messages: readonly AgentMessage[]):
 		}
 		break;
 	}
+	// A completed tool batch can be the final output of a turn.
+	const resultIds: string[] = [];
+	let batchIndex = index;
+	while (batchIndex >= 0) {
+		const message = messages[batchIndex];
+		if (message.role !== "toolResult") break;
+		resultIds.push(message.toolCallId);
+		batchIndex--;
+	}
+	const batchAssistant = messages[batchIndex];
+	if (resultIds.length > 0 && batchAssistant?.role === "assistant") {
+		const callIds = new Set(batchAssistant.content.flatMap((part) => (part.type === "toolCall" ? [part.id] : [])));
+		if (resultIds.every((id) => callIds.has(id))) index = batchIndex;
+	}
 	const precedingMessage = messages[index];
 	const primary =
 		precedingMessage?.role === "assistant" || isSessionSlashCommandResultMessage(precedingMessage)

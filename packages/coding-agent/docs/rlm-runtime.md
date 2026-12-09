@@ -120,6 +120,7 @@ spawn(prompt: str, *, name: str, model: str | None = None, thinking: str | None 
 find_models(query: str = "", limit: int = 8)
 list_subagents()
 delete_subagent(selector)
+end_turn()
 host_request(request_type: str, payload: dict | None = None)
 RLMSpawnHandle
 RLMModel
@@ -131,6 +132,8 @@ Use `cwd="../other-project"` to start a child in another existing directory. Rel
 This option travels through the local kernel host and child-runtime admission, not a daemon protocol command. Older hosts reject explicit `cwd` as an unsupported spawn keyword; calls that omit it retain their existing request shape. No daemon capability or startup change is required. Inline children retain inherited extensions and skills. Stock resource loaders apply their context-file settings and overrides at the selected directory; caller-owned loaders retain control of their context, including virtual context.
 
 The kernel bootstrap places the `rlm` object in the user namespace, so a cell calls `await rlm.spawn("subtask", name="worker")`. The `rlm` object itself is not callable, and the old `rlm.run` attribute is gone; both raise an error naming `rlm.spawn`.
+
+Call `await rlm.end_turn()` in the built-in `ipython` tool when no further assistant reply is needed. The cell continues normally. On success, its tool result confirms that the turn ended, and the agent stops after the other calls in the batch finish. This does not cancel existing background work. An unsupported host or a call outside an active Python tool cell returns an error.
 
 `RLMSpawnHandle` contains `rlm_child_id`, `name`, `session_dir`, and `model`. It confirms admission only and never contains the child's answer.
 

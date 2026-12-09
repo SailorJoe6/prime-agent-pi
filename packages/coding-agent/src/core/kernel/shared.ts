@@ -70,6 +70,8 @@ export interface KernelStartOptions {
 }
 
 export interface ExecuteOptions {
+	/** Opt in for the built-in Python tool; internal and raw cells do not end turns. */
+	allowEndTurn?: true;
 	/** Aborting interrupts the kernel out-of-band. */
 	signal?: AbortSignal;
 	onStream?: (chunk: string, name: "stdout" | "stderr") => void;
@@ -140,6 +142,8 @@ export interface KernelBashCommands {
 }
 
 export interface ExecuteResult {
+	/** A successful cell requested an end to the enclosing tool batch. */
+	endTurn?: true;
 	stdout: string;
 	stderr: string;
 	/** Text of the cell's trailing expression value, if the cell produced one. */

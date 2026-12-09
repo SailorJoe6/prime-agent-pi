@@ -1,0 +1,1 @@
+- Added `await rlm.end_turn()` to finish a tool turn without an extra assistant reply.
