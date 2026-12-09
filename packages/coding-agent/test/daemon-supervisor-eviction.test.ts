@@ -58,6 +58,7 @@ interface SupervisorInternals {
 	workers: Map<string, WorkerFixture>;
 	clients: Set<{ id: string; attachedActiveSessionIds: Set<string> }>;
 	idleEvictionFence?: Promise<void>;
+	idleEvictionSweep?: Promise<void>;
 	mutationDrain: { begin(): void; end(): void };
 	catalog: { resolve: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; list?: ReturnType<typeof vi.fn> };
 	rlmSpawnLedgerInstance?: { family: ReturnType<typeof vi.fn>; liveEdges: ReturnType<typeof vi.fn> };
@@ -319,7 +320,15 @@ describe("daemon supervisor whole-tree eviction", () => {
 		});
 		const supervisor = makeSupervisor();
 		const idle = makeWorker("idle", [makeSummary("idle-root", now)]);
-		idle.client!.request = vi.fn(() => listResponse);
+		const client = idle.client!;
+		let markListStarted: () => void = () => undefined;
+		const listStarted = new Promise<void>((resolve) => {
+			markListStarted = resolve;
+		});
+		client.request = vi.fn(() => {
+			markListStarted();
+			return listResponse;
+		});
 		supervisor.workers.set("idle", idle);
 		supervisor.catalog.stop = vi.fn(async () => undefined);
 		const exit = vi.spyOn(process, "exit").mockImplementation(((code?: string | number | null) => {
@@ -328,19 +337,28 @@ describe("daemon supervisor whole-tree eviction", () => {
 
 		try {
 			supervisor.scheduleIdleEvictionSweep();
-			await vi.advanceTimersByTimeAsync(5 * 60_000);
-			expect(idle.client?.request).toHaveBeenCalledOnce();
+			vi.advanceTimersByTime(5 * 60_000);
+			const sweep = supervisor.idleEvictionSweep;
+			expect(sweep).toBeDefined();
+			await expect(Promise.race([listStarted.then(() => "listed"), sweep!.then(() => "settled")])).resolves.toBe(
+				"listed",
+			);
+			expect(client.request).toHaveBeenCalledOnce();
 
 			const shutdown = supervisor.shutdown(42, false).then(
 				() => undefined,
 				(error: unknown) => error,
 			);
-			await Promise.resolve();
-			expect(exit).not.toHaveBeenCalled();
-			expect(supervisor.stopWorker).not.toHaveBeenCalled();
-
-			resolveList(success(undefined, "list", { sessions: [makeSummary("idle-root", now)] }));
+			try {
+				await Promise.resolve();
+				expect(client.close).not.toHaveBeenCalled();
+				expect(supervisor.stopWorker).not.toHaveBeenCalled();
+			} finally {
+				resolveList(success(undefined, "list", { sessions: [makeSummary("idle-root", now)] }));
+				await shutdown;
+			}
 			await expect(shutdown).resolves.toEqual(new Error("exit 42"));
+			expect(client.close).toHaveBeenCalledOnce();
 			expect(supervisor.stopWorker).not.toHaveBeenCalled();
 			expect(exit).toHaveBeenCalledWith(42);
 		} finally {
