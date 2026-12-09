@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxAssistantMessage, registerFauxProvider } from "@earendil-works/pi-ai";
+import { type FauxResponseFactory, fauxAssistantMessage, registerFauxProvider } from "@earendil-works/pi-ai";
+import { registerOAuthProvider, unregisterOAuthProvider } from "@earendil-works/pi-ai/oauth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.js";
 import type { AgentSession } from "../../src/core/agent-session.js";
@@ -14,7 +15,8 @@ import {
 	createAgentSessionRuntime,
 	createAgentSessionServices,
 } from "../../src/core/agent-session-runtime.js";
-import { AuthStorage } from "../../src/core/auth-storage.js";
+import { AuthStorage, type OAuthCredential } from "../../src/core/auth-storage.js";
+import { ModelRegistry } from "../../src/core/model-registry.js";
 import type { SubagentRuntimeHost } from "../../src/core/rlm-runtime.js";
 import { createAgentSession } from "../../src/core/sdk.js";
 import {
@@ -1239,6 +1241,88 @@ describe("AgentSessionRuntime characterization", () => {
 			]);
 		});
 	});
+});
+
+it("PAPI-56 uses renewed credentials on the next request without changing the selected route", async () => {
+	// SDK startup can fetch the MCP catalog; keep the fixture offline.
+	const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Offline test fixture"));
+	const provider = "faux-papi-56-selected";
+	const otherProvider = "faux-papi-56-unrelated";
+	let harness: Harness | undefined;
+	let session: AgentSession | undefined;
+	try {
+		harness = await createHarness({ provider, withConfiguredAuth: false });
+		const model = harness.getModel();
+		const authPath = join(testHome, "auth.json");
+		const writer = AuthStorage.create(authPath);
+		const expires = Date.now() + 60 * 60 * 1000;
+		const credential = (accountId: string, access: string): OAuthCredential => ({
+			type: "oauth",
+			accountId,
+			access,
+			refresh: `synthetic-refresh-${access}`,
+			expires,
+		});
+		const initial = credential("selected", "synthetic-selected-original");
+		const renewed = credential("selected", "synthetic-selected-renewed");
+		writer.set(provider, initial);
+		writer.set(otherProvider, credential("unrelated", "synthetic-unrelated-original"));
+		const authStorage = AuthStorage.create(authPath);
+		const modelRegistry = ModelRegistry.inMemory(authStorage);
+		const refreshToken = vi.fn(async () => {
+			throw new Error("The fixture credentials have not expired");
+		});
+		registerOAuthProvider({
+			id: provider,
+			name: "PAPI-56 faux OAuth provider",
+			login: async () => {
+				throw new Error("Unexpected login");
+			},
+			refreshToken,
+			getApiKey: (credentials) => credentials.access,
+		});
+		const route = { provider, api: model.api, id: model.id, baseUrl: model.baseUrl };
+		const routes: Array<typeof route> = [];
+		const keys: Array<string | undefined> = [];
+		const capture: FauxResponseFactory = (_context, options, _state, requestModel) => {
+			const { provider, api, id, baseUrl } = requestModel;
+			routes.push({ provider, api, id, baseUrl });
+			keys.push(options?.apiKey);
+			return fauxAssistantMessage("ok");
+		};
+		harness.setResponses([capture, capture, capture, capture]);
+		({ session } = await createAgentSession({
+			cwd: harness.tempDir,
+			agentDir: testHome,
+			authStorage,
+			modelRegistry,
+			model,
+			resourceLoader: createTestResourceLoader(),
+			sessionManager: SessionManager.inMemory(harness.tempDir),
+			settingsManager: SettingsManager.inMemory(),
+		}));
+
+		await session.prompt("Initial request");
+		writer.set(otherProvider, credential("unrelated", "synthetic-unrelated-renewed"));
+		await session.prompt("Request after unrelated account renewal");
+		writer.set(provider, renewed);
+		await session.prompt("Request after selected account renewal");
+
+		expect(keys.slice(0, 2)).toEqual([initial.access, initial.access]);
+		expect(keys[2]).toBe(renewed.access);
+
+		writer.set(provider, credential("different", "synthetic-different-account"));
+		await session.prompt("Request after a different account is selected in the writer");
+
+		expect(routes).toEqual([route, route, route, route]);
+		expect(keys[3]).toBe(renewed.access);
+		expect(refreshToken).not.toHaveBeenCalled();
+	} finally {
+		await session?.disposeAsync();
+		harness?.cleanup();
+		unregisterOAuthProvider(provider);
+		fetch.mockRestore();
+	}
 });
 
 describe("ENG-4620 fast mode settings", () => {
