@@ -1,9 +1,10 @@
 ---
 id: PAPI-176
 title: Verify pending top-of-history scroll is retained
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
+updated_date: '2026-12-09T22:04:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -37,3 +38,13 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Gate the older-page response with a deferred event; check viewport anchoring and no duplicate/oversized scroll after prepend.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Pin the examined Pi commit/tree and upstream v0.10.2 #3724. Trace fullscreen PageUp and wheel through TUI input and FullscreenViewport.scrollBy to rendered rows, then trace where older rows come from in the same selected chat. On the planning base, renderInitialMessages/getInitialSnapshot and rebuildChatFromMessages/getSessionContext rebuild a recent tail; daemon readSessionTranscript paging is an agent-observe surface, not evidence of a scroll-triggered prepend. Confirm whether a real older-page completion can affect this viewport before choosing the fixture path.
+
+2. Use the existing fullscreen.test.ts VirtualTerminal setup and uniquely numbered synthetic transcript rows at fixed geometry. Drive both real inputs from within the loaded window (calibrate page/wheel movement), near the top (observe the distance available before clamping), and at the loaded top. If a real same-chat older-page boundary exists, gate that response at its existing async test seam with separate entered/release promises (the createDeferred pattern); require a recorded request and a still-pending response before sending the measured input. Compare a no-input prepend control against the PageUp and wheel cases: capture the top transcript row ID and screen position before the input, while pending, on the first frame after release, and on a later render with no input. Require the same anchor on prepend alone and the intended one-time movement relative to it when input is pending, bounded by available older rows. Check release before and after an intervening paint where the real seam permits. Use render/apply completion, not sleeps. If no such path exists, verify resident-top clamping and current tail/rebuild boundaries with existing fixtures only; a deferred getInitialSnapshot/getSessionContext can distinguish a snapshot rebuild from a page response, but must not stand in for one. Do not inject an artificial prepend and call it production coverage.
+
+3. Run only the focused existing package suites and relevant policy checks in a separately authorized disposable offline checkout; use fake terminal/synthetic sessions, and faux only if a runtime is needed. Retain exact source and executed fixture hashes, commands, gate/paint order, row IDs and distances, and passing controls or exact failures. Where a real deferred path is exercised, check that the observable assertions detect lost or doubled movement with a fixture-only negative control if feasible. Report already safe only at verified boundaries, architecture-specific N/A only with a source-backed explanation of why this race cannot arise while explicitly accounting for older-history access, or a demonstrated gap with finite separately reviewable repair scope. If the boundary cannot be established, report the remaining evidence gap; no presumed defect, production change, protocol/schema change, real user transcript, live provider call, or broad parity claim.
+<!-- SECTION:PLAN:END -->
