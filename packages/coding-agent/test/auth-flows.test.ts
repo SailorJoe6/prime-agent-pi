@@ -603,26 +603,55 @@ describe("ProviderAuthFlows", () => {
 		expect(errorMessages).toEqual([]);
 	});
 
-	it("mounts the API key login dialog inline and unmounts it after submitting", async () => {
+	it("PAPI-56: notifies model-provider API key replacement and logout after saving", async () => {
 		const authStorage = AuthStorage.create(authJsonPath, { usePrimeCliConfig: false });
+		authStorage.set("xai", { type: "api_key", key: "old-test-key" });
 		const { host, overlays, panels, statusMessages } = createHost(authStorage);
+		const onAuthChanged = vi.fn((providerId?: string) => ({
+			providerId,
+			credential: providerId && AuthStorage.create(authJsonPath, { usePrimeCliConfig: false }).get(providerId),
+		}));
+		const flows = new ProviderAuthFlows({
+			...host,
+			onAuthChanged: (providerId) => {
+				onAuthChanged(providerId);
+			},
+		});
 
-		const loginPromise = new ProviderAuthFlows(host).loginProvider({
+		const promptReady = createDeferred<LoginDialogComponent>();
+		const showPrompt = LoginDialogComponent.prototype.showPrompt;
+		vi.spyOn(LoginDialogComponent.prototype, "showPrompt").mockImplementation(function (
+			this: LoginDialogComponent,
+			...args
+		) {
+			const answer = showPrompt.apply(this, args);
+			promptReady.resolve(this);
+			return answer;
+		});
+		const loginPromise = flows.loginProvider({
 			id: "xai",
 			name: "xAI (Grok)",
 			authType: "api_key",
 		});
 
-		await vi.waitFor(() => expect(stripAnsi(panels[0]?.render(80).join("\n") ?? "")).toContain("Enter API key:"));
-		expect(panels[0]).toBeInstanceOf(LoginDialogComponent);
+		const dialog = await promptReady.promise;
+		expect(panels[0]).toBe(dialog);
 		expect(overlays).toHaveLength(0);
-		panels[0]?.handleInput?.("test-key");
-		panels[0]?.handleInput?.("\r");
+		dialog.handleInput("test-key");
+		dialog.handleInput("\r");
 
 		await expect(loginPromise).resolves.toMatchObject({ status: "success", providerId: "xai" });
 		expect(panels).toHaveLength(0);
 		expect(authStorage.get("xai")).toEqual({ type: "api_key", key: "test-key" });
 		expect(statusMessages.join("\n")).toContain("Saved API key for xAI (Grok)");
+		const logoutPromise = flows.runLogout();
+		panels[0]?.handleInput?.("\r");
+		await expect(logoutPromise).resolves.toBe("xai");
+		expect(onAuthChanged.mock.calls).toEqual([["xai"], ["xai"]]);
+		expect(onAuthChanged.mock.results.map(({ value }) => value.credential)).toEqual([
+			{ type: "api_key", key: "test-key" },
+			undefined,
+		]);
 	});
 
 	it("restores the login dialog after an in-flow account selection", async () => {

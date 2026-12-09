@@ -5041,6 +5041,23 @@ export class AgentDaemon {
 				return success(command.id, "get_model_catalog", catalog);
 			}
 
+			case "reload_provider_auth": {
+				const state = this.getBoundSessionState(command.activeSessionId);
+				// A worker accepts supervisor forwarding only after its public attachment check.
+				if (!this.supervisorClaims.has(client) && !state.clients.has(client)) {
+					throw new Error("Daemon client is not attached to this session");
+				}
+				if (typeof command.provider !== "string" || !command.provider.trim()) {
+					throw new Error("Provider auth reload requires a provider ID");
+				}
+				try {
+					state.runtime.session.modelRegistry.authStorage.reloadProvider(command.provider);
+				} catch {
+					throw new Error("Could not reload provider credentials");
+				}
+				return success(command.id, command.type);
+			}
+
 			case "read_factory_runs":
 			case "act_on_factory_run": {
 				if (!this.sessions.has(command.activeSessionId)) {

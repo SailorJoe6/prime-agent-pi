@@ -1072,6 +1072,37 @@ describe("DaemonAgentConnection", () => {
 		},
 	);
 
+	it.each([false, true])("PAPI-56: gates provider reload by the attached endpoint (routed=%s)", async (routed) => {
+		const supervisor = new FakeDaemonClient();
+		const endpoint = routed ? new FakeDaemonClient() : supervisor;
+		const capability = "provider_auth_reload";
+		supervisor.hello = { ...supervisor.hello!, serverCapabilities: [capability] };
+		endpoint.hello = { ...endpoint.hello!, schemaRevision: 41, serverCapabilities: [capability] };
+		Object.defineProperty(endpoint, "isConnected", { get: () => endpoint.connected });
+		const transport = routed
+			? new DaemonRoutedClient(asDaemonClient(supervisor), endpoint as unknown as DaemonWorkerClient)
+			: asDaemonClient(endpoint);
+		const connection = await DaemonAgentConnection.attach(transport, "active-1");
+		try {
+			const request = vi.spyOn(endpoint, "request");
+			await expect(connection.reloadProviderAuth("openai")).resolves.toBe(false);
+			endpoint.hello = { ...endpoint.hello, schemaRevision: 42, serverCapabilities: [] };
+			await expect(connection.reloadProviderAuth("openai")).resolves.toBe(false);
+			expect(request).not.toHaveBeenCalled();
+			endpoint.hello = { ...endpoint.hello, serverCapabilities: [capability] };
+			request.mockResolvedValueOnce(success(undefined, "reload_provider_auth"));
+			await expect(connection.reloadProviderAuth("openai")).resolves.toBe(true);
+			expect(request).toHaveBeenCalledExactlyOnceWith(
+				{ type: "reload_provider_auth", activeSessionId: "active-1", provider: "openai" },
+				routed ? 30_000 : undefined,
+				{ recoverable: false },
+			);
+			if (routed) expect(supervisor.requests.filter(({ type }) => type === "reload_provider_auth")).toEqual([]);
+		} finally {
+			await connection.dispose();
+		}
+	});
+
 	it("PAPI-14: negotiates factory commands with the attached direct worker, not the supervisor", async () => {
 		const supervisor = new FakeDaemonClient();
 		supervisor.serverCapabilities.add("factory_runs");

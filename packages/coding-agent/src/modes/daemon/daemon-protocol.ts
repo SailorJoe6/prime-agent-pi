@@ -80,7 +80,8 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 39 binds optional shell actions to a daemon-issued saved-catalog identity.
 // Revision 40 adds capability-gated incomplete persistent-shell inventory coverage.
 // Revision 41 adds capability-gated Prime model serving labels.
-export const DAEMON_SCHEMA_REVISION = 41;
+// Revision 42 adds capability-gated, attached-session provider auth reload.
+export const DAEMON_SCHEMA_REVISION = 42;
 // Startup fingerprint is unchanged: revisions 35 through 41 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
@@ -131,6 +132,7 @@ export type DaemonServerCapability =
 	| "direct_peer_transport"
 	| "abort_and_send_queued"
 	| "factory_runs"
+	| "provider_auth_reload"
 	| "scoped_session_create"
 	| "saved_session_pages"
 	| "tool_result_interruption"
@@ -187,6 +189,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"acp_mcp_servers",
 	"abort_and_send_queued",
 	"factory_runs",
+	"provider_auth_reload",
 	"scoped_session_create",
 	"saved_session_pages",
 	"tool_result_interruption",
@@ -661,6 +664,7 @@ export type DaemonCommand =
 			ownerId: string;
 			servers: AcpMcpServerConfig[];
 	  }
+	| { id?: string; type: "reload_provider_auth"; activeSessionId: string; provider: string }
 	| { id?: string; type: "get_model_catalog"; activeSessionId: string; includeServing?: true }
 	| { id?: string; type: "get_available_models"; activeSessionId: string }
 	| { id?: string; type: "get_queue"; activeSessionId: string }
@@ -889,6 +893,7 @@ export const DAEMON_COMMAND_COMPATIBILITY = {
 	get_commands: LEGACY_DAEMON_COMMAND,
 	get_resource_snapshot: LEGACY_DAEMON_COMMAND,
 	replace_acp_mcp_servers: { minProtocol: 7, minSchemaRevision: 22, capability: "acp_mcp_servers" },
+	reload_provider_auth: { minProtocol: 7, minSchemaRevision: 42, capability: "provider_auth_reload" },
 	get_model_catalog: { minProtocol: 7, capability: "model_catalog" },
 	get_available_models: LEGACY_DAEMON_COMMAND,
 	get_queue: LEGACY_DAEMON_COMMAND,
@@ -1035,6 +1040,7 @@ export const DAEMON_COMMAND_PLANE = {
 	get_commands: "session",
 	get_resource_snapshot: "session",
 	replace_acp_mcp_servers: "session",
+	reload_provider_auth: "session",
 	get_model_catalog: "session",
 	get_available_models: "session",
 	get_queue: "session",

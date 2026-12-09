@@ -123,8 +123,8 @@ export interface ProviderAuthFlowsHost {
 	exitApp?(): void;
 	/** Models currently visible to the host; used to detect providers configured via external credentials. */
 	getAvailableModels(): Promise<ReadonlyArray<{ provider: string }>>;
-	/** Invoked after stored credentials change so the host can refresh dependent UI. */
-	onAuthChanged?(): void | Promise<void>;
+	/** Refresh dependent UI. Only a stored model-provider change supplies a provider ID. */
+	onAuthChanged?(providerId?: string): void | Promise<void>;
 	/** Invoked after a successful login (e.g. to surface billing warnings). */
 	onLoginCompleted?(): void;
 	/**
@@ -301,7 +301,11 @@ export class ProviderAuthFlows {
 							this.host.modelRegistry.authStorage.logout(providerOption.id);
 						}
 						this.host.modelRegistry.refresh();
-						await this.host.onAuthChanged?.();
+						await this.host.onAuthChanged?.(
+							providerOption.category === "provider" && providerOption.id !== PRIME_AGENT_TRACES_PROVIDER_ID
+								? providerOption.id
+								: undefined,
+						);
 						const message =
 							providerOption.authType === "oauth"
 								? `Logged out of ${providerOption.name}`
@@ -398,7 +402,9 @@ export class ProviderAuthFlows {
 		this.host.modelRegistry.refresh();
 
 		const actionLabel = authType === "oauth" ? `Logged in to ${providerName}` : `Saved API key for ${providerName}`;
-		await this.host.onAuthChanged?.();
+		await this.host.onAuthChanged?.(
+			kind === "provider" && providerId !== PRIME_AGENT_TRACES_PROVIDER_ID ? providerId : undefined,
+		);
 		if (!this.isOnboarding()) {
 			this.host.showStatus(
 				`${actionLabel}. Credentials saved to ${credentialPath}${statusSuffix ? `. ${statusSuffix}` : ""}`,

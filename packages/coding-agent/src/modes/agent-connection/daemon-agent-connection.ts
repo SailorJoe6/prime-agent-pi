@@ -48,6 +48,7 @@ import {
 	type DaemonReplayInfo,
 	type DaemonSessionClosedReason,
 	type DaemonSessionSnapshot,
+	getDaemonCommandCompatibilities,
 	isDaemonDialogExtensionUiRequest,
 	isUnknownDaemonCommandError,
 	meetsDaemonCommandCompatibility,
@@ -976,6 +977,19 @@ export class DaemonAgentConnection implements AgentConnection {
 			type: "get_queue",
 			activeSessionId: this.activeSessionId,
 		});
+	}
+
+	async reloadProviderAuth(provider: string): Promise<boolean> {
+		const command = { type: "reload_provider_auth", activeSessionId: this.activeSessionId, provider } as const;
+		const hello = this.client.hello;
+		const supported =
+			this.client instanceof DaemonRoutedClient
+				? this.client.supportsAttachedSessionCommand(command)
+				: hello !== undefined &&
+					getDaemonCommandCompatibilities(command).every((req) => meetsDaemonCommandCompatibility(hello, req));
+		if (!supported) return false;
+		await this.requestData<void>(command, undefined, { recoverable: false });
+		return true;
 	}
 
 	async readFactoryRuns(): Promise<FactoryRunsRead> {

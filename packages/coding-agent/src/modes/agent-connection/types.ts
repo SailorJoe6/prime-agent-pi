@@ -703,6 +703,8 @@ export interface AgentConnection {
 	getCommands(): Promise<AgentConnectionSlashCommand[]>;
 	getResourceSnapshot(): Promise<AgentConnectionResourceSnapshot>;
 	getModelCatalog(includeServing?: boolean): Promise<AgentConnectionModelCatalog>;
+	/** Reload only this provider in the attached daemon session. False if unsupported. */
+	reloadProviderAuth?(provider: string): Promise<boolean>;
 	getAvailableModels(): Promise<AgentConnectionModel[]>;
 	getSessionStats(): Promise<SessionStats>;
 	getContextTree(): Promise<ContextTreeNode>;

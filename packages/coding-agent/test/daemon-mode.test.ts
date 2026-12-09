@@ -5011,6 +5011,62 @@ describe("daemon snapshot transfers", () => {
 		expect(request.mock.calls.map(([command]) => command)).toEqual([legacy, optIn, legacy]);
 	});
 
+	it("PAPI-56: legacy catalog reads still work and authorized reload returns only its status", async () => {
+		const daemon = makeWorkerDaemon(snapshotRoot());
+		const client = makeClient("provider-auth", snapshotSessionId);
+		const internals = daemon as unknown as {
+			sessions: Map<string, ActiveSessionState>;
+			handleCommand(client: DaemonSocketClient, command: DaemonCommand): Promise<DaemonResponse>;
+		};
+		const reloadProvider = vi.fn();
+		const catalog = { models: [], configuredProviders: [] };
+		const session = {
+			modelRegistry: { refreshModelCatalog: async () => catalog, authStorage: { reloadProvider } },
+			refreshModelMetadata: () => {},
+		};
+		internals.sessions.set(snapshotSessionId, {
+			activeSessionId: snapshotSessionId,
+			clients: new Set([client]),
+			runtime: { session },
+		} as unknown as ActiveSessionState);
+		await expect(
+			internals.handleCommand(client, { type: "get_model_catalog", activeSessionId: snapshotSessionId }),
+		).resolves.toHaveProperty("data", catalog);
+		expect(reloadProvider).not.toHaveBeenCalled();
+
+		const supervisor = makeSupervisor(snapshotRoot());
+		const fixture = snapshotWorker(snapshotResult(snapshotSessionId, 0, 0));
+		const request = vi.fn((command: DaemonCommand) => internals.handleCommand(client, command));
+		const worker = {
+			...fixture,
+			client: {
+				...fixture.client,
+				request,
+				hello: {
+					protocol: DAEMON_PROTOCOL_INFO,
+					schemaRevision: 41,
+					serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES,
+				},
+			},
+		};
+		const supervisorInternals = supervisor as unknown as {
+			workers: Map<string, typeof worker>;
+			handleCommand(client: DaemonSocketClient, command: DaemonCommand): Promise<DaemonResponse>;
+		};
+		supervisorInternals.workers.set(worker.descriptor.workerId, worker);
+		seedSupervisorRoster(supervisor, worker);
+		const command = { type: "reload_provider_auth", activeSessionId: snapshotSessionId, provider: "openai" } as const;
+		await expect(supervisorInternals.handleCommand(client, command)).rejects.toThrow("does not support");
+		expect(request).not.toHaveBeenCalled();
+		worker.client.hello.schemaRevision = DAEMON_SCHEMA_REVISION;
+		await expect(supervisorInternals.handleCommand(client, command)).resolves.toEqual({
+			type: "response",
+			command: "reload_provider_auth",
+			success: true,
+		});
+		expect(reloadProvider).toHaveBeenCalledExactlyOnceWith("openai");
+	});
+
 	it("PAPI-14: gates older resident workers and forwards the exact attached run to supported workers", async () => {
 		const supervisor = makeSupervisor(snapshotRoot());
 		const fixture = snapshotWorker(snapshotResult("factory", 0, 0));

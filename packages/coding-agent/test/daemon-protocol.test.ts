@@ -58,7 +58,7 @@ describe("daemon protocol helpers", () => {
 	it("PAPI-42 gates opt-in model serving metadata without changing the startup fingerprint", () => {
 		const base = { type: "get_model_catalog", activeSessionId: "active" } as const;
 		const serving = { minProtocol: 7, minSchemaRevision: 41, capability: "model_catalog_serving" };
-		expect(DAEMON_SCHEMA_REVISION).toBe(41);
+		expect(DAEMON_SCHEMA_REVISION).toBeGreaterThanOrEqual(41);
 		expect(DAEMON_SCHEMA_ID).toBe("protocol-7-schema-34-bf6c13307bb5");
 		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("model_catalog_serving");
 		expect(DAEMON_MESSAGE_FIELD_COMPATIBILITY["modelCatalog.primeServing"]).toEqual(serving);
@@ -123,6 +123,7 @@ describe("daemon protocol helpers", () => {
 		["abort_and_send_queued", { minProtocol: 7, minSchemaRevision: 29, capability: "abort_and_send_queued" }, true],
 		["read_factory_runs", { minProtocol: 7, minSchemaRevision: 31, capability: "factory_runs" }, true],
 		["act_on_factory_run", { minProtocol: 7, minSchemaRevision: 31, capability: "factory_runs" }, true],
+		["reload_provider_auth", { minProtocol: 7, minSchemaRevision: 42, capability: "provider_auth_reload" }, true],
 		["get_rlm_max_depth_status", { minProtocol: 7, minSchemaRevision: 11 }, undefined],
 		["set_rlm_max_depth", { minProtocol: 7, minSchemaRevision: 11 }, undefined],
 		[

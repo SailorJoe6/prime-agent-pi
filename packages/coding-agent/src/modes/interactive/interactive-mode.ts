@@ -9599,6 +9599,13 @@ export class InteractiveMode {
 	}
 
 	private createAuthFlows(): ProviderAuthFlows {
+		const connection = this.agentConnection;
+		const sessionId = this.connectionState?.sessionId;
+		const activeSessionId = this.connectionState?.activeSessionId;
+		const isCurrentSession = () =>
+			this.agentConnection === connection &&
+			this.connectionState?.sessionId === sessionId &&
+			this.connectionState?.activeSessionId === activeSessionId;
 		const showAuthPanel = (component: Component, options?: { heading?: string; onReset?: () => void }) =>
 			this.showInlineAuthPanel(component, options);
 		return new ProviderAuthFlows({
@@ -9613,8 +9620,21 @@ export class InteractiveMode {
 			// questions in the onboarding selection language.
 			isOnboardingSurface: () => this.onboardingUiActive,
 			getAvailableModels: () => this.getConnectionAvailableModels(),
-			onAuthChanged: async () => {
-				await this.refreshConnectionModelsAfterAuthChange();
+			onAuthChanged: async (providerId) => {
+				if (providerId && connection.reloadProviderAuth) {
+					const reloaded =
+						isCurrentSession() && (await connection.reloadProviderAuth(providerId).catch(() => false));
+					if (!reloaded) this.showWarning("Credential change was not confirmed by the attached session.");
+					if (!isCurrentSession()) return;
+					try {
+						await this.refreshConnectionModelsAfterAuthChange();
+					} catch {
+						this.showWarning("Could not refresh the attached session's model list.");
+						return;
+					}
+				} else {
+					await this.refreshConnectionModelsAfterAuthChange();
+				}
 				await this.updateAvailableProviderCount();
 				this.footer.invalidate();
 				this.updateEditorBorderColor();
