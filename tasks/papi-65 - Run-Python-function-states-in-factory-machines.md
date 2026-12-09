@@ -1,10 +1,10 @@
 ---
 id: PAPI-65
 title: Run Python function states in factory machines
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-09T07:38:00Z'
+updated_date: '2026-12-09T07:56:00Z'
 labels: []
 milestone: m-3
 dependencies:
