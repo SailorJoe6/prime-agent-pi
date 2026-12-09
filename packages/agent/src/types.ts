@@ -103,6 +103,8 @@ export interface AfterToolCallContext {
 
 /** Context passed to `shouldStopAfterTurn` and `getContinuationMessages`. */
 export interface ShouldStopAfterTurnContext {
+	/** The built-in Python cell explicitly ended this turn. */
+	endedByPythonCell?: true;
 	/** Assistant message that completed the turn. */
 	message: AssistantMessage;
 	/** Tool-result messages included in the preceding `turn_end` event. */

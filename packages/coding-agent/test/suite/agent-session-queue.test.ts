@@ -1,4 +1,5 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import * as publicAgentCore from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, fauxToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -2122,6 +2123,7 @@ describe("AgentSession queue regressions", () => {
 	it("PAPI-28: a marked Python cell ends after its sibling and the next prompt replays both results", {
 		tags: ["kernel-heavy"],
 	}, async () => {
+		expect(publicAgentCore).not.toHaveProperty("markEndTurnToolResult");
 		const harness = await createHarness({ rlmDepth: 1 });
 		try {
 			harness.setResponses([
@@ -2162,6 +2164,45 @@ describe("AgentSession queue regressions", () => {
 			]);
 			await harness.session.prompt("next turn");
 			expect(getAssistantTexts(harness)).toContain("next turn answered");
+		} finally {
+			try {
+				await harness.session.disposeAsync({ kernelSnapshot: false });
+			} finally {
+				harness.cleanup();
+			}
+		}
+	});
+
+	it("PAPI-28: a deferred end request belongs to its originating cell", { tags: ["kernel-heavy"] }, async () => {
+		const harness = await createHarness({ rlmDepth: 1 });
+		try {
+			const schedule = [
+				"import asyncio",
+				"ready = asyncio.Event()",
+				"async def deferred_end():",
+				"    await ready.wait()",
+				"    try:",
+				"        await rlm.end_turn()",
+				"    except RuntimeError:",
+				"        return 'originating cell already finished'",
+				"    return 'accepted'",
+				"deferred = asyncio.create_task(deferred_end())",
+			].join("\n");
+			harness.setResponses([
+				fauxAssistantMessage(
+					[
+						fauxToolCall("ipython", { code: schedule }, { id: "origin" }),
+						fauxToolCall("ipython", { code: "ready.set(); print(await deferred)" }, { id: "later" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("normal continuation"),
+			]);
+			await harness.session.prompt("run both cells");
+			const results = harness.session.messages.filter((message) => message.role === "toolResult");
+			expect(results.map((message) => message.toolCallId)).toEqual(["origin", "later"]);
+			expect(getMessageText(results[1])).toContain("originating cell already finished");
+			expect(getAssistantTexts(harness)).toContain("normal continuation");
 		} finally {
 			try {
 				await harness.session.disposeAsync({ kernelSnapshot: false });

@@ -1534,11 +1534,12 @@ export class ReplKernelManager {
 			const execution = this.activeExecution;
 			if (
 				!execution?.opts.allowEndTurn ||
+				data.cellId !== execution.requestId ||
 				execution.settled ||
 				execution.status !== "ok" ||
 				execution.opts.signal?.aborted
 			) {
-				throw new Error("rlm.end_turn requires an active Python tool cell");
+				throw new Error("rlm.end_turn requires its originating Python tool cell to still be active");
 			}
 			execution.endTurn = true;
 			return { endedTurn: true };

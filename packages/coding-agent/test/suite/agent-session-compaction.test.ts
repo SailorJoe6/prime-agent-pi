@@ -1414,6 +1414,41 @@ describe("AgentSession compaction", () => {
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
 
+	it("PAPI-28: successful threshold compaction does not reopen an ended Python batch", {
+		tags: ["kernel-heavy"],
+	}, async () => {
+		const harness = await createHarness({
+			settings: { compaction: { enabled: true, reserveTokens: 500, keepRecentTokens: 1 } },
+			models: [{ id: "faux-1", contextWindow: 6_000 }],
+			persistSession: true,
+			rlmDepth: 1,
+			extensionFactories: [extensionCompaction()],
+		});
+		try {
+			harness.setResponses([
+				fauxAssistantMessage(
+					[
+						fauxToolCall("ipython", { code: "await rlm.end_turn()" }, { id: "end" }),
+						fauxToolCall("ipython", { code: "print('x' * 40000)" }, { id: "sibling" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("unexpected extra response"),
+			]);
+			await harness.session.prompt("finish this turn after both cells");
+			await harness.session.waitForHeadlessIdle();
+			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toContain("threshold");
+			expect(harness.eventsOfType("compaction_end").find((event) => event.result)?.result).toBeDefined();
+			expect(harness.getPendingResponseCount()).toBe(1);
+		} finally {
+			try {
+				await harness.session.disposeAsync({ kernelSnapshot: false });
+			} finally {
+				harness.cleanup();
+			}
+		}
+	});
+
 	// Regression (BUG B): an assistant-text threshold stop reads as "task finished",
 	// so an active goal must queue its continuation as a session input before compaction.
 	it("e2e: an active goal keeps continuing after a successful threshold compaction", async () => {

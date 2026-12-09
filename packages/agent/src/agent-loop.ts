@@ -386,6 +386,7 @@ async function runLoop(
 			const shouldStopResult = await settlePostTurn(
 				maybePromiseWithAbort(
 					config.shouldStopAfterTurn?.({
+						...(endTurn ? { endedByPythonCell: true } : {}),
 						message,
 						toolResults,
 						context: currentContext,

@@ -3381,7 +3381,8 @@ export class AgentSession {
 
 		const lastMessage = this.agent.state.messages[this.agent.state.messages.length - 1];
 		// A queued continuation disproves the assistant-last "task finished" heuristic, so preserve a true set above.
-		this._continueAfterThresholdCompaction ||= lastMessage !== undefined && lastMessage.role !== "assistant";
+		this._continueAfterThresholdCompaction ||=
+			!context.endedByPythonCell && lastMessage !== undefined && lastMessage.role !== "assistant";
 		return true;
 	}
 
@@ -3888,10 +3889,12 @@ export class AgentSession {
 		}
 
 		// Goal continuation takes exclusive priority over autonomous continuation, matching _getContinuationMessages.
-		if (this._queueGoalContinuationForThresholdCompaction(context.message)) {
-			this._continueAfterThresholdCompaction = true;
-		} else if (await this._queueAutonomousContinuationForThresholdCompaction(context.message)) {
-			this._continueAfterThresholdCompaction = true;
+		if (!context.endedByPythonCell) {
+			if (this._queueGoalContinuationForThresholdCompaction(context.message)) {
+				this._continueAfterThresholdCompaction = true;
+			} else if (await this._queueAutonomousContinuationForThresholdCompaction(context.message)) {
+				this._continueAfterThresholdCompaction = true;
+			}
 		}
 		return true;
 	}
