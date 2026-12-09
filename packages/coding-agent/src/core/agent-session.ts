@@ -3338,6 +3338,7 @@ export class AgentSession {
 	}
 
 	private async _shouldStopAfterTurn(context: ShouldStopAfterTurnContext): Promise<boolean> {
+		if (context.endedByPythonCell) this._explicitlyEndedTurns.add(context.message);
 		if (this._stopGoalContinuationForTerminalMessage(context.message)) {
 			return true;
 		}
@@ -4511,6 +4512,7 @@ export class AgentSession {
 	}
 
 	private _lastAssistantMessage: AssistantMessage | undefined = undefined;
+	private readonly _explicitlyEndedTurns = new WeakSet<AssistantMessage>();
 
 	private _agentMessageOutcome(agentMessageId: string): AgentMessageOutcome {
 		let outcome = this._agentMessageOutcomes.get(agentMessageId);
@@ -4853,7 +4855,7 @@ export class AgentSession {
 				if (didRetry) return; // Retry was initiated, don't proceed to compaction
 			}
 
-			const compactionWillRetry = await this._checkCompaction(msg);
+			const compactionWillRetry = await this._checkCompaction(msg, false, !this._explicitlyEndedTurns.delete(msg));
 			if (compactionWillRetry && this._retryAttempt > 0) {
 				return;
 			}

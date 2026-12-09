@@ -1414,40 +1414,46 @@ describe("AgentSession compaction", () => {
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
 
-	it("PAPI-28: successful threshold compaction does not reopen an ended Python batch", {
-		tags: ["kernel-heavy"],
-	}, async () => {
-		const harness = await createHarness({
-			settings: { compaction: { enabled: true, reserveTokens: 500, keepRecentTokens: 1 } },
-			models: [{ id: "faux-1", contextWindow: 6_000 }],
-			persistSession: true,
-			rlmDepth: 1,
-			extensionFactories: [extensionCompaction()],
-		});
-		try {
-			harness.setResponses([
-				fauxAssistantMessage(
-					[
-						fauxToolCall("ipython", { code: "await rlm.end_turn()" }, { id: "end" }),
-						fauxToolCall("ipython", { code: "print('x' * 40000)" }, { id: "sibling" }),
-					],
-					{ stopReason: "toolUse" },
-				),
-				fauxAssistantMessage("unexpected extra response"),
-			]);
-			await harness.session.prompt("finish this turn after both cells");
-			await harness.session.waitForHeadlessIdle();
-			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toContain("threshold");
-			expect(harness.eventsOfType("compaction_end").find((event) => event.result)?.result).toBeDefined();
-			expect(harness.getPendingResponseCount()).toBe(1);
-		} finally {
+	it.each([false, true] as const)(
+		"PAPI-28: successful threshold compaction does not reopen an ended Python batch (active goal: %s)",
+		{
+			tags: ["kernel-heavy"],
+		},
+		async (activeGoal) => {
+			const harness = await createHarness({
+				settings: { compaction: { enabled: true, reserveTokens: 500, keepRecentTokens: 1 } },
+				models: [{ id: "faux-1", contextWindow: 6_000 }],
+				persistSession: true,
+				rlmDepth: activeGoal ? 0 : 1,
+				...(activeGoal ? { initialGoal: { objective: "finish the task" } } : {}),
+				extensionFactories: [extensionCompaction()],
+			});
 			try {
-				await harness.session.disposeAsync({ kernelSnapshot: false });
+				if (activeGoal) expect(harness.session.goalState.status).toBe("active");
+				harness.setResponses([
+					fauxAssistantMessage(
+						[
+							fauxToolCall("ipython", { code: "await rlm.end_turn()" }, { id: "end" }),
+							fauxToolCall("ipython", { code: "print('x' * 40000)" }, { id: "sibling" }),
+						],
+						{ stopReason: "toolUse" },
+					),
+					fauxAssistantMessage("unexpected extra response"),
+				]);
+				await harness.session.prompt("finish this turn after both cells");
+				await harness.session.waitForHeadlessIdle();
+				expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toContain("threshold");
+				expect(harness.eventsOfType("compaction_end").find((event) => event.result)?.result).toBeDefined();
+				expect(harness.getPendingResponseCount()).toBe(1);
 			} finally {
-				harness.cleanup();
+				try {
+					await harness.session.disposeAsync({ kernelSnapshot: false });
+				} finally {
+					harness.cleanup();
+				}
 			}
-		}
-	});
+		},
+	);
 
 	// Regression (BUG B): an assistant-text threshold stop reads as "task finished",
 	// so an active goal must queue its continuation as a session input before compaction.
