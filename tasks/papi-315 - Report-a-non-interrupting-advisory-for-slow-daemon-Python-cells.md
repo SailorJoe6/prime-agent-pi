@@ -1,9 +1,10 @@
 ---
 id: PAPI-315
 title: Report a non-interrupting advisory for slow daemon Python cells
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-09T20:04:00Z'
+updated_date: '2026-12-09T20:18:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -36,3 +37,11 @@ Keep daemonless behavior, errors, interrupts, transport deadlines, owner watchdo
 - [ ] #2 The daemon path uses a 60,000 ms default when unset and honors a positive override and zero disable. At or below budget, no advisory is appended. Timing excludes startup, queue and internal maintenance.
 - [ ] #3 Offline regression evidence distinguishes the restored advisory from the original missing-advisory result, with daemonless, failed and interrupted outcomes unchanged and no change to transport deadlines or owner watchdog behavior.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add `pythonCellTimeoutMs` to the existing settings loader/getter and document it in coding-agent settings: unset defaults to 60,000 ms, positive overrides, zero disables. Carry the resolved advisory budget only from daemon-owned runtime construction (`AgentDaemon` → `createDefaultRuntimeFactory` → session tool construction) into the built-in public `ipython` path. Use daemon ownership, not client presentation mode, to gate it. Direct/daemonless callers keep their current behavior. No new CLI flag, dependency or daemon wire fields.
+2. In `ReplKernelManager`, measure the opted-in user request from dispatch (`writeLine`) to its matching `done` using a monotonic elapsed measurement. Do not use current `durationMs` as-is: its start precedes the busy-kernel reuse wait. Reuse the existing dispatch/settlement path without changing reported timing or scheduling. After final status is known, append one guidance line to existing captured stderr only when the cell succeeded and elapsed strictly exceeds a positive budget. Use the ordinary `ipython` stderr rendering and details; keep the result, status, output/attachments and live namespace intact. Recommend `bash()` for long shell work and smaller cells for long Python work. No threshold timer, abort or restart; leave boot, queue wait, restore/snapshot/repair, failure/abort, transport deadlines and Python owner watchdog untouched.
+3. Prove behavioral RED then GREEN offline using the existing daemon faux-provider `prompt_and_wait` harness and public tool with local Python (PAPI-97 is the baseline, not a passing regression). With a positive override, assert advisory guidance appended after user stderr, the same successful value, and a subsequent sentinel read in the same kernel. Cover unset 60,000 ms separately, zero, at/below budget, a short execution held behind startup/queue, internal work, daemonless and failure/abort. Use existing gated kernel fixtures and test-side time control where appropriate for timing boundaries; if a real over-60-second unset check is needed, keep it a bounded offline check outside routine CI. Never infer default behavior from an override or use a sleep as a readiness signal. Run changed focused suites and repository checks; record the exact exercised paths and limitations without introducing a production test clock, new test framework, or CI matrix. Add one coding-agent change fragment with v0.10.2 #3691 provenance. No change to PAPI-27, no release or broad parity claim.
+<!-- SECTION:PLAN:END -->
