@@ -1,0 +1,1 @@
+- Added an opt-in one-second wait for ordinary RLM shell commands, with a completion notice if the command keeps running in the background.

@@ -55,14 +55,15 @@ checks = bash("npm test")
 checks.pid
 ```
 
-When an unawaited handle's process group finishes, Prime Agent sends a "Background command finished" notice with its PID and foreground exit code. A busy agent receives it as steering at the next safe turn boundary, without interrupting a running tool. An idle agent resumes to handle it. While the handle runs, timer-driven goal and autonomous continuations pause instead of re-prompting the waiting agent; the last handle settling is the wake-up — its completion notice, when one is owed, is delivered first, then the held continuation resumes behind it. `await handle` and `handle.poll()` still return the foreground result before shell background jobs finish. The kernel stays resident until the process group is reaped, including for handles awaited in their creating cell. The message asks the agent to inspect the saved handle with `poll()`, `output()`, or `tail()` and continue the task. `await bash(...)` stays synchronous from the agent's perspective and does not send a second notice.
+When an unawaited handle's process group finishes, Prime Agent sends a "Background command finished" notice with its PID and foreground exit code. A busy agent receives it as steering at the next safe turn boundary, without interrupting a running tool. An idle agent resumes to handle it. While the handle runs, timer-driven goal and autonomous continuations pause instead of re-prompting the waiting agent; the last handle settling is the wake-up — its completion notice, when one is owed, is delivered first, then the held continuation resumes behind it. `await handle` and `handle.poll()` still return the foreground result before shell background jobs finish. The kernel stays resident until the process group is reaped, including for handles awaited in their creating cell. The message asks the agent to inspect the saved handle with `poll()`, `output()`, or `tail()` and continue the task. Without a bounded-wait opt-in, `await bash(...)` waits for the result and does not send a second notice.
 
-Ordinary commands can explicitly bound an await without changing legacy callers:
+For an ordinary command, use `completion_aware=True` to wait up to one second
+when completion delivery is available:
 
 ```python
 from rlm import BashSnapshot
 
-result = await bash("npm run check", yield_after=10)
+result = await bash("npm run check", completion_aware=True)
 if isinstance(result, BashSnapshot):
     checks = result.handle
     print(result.output)  # Output so far; result.exit_code is None.
@@ -71,26 +72,33 @@ else:
     print(result.exit_code, result.output)
 ```
 
-Use the released v0.10.1 baseline of 10 seconds for this opt-in. `yield_after`
-accepts positive finite seconds, capped at 300. On expiry, the snapshot has
-`running=True`, elapsed `duration`, and the same live handle; the command keeps
-running and sends its existing owner-session completion notice after the cell
-ends. Short commands return the unchanged `BashResult` without a second notice.
-Omitting `yield_after` (or passing `None`) always retains completion-waiting
-behavior. Standalone runtimes and hosts without the completion handler also
-wait for the final result, even with an explicit bound. The same fallback applies
-when a handle has no completion notifier on its originating cell's event loop,
-such as a handle created through `await asyncio.to_thread(bash, command, yield_after=10)`
-or inside a worker's temporary `asyncio.run` loop. A temporary loop can cancel
-its notifier on shutdown, so registration there does not enable bounded waits.
-No daemon protocol or session-record format changes are needed.
+An explicit numeric `yield_after` takes precedence over the one-second default.
+It accepts positive finite seconds, capped at 300. For runtimes that support
+`yield_after` but not `completion_aware`, use the existing explicit form, such
+as `await bash(cmd, yield_after=10)` (the upstream v0.10.1 baseline). If the
+runtime version is unknown, check `inspect.signature(bash)` before passing the
+new keyword, or start a background handle with `bash(cmd)` as shown above.
+
+At the bound, a still-running command returns a snapshot with `running=True`,
+elapsed `duration`, and the same live handle. The command keeps running and
+sends its existing owner-session completion notice after the cell ends. Short
+commands return the unchanged `BashResult` without a second notice. Without
+`completion_aware=True`, omitting `yield_after` (or passing `None`) retains
+completion-waiting behavior. Standalone runtimes and hosts without the
+completion handler also wait for the final result, even when bounded waiting is
+requested. The same fallback applies when a handle has no completion notifier
+on its originating cell's event loop, such as a handle created through
+`await asyncio.to_thread(bash, command, yield_after=10)` or inside a worker's
+temporary `asyncio.run` loop. A temporary loop can cancel its notifier on
+shutdown, so registration there does not enable bounded waits. No daemon
+protocol or session-record format changes are needed.
 
 Before the bound, cancelling a first owned await still kills and confirms the
 process group; cancelling an await of a released background handle only stops
 waiting. A yielded handle is background work. Each later await uses its same
 configured bound; use `poll()` to inspect a finished result without waiting.
-This option does not apply to `persistent=True` shells. The later upstream
-v0.10.3 one-second/repeat-await policy is not part of this adaptation.
+Persistent shells (`persistent=True`) keep their existing behavior and do not
+use these bounded-wait options.
 
 Reading the finished result withdraws the notice. Any read from a live cell counts -- `await handle`, `handle.poll()`, `handle.output()`, `handle.tail()` -- so a notice that is still queued is dropped and a notice that was not sent yet is never sent. Reads that no cell receives do not count: a detached watcher polling the handle between turns leaves the notice in place, because that notice is the only wake-up an idle session gets, and an `asyncio.as_completed` or `create_task` wrapper that resolves with no live cell waiting for it does not count either. A notice the agent already received is never retracted.
 
