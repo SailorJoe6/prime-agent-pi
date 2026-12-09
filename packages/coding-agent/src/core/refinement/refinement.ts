@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, Model, Usage } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai";
 import { getAgentDir } from "../../config.js";
 import { realpathIfPresentSync, writeFileAtomicSync } from "../../utils/atomic-file.js";
@@ -1247,6 +1247,7 @@ export async function planRefinement(
 	signal?: AbortSignal,
 	thinkingLevel?: ThinkingLevel,
 	sessionId?: string,
+	onUsage?: (usage: Usage) => void,
 ): Promise<RefinementPlan> {
 	const id = generateRefinementId();
 	if (options.rollbackId) {
@@ -1308,6 +1309,7 @@ export async function planRefinement(
 			),
 		{ policy: options.retry, signal },
 	);
+	onUsage?.(response.usage);
 
 	if (response.stopReason === "error") {
 		throw new Error(`Refinement failed: ${response.errorMessage || "Unknown error"}`);
@@ -1348,6 +1350,7 @@ export async function reviewAutoRefine(
 	thinkingLevel?: ThinkingLevel,
 	retry?: ProviderRetryPolicy,
 	sessionId?: string,
+	onUsage?: (usage: Usage) => void,
 ): Promise<AutoRefineReview> {
 	const conversationText = serializeConversation(convertToLlm(messages)).slice(-40_000);
 	const buildPrompt = (conversation: string): string =>
@@ -1397,6 +1400,8 @@ ${conversation}
 			),
 		{ policy: retry, signal },
 	);
+	onUsage?.(response.usage);
+
 	if (response.stopReason === "error") {
 		throw new Error(`Auto-refine review failed: ${response.errorMessage || "Unknown error"}`);
 	}

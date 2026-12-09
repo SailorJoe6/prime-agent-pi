@@ -1,5 +1,6 @@
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, getApiProvider } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ENV_AGENT_DIR } from "../../src/config.js";
 import { getLocalHarnessStateDir, loadHarnessState, saveHarnessState } from "../../src/core/refinement/index.js";
 import { createHarness, getMessageText, type Harness } from "./harness.js";
 
@@ -69,6 +70,7 @@ describe("Serialized refine", () => {
 
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
 		while (harnesses.length > 0) {
 			harnesses.pop()?.cleanup();
 		}
@@ -153,6 +155,80 @@ describe("Serialized refine", () => {
 		expect(internals._assistantTurnsSinceAutoRefine).toBe(0);
 		expect(reviewer).toHaveBeenCalledTimes(1);
 		expect(planSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("PAPI-84: the owner pays for both serialized auto-refine review and proposal", async () => {
+		const harness = await createHarness({
+			persistSession: true,
+			serializedRefine: true,
+			rlmDepth: 0,
+			settings: { autoRefine: { enabled: true, turnInterval: 1, cooldownMs: 0 } },
+		});
+		harnesses.push(harness);
+		vi.stubEnv(ENV_AGENT_DIR, harness.tempDir);
+
+		const provider = getApiProvider(harness.faux.api);
+		if (!provider) throw new Error("Faux API registration is missing");
+		const streamSimple = provider.streamSimple;
+		const charges = [
+			{ input: 10, output: 2, cacheRead: 3, cacheWrite: 5, cost: 0.125 }, // primary
+			{ input: 20, output: 7, cacheRead: 11, cacheWrite: 13, cost: 0.25 }, // review
+			{ input: 40, output: 17, cacheRead: 19, cacheWrite: 23, cost: 0.5 }, // proposal
+		];
+		const deliveredCosts = new Set<number>();
+		// Faux estimates usage. Replace only the final usage returned to production consumers.
+		vi.spyOn(provider, "streamSimple").mockImplementation((...args) => {
+			const charge = charges.shift();
+			if (!charge) throw new Error("Unexpected faux request");
+			const stream = streamSimple(...args);
+			const result = stream.result.bind(stream);
+			vi.spyOn(stream, "result").mockImplementation(async () => {
+				const message = await result();
+				const { input, output, cacheRead, cacheWrite, cost } = charge;
+				message.usage = {
+					input,
+					output,
+					cacheRead,
+					cacheWrite,
+					totalTokens: input + output + cacheRead + cacheWrite,
+					cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+				};
+				deliveredCosts.add(message.usage.cost.total);
+				return message;
+			});
+			return stream;
+		});
+
+		harness.setResponses([
+			fauxAssistantMessage("Use the fixture's marker in later turns."),
+			fauxAssistantMessage(JSON.stringify({ shouldRefine: true, rationale: "Keep the fixture marker" })),
+			fauxAssistantMessage(
+				JSON.stringify({
+					summary: "Record the fixture marker",
+					rationale: "Reuse it in this session",
+					expectedOutcome: "The marker is present locally",
+					edits: [{ action: "create", kind: "memory", title: "Fixture marker", content: "PAPI_84_MARKER" }],
+				}),
+			),
+		]);
+		await harness.session.prompt("Remember the fixture marker");
+
+		expect(harness.faux.state.callCount).toBe(3);
+		expect([...deliveredCosts]).toEqual([0.125, 0.25, 0.5]);
+		expect(harness.eventsOfType("refine_complete")).toHaveLength(1);
+		const localDir = getLocalHarnessStateDir(harness.sessionManager.getSessionArtifactDir());
+		if (!localDir) throw new Error("Fixture requires persisted local harness state");
+		const entries = Object.values(loadHarnessState(localDir, "local").entries.memory ?? {});
+		expect(entries).toContainEqual(expect.objectContaining({ content: "PAPI_84_MARKER" }));
+		expect(harness.session.messages.filter((message) => message.role === "assistant").map(getMessageText)).toEqual([
+			"Use the fixture's marker in later turns.",
+		]);
+		expect.soft(harness.session.getOwnUsageSummary()).toEqual({ inputTokens: 144, outputTokens: 26, cost: 0.875 });
+		expect.soft(harness.session.getSessionStats()).toMatchObject({
+			assistantMessages: 1,
+			tokens: { input: 70, output: 26, cacheRead: 33, cacheWrite: 41, total: 170 },
+			cost: 0.875,
+		});
 	});
 
 	it("steering waits for interval refine and threshold compaction boundaries", async () => {
