@@ -695,14 +695,16 @@ export class AuthStorage {
 		return data as AuthStorageData;
 	}
 
-	private updatePassiveAuthData(data: AuthStorageData): void {
+	private updatePassiveAuthData(data: Readonly<AuthStorageData>): void {
+		// Keep the session's view separate from the locked document used for writes.
+		const sessionData = { ...data };
 		for (const provider of this.requestOAuthProviders) {
 			const selected = this.data[provider];
 			if (selected?.type !== "oauth") continue;
 			const current = data[provider];
-			if (current?.type !== "oauth" || !sameOAuthGrant(selected, current)) data[provider] = selected;
+			if (current?.type !== "oauth" || !sameOAuthGrant(selected, current)) sessionData[provider] = selected;
 		}
-		this.data = data;
+		this.data = sessionData;
 	}
 
 	/** Reload credentials from storage. Catalog reads do not reselect request accounts. */

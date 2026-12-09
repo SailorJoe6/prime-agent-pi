@@ -541,7 +541,7 @@ export class ProviderAuthFlows {
 	private async selectPrimeInferenceTeam(apiKey: string, dialog: LoginDialogComponent): Promise<string | undefined> {
 		try {
 			if (process.env.PRIME_TEAM_ID?.trim()) {
-				this.host.modelRegistry.authStorage.reload();
+				this.host.modelRegistry.authStorage.reload({ passive: true });
 				return "Using team from PRIME_TEAM_ID.";
 			}
 
@@ -578,7 +578,7 @@ export class ProviderAuthFlows {
 					? "Using personal account."
 					: this.getPrimeInferenceDefaultTeamStatus();
 		} catch {
-			this.host.modelRegistry.authStorage.reload();
+			this.host.modelRegistry.authStorage.reload({ passive: true });
 			return this.getPrimeInferenceDefaultTeamStatus();
 		}
 	}

@@ -803,7 +803,7 @@ export async function getPrimeAgentTraceCredential(
 	}
 
 	if (options.reloadAuth !== false) {
-		authStorage.reload();
+		authStorage.reload({ passive: true });
 	}
 
 	const traceKey = await authStorage.getApiKey(PRIME_AGENT_TRACES_PROVIDER_ID, { includeFallback: false });
