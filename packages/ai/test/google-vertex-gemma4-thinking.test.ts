@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { streamSimpleGoogle } from "../src/providers/google.js";
 import { streamSimpleGoogleVertex } from "../src/providers/google-vertex.js";
 import type { Context, Model, SimpleStreamOptions } from "../src/types.js";
+import { firstPrompt, reloadAssistantTurn } from "./persisted-assistant-fixture.js";
 
 const model: Model<"google-vertex"> = {
 	id: "gemma-4-26b-a4b-it",
@@ -163,6 +164,92 @@ describe.each(["google-generative-ai", "google-vertex"] as const)("PAPI-54 %s se
 			expect(result.stopReason).toBe("stop");
 			expect(requests).toHaveLength(1);
 			expect((requests[0].generationConfig as Record<string, unknown>).thinkingConfig).toEqual(fixture.expected);
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
+});
+
+describe.each(["google-generative-ai", "google-vertex"] as const)("PAPI-88 %s stored thought signatures", (api) => {
+	it.each([
+		{
+			name: "separate signed thoughts",
+			incoming: [
+				{ text: "First thought", thought: true, thoughtSignature: "Zmlyc3Q=" },
+				{ text: "Second thought", thought: true, thoughtSignature: "c2Vjb25k" },
+			],
+		},
+		{
+			name: "released signed visible and empty native parts",
+			incoming: [
+				{ text: "First.", thoughtSignature: "c2lnQQ==" },
+				{ text: "Second.", thoughtSignature: "c2lnQg==" },
+				{ text: "Unsigned." },
+				{ text: "", thoughtSignature: "c2lnQw==" },
+				{ thought: true, text: "", thoughtSignature: "c2lnRA==" },
+			],
+		},
+		{
+			name: "unsigned thought continuation",
+			incoming: [
+				{ text: "First ", thought: true },
+				{ text: "thought", thought: true, thoughtSignature: "Zmlyc3Q=" },
+			],
+			replayed: [{ text: "First thought", thought: true, thoughtSignature: "Zmlyc3Q=" }],
+		},
+	])("preserves $name", async ({ incoming, replayed = incoming }) => {
+		const chunk = (parts: Array<Record<string, unknown>>, finishReason?: string) =>
+			`data: ${JSON.stringify({ candidates: [{ content: { parts }, finishReason }] })}\n\n`;
+		const responses = [
+			incoming.map((part) => chunk([part])).join("") + chunk([], "STOP"),
+			chunk([{ text: "ok" }], "STOP"),
+		];
+		const requests: Array<{ contents: Array<{ role: string; parts: unknown[] }> }> = [];
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+			const body = responses.shift();
+			if (!body || typeof init?.body !== "string") throw new Error("Unexpected Google fixture request");
+			requests.push(JSON.parse(init.body));
+			return new Response(body, { headers: { "content-type": "text/event-stream" } });
+		});
+		try {
+			const fixtureModel = {
+				...model,
+				api,
+				provider: api === "google-vertex" ? "google-vertex" : "google",
+				id: "gemini-3-pro-preview",
+				baseUrl: "https://offline.invalid/v1",
+			};
+			const send = (ctx: Context) =>
+				api === "google-vertex"
+					? streamSimpleGoogleVertex({ ...fixtureModel, api }, ctx, {
+							apiKey: "offline-test-key",
+							reasoning: "high",
+						}).result()
+					: streamSimpleGoogle({ ...fixtureModel, api }, ctx, {
+							apiKey: "offline-test-key",
+							reasoning: "high",
+						}).result();
+			const first = await send({ messages: [firstPrompt] });
+			expect(first.stopReason).toBe("stop");
+			const { stored, messages } = reloadAssistantTurn(first);
+			expect((await send({ messages })).stopReason).toBe("stop");
+			expect(requests).toHaveLength(2);
+			expect.soft(stored.content).toEqual(
+				replayed.map((part) =>
+					part.thought
+						? {
+								type: "thinking",
+								thinking: part.text,
+								...(part.thoughtSignature ? { thinkingSignature: part.thoughtSignature } : {}),
+							}
+						: {
+								type: "text",
+								text: part.text,
+								...(part.thoughtSignature ? { textSignature: part.thoughtSignature } : {}),
+							},
+				),
+			);
+			expect(requests[1].contents.find((entry) => entry.role === "model")?.parts).toEqual(replayed);
 		} finally {
 			fetchSpy.mockRestore();
 		}

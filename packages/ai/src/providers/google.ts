@@ -36,6 +36,7 @@ import {
 	mapStopReason,
 	mapToolChoice,
 	retainThoughtSignature,
+	startsSignedPart,
 	usesGoogleThinkingLevels,
 } from "./google-shared.js";
 import { withOpenCodeHeaders } from "./opencode-headers.js";
@@ -104,7 +105,8 @@ export const streamGoogle: StreamFunction<"google-generative-ai", GoogleOptions>
 							if (
 								!currentBlock ||
 								(isThinking && currentBlock.type !== "thinking") ||
-								(!isThinking && currentBlock.type !== "text")
+								(!isThinking && currentBlock.type !== "text") ||
+								startsSignedPart(currentBlock, part)
 							) {
 								if (currentBlock) {
 									if (currentBlock.type === "text") {

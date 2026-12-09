@@ -992,6 +992,7 @@ export function convertMessages(
 				content: compat.requiresAssistantAfterToolResult ? "" : null,
 			};
 
+			let hasConfiguredReasoning = false;
 			const assistantTextParts = msg.content
 				.filter(isTextContentBlock)
 				.filter((block) => block.text.trim().length > 0)
@@ -1046,6 +1047,8 @@ export function convertMessages(
 						: nonEmptyThinkingBlocks[0].thinkingSignature || undefined;
 					if (reasoningField) {
 						(assistantMsg as any)[reasoningField] = reasoningText;
+						hasConfiguredReasoning =
+							compat.requiresReasoningContentOnAssistantMessages && reasoningText.length > 0;
 					} else {
 						assistantMsg.content =
 							assistantText.length > 0 ? `${reasoningText}\n\n${assistantText}` : reasoningText;
@@ -1103,7 +1106,12 @@ export function convertMessages(
 				content !== null &&
 				content !== undefined &&
 				(typeof content === "string" ? content.length > 0 : content.length > 0);
-			if (!hasContent && !assistantMsg.tool_calls && replayReasoningDetails.length === 0) {
+			if (
+				!hasContent &&
+				!hasConfiguredReasoning &&
+				!assistantMsg.tool_calls &&
+				replayReasoningDetails.length === 0
+			) {
 				continue;
 			}
 			params.push(assistantMsg);

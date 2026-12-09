@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { streamAnthropic } from "../src/providers/anthropic.js";
 import type { Context, ToolCall } from "../src/types.js";
 import { getFixtureModel } from "./fixture-models.js";
+import { firstPrompt, reloadAssistantTurn } from "./persisted-assistant-fixture.js";
 
 function createSseResponse(events: Array<{ event: string; data: string }>): Response {
 	const body = events.map(({ event, data }) => `event: ${event}\ndata: ${data}\n`).join("\n");
@@ -121,6 +122,71 @@ function createCacheUsageEvents(
 }
 
 describe("Anthropic raw SSE parsing", () => {
+	describe("PAPI-88 stored reasoning replay", () => {
+		it.each([
+			{ name: "signed text", thinking: "reasoning", signature: "sig+text/=" },
+			{ name: "empty signed thinking", thinking: "", signature: "sig+empty/=" },
+			{ name: "redacted thinking", thinking: "", signature: "cHJpdmF0ZQ==", redacted: true },
+		])("preserves $name", async ({ thinking, signature, redacted }) => {
+			const model = getFixtureModel<"anthropic-messages">("anthropic", "claude-haiku-4-5");
+			const block = redacted
+				? { type: "redacted_thinking", data: signature }
+				: { type: "thinking", thinking: "", signature: "" };
+			const entries = [
+				{ type: "content_block_start", index: 0, content_block: block },
+				...(thinking
+					? [{ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking } }]
+					: []),
+				...(redacted
+					? []
+					: [{ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature } }]),
+				{ type: "content_block_stop", index: 0 },
+			];
+			const response = createSseResponse([
+				minimalAnthropicEvents[0],
+				...entries.map((entry) => ({ event: entry.type, data: JSON.stringify(entry) })),
+				...minimalAnthropicEvents.slice(4),
+			]);
+			const assistant = await streamAnthropic(
+				model,
+				{ messages: [firstPrompt] },
+				{
+					client: createFakeAnthropicClient(response),
+					cacheRetention: "none",
+					thinkingEnabled: true,
+				},
+			).result();
+			expect(assistant.stopReason).toBe("stop");
+			const { stored, messages } = reloadAssistantTurn(assistant);
+			let payload: Anthropic.MessageCreateParams | undefined;
+			const next = await streamAnthropic(
+				model,
+				{ messages },
+				{
+					client: {
+						messages: {
+							create: (params: Anthropic.MessageCreateParams) => {
+								payload = params;
+								return { asResponse: async () => createSseResponse(minimalAnthropicEvents) };
+							},
+						},
+					} as unknown as Anthropic,
+					cacheRetention: "none",
+					thinkingEnabled: true,
+				},
+			).result();
+			expect(next.stopReason).toBe("stop");
+			expect
+				.soft(stored.content)
+				.toMatchObject([
+					{ type: "thinking", thinkingSignature: signature, ...(redacted ? { redacted: true } : { thinking }) },
+				]);
+			expect(
+				payload?.messages.filter((message) => message.role === "assistant").map((message) => message.content),
+			).toEqual([[redacted ? block : { type: "thinking", thinking, signature }]]);
+		});
+	});
+
 	it.each([
 		{
 			name: "five-minute writes",

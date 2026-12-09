@@ -1,8 +1,10 @@
 import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
+import { getModel } from "../src/models.js";
 import { convertMessages, streamOpenAICompletions } from "../src/providers/openai-completions.js";
 import type { AssistantMessage, Context, Model, OpenAICompletionsCompat, Usage } from "../src/types.js";
+import { firstPrompt, reloadAssistantTurn } from "./persisted-assistant-fixture.js";
 
 const emptyUsage: Usage = {
 	input: 0,
@@ -463,4 +465,38 @@ describe("openai-completions terminal transport", () => {
 			},
 		);
 	});
+});
+
+it("PAPI-88 retains configured Prime Inference reasoning after a length-limited turn", async () => {
+	const model = getModel("prime-inference", "deepseek/deepseek-v4-flash");
+	expect(model.compat?.requiresReasoningContentOnAssistantMessages).toBe(true);
+	const field = "reasoning";
+	const thought = "Native reasoning only";
+	const responses = [
+		`${packet({ [field]: thought })}${packet({}, "length")}data: [DONE]\n\n`,
+		`${packet({ content: "ok" }, "stop")}data: [DONE]\n\n`,
+	];
+	const requests: Array<{ messages: Array<Record<string, unknown>> }> = [];
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+		const body = responses.shift();
+		if (!body || typeof init?.body !== "string") throw new Error("Unexpected Chat Completions fixture request");
+		requests.push(JSON.parse(init.body));
+		return new Response(body, { headers: { "content-type": "text/event-stream" } });
+	});
+	try {
+		const options = { apiKey: "offline-test-key" };
+		const first = await streamOpenAICompletions(model, { messages: [firstPrompt] }, options).result();
+		expect(first.stopReason).toBe("length");
+		const { stored, messages } = reloadAssistantTurn(first);
+		expect((await streamOpenAICompletions(model, { messages }, options).result()).stopReason).toBe("stop");
+		expect(requests).toHaveLength(2);
+		expect.soft(stored.content).toEqual([{ type: "thinking", thinking: thought, thinkingSignature: field }]);
+		const replayed = requests[1].messages.find((message) => message.role === "assistant");
+		expect(replayed).toMatchObject({ reasoning_content: thought });
+		expect(replayed?.[field]).toBeUndefined();
+		expect(replayed?.content ?? "").toBe("");
+		expect(replayed?.tool_calls).toBeUndefined();
+	} finally {
+		fetchSpy.mockRestore();
+	}
 });

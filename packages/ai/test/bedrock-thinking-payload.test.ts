@@ -1,12 +1,18 @@
-import type { ConverseStreamCommandInput } from "@aws-sdk/client-bedrock-runtime";
+import type {
+	ConverseStreamCommandInput,
+	ConverseStreamOutput,
+	ReasoningContentBlockDelta,
+} from "@aws-sdk/client-bedrock-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type BedrockOptions, streamBedrock, streamSimpleBedrock } from "../src/providers/amazon-bedrock.js";
 import type { Context, Model } from "../src/types.js";
 import { getFixtureModel } from "./fixture-models.js";
+import { firstPrompt, reloadAssistantTurn } from "./persisted-assistant-fixture.js";
 
 const bedrockMock = vi.hoisted(() => ({
 	constructorCalls: [] as Array<Record<string, unknown>>,
 	commandInputs: [] as unknown[],
+	responses: [] as ConverseStreamOutput[][],
 }));
 
 vi.mock("@aws-sdk/client-bedrock-runtime", () => {
@@ -17,9 +23,16 @@ vi.mock("@aws-sdk/client-bedrock-runtime", () => {
 			bedrockMock.constructorCalls.push(config);
 		}
 
-		send(command: { input: unknown }): Promise<never> {
+		async send(command: { input: unknown }) {
 			bedrockMock.commandInputs.push(command.input);
-			return Promise.reject(new Error("mock send"));
+			const output = bedrockMock.responses.shift();
+			if (!output) throw new Error("mock send");
+			return {
+				$metadata: {},
+				stream: (async function* () {
+					yield* output;
+				})(),
+			};
 		}
 	}
 
@@ -86,6 +99,102 @@ async function capturePayload(
 
 	return bedrockMock.commandInputs[commandIndex] as BedrockThinkingPayload;
 }
+
+describe("PAPI-88 Bedrock stored reasoning replay", () => {
+	const delta = (reasoningContent: ReasoningContentBlockDelta): ConverseStreamOutput => ({
+		contentBlockDelta: { contentBlockIndex: 0, delta: { reasoningContent } },
+	});
+	const stop: ConverseStreamOutput = { contentBlockStop: { contentBlockIndex: 0 } };
+	const signed = (text: string, signature: string) => ({ reasoningContent: { reasoningText: { text, signature } } });
+	const storedThinking = (thinking: string, thinkingSignature: string) => ({
+		type: "thinking",
+		thinking,
+		thinkingSignature,
+	});
+	const frame = (blocks: ConverseStreamOutput[]): ConverseStreamOutput[] => [
+		{ messageStart: { role: "assistant" } },
+		...blocks,
+		{ messageStop: { stopReason: "end_turn" } },
+	];
+	it.each([
+		{
+			name: "split text and signature deltas within one block",
+			events: [
+				delta({ text: "on" }),
+				delta({ text: "e" }),
+				delta({ signature: "sig+" }),
+				delta({ signature: "one/=" }),
+				stop,
+			],
+			stored: [storedThinking("one", "sig+one/=")],
+			wire: [signed("one", "sig+one/=")],
+		},
+		{
+			name: "empty signed thinking",
+			events: [delta({ signature: "sig+empty/=" }), stop],
+			stored: [storedThinking("", "sig+empty/=")],
+			wire: [signed("", "sig+empty/=")],
+		},
+		{
+			name: "distinct signed blocks sharing a content index with a stop between them",
+			events: [
+				delta({ text: "one" }),
+				delta({ signature: "sig+one/=" }),
+				stop,
+				delta({ text: "two" }),
+				delta({ signature: "sig+two/=" }),
+				stop,
+			],
+			stored: [storedThinking("one", "sig+one/="), storedThinking("two", "sig+two/=")],
+			wire: [signed("one", "sig+one/="), signed("two", "sig+two/=")],
+		},
+		{
+			name: "distinct signed blocks sharing one index without an intervening stop (#4013)",
+			events: [
+				delta({ text: "one" }),
+				delta({ signature: "sig+one/=" }),
+				delta({ text: "two" }),
+				delta({ signature: "sig+two/=" }),
+				stop,
+			],
+			stored: [storedThinking("one", "sig+one/="), storedThinking("two", "sig+two/=")],
+			wire: [signed("one", "sig+one/="), signed("two", "sig+two/=")],
+		},
+		{
+			name: "redacted bytes split over two deltas",
+			events: [
+				delta({ redactedContent: Uint8Array.of(0, 255) }),
+				delta({ redactedContent: Uint8Array.of(128, 1) }),
+				stop,
+			],
+			stored: [{ type: "thinking", redacted: true, thinkingSignature: "AP+AAQ==" }],
+			wire: [{ reasoningContent: { redactedContent: Uint8Array.of(0, 255, 128, 1) } }],
+		},
+	])("preserves $name", async (testCase) => {
+		const model = getFixtureModel<"bedrock-converse-stream">("amazon-bedrock", "global.anthropic.claude-opus-4-6-v1");
+		const commandIndex = bedrockMock.commandInputs.length;
+		bedrockMock.responses.push(frame(testCase.events), frame([]));
+		try {
+			const first = await streamBedrock(
+				model,
+				{ messages: [firstPrompt] },
+				{ cacheRetention: "none", reasoning: "high" },
+			).result();
+			expect(first.stopReason).toBe("stop");
+			const { stored, messages } = reloadAssistantTurn(first);
+			const next = await streamBedrock(model, { messages }, { cacheRetention: "none", reasoning: "high" }).result();
+			expect(next.stopReason).toBe("stop");
+			expect(bedrockMock.commandInputs).toHaveLength(commandIndex + 2);
+			const payload = bedrockMock.commandInputs[commandIndex + 1] as ConverseStreamCommandInput;
+			expect.soft(stored.content).toMatchObject(testCase.stored);
+			expect(
+				payload.messages?.filter((message) => message.role === "assistant").map((message) => message.content),
+			).toEqual([testCase.wire]);
+		} finally {
+			bedrockMock.responses.length = 0;
+		}
+	});
+});
 
 describe("Bedrock thinking payload", () => {
 	it("uses adaptive thinking for Claude Opus 4.7 when reasoning is enabled", async () => {

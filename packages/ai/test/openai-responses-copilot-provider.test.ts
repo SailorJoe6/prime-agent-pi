@@ -3,6 +3,7 @@ import { getModel } from "../src/models.js";
 import { streamOpenAIResponses } from "../src/providers/openai-responses.js";
 import type { Model } from "../src/types.js";
 import { getFixtureModel } from "./fixture-models.js";
+import { firstPrompt, reloadAssistantTurn } from "./persisted-assistant-fixture.js";
 
 type CapturedHeaders = Headers | string[][] | Record<string, string | readonly string[]> | undefined;
 
@@ -185,4 +186,47 @@ describe("openai-responses provider defaults", () => {
 			expect((wireBody as Record<string, unknown>).service_tier).toBe(serviceTier);
 		}
 	});
+});
+
+it("PAPI-88 replays encrypted Responses reasoning supplied at item-done", async () => {
+	const model = getFixtureModel<"openai-responses">("openai", "gpt-5.4");
+	const item = { type: "reasoning", id: "rs_fixture", summary: [] };
+	const encrypted = { ...item, encrypted_content: "opaque+response/=" };
+	const completed = (output: unknown[]) => ({
+		type: "response.completed",
+		response: { status: "completed", output },
+	});
+	const sse = (events: unknown[]) => events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+	const responses = [
+		sse([
+			{ type: "response.output_item.added", output_index: 0, item },
+			{ type: "response.output_item.done", output_index: 0, item: encrypted },
+			completed([encrypted]),
+		]),
+		sse([completed([])]),
+	];
+	const requests: Array<{ input: unknown[] }> = [];
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+		const body = responses.shift();
+		if (!body || typeof init?.body !== "string") throw new Error("Unexpected Responses fixture request");
+		requests.push(JSON.parse(init.body));
+		return new Response(body, { headers: { "content-type": "text/event-stream" } });
+	});
+	try {
+		const options = { apiKey: "offline-test-key", reasoningEffort: "medium", cacheRetention: "none" } as const;
+		const first = await streamOpenAIResponses(model, { messages: [firstPrompt] }, options).result();
+		expect(first.stopReason).toBe("stop");
+		const { stored, messages } = reloadAssistantTurn(first);
+		expect((await streamOpenAIResponses(model, { messages }, options).result()).stopReason).toBe("stop");
+		expect(requests).toHaveLength(2);
+		expect(stored.content).toHaveLength(1);
+		const [reasoning] = stored.content;
+		if (reasoning.type !== "thinking" || !reasoning.thinkingSignature)
+			throw new Error("Missing stored reasoning item");
+		expect(reasoning.thinking).toBe("");
+		expect(JSON.parse(reasoning.thinkingSignature)).toEqual(encrypted);
+		expect(requests[1].input[1]).toEqual(encrypted);
+	} finally {
+		fetchSpy.mockRestore();
+	}
 });

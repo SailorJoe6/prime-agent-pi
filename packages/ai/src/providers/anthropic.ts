@@ -1159,7 +1159,11 @@ function convertMessages(
 						});
 						continue;
 					}
-					if (block.thinking.trim().length === 0) continue;
+					if (
+						block.thinking.trim().length === 0 &&
+						(!block.thinkingSignature?.trim() || !getAnthropicCompat(model).requiresThinkingSignature)
+					)
+						continue;
 					if (!block.thinkingSignature || block.thinkingSignature.trim().length === 0) {
 						if (!getAnthropicCompat(model).requiresThinkingSignature) {
 							// The SDK requires a signature, but non-signing compatible endpoints do not.

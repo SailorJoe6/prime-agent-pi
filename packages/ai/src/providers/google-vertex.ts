@@ -38,6 +38,7 @@ import {
 	mapStopReason,
 	mapToolChoice,
 	retainThoughtSignature,
+	startsSignedPart,
 	usesGoogleThinkingLevels,
 } from "./google-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
@@ -120,7 +121,8 @@ export const streamGoogleVertex: StreamFunction<"google-vertex", GoogleVertexOpt
 							if (
 								!currentBlock ||
 								(isThinking && currentBlock.type !== "thinking") ||
-								(!isThinking && currentBlock.type !== "text")
+								(!isThinking && currentBlock.type !== "text") ||
+								startsSignedPart(currentBlock, part)
 							) {
 								if (currentBlock) {
 									if (currentBlock.type === "text") {

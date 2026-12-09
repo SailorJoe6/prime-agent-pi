@@ -1,0 +1,1 @@
+- Fixed native reasoning replay on Anthropic, Bedrock, Gemini, Vertex, and supported Chat Completions routes so signed, redacted, and reasoning-only turns retain their provider-native content.

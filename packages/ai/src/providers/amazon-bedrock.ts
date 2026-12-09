@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import {
 	BedrockRuntimeClient,
 	type BedrockRuntimeClientConfig,
@@ -112,6 +113,7 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 		};
 
 		const blocks = output.content as Block[];
+		const redactedChunks = new Map<ThinkingContent, Uint8Array[]>();
 
 		const config: BedrockRuntimeClientConfig = {
 			profile: options.profile,
@@ -230,9 +232,9 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 				} else if (item.contentBlockStart) {
 					handleContentBlockStart(item.contentBlockStart, blocks, output, stream);
 				} else if (item.contentBlockDelta) {
-					handleContentBlockDelta(item.contentBlockDelta, blocks, output, stream);
+					handleContentBlockDelta(item.contentBlockDelta, blocks, output, stream, redactedChunks);
 				} else if (item.contentBlockStop) {
-					handleContentBlockStop(item.contentBlockStop, blocks, output, stream);
+					handleContentBlockStop(item.contentBlockStop, blocks, output, stream, redactedChunks);
 				} else if (item.messageStop) {
 					output.stopReason = mapStopReason(item.messageStop.stopReason);
 					if (output.stopReason === "error") {
@@ -253,6 +255,8 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 				}
 			}
 
+			for (const block of redactedChunks.keys()) finalizeRedacted(block, redactedChunks);
+
 			if (options.signal?.aborted) {
 				throw new Error("Request was aborted");
 			}
@@ -264,6 +268,7 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream", BedrockOpt
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (error) {
+			for (const block of redactedChunks.keys()) finalizeRedacted(block, redactedChunks);
 			for (const block of output.content) {
 				delete (block as Block).index;
 				// partialJson is only a streaming scratch buffer; never persist it.
@@ -382,6 +387,7 @@ function handleContentBlockDelta(
 	blocks: Block[],
 	output: AssistantMessage,
 	stream: AssistantMessageEventStream,
+	redactedChunks: Map<ThinkingContent, Uint8Array[]>,
 ): void {
 	const contentBlockIndex = event.contentBlockIndex!;
 	const delta = event.delta;
@@ -406,8 +412,18 @@ function handleContentBlockDelta(
 		block.arguments = parseStreamingJson(block.partialJson);
 		stream.push({ type: "toolcall_delta", contentIndex: index, delta: delta.toolUse.input || "", partial: output });
 	} else if (delta?.reasoningContent) {
-		let thinkingBlock = block;
+		let thinkingBlock: Block | undefined = block;
 		let thinkingIndex = index;
+		const reasoning = delta.reasoningContent;
+		// A reused index can carry another block without a stop. Signature fragments alone do not close it.
+		if (
+			thinkingBlock?.type === "thinking" &&
+			((reasoning.text !== undefined && (thinkingBlock.thinkingSignature || thinkingBlock.redacted)) ||
+				(reasoning.redactedContent !== undefined && thinkingBlock.thinkingSignature && !thinkingBlock.redacted))
+		) {
+			handleContentBlockStop({ contentBlockIndex }, blocks, output, stream, redactedChunks);
+			thinkingBlock = undefined;
+		}
 
 		if (!thinkingBlock) {
 			const newBlock: Block = { type: "thinking", thinking: "", thinkingSignature: "", index: contentBlockIndex };
@@ -418,6 +434,12 @@ function handleContentBlockDelta(
 		}
 
 		if (thinkingBlock?.type === "thinking") {
+			if (reasoning.redactedContent?.length) {
+				thinkingBlock.redacted = true;
+				const chunks = redactedChunks.get(thinkingBlock);
+				if (chunks) chunks.push(reasoning.redactedContent);
+				else redactedChunks.set(thinkingBlock, [reasoning.redactedContent]);
+			}
 			if (delta.reasoningContent.text) {
 				thinkingBlock.thinking += delta.reasoningContent.text;
 				stream.push({
@@ -450,11 +472,19 @@ function handleMetadata(
 	}
 }
 
+function finalizeRedacted(block: ThinkingContent, chunks: Map<ThinkingContent, Uint8Array[]>): void {
+	const bytes = chunks.get(block);
+	if (!bytes) return;
+	block.thinkingSignature = Buffer.concat(bytes).toString("base64");
+	chunks.delete(block);
+}
+
 function handleContentBlockStop(
 	event: ContentBlockStopEvent,
 	blocks: Block[],
 	output: AssistantMessage,
 	stream: AssistantMessageEventStream,
+	redactedChunks: Map<ThinkingContent, Uint8Array[]>,
 ): void {
 	const index = blocks.findIndex((b) => b.index === event.contentBlockIndex);
 	const block = blocks[index];
@@ -466,6 +496,7 @@ function handleContentBlockStop(
 			stream.push({ type: "text_end", contentIndex: index, content: block.text, partial: output });
 			break;
 		case "thinking":
+			finalizeRedacted(block, redactedChunks);
 			stream.push({ type: "thinking_end", contentIndex: index, content: block.thinking, partial: output });
 			break;
 		case "toolCall":
@@ -701,8 +732,17 @@ function convertMessages(
 								toolUse: { toolUseId: c.id, name: c.name, input: c.arguments },
 							});
 							break;
-						case "thinking":
-							if (c.thinking.trim().length === 0) continue;
+						case "thinking": {
+							const signature = c.thinkingSignature;
+							const canReplaySignature = supportsThinkingSignature(model) && Boolean(signature?.trim());
+							if (c.redacted) {
+								if (canReplaySignature && signature) {
+									const redactedContent = new Uint8Array(Buffer.from(signature, "base64"));
+									if (redactedContent.length) contentBlocks.push({ reasoningContent: { redactedContent } });
+								}
+								break;
+							}
+							if (!c.thinking.trim() && !canReplaySignature) continue;
 							// Only Anthropic models support the signature field in reasoningText.
 							// For other models, we omit the signature to avoid errors like:
 							// "This model doesn't support the reasoningContent.reasoningText.signature field"
@@ -730,6 +770,7 @@ function convertMessages(
 								});
 							}
 							break;
+						}
 						default:
 							throw new Error("Unknown assistant content type");
 					}

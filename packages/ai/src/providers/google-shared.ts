@@ -17,6 +17,7 @@ import type {
 	StopReason,
 	TextContent,
 	ThinkingBudgets,
+	ThinkingContent,
 	Tool,
 } from "../types.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
@@ -124,6 +125,18 @@ export function retainThoughtSignature(existing: string | undefined, incoming: s
 	return existing;
 }
 
+/** A signed visible part stands alone; thought fragments may arrive before or after their signature. */
+export function startsSignedPart(
+	block: TextContent | ThinkingContent,
+	part: Pick<Part, "thoughtSignature" | "text">,
+): boolean {
+	if (block.type === "text") return Boolean(block.textSignature || part.thoughtSignature);
+	return Boolean(
+		part.thoughtSignature &&
+			(!part.text || (block.thinkingSignature && block.thinkingSignature !== part.thoughtSignature)),
+	);
+}
+
 // Thought signatures must be base64 for Google APIs (TYPE_BYTES).
 const base64SignaturePattern = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -199,18 +212,18 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 
 			for (const block of msg.content) {
 				if (block.type === "text") {
-					if (!block.text || block.text.trim() === "") continue;
 					const thoughtSignature = resolveThoughtSignature(isSameProviderAndModel, block.textSignature);
+					if (!block.text.trim() && !thoughtSignature) continue;
 					parts.push({
 						text: sanitizeSurrogates(block.text),
 						...(thoughtSignature && { thoughtSignature }),
 					});
 				} else if (block.type === "thinking") {
-					if (!block.thinking || block.thinking.trim() === "") continue;
+					const thoughtSignature = resolveThoughtSignature(isSameProviderAndModel, block.thinkingSignature);
+					if (!block.thinking.trim() && !thoughtSignature) continue;
 					// Only keep as thinking block if same provider AND same model
 					// Otherwise convert to plain text (no tags to avoid model mimicking them)
 					if (isSameProviderAndModel) {
-						const thoughtSignature = resolveThoughtSignature(isSameProviderAndModel, block.thinkingSignature);
 						parts.push({
 							thought: true,
 							text: sanitizeSurrogates(block.thinking),
