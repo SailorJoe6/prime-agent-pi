@@ -317,6 +317,7 @@ export class AuthStorage {
 	private loadError: Error | null = null;
 	private errors: Error[] = [];
 	private changeListeners = new Set<() => void>();
+	private requestOAuthProviders = new Set<string>();
 
 	private constructor(
 		private storage: AuthStorageBackend,
@@ -694,22 +695,41 @@ export class AuthStorage {
 		return data as AuthStorageData;
 	}
 
-	/**
-	 * Reload credentials from storage.
-	 */
-	reload(): void {
+	private updatePassiveAuthData(data: AuthStorageData): void {
+		for (const provider of this.requestOAuthProviders) {
+			const selected = this.data[provider];
+			if (selected?.type !== "oauth") continue;
+			const current = data[provider];
+			if (current?.type !== "oauth" || !sameOAuthGrant(selected, current)) data[provider] = selected;
+		}
+		this.data = data;
+	}
+
+	/** Reload credentials from storage. Catalog reads do not reselect request accounts. */
+	reload(options?: { passive?: boolean }): void {
 		let content: string | undefined;
 		try {
 			this.storage.withLock((current) => {
 				content = current;
 				return { result: undefined };
 			});
-			this.data = this.parseStorageData(content);
+			const data = this.parseStorageData(content);
+			if (options?.passive) this.updatePassiveAuthData(data);
+			else this.data = data;
 			this.loadError = null;
 		} catch (error) {
 			this.loadError = error as Error;
 			this.recordError(error);
 		}
+	}
+
+	/** Apply an explicit change for just this provider in the consuming session. */
+	reloadProvider(provider: string): void {
+		const credential = this.storage.withLock((current) => ({ result: this.parseStorageData(current)[provider] }));
+		if (credential) this.data[provider] = credential;
+		else delete this.data[provider];
+		this.loadError = null;
+		this.clearStaleAuthSource(provider, "stored");
 	}
 
 	private persistProviderChange(provider: string, credential: AuthCredential | undefined): void {
@@ -1053,7 +1073,7 @@ export class AuthStorage {
 			if (selected && (cred?.type !== "oauth" || !sameOAuthGrant(selected, cred))) {
 				throw new OAuthAccountChangedError();
 			}
-			if (!selected) this.data = currentData;
+			if (!selected) this.updatePassiveAuthData(currentData);
 			this.loadError = null;
 			if (cred?.type !== "oauth") {
 				return { result: null };
@@ -1085,7 +1105,7 @@ export class AuthStorage {
 				throw new OAuthAccountChangedError();
 			}
 			const merged: AuthStorageData = { ...currentData, [providerId]: updated };
-			if (!selected) this.data = merged;
+			if (!selected) this.updatePassiveAuthData(merged);
 			this.loadError = null;
 			return {
 				result: { apiKey: refreshed.apiKey, newCredentials: updated },
@@ -1134,7 +1154,10 @@ export class AuthStorage {
 		}
 
 		const selected = this.data[providerId];
-		const liveOAuth = options?.liveOAuth && selected?.type === "oauth" ? selected : undefined;
+		const liveOAuth =
+			selected?.type === "oauth" && (options?.liveOAuth || this.requestOAuthProviders.has(providerId))
+				? selected
+				: undefined;
 		if (liveOAuth && this.storage.readSnapshot) this.readSameAccountOAuth(providerId, liveOAuth);
 		const cred = this.data[providerId];
 
@@ -1167,6 +1190,7 @@ export class AuthStorage {
 				if (!provider) {
 					return {};
 				}
+				if (options?.liveOAuth) this.requestOAuthProviders.add(providerId);
 				// Lock refreshes so concurrent instances cannot race on the credential file.
 				const needsRefresh = Date.now() >= cred.expires;
 
@@ -1187,7 +1211,7 @@ export class AuthStorage {
 						this.recordError(error);
 						// A peer may have refreshed successfully; reload before treating this refresh as failed.
 						if (liveOAuth) this.readSameAccountOAuth(providerId, liveOAuth);
-						else this.reload();
+						else this.reload({ passive: true });
 						const updatedCred = this.data[providerId];
 
 						if (
@@ -1266,7 +1290,7 @@ export class AuthStorage {
 				data[PRIME_INFERENCE_PROVIDER_ID] = credential;
 				return { result: data, next: JSON.stringify(data, null, 2) };
 			});
-			this.data = data;
+			this.updatePassiveAuthData(data);
 			this.loadError = null;
 		} catch (error) {
 			this.recordError(error);

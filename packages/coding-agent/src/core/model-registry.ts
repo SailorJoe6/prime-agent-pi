@@ -465,7 +465,7 @@ export class ModelRegistry {
 
 		// Credentials may have been written by another process (e.g. the UI
 		// process saving a login while the session lives in the daemon).
-		this.authStorage.reload();
+		this.authStorage.reload({ passive: true });
 		const teamId = this.authStorage.getProviderHeaders(PRIME_INFERENCE_PROVIDER_ID)?.["X-Prime-Team-ID"];
 		// Direct refreshes must preserve same-team stale recovery, but invalidate changed auth immediately.
 		if (

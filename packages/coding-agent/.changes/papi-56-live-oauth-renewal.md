@@ -1,1 +1,2 @@
-- Fixed model requests to pick up renewed OAuth credentials for the selected account without restarting the session.
+- Fixed model requests to pick up renewed OAuth credentials without switching accounts during model discovery.
+- Fixed attached sessions to apply explicit provider sign-in and sign-out without reloading the session.
