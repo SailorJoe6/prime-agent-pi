@@ -1,0 +1,1 @@
+- Fixed OpenAI-compatible gateway usage totals to honor positive reported cost instead of catalog estimates.

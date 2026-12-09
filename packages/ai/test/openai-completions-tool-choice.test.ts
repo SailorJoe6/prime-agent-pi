@@ -1652,6 +1652,48 @@ describe("openai-completions service tier", () => {
 	});
 });
 
+describe("openai-completions compatible gateway cost (#3758)", () => {
+	it.each([
+		{ reportedCost: 0.0012, expectedTotal: 0.0012 },
+		{ reportedCost: undefined, expectedTotal: 0.00015 },
+		{ reportedCost: 0, expectedTotal: 0.00015 },
+	])("settles reported cost $reportedCost with matching components", async ({ reportedCost, expectedTotal }) => {
+		const model: Model<"openai-completions"> = {
+			...getFixtureModel<"openai-completions">("openai", "gpt-4o-mini")!,
+			api: "openai-completions",
+			provider: "test-gateway",
+			baseUrl: "https://gateway.example.invalid/v1",
+			cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+		};
+		mockState.chunks = [
+			{ choices: [{ delta: { content: "Hi" }, finish_reason: "stop" }] },
+			{
+				choices: [],
+				usage: {
+					prompt_tokens: 100,
+					completion_tokens: 50,
+					prompt_tokens_details: { cached_tokens: 0 },
+					completion_tokens_details: { reasoning_tokens: 0 },
+					...(reportedCost === undefined ? {} : { cost: reportedCost }),
+				},
+			},
+		];
+		try {
+			const response = await streamSimple(
+				model,
+				{ messages: [{ role: "user", content: "Hi", timestamp: Date.now() }] },
+				{ apiKey: "test" },
+			).result();
+			expect(response.stopReason, response.errorMessage).toBe("stop");
+			const { input, output, cacheRead, cacheWrite, total } = response.usage.cost;
+			expect(total).toBeCloseTo(expectedTotal, 10);
+			expect(input + output + cacheRead + cacheWrite).toBeCloseTo(expectedTotal, 10);
+		} finally {
+			mockState.chunks = undefined;
+		}
+	});
+});
+
 describe("OpenRouter reasoning metadata", () => {
 	function supportedLevels(thinkingLevelMap: Model<"openai-completions">["thinkingLevelMap"]) {
 		return getSupportedThinkingLevels({ reasoning: true, thinkingLevelMap } as Model<"openai-completions">);

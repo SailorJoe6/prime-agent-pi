@@ -1240,11 +1240,9 @@ function parseChunkUsage(
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
 	calculateCost(model, usage, cacheWriteCost === undefined ? undefined : { cacheWrite: cacheWriteCost });
-	// OpenRouter reports billing truth in usage, already priced by the endpoint
-	// and service tier that served the request
-	// (https://openrouter.ai/docs/api-reference/overview). Trust it over the
-	// catalog-rate estimate, scaling the component breakdown to match.
-	const reportedCost = model.provider === "openrouter" ? openRouterReportedCost(rawUsage) : undefined;
+	// Prefer the gateway's reported cost to the catalog estimate when available.
+	const reportedCost =
+		model.provider === "openrouter" ? openRouterReportedCost(rawUsage) : positiveReportedCost(rawUsage.cost);
 	if (reportedCost !== undefined) {
 		if (usage.cost.total > 0) {
 			const scale = reportedCost / usage.cost.total;
@@ -1264,6 +1262,10 @@ function parseChunkUsage(
 	return usage;
 }
 
+function positiveReportedCost(cost: number | undefined): number | undefined {
+	return typeof cost === "number" && cost > 0 ? cost : undefined;
+}
+
 /**
  * The user's real spend for an OpenRouter request, or undefined to keep the
  * catalog estimate. usage.cost only carries what OpenRouter charged the
@@ -1277,7 +1279,7 @@ function openRouterReportedCost(rawUsage: {
 	is_byok?: boolean;
 	cost_details?: { upstream_inference_cost?: number };
 }): number | undefined {
-	const credits = typeof rawUsage.cost === "number" && rawUsage.cost > 0 ? rawUsage.cost : undefined;
+	const credits = positiveReportedCost(rawUsage.cost);
 	if (rawUsage.is_byok === true) {
 		const upstream = rawUsage.cost_details?.upstream_inference_cost;
 		return typeof upstream === "number" && upstream > 0 ? upstream + (credits ?? 0) : undefined;
