@@ -608,12 +608,33 @@ describe("AgentSession compaction", () => {
 	});
 
 	it.each([
-		{ thresholdPercent: 50, inputTokens: 6_000, reserveTokens: 1_000, compacted: true },
-		{ thresholdPercent: 95, inputTokens: 6_000, reserveTokens: 1_000, compacted: false },
-		{ thresholdPercent: 100, inputTokens: 11_000, reserveTokens: 5_000, compacted: true },
+		{
+			thresholdPercent: 50,
+			inputTokens: 12_000,
+			reserveTokens: 1_000,
+			lower: 10_000,
+			upper: 19_000,
+			compacted: true,
+		},
+		{
+			thresholdPercent: 95,
+			inputTokens: 12_000,
+			reserveTokens: 1_000,
+			lower: 10_000,
+			upper: 19_000,
+			compacted: false,
+		},
+		{
+			thresholdPercent: 100,
+			inputTokens: 16_000,
+			reserveTokens: 5_000,
+			lower: 15_000,
+			upper: 20_000,
+			compacted: true,
+		},
 	])(
 		"PAPI-15: applies $thresholdPercent percent with $reserveTokens output headroom after a response",
-		async ({ thresholdPercent, inputTokens, reserveTokens, compacted }) => {
+		async ({ thresholdPercent, inputTokens, reserveTokens, lower, upper, compacted }) => {
 			const harness = await createHarness({
 				models: [{ id: "faux-1", contextWindow: 20_000 }],
 				settings: { compaction: { thresholdPercent, reserveTokens, keepRecentTokens: 1 } },
@@ -628,6 +649,14 @@ describe("AgentSession compaction", () => {
 
 			await harness.session.prompt("first");
 			await harness.session.prompt("x".repeat(inputTokens * 4));
+
+			const response = harness
+				.eventsOfType("message_end")
+				.map((event) => event.message)
+				.find((message) => message.role === "assistant" && getMessageText(message) === "second response");
+			if (response?.role !== "assistant") throw new Error("Expected the second assistant response");
+			expect(response.usage.totalTokens).toBeGreaterThan(lower);
+			expect(response.usage.totalTokens).toBeLessThan(upper);
 
 			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(
 				compacted ? ["threshold"] : [],

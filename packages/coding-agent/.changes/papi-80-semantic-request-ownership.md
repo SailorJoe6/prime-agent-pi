@@ -1,0 +1,3 @@
+- Fixed side questions being recorded in the main session and child requests carrying the parent’s request ID.
+- Fixed returning from untouched empty root sessions while preserving prior navigation, named sessions, local drafts, pending next-turn context, and registered cron or heartbeat work.
+- Fixed losing pending next-turn context when leaving and reopening an otherwise empty session.

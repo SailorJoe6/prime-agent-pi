@@ -654,6 +654,34 @@ describe("wrapStreamFnWithSemanticEdges", () => {
 		expect(headers[MODEL_REQUEST_ID_HEADER]).toBe(recorder.lastTurnRequestId);
 	});
 
+	it("PAPI-19 hashes and sends the same serving prompt", () => {
+		const recorder = recorderIn("serving-prompt.jsonl");
+		const observed: Array<string | undefined> = [];
+		const sent: Array<string | undefined> = [];
+		let systemPrompt = "first serving prompt";
+		const wrapped = wrapStreamFnWithSemanticEdges(
+			(_model, request) => {
+				sent.push(request.systemPrompt);
+				return createAssistantMessageEventStream();
+			},
+			recorder,
+			(request) => observed.push(request.systemPrompt),
+			(_model, request) => ({ ...request, systemPrompt }),
+		);
+		wrapped(model, context, undefined);
+		const firstId = recorder.lastTurnRequestId;
+		expect(firstId).toBeDefined();
+		recorder.prepareTurnRetry();
+		wrapped(model, context, undefined);
+		expect(recorder.lastTurnRequestId).toBe(firstId);
+		recorder.prepareTurnRetry();
+		systemPrompt = "second serving prompt";
+		wrapped(model, context, undefined);
+		expect(recorder.lastTurnRequestId).not.toBe(firstId);
+		expect(sent).toEqual(["first serving prompt", "first serving prompt", "second serving prompt"]);
+		expect(observed).toEqual(sent);
+	});
+
 	it("memoizes the tools digest by element identity across calls", () => {
 		const recorder = recorderIn("tools-memo.jsonl");
 		const wrapped = wrapStreamFnWithSemanticEdges(() => createAssistantMessageEventStream(), recorder);

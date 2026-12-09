@@ -9,6 +9,7 @@ import {
 	DAEMON_COMMAND_PLANE,
 	DAEMON_COMMAND_TYPES,
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
+	DAEMON_MESSAGE_FIELD_COMPATIBILITY,
 	DAEMON_PROTOCOL_INFO,
 	DAEMON_SCHEMA_REVISION,
 	type DaemonCommand,
@@ -78,8 +79,17 @@ describe("daemon protocol helpers", () => {
 
 	it("PAPI-76 advertises optional saved metadata without changing the protocol floor", () => {
 		expect(DAEMON_PROTOCOL_INFO.version).toBe(7);
-		expect(DAEMON_SCHEMA_REVISION).toBe(36);
+		expect(DAEMON_SCHEMA_REVISION).toBe(37);
 		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("saved_deleted_child_cost");
+	});
+
+	it("PAPI-80 gates optional next-turn metadata without raising connection-state command admission", () => {
+		const field = DAEMON_MESSAGE_FIELD_COMPATIBILITY["connectionState.pendingNextTurnMessageCount"];
+		expect(field).toEqual({ minProtocol: 7, minSchemaRevision: 37, capability: "pending_next_turn_state" });
+		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("pending_next_turn_state");
+		expect(getDaemonCommandCompatibilities({ type: "get_connection_state", activeSessionId: "active-1" })).toEqual([
+			{ minProtocol: 7 },
+		]);
 	});
 
 	// One table for the static command-compatibility gates: protocol floor, schema revision,

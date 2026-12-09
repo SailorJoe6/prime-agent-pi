@@ -105,7 +105,7 @@ export interface Harness {
 	events: AgentSessionEvent[];
 	eventsOfType<T extends AgentSessionEvent["type"]>(type: T): Extract<AgentSessionEvent, { type: T }>[];
 	tempDir: string;
-	cleanup: () => void;
+	cleanup: (options?: { removeTempDir?: boolean }) => void;
 }
 
 function createTempDir(): string {
@@ -243,11 +243,11 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 			return events.filter((event): event is Extract<AgentSessionEvent, { type: T }> => event.type === type);
 		},
 		tempDir,
-		cleanup() {
+		cleanup(options = {}) {
 			session.dispose();
 			fauxProvider.unregister();
 			unregisterApiProviders(`provider:${model.provider}`);
-			if (existsSync(tempDir)) {
+			if ((options.removeTempDir ?? true) && existsSync(tempDir)) {
 				// Spawned fixture processes may still be flushing their final registry
 				// writes; retry briefly instead of failing the suite on ENOTEMPTY.
 				rmSync(tempDir, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });

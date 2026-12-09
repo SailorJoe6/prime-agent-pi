@@ -7,9 +7,19 @@ import { getSessionsDir } from "../src/config.js";
 import { type AgentCronJob, AgentCronJobStore, SESSION_SCHEDULED_JOBS_FILENAME } from "../src/core/cron-jobs.js";
 import { getSessionArtifactPathForFile, type SessionInfo } from "../src/core/session-manager.js";
 import { workerRosterEntryFromSummary } from "../src/modes/daemon/agent-roster.js";
-import { success } from "../src/modes/daemon/daemon-protocol.js";
+import {
+	DAEMON_DEFAULT_SERVER_CAPABILITIES,
+	DAEMON_PROTOCOL_INFO,
+	DAEMON_SCHEMA_ID,
+	DAEMON_SCHEMA_REVISION,
+	type DaemonOutbound,
+	type DaemonResponse,
+	failure,
+	success,
+} from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor, idleEvictionSweepIntervalMs } from "../src/modes/daemon/daemon-supervisor.js";
+import { DaemonWorkerProbeTimeoutError } from "../src/modes/daemon/daemon-worker-client.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
 interface WorkerFixture {
@@ -37,7 +47,10 @@ interface WorkerFixture {
 	snapshotCache?: Map<string, unknown>;
 	stopRevision?: number;
 	client?: {
-		request: ReturnType<typeof vi.fn>;
+		hello?: Extract<DaemonOutbound, { type: "daemon_hello" }>;
+		request: ReturnType<
+			typeof vi.fn<(command: { type: string; activeSessionId?: string }) => Promise<DaemonResponse>>
+		>;
 		requestWorker: ReturnType<typeof vi.fn>;
 		close: ReturnType<typeof vi.fn>;
 	};
@@ -73,6 +86,7 @@ interface SupervisorInternals {
 	socketPath: string;
 	defaultSessionConfig: { agentDir?: string; sessionDir?: string };
 	persistWorker(worker: WorkerFixture): void;
+	evictEmptySessionOnLastDetach(activeSessionId: string): Promise<void>;
 	stopWorkerUntracked(worker: WorkerFixture, removeDescriptor: boolean, force?: boolean): Promise<void>;
 	promoteOwnedWorker(client: object, worker: WorkerFixture): Promise<void>;
 	loadWorkerDescriptors(): void;
@@ -112,7 +126,27 @@ function makeSummary(id: string, now: number, overrides: Partial<SessionSummary>
 
 function makeWorker(id: string, summaries: SessionSummary[]): WorkerFixture {
 	const client = {
-		request: vi.fn(async () => success(undefined, "list", { sessions: summaries })),
+		hello: {
+			type: "daemon_hello" as const,
+			socketPath: "fixture.sock",
+			clientId: "fixture",
+			protocol: { ...DAEMON_PROTOCOL_INFO },
+			schemaId: DAEMON_SCHEMA_ID,
+			schemaRevision: DAEMON_SCHEMA_REVISION,
+			serverCapabilities: [...DAEMON_DEFAULT_SERVER_CAPABILITIES],
+		},
+		request: vi.fn(async (command: { type: string; activeSessionId?: string }) => {
+			if (command.type === "get_connection_state") {
+				const summary = summaries.find((entry) => (entry.activeSessionId ?? entry.id) === command.activeSessionId);
+				return success(undefined, "get_connection_state", {
+					activeSessionId: summary?.activeSessionId ?? summary?.id,
+					sessionId: summary?.sessionId,
+					sessionFile: summary?.sessionFile,
+					pendingNextTurnMessageCount: 0,
+				});
+			}
+			return success(undefined, "list", { sessions: summaries });
+		}),
 		requestWorker: vi.fn(),
 		close: vi.fn(),
 	};
@@ -524,6 +558,184 @@ describe("daemon supervisor empty-session eviction on detach", () => {
 	async function settle(): Promise<void> {
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
+
+	function deferred() {
+		let resolve!: () => void;
+		const promise = new Promise<void>((complete) => {
+			resolve = complete;
+		});
+		return { promise, resolve };
+	}
+
+	it.each([undefined, "/tmp/project/empty.jsonl"])(
+		"PAPI-80 still evicts a supported empty zero-count session with file=%s",
+		async (sessionFile) => {
+			const supervisor = makeSupervisor();
+			const summary = makeSummary("zero-root", Date.now(), { messageCount: 0, sessionFile });
+			const worker = makeWorker("zero", [summary]);
+			supervisor.workers.set("zero", worker);
+			seedSupervisorRoster(supervisor, worker);
+			await supervisor.evictEmptySessionOnLastDetach("zero-root");
+			expect(supervisor.workers.has("zero")).toBe(false);
+		},
+	);
+
+	it.each([
+		{ name: "pending context", patch: { pendingNextTurnMessageCount: 1 } },
+		{ name: "missing count", patch: { pendingNextTurnMessageCount: undefined } },
+		{ name: "null count", patch: { pendingNextTurnMessageCount: null } },
+		{ name: "string zero", patch: { pendingNextTurnMessageCount: "0" } },
+		{ name: "fractional count", patch: { pendingNextTurnMessageCount: 0.5 } },
+		{ name: "negative count", patch: { pendingNextTurnMessageCount: -1 } },
+		{ name: "unsafe count", patch: { pendingNextTurnMessageCount: Number.MAX_SAFE_INTEGER + 1 } },
+		{ name: "wrong active session", patch: { activeSessionId: "other-active" } },
+		{ name: "wrong durable session", patch: { sessionId: "other-durable" } },
+		{ name: "missing durable session", patch: { sessionId: undefined } },
+		{ name: "wrong file", patch: { sessionFile: "/tmp/project/other.jsonl" } },
+		{ name: "missing file", patch: { sessionFile: undefined } },
+	])("PAPI-80 retains an empty candidate with $name", async ({ patch }) => {
+		const supervisor = makeSupervisor();
+		const summary = makeSummary("keep-root", Date.now(), { messageCount: 0, sessionFile: "/tmp/project/keep.jsonl" });
+		const worker = makeWorker("keep", [summary]);
+		const client = worker.client!;
+		const original = client.request.getMockImplementation()!;
+		client.request.mockImplementation(async (command: { type: string; activeSessionId?: string }) =>
+			command.type === "get_connection_state"
+				? success(undefined, "get_connection_state", {
+						activeSessionId: summary.activeSessionId,
+						sessionId: summary.sessionId,
+						sessionFile: summary.sessionFile,
+						pendingNextTurnMessageCount: 0,
+						...patch,
+					})
+				: original(command),
+		);
+		supervisor.workers.set("keep", worker);
+		seedSupervisorRoster(supervisor, worker);
+		await supervisor.evictEmptySessionOnLastDetach("keep-root");
+		expect(supervisor.workers.get("keep")).toBe(worker);
+	});
+
+	it.each(["missing hello", "old protocol", "old schema", "missing capability"])(
+		"PAPI-80 declines optional empty eviction for %s",
+		async (variant) => {
+			const supervisor = makeSupervisor();
+			const worker = makeWorker("old", [makeSummary("old-root", Date.now(), { messageCount: 0 })]);
+			const client = worker.client!;
+			switch (variant) {
+				case "missing hello":
+					client.hello = undefined;
+					break;
+				case "old protocol":
+					client.hello!.protocol.version = 6;
+					break;
+				case "old schema":
+					client.hello!.schemaRevision = 36;
+					break;
+				case "missing capability":
+					client.hello!.serverCapabilities = client.hello!.serverCapabilities.filter(
+						(cap) => cap !== "pending_next_turn_state",
+					);
+					break;
+			}
+			supervisor.workers.set("old", worker);
+			seedSupervisorRoster(supervisor, worker);
+			await supervisor.evictEmptySessionOnLastDetach("old-root");
+			expect(supervisor.workers.get("old")).toBe(worker);
+		},
+	);
+
+	it.each(["failed response", "missing data", "wrong response command", "failed request", "timed-out request"])(
+		"PAPI-80 retains an empty candidate after a %s",
+		async (variant) => {
+			const supervisor = makeSupervisor();
+			const worker = makeWorker("unavailable", [makeSummary("unavailable-root", Date.now(), { messageCount: 0 })]);
+			const client = worker.client!;
+			const original = client.request.getMockImplementation()!;
+			client.request.mockImplementation(async (command: { type: string; activeSessionId?: string }) => {
+				if (command.type !== "get_connection_state") return original(command);
+				if (variant === "failed request") throw new Error("Worker request failed");
+				if (variant === "timed-out request") throw new DaemonWorkerProbeTimeoutError("Worker request timed out");
+				if (variant === "failed response") return failure(undefined, "get_connection_state", "Unavailable");
+				return success(undefined, variant === "missing data" ? "get_connection_state" : "list", undefined);
+			});
+			supervisor.workers.set("unavailable", worker);
+			seedSupervisorRoster(supervisor, worker);
+			await supervisor.evictEmptySessionOnLastDetach("unavailable-root");
+			expect(supervisor.workers.get("unavailable")).toBe(worker);
+		},
+	);
+
+	it.each([0, 1])("PAPI-80 checks every resident before whole-worker eviction (second count=%i)", async (count) => {
+		const supervisor = makeSupervisor();
+		const summaries = ["first-root", "second-root"].map((id) => makeSummary(id, Date.now(), { messageCount: 0 }));
+		const worker = makeWorker("multiple", summaries);
+		const client = worker.client!;
+		const original = client.request.getMockImplementation()!;
+		client.request.mockImplementation(async (command: { type: string; activeSessionId?: string }) => {
+			if (command.type !== "get_connection_state" || command.activeSessionId !== "second-root")
+				return original(command);
+			return success(undefined, "get_connection_state", {
+				activeSessionId: "second-root",
+				sessionId: summaries[1]!.sessionId,
+				pendingNextTurnMessageCount: count,
+			});
+		});
+		supervisor.workers.set("multiple", worker);
+		seedSupervisorRoster(supervisor, worker);
+		await supervisor.evictEmptySessionOnLastDetach("first-root");
+		expect(supervisor.workers.has("multiple")).toBe(count !== 0);
+	});
+
+	it.each(["client replacement", "worker replacement", "new resident", "roster change", "new attachment"])(
+		"PAPI-80 retains a candidate with %s during the pending-context read",
+		async (variant) => {
+			const supervisor = makeSupervisor();
+			const summary = makeSummary("stale-root", Date.now(), { messageCount: 0 });
+			const worker = makeWorker("stale", [summary]);
+			const client = worker.client!;
+			const original = client.request.getMockImplementation()!;
+			const entered = deferred();
+			const release = deferred();
+			client.request.mockImplementation(async (command: { type: string; activeSessionId?: string }) => {
+				if (command.type === "get_connection_state") {
+					entered.resolve();
+					await release.promise;
+				}
+				return original(command);
+			});
+			supervisor.workers.set("stale", worker);
+			seedSupervisorRoster(supervisor, worker);
+			const eviction = supervisor.evictEmptySessionOnLastDetach("stale-root");
+			try {
+				await entered.promise;
+				switch (variant) {
+					case "client replacement":
+						worker.client = makeWorker("replacement", [summary]).client;
+						break;
+					case "worker replacement":
+						supervisor.workers.set("stale", makeWorker("stale", [summary]));
+						break;
+					case "new resident":
+						supervisor.writeRosterEntry(
+							workerRosterEntryFromSummary(makeSummary("new-root", Date.now(), { messageCount: 0 })),
+							worker,
+						);
+						break;
+					case "roster change":
+						supervisor.writeRosterEntry(workerRosterEntryFromSummary({ ...summary, messageCount: 1 }), worker);
+						break;
+					case "new attachment":
+						supervisor.clients.add(makeDetachClient("late-viewer", ["stale-root"]));
+						break;
+				}
+			} finally {
+				release.resolve();
+				await eviction;
+			}
+			expect(supervisor.workers.has("stale")).toBe(true);
+		},
+	);
 
 	it("evicts only abandoned empty unnamed sessions, and only on the last detach", async () => {
 		const now = Date.parse("2026-08-01T12:00:00.000Z");

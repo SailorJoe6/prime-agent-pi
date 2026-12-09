@@ -353,6 +353,8 @@ export interface AgentConnectionState {
 	autoCompactionEnabled: boolean;
 	messageCount: number;
 	sessionActions: SessionActionSnapshot;
+	/** Fresh daemon metadata; absence is not evidence that next-turn context is empty. */
+	pendingNextTurnMessageCount?: number;
 	compactionCount: number;
 	goal: GoalState;
 	heartbeat?: AgentCronJob | null;
@@ -678,6 +680,10 @@ export interface AgentConnection {
 	onBeforeSessionInvalidate(listener: AgentConnectionBeforeSessionInvalidateListener): () => void;
 
 	getState(): Promise<AgentConnectionState>;
+	/** Fresh, fail-closed evidence for leaving an exact newly created ordinary root. */
+	isUntouchedEmptyDraft?(
+		expected: Required<Pick<AgentConnectionState, "sessionId" | "activeSessionId" | "sessionFile">>,
+	): Promise<boolean>;
 	getInitialSnapshot(): Promise<AgentConnectionSnapshot>;
 	/**
 	 * Replay session events the adapter deferred between attach and this call.

@@ -3,6 +3,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
 import {
 	DAEMON_PROTOCOL_INFO,
 	DAEMON_SCHEMA_REVISION,
@@ -45,6 +46,91 @@ function makeFakeEndpoint(hello: unknown = HELLO) {
 }
 
 describe("DaemonRoutedClient routing", () => {
+	it.each([
+		["new supervisor/new worker", 37, true, 37, true, 0, true],
+		["new supervisor/old worker", 37, true, 36, false, 0, false],
+		["old supervisor/new worker", 36, false, 37, true, 0, true],
+		["worker missing capability", 37, true, 37, false, 0, false],
+		["worker advertises capability below schema floor", 37, true, 36, true, 0, false],
+		["worker omits count", 37, true, 37, true, undefined, false],
+		["worker has pending context", 37, true, 37, true, 1, false],
+	] as const)(
+		"PAPI-80 uses the attached worker's own next-turn contract: %s",
+		async (_name, controlSchema, controlCap, workerSchema, workerCap, count, expected) => {
+			const endpoint = (schemaRevision: number, hasCount: boolean) => {
+				const value = makeFakeEndpoint({
+					...HELLO,
+					schemaRevision,
+					serverCapabilities: ["authoritative_child_roster", ...(hasCount ? ["pending_next_turn_state"] : [])],
+				});
+				const summary = {
+					id: "active-1",
+					activeSessionId: "active-1",
+					sessionId: "session-1",
+					sessionFile: "/tmp/session-1.jsonl",
+					cwd: "/tmp/project",
+					lifecycle: "draft",
+					messageCount: 0,
+					rlmDepth: 0,
+					isSessionActive: false,
+					isStreaming: false,
+					isCompacting: false,
+					hasRunningRlmChildren: false,
+					hasRegisteredCronJob: false,
+					hasRegisteredHeartbeat: false,
+					unfinishedActionCount: 0,
+				};
+				const data: Record<string, unknown> = {
+					attach: summary,
+					get_state: summary,
+					get_connection_state: {
+						...summary,
+						pendingNextTurnMessageCount: count,
+						heartbeat: null,
+						leafId: "leaf",
+						isBashRunning: false,
+						retryAttempt: 0,
+						sessionActions: { queuedCount: 0, steering: [], followUps: [] },
+					},
+					get_session_tree: {
+						leafId: "leaf",
+						flatNodes: ["model_change", "thinking_level_change", "service_tier_change", "session_state"].map(
+							(type, index) => ({ entry: { type, id: index === 3 ? "leaf" : String(index) } }),
+						),
+					},
+					get_messages: { messages: [] },
+					get_queue: { steering: [], followUp: [] },
+					cron_list: { jobs: [] },
+					get_rlm_children: { children: [], eventSequence: 0 },
+				};
+				value.client.request = async (command) => {
+					value.requests.push(command);
+					return { type: "response", command: command.type, success: true, data: data[command.type] };
+				};
+				return value;
+			};
+			const supervisor = endpoint(controlSchema, controlCap);
+			const direct = endpoint(workerSchema, workerCap);
+			const routed = new DaemonRoutedClient(
+				supervisor.client as never,
+				direct.client as unknown as DaemonWorkerClient,
+			);
+			const connection = await DaemonAgentConnection.attach(routed, "active-1");
+			try {
+				await expect(
+					connection.isUntouchedEmptyDraft({
+						activeSessionId: "active-1",
+						sessionId: "session-1",
+						sessionFile: "/tmp/session-1.jsonl",
+					}),
+				).resolves.toBe(expected);
+			} finally {
+				await connection.dispose();
+				routed.close();
+			}
+		},
+	);
+
 	it("routes only session-plane commands the worker's own hello serves to the direct socket", async () => {
 		const supervisor = makeFakeEndpoint();
 		const direct = makeFakeEndpoint({ ...HELLO, serverCapabilities: [] });

@@ -1143,6 +1143,7 @@ export interface InteractiveModeOptions {
 	onShutdown?: () => void | Promise<void>;
 	/** Allow returning from a full session to the agents view without stopping the daemon-owned agent. */
 	returnToAgentsView?: boolean;
+	newOrdinaryRoot?: Required<Pick<AgentConnectionState, "sessionId" | "activeSessionId" | "sessionFile">>;
 	/** Enter fullscreen regardless of the persisted fullscreen preference. */
 	forceFullscreen?: boolean;
 	/**
@@ -1163,6 +1164,7 @@ export interface InteractiveModeOptions {
 
 export interface InteractiveModeRunResult {
 	type: "agents_view" | "scoped_agents_view";
+	abandonedOrdinaryRoot?: boolean;
 	source: Pick<AgentConnectionState, "activeSessionId" | "sessionFile" | "sessionId" | "sessionName" | "cwd">;
 }
 
@@ -1263,6 +1265,7 @@ export class InteractiveMode {
 	private admitPendingStartupPrompts: (() => Promise<StartupPromptBarrierOutcome>) | undefined;
 	private agentsViewRequest: InteractiveModeRunResult["type"] | undefined;
 	private isReturningToAgentsView = false;
+	private abandonedOrdinaryRoot = false;
 	private loadingAnimation: Loader | undefined = undefined;
 	private workingMessage: string | undefined = undefined;
 	private workingVisible = true;
@@ -2146,6 +2149,7 @@ export class InteractiveMode {
 		const state = this.connectionState;
 		return {
 			type: this.agentsViewRequest ?? "agents_view",
+			...(this.abandonedOrdinaryRoot ? { abandonedOrdinaryRoot: true } : {}),
 			source: {
 				activeSessionId: state?.activeSessionId,
 				sessionFile: state?.sessionFile,
@@ -7661,6 +7665,26 @@ export class InteractiveMode {
 		// Keep startup's connection alive without blocking an explicit shutdown.
 		await this.initializationPromise?.catch(() => undefined);
 		if (this.isShuttingDown) return;
+		const expected = this.options.newOrdinaryRoot;
+		const connection = this.agentConnection;
+		const emptyClient = () =>
+			this.agentConnection === connection &&
+			this.connectionState?.sessionId === expected?.sessionId &&
+			this.connectionState?.activeSessionId === expected?.activeSessionId &&
+			this.connectionState?.sessionFile === expected?.sessionFile &&
+			this.editor.getText().length === 0 &&
+			this.pastedImages.size === 0 &&
+			!this.promptStashState.stash &&
+			!this.promptStashState.queuedStashes?.length &&
+			!this.pendingSubmittedPromptStash &&
+			!this.latestEditorPromptStash &&
+			this.inputSubmissionsPending === 0 &&
+			this.pendingPromptStashReleases.length === 0 &&
+			!this.admitPendingStartupPrompts;
+		if (request === "agents_view" && expected && connection.isUntouchedEmptyDraft && emptyClient()) {
+			this.abandonedOrdinaryRoot =
+				(await connection.isUntouchedEmptyDraft(expected).catch(() => false)) && emptyClient();
+		}
 		this.isShuttingDown = true;
 		this.stashDraftForAgentsView();
 		this.unregisterSignalHandlers();

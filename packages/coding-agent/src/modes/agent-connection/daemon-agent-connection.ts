@@ -23,6 +23,7 @@ import type { CustomMessage } from "../../core/messages.js";
 import type { RefinementResult } from "../../core/refinement/index.js";
 import type { DeleteSessionFileResult } from "../../core/session-file-actions.js";
 import { SessionAlreadyActiveError } from "../../core/session-lease.js";
+import { hasSessionUserContent } from "../../core/session-manager.js";
 import type { SessionStats } from "../../core/session-stats.js";
 import { AgentsViewRosterStore, STALE_ROSTER_DAEMON_MESSAGE } from "../agents-view/roster-store.js";
 import {
@@ -615,6 +616,149 @@ export class DaemonAgentConnection implements AgentConnection {
 			type: "get_connection_state",
 			activeSessionId: this.activeSessionId,
 		});
+	}
+
+	async isUntouchedEmptyDraft(
+		expected: Required<Pick<AgentConnectionState, "sessionId" | "activeSessionId" | "sessionFile">>,
+	): Promise<boolean> {
+		const revision = this.sessionRevision;
+		const matches = (state: AgentConnectionState) => {
+			const heartbeat = state.heartbeat;
+			const heartbeatIsClear =
+				heartbeat === null ||
+				(heartbeat?.activeSessionId === expected.activeSessionId &&
+					heartbeat.sessionId === expected.sessionId &&
+					heartbeat.sessionFile === expected.sessionFile &&
+					heartbeat.source === "heartbeat" &&
+					typeof heartbeat.id === "string" &&
+					heartbeat.id.length > 0 &&
+					typeof heartbeat.cwd === "string" &&
+					typeof heartbeat.prompt === "string" &&
+					typeof heartbeat.createdAt === "string" &&
+					typeof heartbeat.updatedAt === "string" &&
+					Number.isSafeInteger(heartbeat.runCount) &&
+					heartbeat.runCount >= 0 &&
+					typeof heartbeat.schedule?.expression === "string" &&
+					(heartbeat.schedule.kind === "once" ||
+						heartbeat.schedule.kind === "cron" ||
+						(heartbeat.schedule.kind === "interval" &&
+							typeof heartbeat.schedule.intervalMs === "number" &&
+							heartbeat.schedule.intervalMs > 0)) &&
+					(heartbeat.status === "completed" || heartbeat.status === "cancelled"));
+			return (
+				Number.isSafeInteger(state.pendingNextTurnMessageCount) &&
+				state.pendingNextTurnMessageCount === 0 &&
+				heartbeatIsClear &&
+				state.sessionId === expected.sessionId &&
+				state.activeSessionId === expected.activeSessionId &&
+				state.sessionFile === expected.sessionFile &&
+				state.messageCount === 0 &&
+				state.isStreaming === false &&
+				state.isCompacting === false &&
+				state.isBashRunning === false &&
+				state.retryAttempt === 0 &&
+				state.sessionActions?.queuedCount === 0 &&
+				!state.sessionActions.active
+			);
+		};
+		try {
+			const hello = this.client instanceof DaemonRoutedClient ? this.client.attachedSessionHello : this.client.hello;
+			if (
+				!hello ||
+				!meetsDaemonCommandCompatibility(
+					hello,
+					DAEMON_MESSAGE_FIELD_COMPATIBILITY["connectionState.pendingNextTurnMessageCount"],
+				)
+			)
+				return false;
+			if (this.disposed || this.activeSessionId !== expected.activeSessionId) return false;
+			const before = await this.requestData<AgentConnectionState>({
+				type: "get_connection_state",
+				activeSessionId: this.activeSessionId,
+			});
+			if (!matches(before)) return false;
+			const tree = await this.requestData<{
+				flatNodes: AgentConnectionSessionTreeFlatNode[];
+				leafId: string | null;
+			}>({
+				type: "get_session_tree",
+				activeSessionId: this.activeSessionId,
+			});
+			if (
+				!Array.isArray(tree.flatNodes) ||
+				tree.leafId !== before.leafId ||
+				(tree.leafId !== null && !tree.flatNodes.some((node) => node?.entry?.id === tree.leafId)) ||
+				!tree.flatNodes.every(
+					(node) =>
+						node?.entry &&
+						typeof node.entry.id === "string" &&
+						[
+							"model_change",
+							"thinking_level_change",
+							"service_tier_change",
+							"session_state",
+							"agent_status",
+							"git_state",
+							"child_usage_attributed",
+						].includes(node.entry.type),
+				) ||
+				hasSessionUserContent(tree.flatNodes.map((node) => node.entry))
+			)
+				return false;
+			const [queue, jobs, children] = await Promise.all([
+				this.getQueue(),
+				this.listCronJobs({ includeInactive: true }),
+				this.getRlmChildSnapshots(),
+			]);
+			if (
+				!Array.isArray(queue.steering) ||
+				queue.steering.length !== 0 ||
+				!Array.isArray(queue.followUp) ||
+				queue.followUp.length !== 0 ||
+				!Array.isArray(jobs) ||
+				jobs.some((job) => job.status !== "cancelled" && job.status !== "completed") ||
+				!Array.isArray(children) ||
+				children.length !== 0
+			)
+				return false;
+			const summary = await this.requestData<SessionSummary>({
+				type: "get_state",
+				activeSessionId: this.activeSessionId,
+			});
+			if (
+				summary.sessionId !== expected.sessionId ||
+				(summary.activeSessionId ?? summary.id) !== expected.activeSessionId ||
+				summary.sessionFile !== expected.sessionFile ||
+				summary.isSessionActive !== false ||
+				summary.unfinishedActionCount !== 0 ||
+				summary.hasRunningRlmChildren !== false ||
+				summary.hasRegisteredCronJob === true ||
+				summary.hasRegisteredHeartbeat === true ||
+				summary.rlmDepth !== 0 ||
+				summary.parentSessionPath ||
+				summary.rosterParentSessionPath
+			)
+				return false;
+			const finalJobs = await this.listCronJobs({ includeInactive: true });
+			if (
+				!Array.isArray(finalJobs) ||
+				finalJobs.some((job) => job.status !== "cancelled" && job.status !== "completed")
+			)
+				return false;
+			const after = await this.requestData<AgentConnectionState>({
+				type: "get_connection_state",
+				activeSessionId: this.activeSessionId,
+			});
+			return (
+				!this.disposed &&
+				revision === this.sessionRevision &&
+				this.activeSessionId === expected.activeSessionId &&
+				matches(after) &&
+				after.leafId === tree.leafId
+			);
+		} catch {
+			return false;
+		}
 	}
 
 	async getInitialSnapshot(options?: { recoverable?: boolean }): Promise<AgentConnectionSnapshot> {

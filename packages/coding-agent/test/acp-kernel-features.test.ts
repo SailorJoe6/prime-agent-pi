@@ -230,14 +230,15 @@ print(json.dumps({
 		});
 		const manager = await provisioner.ensure();
 
-		// The kernel venv is shared across test files. If a concurrently running
-		// file rebuilt it without this skill, say so plainly rather than failing
-		// later with an opaque AttributeError on the stub object.
-		const available = await manager.execute("import json; print(json.dumps({'kind': type(agent_message).__name__}))");
+		// Surface the existing skill import error before calling an unavailable placeholder.
+		const available = await manager.execute(
+			"import json; print(json.dumps({'kind': type(agent_message).__name__, 'error': getattr(agent_message, '_prime_agent_import_error', None)}))",
+		);
 		expect(available.status, why(available)).toBe("ok");
+		const availability = JSON.parse(available.stdout.trim());
 		expect(
-			JSON.parse(available.stdout.trim()).kind,
-			"agent_message skill was not installed into the shared kernel venv",
+			availability.kind,
+			availability.error ?? "agent_message skill was not installed into the shared kernel venv",
 		).not.toBe("_PrimeAgentUnavailableSkill");
 
 		const result = await manager.execute(`

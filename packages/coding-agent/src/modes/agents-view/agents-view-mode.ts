@@ -167,6 +167,10 @@ export type AgentsViewRunResult =
 	| {
 			type: "open";
 			summary: SessionSummary;
+			ordinaryRootReturn?: Pick<
+				AgentsViewPersistentState,
+				"selectedRowIdentity" | "selectedSessionKey" | "backSession" | "pendingExpandedAncestorSessionIds"
+			>;
 			/** Row restored after chat closes; differs from summary only for an unattachable-child fallback. */
 			selection?: SessionSummary;
 			expandedAncestorSessionIds?: string[];
@@ -702,6 +706,20 @@ async function runAgentsViewLoop(
 				startupNotice: combineAgentsViewStartupNotices(result.statusMessage, openStartupNotice),
 				verbose: options.verbose,
 				returnToAgentsView: true,
+				...(result.ordinaryRootReturn &&
+				opened.summary.sessionId === result.summary.sessionId &&
+				opened.summary.sessionFile &&
+				opened.summary.sessionFile === result.summary.sessionFile &&
+				(opened.summary.activeSessionId ?? opened.summary.id) ===
+					(result.summary.activeSessionId ?? result.summary.id)
+					? {
+							newOrdinaryRoot: {
+								sessionId: opened.summary.sessionId,
+								sessionFile: opened.summary.sessionFile,
+								activeSessionId: opened.summary.activeSessionId ?? opened.summary.id,
+							},
+						}
+					: {}),
 				forceFullscreen: true,
 				// The agents view renders the global notices itself, so suppress them in-session.
 				agentsViewOwnsStartupNotices: true,
@@ -716,6 +734,15 @@ async function runAgentsViewLoop(
 					...source,
 					id: source.activeSessionId ?? opened.summary.id,
 				};
+				if (
+					interactiveResult.type === "agents_view" &&
+					interactiveResult.abandonedOrdinaryRoot &&
+					result.ordinaryRootReturn &&
+					returnedSession.sessionId === result.summary.sessionId
+				) {
+					Object.assign(persistentState, result.ordinaryRootReturn);
+					continue;
+				}
 				// Preserve an unattachable child's selection while its parent chat was open.
 				if (selection.sessionId === result.summary.sessionId) {
 					persistentState.selectedRowIdentity = getSummaryIdentity(returnedSession);
@@ -2128,6 +2155,15 @@ export class AgentsViewMode implements Component, Focusable {
 		if (this.creatingNewSession || this.stopped) return false;
 		this.creatingNewSession = true;
 		const rosterParentSession = this.scopeRootSummary?.sessionFile;
+		const ordinaryRootReturn =
+			!rosterParentSession && !this.scopeKey
+				? {
+						selectedRowIdentity: this.persistentState.selectedRowIdentity,
+						selectedSessionKey: this.persistentState.selectedSessionKey,
+						backSession: this.persistentState.backSession,
+						pendingExpandedAncestorSessionIds: this.persistentState.pendingExpandedAncestorSessionIds,
+					}
+				: undefined;
 		try {
 			const client = await this.connectDedicatedClient();
 			try {
@@ -2151,7 +2187,7 @@ export class AgentsViewMode implements Component, Focusable {
 				// A previous search can hide the new row when Back restores this scope.
 				if (rosterParentSession) this.persistentState.query = "";
 				this.selectSummary(created);
-				this.finish({ type: "open", summary: created });
+				this.finish({ type: "open", summary: created, ordinaryRootReturn });
 				return true;
 			} finally {
 				client.close();
