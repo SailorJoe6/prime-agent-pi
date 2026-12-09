@@ -1,10 +1,10 @@
 ---
 id: PAPI-190
 title: Verify send steering and follow-up flags reach their intended queues
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T10:34:00Z'
+updated_date: '2026-12-09T10:35:00Z'
 labels: []
 milestone: m-3
 dependencies: []
