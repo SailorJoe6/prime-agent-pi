@@ -16,8 +16,8 @@ suffix. Joe directed the current identity to **`0.10.2.5`**, encoded internally 
 - The accepted baseline counter is **3**, as published in
   [`pi-v0.10.0.3`](https://github.com/SailorJoe6/prime-agent-pi/releases/tag/pi-v0.10.0.3).
   That number alone does not establish three independently verified fix entries.
-- The two PAPI-80 product categories below advance the carried counter **3 → 5**.
-  They were **new in published `0.10.1`** and are **carried forward in the
+- The two additional PAPI-80 product repair categories below advance the carried counter **3 → 5**.
+  Those specific additional repairs were **new in published `0.10.1`** and are **carried forward in the
   `0.10.2.5` source**, not newly added a second time. No individual ordering of
   those categories into revision 4 versus 5 is asserted.
 - [`pi-v0.10.1`](https://github.com/SailorJoe6/prime-agent-pi/releases/tag/pi-v0.10.1)
@@ -27,13 +27,26 @@ suffix. Joe directed the current identity to **`0.10.2.5`**, encoded internally 
 - Test-fixture, CI-placement and qualification-environment repairs are not
   automatically additional Pi-only product-fix increments.
 
-The entries below are the verified initial inventory, **not a claim that the
+The entries below are a minimum useful verified inventory, **not a claim that the
 historical inventory or baseline-counter mapping is complete**. Carry-forward
 means the behavior is retained in the release source; use the actual
 [Releases](https://github.com/SailorJoe6/prime-agent-pi/releases) and each release's
 qualification evidence to determine published and tested status.
 
-## Verified fixes
+## Verified product fixes
+
+The bounded provenance review reconciled **198 commits** from
+`7d442aafa985f9342134fac16c2ef41f03fb45c1` through
+`e64c50608e3e5c51d23cfc40c5acab46071e4147` by task/change group. It inspected
+production deltas, native task references and the
+[upstream feature inventory](upstream-feature-inventory.md). Local means a locally
+identified or authored repair, not exhaustive proof that no analogous upstream
+defect ever existed. Historical backfill does not renumber Joe's accepted counter;
+a discovered commit or ledger group is not an independently assigned revision ID.
+
+These behaviors are retained in the merged `0.10.2.5` source. Qualification of the
+final release commit and packages remains separate and pending; source retention
+is not a claim that `0.10.2.5` is published or that its new packages were tested.
 
 ### `saved-session-cwd` — restore the saved project directory
 
@@ -53,9 +66,57 @@ the supervisor must not persist its own legacy directory as the saved session's.
   `agent-session-config.test.ts`, `daemon-supervisor-monitor.test.ts` and
   `daemon-supervisor-process.test.ts`; the legacy release records preserve their
   actual positive and unpatched negative-control results.
-- **Current status:** retained in the prepared `0.10.2.5` merge source; candidate
-  commit and qualification are pending. Its exact slot in the accepted baseline
-  counter 3 remains unverified.
+- **Current status:** retained in the merged `0.10.2.5` source; final release
+  qualification is pending. Its exact slot in the accepted baseline counter 3
+  remains unverified.
+
+### `source-launcher-symlinks` — launch through symlinks
+
+Source launches work through absolute or relative symlinks, including a
+`prime-agent` command found on `PATH`. The launcher resolves its script's real
+path before locating the checkout instead of treating the symlink directory as
+that checkout.
+
+- **Introducing source:** [984583321c445a40db1e2ecd6b2c1b740466e7db](https://github.com/SailorJoe6/prime-agent-pi/commit/984583321c445a40db1e2ecd6b2c1b740466e7db).
+- **First published:** `pi-v0.10.0.3`; retained through `pi-v0.10.1` and the
+  merged `0.10.2.5` source, with final release qualification pending.
+- **Evidence:** [launcher](../prime-agent.sh),
+  [change fragment](../packages/coding-agent/.changes/source-launcher-symlink.md),
+  and [direct/absolute/relative-chain regression coverage](../packages/coding-agent/test/source-launcher.test.ts).
+- **Origin limit:** local launcher-defect repair established by the bounded
+  source/task record; upstream-equivalent absence was not exhaustively audited.
+
+### `rlm-finalization-settlement` — settle after a child cleanup error
+
+RLM quiescence no longer hangs when terminal child finalization throws. Resolve
+the run's settlement in `finally` and log unexpected cleanup failures, rather
+than leaving waiters blocked by that failure.
+
+- **Introducing source:** [a3eadae403320eaa13e91ec2295bd58ad005e32d](https://github.com/SailorJoe6/prime-agent-pi/commit/a3eadae403320eaa13e91ec2295bd58ad005e32d).
+- **First published:** `pi-v0.10.0.3`; retained through `pi-v0.10.1` and the
+  merged `0.10.2.5` source, with final release qualification pending.
+- **Evidence:** non-deletion finalization in
+  [agent-session.ts](../packages/coding-agent/src/core/agent-session.ts) and
+  PAPI-2's source-identified TypeScript path.
+- **Origin and causation limits:** local settlement hardening, not an upstream
+  Rust patch port. Adjacent upstream reports do not prove the same defect, and
+  the cause of the historical October 27–28 wedge remains unproven.
+
+### `deferred-factory-boot` — retain deferred Python startup
+
+Installing the factory API no longer breaks deferred Python kernel startup.
+Keep `asyncio` behind type-checking and deferred event creation instead of
+constructing an `asyncio.Event` while importing the runtime package.
+
+- **Introducing source:** [d33d0444e5889310ce6119f0073adee593af265e](https://github.com/SailorJoe6/prime-agent-pi/commit/d33d0444e5889310ce6119f0073adee593af265e).
+- **First published:** `pi-v0.10.0.3`; retained through `pi-v0.10.1` and the
+  merged `0.10.2.5` source, with final release qualification pending.
+- **Evidence:** [factory.py](../prime-agent-runtime/src/rlm/factory.py) and
+  PAPI-68's diagnosis of the eager import introduced while adapting PAPI-13's
+  factory API to retained Pi boot deferral.
+- **Classification:** the upstream factory feature itself is not a Pi-only
+  fix. Daemon-reservation and HarnessState fixture repairs in the same source
+  commit are not additional product fixes.
 
 ### `semantic-request-ownership` — keep side questions and child requests separate
 
@@ -65,15 +126,20 @@ prompt transformation inside the semantic wrapper so compaction and request
 records describe the request actually served, rather than a different outer
 prompt representation.
 
-- **Introduced by PAPI-80:** [`3d44c7d32d142efc39134cc469f132907be44cd4`](https://github.com/SailorJoe6/prime-agent-pi/commit/3d44c7d32d142efc39134cc469f132907be44cd4).
-- **First published:** `pi-v0.10.1`, source
-  `e64c50608e3e5c51d23cfc40c5acab46071e4147`.
+- **Earlier related repair:** [`b375361bd13dbe749662abc8f3f2cb383f070c4b`](https://github.com/SailorJoe6/prime-agent-pi/commit/b375361bd13dbe749662abc8f3f2cb383f070c4b),
+  first published in `pi-v0.10.0.3`, moved failover context observation inside
+  the semantic wrapper so later wrappers could unwrap the real inner stream.
+- **Additional PAPI-80 repair:** [`3d44c7d32d142efc39134cc469f132907be44cd4`](https://github.com/SailorJoe6/prime-agent-pi/commit/3d44c7d32d142efc39134cc469f132907be44cd4)
+  moved serving-model prompt transformation inside that wrapper. This specific
+  additional repair was first published in `pi-v0.10.1`, source
+  `e64c50608e3e5c51d23cfc40c5acab46071e4147`; the whole repair family did not
+  first appear in `0.10.1`.
 - **Evidence:** [changelog fragment](../packages/coding-agent/.changes/papi-80-semantic-request-ownership.md),
   [session behavior](../packages/coding-agent/src/core/agent-session.ts),
   [semantic wrapper](../packages/coding-agent/src/core/semantic-edges.ts), and
   [session records](../packages/coding-agent/src/core/session-manager.ts).
-- **Current status:** retained in the prepared `0.10.2.5` merge source; candidate
-  commit and qualification are pending. This is one of the two product categories
+- **Current status:** retained in the merged `0.10.2.5` source; final release
+  qualification is pending. The additional PAPI-80 repair is one of the two categories
   in the directed counter change 3 → 5, not a new `0.10.2.5` fix.
 
 ### `daemon-client-pending-context` — preserve queued context without reviving abandoned roots
@@ -93,9 +159,44 @@ legitimate return anchors instead of treating all empty sessions as disposable.
   [agents view](../packages/coding-agent/src/modes/agents-view/agents-view-mode.ts),
   [interactive mode](../packages/coding-agent/src/modes/interactive/interactive-mode.ts),
   and the [native daemon/client regression suite](../packages/coding-agent/test/suite/regressions/4685-daemon-client-modes.test.ts).
-- **Current status:** retained in the prepared `0.10.2.5` merge source; candidate
-  commit and qualification are pending. This is the other product category in
+- **Current status:** retained in the merged `0.10.2.5` source; final release
+  qualification is pending. This is the other product category in
   the directed counter change 3 → 5, not newly added again.
+
+## Pi distribution and release repairs
+
+These four groups are local distribution/runtime or release-infrastructure
+repairs, not additional upstream-parity fixes or newly added agent features.
+All first appear in the supplied published history at `pi-v0.10.0.3`, are retained
+through `pi-v0.10.1`, and remain in the merged `0.10.2.5` source. Final release
+qualification is pending. Historical backfill does not assign new revision slots.
+
+### `pi-version-identity-and-encoding`
+
+Source and packaged `--version` and update checks use the public Pi identity.
+Archives and install/update/rollback validation use its matching npm-valid
+encoding. Legacy Node package staging clears copied Pi identity instead of
+misidentifying the staged package. Sources: [`aecda18720c481e448c2b37ac6fa673af238787b`](https://github.com/SailorJoe6/prime-agent-pi/commit/aecda18720c481e448c2b37ac6fa673af238787b), [`7bc6f29f691cda22c32e283d707b2e22df641795`](https://github.com/SailorJoe6/prime-agent-pi/commit/7bc6f29f691cda22c32e283d707b2e22df641795) and [`169f689b6e147b66cd84ddc911907d4c29b3ccf3`](https://github.com/SailorJoe6/prime-agent-pi/commit/169f689b6e147b66cd84ddc911907d4c29b3ccf3).
+
+### `pi-update-compatibility-and-repair`
+
+Preview preference remains readable after rollback to legacy Pi. Same-tag repair
+recognizes missing Pi metadata instead of accepting a damaged installed target.
+Source: [`a8b6aa3338f1863121aafd9ef895e0e8b737c419`](https://github.com/SailorJoe6/prime-agent-pi/commit/a8b6aa3338f1863121aafd9ef895e0e8b737c419). The broader tagged-update capability is a feature, not another
+fix entry.
+
+### `pi-discovery-asset-digests`
+
+Release discovery rejects installer or archive SHA-256 values that conflict with
+the tagged manifest when GitHub supplies digests. Source: [`bd8bf6337eedf41c629157ddf84dc906ba0b13a4`](https://github.com/SailorJoe6/prime-agent-pi/commit/bd8bf6337eedf41c629157ddf84dc906ba0b13a4), developed
+within PAPI-61. This is a Pi release-discovery validation repair, not upstream
+parity work.
+
+### `publication-parity-identity`
+
+The release decision rejects mismatched or duplicate upstream parity identities
+in stable notes and evidence. Source: [`dd59f93b8d4d60ba248fe3eb46421d53517d05b9`](https://github.com/SailorJoe6/prime-agent-pi/commit/dd59f93b8d4d60ba248fe3eb46421d53517d05b9). This is release-infrastructure
+correctness, not an end-user agent fix.
 
 ## Upstream parity and unresolved historical classification
 
@@ -105,6 +206,16 @@ bullets into seven Pi-only fixes. The accepted `0.10.2` parity source is
 `05dde4284efe809ce6f90f1853debd0cc13d67d2`, targeting released upstream
 `ea9d9602ec0938d9e454e8963107cd85af1565c6`; that is upstream-parity provenance,
 not an additional Pi-only fix count.
+
+PAPI-5's configured Codex discovery/launch is an upstream-registry/runtime
+adaptation, not an independently Pi-only whole commit. Its provider-family search
+and failed-auth-refresh review corrections remain mixed-origin subcases. PAPI-9's
+bounded stream-tail behavior is an upstream adaptation; its local Unicode
+accounting corrections remain an unresolved subcase, not grounds to classify the
+whole commit as Pi-only. Other local review corrections within upstream-parity
+tasks remain grouped with those tasks unless a distinct source/origin case
+establishes an independent repair. Distribution features, release bumps, merges,
+documentation and test/CI repairs are not independent product fixes.
 
 The remaining baseline-counter mapping and classification of other historical
 downstream changes are unresolved until their actual patches, tasks and release
