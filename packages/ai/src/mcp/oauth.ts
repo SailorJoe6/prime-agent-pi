@@ -211,6 +211,13 @@ async function jsonMetadata(response: Response, url: string): Promise<unknown> {
 	}
 }
 
+function matchesProtectedResourceIssuer(advertised: string, reported: string): boolean {
+	if (advertised === reported) return true;
+	const [shorter, longer] = advertised.length < reported.length ? [advertised, reported] : [reported, advertised];
+	// Match only an added path slash, not a slash in the query or fragment.
+	return !shorter.endsWith("/") && !/[?#]/.test(shorter) && longer === `${shorter}/`;
+}
+
 function authorizationServerMetadata(value: unknown, issuer: string, requireExactIssuer: boolean): AuthServerMetadata {
 	if (!value || typeof value !== "object") throw new Error(`Authorization server metadata for ${issuer} is invalid`);
 	// SDK-standard structural validation (RFC 8414): required endpoints and types.
@@ -221,7 +228,7 @@ function authorizationServerMetadata(value: unknown, issuer: string, requireExac
 		throw new Error(`Authorization server metadata for ${issuer} is invalid`);
 	}
 	if (requireExactIssuer) {
-		if (metadata.issuer !== issuer) {
+		if (!matchesProtectedResourceIssuer(issuer, metadata.issuer)) {
 			throw new Error(`Authorization server metadata issuer does not exactly match ${issuer}`);
 		}
 	} else {

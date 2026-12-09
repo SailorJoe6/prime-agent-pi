@@ -1,0 +1,1 @@
+- Fixed MCP OAuth login when the advertised issuer and its metadata differ only by one trailing slash.

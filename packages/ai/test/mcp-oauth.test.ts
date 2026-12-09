@@ -194,6 +194,68 @@ describe.sequential("MCP OAuth provider", () => {
 		expect(provider.usesCallbackServer).toBe(true);
 	});
 
+	it.each([
+		["exact", "https://issuer.test/tenant", "https://issuer.test/tenant", true],
+		["root metadata slash", "https://issuer.test", "https://issuer.test/", true],
+		["root advertised slash", "https://issuer.test/", "https://issuer.test", true],
+		["tenant metadata slash", "https://issuer.test/tenant", "https://issuer.test/tenant/", true],
+		["tenant advertised slash", "https://issuer.test/tenant/", "https://issuer.test/tenant", true],
+		["different origin", "https://issuer.test/tenant", "https://other.test/tenant/", false],
+		["different path", "https://issuer.test/tenant", "https://issuer.test/other/", false],
+		["different query", "https://issuer.test/tenant", "https://issuer.test/tenant/?view=example/", false],
+		["extra slash", "https://issuer.test/tenant/", "https://issuer.test/tenant//", false],
+	])("PAPI-81: validates protected-resource issuer at login (%s)", async (_case, issuer, metadataIssuer, accepted) => {
+		const metadataUrl = `https://issuer.test/.well-known/oauth-authorization-server${new URL(issuer).pathname.replace(/\/$/, "")}`;
+		const authorization = "https://issuer.test/authorize";
+		const exchange = "https://issuer.test/exchange";
+		const exchangeResource = vi.fn();
+		const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+			const url = urlOf(input);
+			if (url === RESOURCE) return new Response("", { status: 401 });
+			if (url === PLANE_PRM_URL) {
+				return jsonResponse({ resource: RESOURCE, authorization_servers: [issuer, "https://alternate.test"] });
+			}
+			if (url === metadataUrl) {
+				return jsonResponse({
+					issuer: metadataIssuer,
+					authorization_endpoint: authorization,
+					token_endpoint: exchange,
+					response_types_supported: ["code"],
+				});
+			}
+			if (url === exchange) {
+				exchangeResource(new URLSearchParams(String(init?.body)).get("resource"));
+				return jsonResponse(tokenResponse("fixture-access"));
+			}
+			return new Response("", { status: 404 });
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		const provider = createMcpOAuthProvider({ server: "fixture", url: RESOURCE, clientId: "fixture-client" });
+		if (accepted) {
+			const { creds, authUrl } = await loginWithManualCode(provider);
+			const url = new URL(authUrl);
+			expect(`${url.origin}${url.pathname}`).toBe(authorization);
+			expect(url.searchParams.get("resource")).toBe(RESOURCE);
+			expect(exchangeResource).toHaveBeenCalledExactlyOnceWith(RESOURCE);
+			expect(creds).toMatchObject({
+				access: "fixture-access",
+				clientId: "fixture-client",
+				endpoint: RESOURCE,
+				issuer,
+				resource: RESOURCE,
+				audienceMode: "exact",
+				tokenEndpoint: exchange,
+			});
+		} else {
+			await expect(loginWithManualCode(provider)).rejects.toThrow(/Could not discover OAuth metadata/);
+			expect(createCallbackServer).not.toHaveBeenCalled();
+			expect(exchangeResource).not.toHaveBeenCalled();
+			expect(fetchMock.mock.calls.map(([input]) => urlOf(input))).not.toContain(
+				"https://alternate.test/.well-known/oauth-authorization-server",
+			);
+		}
+	});
+
 	it("discovers Plane protected-resource metadata and its external pathful issuer", async () => {
 		const fetchMock = vi.fn(async (input: unknown, init?: RequestInit): Promise<Response> => {
 			const url = urlOf(input);
