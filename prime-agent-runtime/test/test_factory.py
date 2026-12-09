@@ -446,6 +446,105 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                             for run_id in run_ids:
                                 await rlm.factory.stop(run_id)
 
+    async def test_papi_65_python_state_routes_declared_outputs(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        (self.directory / "factory_fixture.py").write_text(
+            "import os\ndef count(inputs):\n"
+            "    assert os.getpid() != inputs['kernel_pid']\n"
+            "    return {'count': len(inputs['tags'])}\n"
+        )
+        spec = {"run": {"failure_policy": "fail_fast", "max_transitions": 4}, "nodes": [
+            {"id": "tag", "subagent": {"prompt": "Tag the items"},
+             "outputs": [{"name": "tags", "type": "json"}, {"name": "kernel_pid", "type": "json"}]},
+            {"id": "count", "python": {"import": "factory_fixture", "callable": "count"},
+             "inputs": [{"name": name, "type": "json", "from": f"tag.{name}"}
+                        for name in ("tags", "kernel_pid")],
+             "outputs": [{"name": "count", "type": "json"}]},
+            {"id": "report", "subagent": {"prompt": "Count: {count}"},
+             "inputs": [{"name": "count", "type": "json", "from": "count.count"}]},
+        ]}
+        rlm.harness.save_factory("tag-count", spec)
+        prompts = []
+        finished = asyncio.Event()
+
+        async def host(kind, data):
+            if kind == "factory.progress":
+                if data["kind"] in {"finished", "failed"}:
+                    finished.set()
+                return {}
+            if kind == "rlm.run":
+                prompts.append(data["prompt"])
+                return {"rlm_child_id": f"child-{len(prompts)}", "name": data["kwargs"]["name"],
+                        "session_dir": str(self.directory), "model": "fake"}
+            self.assertEqual(kind, "rlm.collect")
+            [child] = data["targets"]
+            answer = json.dumps({"tags": ["blue", "red"], "kernel_pid": os.getpid()})
+            return {"results": [{"rlm_child_id": child, "status": "done", "settled": True,
+                                 "factory_answer_preview": answer if child == "child-1" else "Done"}]}
+
+        original_cwd = Path.cwd()
+        self.addCleanup(os.chdir, original_cwd)
+        os.chdir(self.directory)
+        with patch("rlm.host_request", side_effect=host):
+            run_id = (await rlm.factory.run("tag-count"))["run_id"]
+            async with asyncio.timeout(3):
+                await finished.wait()
+            result = await rlm.factory.graph(run_id)
+        self.assertEqual(result["state"], "done", result.get("error"))
+        self.assertEqual(prompts, ["Tag the items", "Count: 2"])
+
+    async def test_papi_65_rejects_undeclared_python_output(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        (self.directory / "factory_fixture.py").write_text("def run(inputs):\n    return {'extra': 1}\n")
+        spec = {"run": {"failure_policy": "fail_fast"}, "nodes": [
+            {"id": "compute", "python": {"import": "factory_fixture", "callable": "run"}},
+        ]}
+        rlm.harness.save_factory("bad-output", spec)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.directory)
+        finished = asyncio.Event()
+
+        async def host(kind, data):
+            self.assertEqual(kind, "factory.progress")
+            if data["kind"] in {"failed", "finished"}:
+                finished.set()
+            return {}
+
+        with patch("rlm.host_request", side_effect=host):
+            run_id = (await rlm.factory.run("bad-output"))["run_id"]
+            async with asyncio.timeout(3):
+                await finished.wait()
+            result = await rlm.factory.graph(run_id)
+        self.assertEqual(result["state"], "error")
+        self.assertIn("exactly the declared output names", result["error"])
+
+    async def test_papi_65_stop_reaps_inflight_python_call(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        (self.directory / "factory_fixture.py").write_text("import time\ndef run(inputs):\n    time.sleep(30)\n    return {}\n")
+        spec = {"nodes": [
+            {"id": "compute", "python": {"import": "factory_fixture", "callable": "run"}},
+        ]}
+        rlm.harness.save_factory("stop-compute", spec)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.directory)
+        started = asyncio.get_running_loop().create_future()
+        launch = asyncio.create_subprocess_exec
+
+        async def observe_launch(*args, **kwargs):
+            proc = await launch(*args, **kwargs)
+            started.set_result(proc)
+            return proc
+
+        with patch("asyncio.create_subprocess_exec", side_effect=observe_launch):
+            run_id = (await rlm.factory.run("stop-compute"))["run_id"]
+            async with asyncio.timeout(3):
+                proc = await asyncio.shield(started)
+                self.assertEqual((await rlm.factory.graph(run_id))["active_nodes"], ["compute"])
+                result = await rlm.factory.stop(run_id)
+        self.assertEqual(result["state"], "stopped")
+        self.assertIsNotNone(proc.returncode)
+        self.assertEqual((await rlm.factory.graph(run_id))["active_nodes"], [])
+
     async def test_papi_13_declared_ports_bind_released_preview_and_named_json(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
         spec = self.text_dag("fixture")
@@ -462,6 +561,8 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
         for full, expected in (
             (answer, f'Text: {answer}\nShape: {{"color": "red", "count": 2}}\n\n## Inputs\n- shade: null\n'),
             (cut, None),
+            ('Report complete. {"shape":[1,2],"shade":false}',
+             'Text: Report complete. {"shape":[1,2],"shade":false}\nShape: [1, 2]\n\n## Inputs\n- shade: false\n'),
             ('{"shape":[1,2],"shade":false}', 'Text: {"shape":[1,2],"shade":false}\nShape: [1, 2]\n\n## Inputs\n- shade: false\n'),
             ('```json\n{"shape":[]}\n```', None),
             (None, None),

@@ -301,7 +301,11 @@ export interface FactoryRunGraph {
 	spec_id: string;
 	name: string | null;
 	state: string;
-	machine: { order: string[]; transitions: { from: string | string[]; to: string }[] };
+	machine: {
+		order: string[];
+		states?: { id: string; python?: { import: string; callable: string } }[];
+		transitions: { from: string | string[]; to: string }[];
+	};
 	active_nodes: string[];
 }
 

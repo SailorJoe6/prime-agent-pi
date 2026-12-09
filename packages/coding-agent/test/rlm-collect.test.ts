@@ -126,11 +126,11 @@ describe("rlm.collect typed fan-in", () => {
 		expect(entry.error).toBeUndefined();
 	});
 
-	it("PAPI-13 collects only the settled leading factory preview for an exact child ID", async () => {
+	it("PAPI-65 collects long factory text without compacting it, for an exact child ID", async () => {
 		session = makeSession();
-		const prefix = "child answer: [task from parent] Heading ";
-		const letters = "𐐷".repeat(157 - Array.from(prefix).length);
-		const prompt = `Heading<block>${letters}\n\t${"example ".repeat(70)}Final line.`;
+		const letters = "𐐷".repeat(9_000);
+		const body = `\t${letters}\n\n{"count":2}`;
+		const prompt = `Heading<block>${body}`;
 		const first = await session.runRlmChild(prompt, { name: "worker-a" });
 		const other = await session.runRlmChild("different answer", { name: "worker-b" });
 		// biome-ignore lint/complexity/useLiteralKeys: Bracket access exercises the private kernel RPC without exporting it.
@@ -140,16 +140,55 @@ describe("rlm.collect typed fan-in", () => {
 			timeout_ms: 10_000,
 			include_factory_preview: true,
 		});
-		expect(result).toMatchObject({
-			results: [
-				{ rlm_child_id: first.rlm_child_id, settled: true, factory_answer_preview: `${prefix}${letters}...` },
-			],
-		});
+		expect(result).toMatchObject({ results: [{ rlm_child_id: first.rlm_child_id, settled: true }] });
+		const entries = result.results as { factory_answer_preview?: string }[];
+		expect(entries[0].factory_answer_preview?.endsWith(`Heading\n${body}`)).toBe(true);
 		const regular = await session.collectRlmChildren([first.rlm_child_id, other.rlm_child_id], 10_000);
 		expect(regular.results.map((entry) => entry.factory_answer_preview)).toEqual([undefined, undefined]);
-		expect(regular.results[0].answer_preview).toContain("Final line.");
+		expect(regular.results[0].answer_preview).toContain('{"count":2}');
 		await expect(handler({ targets: ["worker-a"], include_factory_preview: true })).rejects.toThrow("exact child ID");
 		await expect(handler({ include_factory_preview: true })).rejects.toThrow("exact child ID");
+	});
+
+	it("PAPI-65 collects an ordinary factory settlement without waking the parent", async () => {
+		session = makeSession();
+		// biome-ignore lint/complexity/useLiteralKeys: Exercise the native kernel host handler.
+		const handlers = session["_createKernelHostHandlers"]();
+		const factory = await handlers["rlm.run"]({
+			prompt: "make a label",
+			factory_child: true,
+			kwargs: { name: "label" },
+		});
+		const result = await session.collectRlmChildren([String(factory.rlm_child_id)], 10_000);
+		expect(result.results[0]).toMatchObject({ status: "done", settled: true });
+		const notices = () =>
+			session?.messages.filter(
+				(message) => message.role === "custom" && message.customType === "rlm_child_terminal_notice",
+			);
+		expect(notices()).toEqual([]);
+
+		let resolveNotice!: () => void;
+		const notice = new Promise<void>((resolve) => {
+			resolveNotice = resolve;
+		});
+		const unsubscribe = session.subscribe((event) => {
+			if (
+				event.type === "message_start" &&
+				event.message.role === "custom" &&
+				event.message.customType === "rlm_child_terminal_notice"
+			) {
+				resolveNotice();
+			}
+		});
+		try {
+			const ordinary = await session.runRlmChild("make a label", { name: "ordinary" });
+			await notice;
+			expect(notices()).toEqual([
+				expect.objectContaining({ details: expect.objectContaining({ childId: ordinary.rlm_child_id }) }),
+			]);
+		} finally {
+			unsubscribe();
+		}
 	});
 
 	it("collects every direct child when no targets are given and only the selected child when targeted", async () => {

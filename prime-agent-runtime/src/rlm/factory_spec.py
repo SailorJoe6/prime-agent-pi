@@ -188,7 +188,18 @@ def _validate_state_fields(
         )
 
     subagent = state.get("subagent")
-    if _is_nonempty_str(subagent):
+    if "python" in state:
+        target = state["python"]
+        if "subagent" in state:
+            errors.append(f"{noun} {ref} cannot declare both python and subagent")
+        if (not isinstance(target, dict) or set(target) != {"import", "callable"}
+                or not isinstance(target["import"], str)
+                or not all(part.isidentifier() for part in target["import"].split("."))
+                or not isinstance(target["callable"], str) or not target["callable"].isidentifier()):
+            errors.append(f"{noun} {ref} python requires a module import and callable name")
+        if is_resident or state.get("foreach") is not None:
+            errors.append(f"{noun} {ref} python cannot be resident or use foreach")
+    elif _is_nonempty_str(subagent):
         pass  # Harness subagent entry id or title; resolved at run time.
     elif isinstance(subagent, dict):
         if not isinstance(subagent.get("prompt"), str) or not subagent.get("prompt").strip():
@@ -381,7 +392,7 @@ def validate_factory_machine(machine: Any) -> list[str]:
 
     Returns a list of human-readable error sentences; an empty list means
     the machine is valid. Rules: states are 1..1024 with unique slug ids and
-    at least one entry state; every state requires a subagent and entry
+    at least one entry state; every state requires a subagent or Python callable and entry
     states declare only optional inputs; resident states declare no outputs, foreach,
     or outgoing transitions; wait blocks are rejected (the watch host
     handlers arrive with the communication series); transitions reference
@@ -632,7 +643,7 @@ def compile_factory_dag(dag: Any) -> tuple[dict[str, Any] | None, list[str]]:
     for node in nodes:
         edges = _effective_dag_edges(node)
         state: dict[str, Any] = {"id": node["id"], "entry": not edges, "max_entries": STATE_MAX_ENTRIES_DEFAULT}
-        for key in ("subagent", "lifecycle", "budget_ms", "retries", "failure_policy", "inputs", "outputs", "foreach"):
+        for key in ("subagent", "python", "lifecycle", "budget_ms", "retries", "failure_policy", "inputs", "outputs", "foreach"):
             if key in node:
                 state[key] = copy.deepcopy(node[key])
         machine["states"].append(state)

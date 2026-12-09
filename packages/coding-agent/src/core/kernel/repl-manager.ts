@@ -237,6 +237,17 @@ function isFactoryRunGraph(value: unknown): value is FactoryRunGraph {
 		isRecord(value.machine) &&
 		Array.isArray(value.machine.order) &&
 		value.machine.order.every((node) => typeof node === "string") &&
+		(value.machine.states === undefined ||
+			(Array.isArray(value.machine.states) &&
+				value.machine.states.every(
+					(state) =>
+						isRecord(state) &&
+						typeof state.id === "string" &&
+						(state.python === undefined ||
+							(isRecord(state.python) &&
+								typeof state.python.import === "string" &&
+								typeof state.python.callable === "string")),
+				))) &&
 		Array.isArray(value.machine.transitions) &&
 		value.machine.transitions.every(
 			(edge) =>

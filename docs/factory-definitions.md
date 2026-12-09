@@ -172,17 +172,26 @@ The same API works through the injected `rlm` object and after plain
 implementation helpers. A running machine continues admitting child prompts
 between parent turns; another parent turn is not needed to deliver them.
 
-`run` returns before the children finish. Factory outputs bind from the exact
-child's settled answer preview, not its full reply or the public `rlm.collect`
-preview. The factory separates text blocks, collapses whitespace to single spaces,
-and limits each child's preview to 160 Unicode characters, including `...` when
-truncated.
-Keep structured replies short: truncation can remove a JSON port or make the
-preview invalid JSON. Each JSON port uses the last fenced `json` object with
-its key, or falls back to parsing the whole preview as an object. A JSON
-`null` is a value. Text ports receive the preview itself. Live graph nodes
-show their latest settled `answer_preview` when available; `watch(...,
-compact=True)` omits it.
+`run` returns before the states finish. Ordinary factory child settlements do
+not wake the parent; use the factory graph to follow individual states. Outputs
+bind from the exact child's settled answer, separate from the public
+`rlm.collect` preview. The factory preserves whitespace and captures up to
+65,536 Unicode characters per child. JSON ports use the last fenced `json`
+object with the declared key, a whole-answer object, or a trailing bare object.
+Truncating an object can prevent binding. JSON `null` is a value. Text ports
+receive the captured answer. `watch(..., compact=True)` omits answer previews.
+
+A task state can declare `python: {"import": "local_counts", "callable": "count"}`
+instead of `subagent`, in either machine or DAG form. The callable receives one
+dict of declared inputs and returns a dict with exactly the declared output keys.
+Text ports require strings; JSON ports carry JSON values. Python states use a
+parallel slot but do not spawn an agent session. They cannot be resident or use
+`foreach`. The diagram labels them `(py local_counts.count)`.
+
+Use only trusted local modules importable from the kernel's working directory or
+Python environment. The call runs in a short-lived subprocess with local user
+permissions. It is not a sandbox and must not run untrusted code.
+
 In an explicit machine, mark starting states with `entry: true`. A
 single-source transition can test settled output, for example:
 

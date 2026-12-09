@@ -1469,30 +1469,22 @@ function rlmActivityStaleMs(
 	return staleMs >= RLM_CHILD_STALE_ACTIVITY_THRESHOLD_MS ? staleMs : undefined;
 }
 
-// Match the released factory's leading, whitespace-compacted preview, not the Pi roster tail.
+// Keep whitespace intact for declared text and JSON ports. The roster preview stays separate.
 function factoryAnswerPreview(message: AssistantMessage | undefined): string | undefined {
-	const cap = 160;
-	const prefix: string[] = [];
-	let space = false;
+	const cap = 65_536;
+	const blocks: string[] = [];
 	for (const block of message?.content ?? []) {
-		if (block.type !== "text") continue;
-		space = prefix.length > 0; // Released worker joins text blocks before compaction.
-		for (const char of block.text) {
-			if (/\p{White_Space}/u.test(char)) {
-				space = prefix.length > 0;
-				continue;
-			}
-			if (space) prefix.push(" ");
-			prefix.push(char);
-			space = false;
-			if (prefix.length > cap)
-				return `${prefix
-					.slice(0, cap - 3)
-					.join("")
-					.replace(/ +$/, "")}...`;
-		}
+		if (block.type === "text") blocks.push(block.text);
 	}
-	return prefix.join("") || undefined;
+	const answer = blocks.join("\n");
+	let count = 0;
+	let offset = 0;
+	for (const char of answer) {
+		if (count === cap) return answer.slice(0, offset);
+		count++;
+		offset += char.length;
+	}
+	return answer || undefined;
 }
 
 function readAssistantText(message: AssistantMessage): string {

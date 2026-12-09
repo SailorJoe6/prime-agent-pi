@@ -1,0 +1,2 @@
+- Added trusted Python callable states to factory machines and labeled them in the diagram.
+- Fixed factory output binding for longer child replies and trailing bare JSON.

@@ -9,6 +9,9 @@ import copy
 import json
 import os
 import re
+import signal
+import sys
+import tempfile
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 from . import factory_spec as schema
+from .bash import _child_env, _signal_group
 from .harness import HarnessState, _agent_dir, _strip_scope_prefix
 from .machine_library import select_factory
 
@@ -49,7 +53,7 @@ FACTORY_DISABLED_MESSAGE = (
     'the factory is disabled; set factory.enabled to true in your agent settings.json'
 )
 
-FACTORY_HELP = """Factory definitions describe named graphs of agent states.
+FACTORY_HELP = """Factory definitions describe named graphs of agent and trusted Python states.
 Save a definition with rlm.harness.save_factory(name, spec). Use states and
 transitions, or use nodes for a DAG. Mark machine entry states with entry=true.
 Transitions can join multiple sources or guard a single source's output.
@@ -142,8 +146,10 @@ def _machine_structure(machine: dict[str, Any]) -> dict[str, Any]:
             "retries": state.get("retries", schema.NODE_RETRIES_DEFAULT),
             "failure_policy": state.get("failure_policy", run["failure_policy"]),
         }
-        subagent = state["subagent"]
-        if isinstance(subagent, str):
+        subagent = state.get("subagent")
+        if "python" in state:
+            row["python"] = copy.deepcopy(state["python"])
+        elif isinstance(subagent, str):
             row["subagent"] = subagent
         else:
             if subagent.get("name"):
@@ -173,6 +179,8 @@ class _Entry:
     answers: list[str] = field(init=False)
     remaining: int = field(init=False)
     failed: bool = False
+    python_inputs: dict[str, Any] | None = None
+    python_outputs: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
         self.remaining = len(self.prompts)
@@ -201,6 +209,7 @@ class _Run:
     answer_previews: dict[str, str] = field(default_factory=dict)
     last_fired: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=10))
     active: dict[int, tuple[str, RLMSpawnHandle]] = field(default_factory=dict)
+    python_tasks: dict[asyncio.Task[dict[str, str]], str] = field(default_factory=dict)
     ready: deque[str] = field(default_factory=deque)
     pending: deque[tuple[_Entry, int, int]] = field(default_factory=deque)
     worker: asyncio.Task[list[str]] | None = None
@@ -217,12 +226,83 @@ class _Run:
 _FENCED_JSON_RE = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL)
 
 
+def _terminal_json_object(answer: str) -> str | None:
+    """The bare JSON object that terminates the answer, if one does.
+
+    A string-aware balanced-brace scan walks the answer's top-level object
+    spans (braces inside string literals never count); the terminal object
+    is the last balanced span that only benign residue -- whitespace or
+    punctuation such as fence fragments, dashes, or dots, never letters,
+    digits, quotes, or more brackets -- follows. That is the settle shape
+    the strict fence contract rejected: a JSON tail emitted as plain text
+    after prose, an unclosed fence, or a dirty tail. Prose is never JSON
+    syntax: quotes outside an object do not open strings, and a brace in
+    prose only opens a candidate where it starts a string key -- so a
+    settle that mentions a block or leaves a quote open still finds its
+    terminal object. An object followed by prose or by a later incomplete
+    emit stays non-terminal -- the whole-answer fallback and the
+    truncation error own those cases -- an unterminated candidate owns the
+    tail (a truncated emit never binds), and the output-name check applies
+    to this candidate exactly as to a fence.
+    """
+    length = len(answer)
+    last: tuple[int, int] | None = None
+    index = 0
+    while index < length:
+        if answer[index] != "{":
+            index += 1
+            continue
+        # a candidate opens only where its brace starts a string key; a
+        # stray brace in prose is not syntax and hides nothing
+        cursor = index + 1
+        while cursor < length and answer[cursor].isspace():
+            cursor += 1
+        if cursor == length or answer[cursor] != '"':
+            index += 1
+            continue
+        depth = 1
+        in_string = False
+        escaped = False
+        while cursor < length:
+            char = answer[cursor]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    last = (index, cursor + 1)
+                    cursor += 1
+                    break
+            cursor += 1
+        if depth:
+            # an unterminated candidate is a truncated emit: it owns the
+            # tail, so nothing later binds
+            return None
+        index = cursor
+    if last is None:
+        return None
+    if any(char.isalnum() or char in "\"'{}[]\\" for char in answer[last[1] :]):
+        return None
+    return answer[last[0] : last[1]]
+
+
 def _capture_outputs(answer: str, ports: list[dict[str, Any]]) -> dict[str, str]:
     outputs = {port["name"]: answer for port in ports if port["type"] == "text" and answer}
     remaining = {port["name"] for port in ports if port["type"] == "json"}
     if not remaining:
         return outputs
     candidates = [*reversed(_FENCED_JSON_RE.findall(answer)), answer.strip()]
+    if (tail := _terminal_json_object(answer)) is not None:
+        candidates.append(tail)
     for candidate in candidates:
         try:
             parsed = json.loads(candidate)
@@ -332,6 +412,84 @@ def _render_prompt(template: str, values: dict[str, str]) -> str:
     return prompt + ("\n\n## Inputs\n" + "".join(extra) if extra else "")
 
 
+_PYTHON_RUNNER = """
+import contextlib
+import importlib
+import json
+import os
+import sys
+
+sys.path.insert(0, os.getcwd())
+inputs = json.load(sys.stdin)
+with contextlib.redirect_stdout(sys.stderr):
+    result = getattr(importlib.import_module(sys.argv[1]), sys.argv[2])(inputs)
+json.dump(result, sys.stdout, allow_nan=False)
+"""
+
+
+def _python_inputs(state: dict[str, Any], outputs: dict[str, dict[str, str]]) -> dict[str, Any]:
+    inputs = {}
+    for port in state.get("inputs") or []:
+        source, _, output = port["from"].partition(".")
+        value = outputs.get(source, {}).get(output)
+        if value is None and not port.get("optional"):
+            raise ValueError(f"missing {port['type']} output {port['from']!r}")
+        inputs[port["name"]] = json.loads(value) if value is not None and port["type"] == "json" else value
+    return inputs
+
+
+async def _call_python(state: dict[str, Any], inputs: dict[str, Any], limit_ms: int) -> dict[str, str]:
+    target = state["python"]
+    env = {key: value for key, value in _child_env().items() if not key.startswith("RLM_")}
+    with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        stdin.write(json.dumps(inputs, allow_nan=False).encode("utf-8"))
+        stdin.seek(0)
+        launch = asyncio.create_task(asyncio.create_subprocess_exec(
+            sys.executable, "-I", "-c", _PYTHON_RUNNER, target["import"], target["callable"],
+            stdin=stdin, stdout=stdout, stderr=stderr, env=env, start_new_session=os.name == "posix",
+        ))
+        proc = None
+        try:
+            # Cancellation during spawn still owns the newly created process.
+            proc = await asyncio.shield(launch)
+            try:
+                async with asyncio.timeout(limit_ms / 1000):
+                    await proc.wait()
+            except TimeoutError as exc:
+                raise ValueError(f"Python state exceeded its {limit_ms}ms time limit") from exc
+        finally:
+            if proc is None and not launch.cancelled() and not launch.done():
+                proc = await launch
+            elif proc is None and not launch.cancelled() and launch.exception() is None:
+                proc = launch.result()
+            if proc is not None:
+                if os.name == "posix":
+                    _signal_group(proc.pid, signal.SIGKILL)
+                elif proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                await proc.wait()
+        if proc.returncode:
+            stderr.seek(0, os.SEEK_END)
+            stderr.seek(max(0, stderr.tell() - 2000))
+            detail = stderr.read().decode("utf-8", "replace").strip()
+            raise ValueError(f"Python state exited with code {proc.returncode}: {detail}")
+        stdout.seek(0)
+        values = json.load(stdout)
+    declared = {port["name"]: port["type"] for port in state.get("outputs") or []}
+    if not isinstance(values, dict) or values.keys() != declared.keys():
+        raise ValueError("Python state must return a dict with exactly the declared output names")
+    captured = {}
+    for name, kind in declared.items():
+        value = values[name]
+        if kind == "text" and not isinstance(value, str):
+            raise ValueError(f"Python state output {name!r} must be text")
+        captured[name] = value if kind == "text" else json.dumps(value, allow_nan=False)
+    return captured
+
+
 def _entry_prompts(state: dict[str, Any], outputs: dict[str, dict[str, str]]) -> list[str]:
     bindings: dict[str, str] = {}
     foreach = state.get("foreach")
@@ -381,6 +539,8 @@ def _prepare_machine(spec: dict[str, Any], harness: HarnessState) -> tuple[list[
 
     for state in states:
         key = state["id"]
+        if "python" in state:
+            continue
         subagent = state["subagent"]
         if isinstance(subagent, str):
             entry = harness.get("subagent", subagent)
@@ -461,7 +621,7 @@ class FactoryRuns:
 
     @staticmethod
     def _is_live(run: _Run) -> bool:
-        return run.state in ("running", "paused", "stopping") or bool(run.active)
+        return run.state in ("running", "paused", "stopping") or bool(run.active or run.python_tasks)
 
     def live_graphs(self) -> list[dict[str, Any]]:
         return [self.graph(run.run_id, compact=True) for run in self._runs.values() if self._is_live(run)]
@@ -478,7 +638,7 @@ class FactoryRuns:
     def graph(self, run_id: str, *, compact: bool = False) -> dict[str, Any]:
         run = self._require_run(run_id)
         return {**self.status(run_id, compact=compact), "machine": copy.deepcopy(run.machine),
-                "active_nodes": list(dict.fromkeys(key for key, _ in run.active.values())),
+                "active_nodes": list(dict.fromkeys([*(key for key, _ in run.active.values()), *run.python_tasks.values()])),
                 "last_fired": copy.deepcopy(list(run.last_fired)),
                 "elapsed_ms": int(1000 * (monotonic() - run.started_at))}
 
@@ -516,6 +676,8 @@ class FactoryRuns:
             run.state = "stopping"
             run.pause_reason = None
             run.pause_released.set()
+            for task in run.python_tasks:
+                task.cancel()
             run.notify()
             assert run.worker is not None
             # The worker owns in-flight admission and fail-fast retirement.
@@ -637,6 +799,7 @@ class FactoryRuns:
         latest: dict[str, int] = {}
         retire = False
         polls: dict[int, asyncio.Task[tuple[RLMChildResult, float]]] = {}
+        calls: dict[asyncio.Task[dict[str, str]], tuple[_Entry, int]] = {}
 
         async def check_run_budget() -> None:
             nonlocal budget_reported
@@ -650,7 +813,9 @@ class FactoryRuns:
             key = entry.key
             ports = by_id[key].get("outputs") or []
             answer = "\n\n".join(answer for answer in entry.answers if answer)
-            captured = {} if entry.failed else _capture_outputs(answer, ports)
+            captured = {} if entry.failed else (
+                entry.python_outputs if entry.python_outputs is not None else _capture_outputs(answer, ports)
+            )
             # Bind by entry order, not completion order. Guards still see this settle.
             if entry.sequence > settled.get(key, 0):
                 outputs[key] = captured
@@ -725,8 +890,8 @@ class FactoryRuns:
                 pending.appendleft((entry, item, 1))
 
         try:
-            while (ready or pending or run.active) and run.state == "running":
-                while (ready or pending) and len(run.active) < parallel_limit and run.state == "running":
+            while (ready or pending or run.active or calls) and run.state == "running":
+                while (ready or pending) and len(run.active) + len(calls) < parallel_limit and run.state == "running":
                     if not pending:
                         # Never bind until every required source has settled.
                         candidate = next((key for key in ready if required_sources[key] <= settled.keys()), None)
@@ -740,7 +905,11 @@ class FactoryRuns:
                         entry = None
                         while run.state == "running":
                             try:
-                                entry = _Entry(sequence, current, _entry_prompts(state, outputs))
+                                if "python" in state:
+                                    entry = _Entry(sequence, current, [""])
+                                    entry.python_inputs = _python_inputs(state, outputs)
+                                else:
+                                    entry = _Entry(sequence, current, _entry_prompts(state, outputs))
                                 break
                             except ValueError as exc:
                                 if not await fail(_Entry(sequence, current, []), str(exc)):
@@ -757,7 +926,20 @@ class FactoryRuns:
                         pending.popleft()
                         continue
                     current = entry.key
-                    subagent = by_id[current]["subagent"]
+                    state = by_id[current]
+                    if entry.python_inputs is not None:
+                        await check_run_budget()
+                        if run.state != "running":
+                            break
+                        pending.popleft()
+                        limit = state.get("budget_ms") or run_budget_ms or 60_000
+                        call = asyncio.create_task(_call_python(state, entry.python_inputs, limit))
+                        calls[call] = (entry, attempt)
+                        run.python_tasks[call] = current
+                        run.nodes[current] = "running"
+                        run.notify()
+                        continue
+                    subagent = state["subagent"]
                     if not child_limit_reported and admitted >= child_limit:
                         child_limit_reported = True
                         await self._pause(run, "max_children exceeded")
@@ -781,12 +963,12 @@ class FactoryRuns:
                     run.children[current] = handle.rlm_child_id
                     run.nodes[current] = "running"
                     run.notify()
-                if run.state != "running" or not run.active:
+                if run.state != "running" or not (run.active or calls):
                     break
 
                 has_tasks = tasks_in_flight()
                 completed_poll = next((number for number, poll in polls.items() if poll.done()), None)
-                if not has_tasks and completed_poll is None:
+                if not has_tasks and not calls and completed_poll is None:
                     if any(not entry.failed for entry, _, _ in pending) or any(
                         required_sources[key] <= settled.keys() for key in ready
                     ):
@@ -803,7 +985,7 @@ class FactoryRuns:
                     break
 
                 # Factory previews are requested by exact child ID.
-                if len(run.active) == 1 and not polls:
+                if len(run.active) == 1 and not polls and not calls:
                     admission, (current, handle) = next(iter(run.active.items()))
                     result, observed_at = await self._poll_child(collect, handle, current not in residents)
                 else:
@@ -813,8 +995,26 @@ class FactoryRuns:
                                 polls[admission] = asyncio.create_task(
                                     self._poll_child(collect, handle, key not in residents)
                                 )
-                        await asyncio.wait(polls.values(), return_when=asyncio.FIRST_COMPLETED)
-                        completed_poll = next(number for number, poll in polls.items() if poll.done())
+                        await asyncio.wait([*polls.values(), *calls], return_when=asyncio.FIRST_COMPLETED)
+                        if run.state != "running":
+                            break
+                        completed_poll = next((number for number, poll in polls.items() if poll.done()), None)
+                    finished_call = next((call for call in calls if call.done()), None)
+                    if finished_call is not None:
+                        entry, attempt = calls.pop(finished_call)
+                        run.python_tasks.pop(finished_call)
+                        current = entry.key
+                        try:
+                            entry.python_outputs = finished_call.result()
+                        except Exception as exc:
+                            if attempt <= by_id[current].get("retries", schema.NODE_RETRIES_DEFAULT):
+                                pending.appendleft((entry, 0, attempt + 1))
+                            else:
+                                await fail_admission(entry, 0, str(exc))
+                        else:
+                            await settle(entry)
+                        continue
+                    assert completed_poll is not None
                     admission = completed_poll
                     current, _ = run.active[admission]
                     result, observed_at = polls.pop(admission).result()
@@ -850,6 +1050,14 @@ class FactoryRuns:
         finally:
             ready.clear()
             pending.clear()
+            for call, (entry, _) in calls.items():
+                if not call.done() and not call.cancelling():
+                    call.cancel()
+                if latest[entry.key] == entry.sequence:
+                    run.nodes[entry.key] = "cancelled"
+            if calls:
+                await asyncio.gather(*calls, return_exceptions=True)
+            run.python_tasks.clear()
             for admission, poll in polls.items():
                 if not poll.done():
                     poll.cancel()

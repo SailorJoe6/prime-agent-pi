@@ -231,9 +231,14 @@ export class FactoryPage implements Component {
 			const displayName = name.trim() ? name : clean(run.spec_id);
 			lines.push(`${index + 1}/${this.runs.length}  ${displayName} [${clean(run.state)}]`);
 			const active = new Set(run.active_nodes);
+			const pythonByNode = new Map(run.machine.states?.map(({ id, python }) => [id, python]));
 			const diagram = [
 				"Diagram (* active)",
-				...run.machine.order.map((node) => `${active.has(node) ? "*" : " "} ${clean(node)}`),
+				...run.machine.order.map((node) => {
+					const python = pythonByNode.get(node);
+					const suffix = python ? ` (py ${clean(python.import)}.${clean(python.callable)})` : "";
+					return `${active.has(node) ? "*" : " "} ${clean(node)}${suffix}`;
+				}),
 				...run.machine.transitions.map(
 					({ from, to }) => `${(Array.isArray(from) ? from : [from]).map(clean).join(" + ")} → ${clean(to)}`,
 				),

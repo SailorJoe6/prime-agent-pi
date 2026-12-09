@@ -478,6 +478,26 @@ describe("InteractiveMode factory page", () => {
 		}, keys);
 	});
 
+	it("PAPI-65 labels only Python nodes in the factory diagram", async () => {
+		await withPage(async (page, setRead) => {
+			const run = fixture("running");
+			const machine = {
+				...run.machine,
+				states: [
+					{ id: "finish", subagent: "formatter" },
+					{ id: "prepare", python: { import: "example.tasks", callable: "prepare" } },
+				],
+			};
+			setRead({ status: "ok", runs: [{ ...run, machine }] });
+			await vi.advanceTimersByTimeAsync(1000);
+			const diagram = page
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd())
+				.join("\n");
+			expect(diagram).toContain("* prepare (py example.tasks.prepare)\n  finish\nprepare → finish");
+		});
+	});
+
 	it("PAPI-14 renders a live graph, sends exact actions with remapped keys, and restores navigation", async () => {
 		await withPage(async (page, setRead, context, act) => {
 			const first = fixture("paused");
