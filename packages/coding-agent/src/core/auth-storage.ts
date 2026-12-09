@@ -6,7 +6,7 @@
  * try to refresh tokens simultaneously.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	findEnvKeys,
 	getEnvApiKey,
@@ -39,6 +39,7 @@ export type ApiKeyCredential = {
 
 export type OAuthCredential = {
 	type: "oauth";
+	grantLineage?: string;
 } & OAuthCredentials;
 
 /**
@@ -113,6 +114,15 @@ type AuthApiKeyResult = {
 	sourceToken?: AuthSourceToken;
 	credentialType?: AuthCredential["type"];
 };
+
+function sameOAuthGrant(selected: OAuthCredential, current: OAuthCredential): boolean {
+	if (selected.enterpriseUrl !== current.enterpriseUrl) return false;
+	const selectedAccount = typeof selected.accountId === "string" && selected.accountId.length > 0;
+	const currentAccount = typeof current.accountId === "string" && current.accountId.length > 0;
+	if (selectedAccount || currentAccount) return selectedAccount && selected.accountId === current.accountId;
+	if (selected.grantLineage && current.grantLineage) return selected.grantLineage === current.grantLineage;
+	return typeof selected.refresh === "string" && selected.refresh.length > 0 && selected.refresh === current.refresh;
+}
 
 class OAuthAccountChangedError extends Error {
 	constructor() {
@@ -274,6 +284,10 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 
 export class InMemoryAuthStorageBackend implements AuthStorageBackend {
 	private value: string | undefined;
+
+	readSnapshot(): string | undefined {
+		return this.value;
+	}
 
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T {
 		const { result, next } = fn(this.value);
@@ -995,7 +1009,7 @@ export class AuthStorage {
 		}
 
 		const credentials = await provider.login(callbacks);
-		this.set(providerId, { type: "oauth", ...credentials });
+		this.set(providerId, { type: "oauth", ...credentials, grantLineage: randomUUID() });
 	}
 
 	/**
@@ -1012,7 +1026,7 @@ export class AuthStorage {
 	private readSameAccountOAuth(providerId: string, selected: OAuthCredential): void {
 		try {
 			const current = this.parseStorageData(this.storage.readSnapshot?.())[providerId];
-			if (current?.type === "oauth" && current.accountId === selected.accountId && Date.now() < current.expires) {
+			if (current?.type === "oauth" && sameOAuthGrant(selected, current) && Date.now() < current.expires) {
 				this.data[providerId] = current;
 			}
 		} catch {
@@ -1036,7 +1050,7 @@ export class AuthStorage {
 		const result = await this.storage.withLockAsync(async (current) => {
 			const currentData = this.parseStorageData(current);
 			const cred = currentData[providerId];
-			if (selected && (cred?.type !== "oauth" || cred.accountId !== selected.accountId)) {
+			if (selected && (cred?.type !== "oauth" || !sameOAuthGrant(selected, cred))) {
 				throw new OAuthAccountChangedError();
 			}
 			if (!selected) this.data = currentData;
@@ -1046,7 +1060,6 @@ export class AuthStorage {
 			}
 
 			if (Date.now() < cred.expires) {
-				this.data[providerId] = cred;
 				return { result: { apiKey: provider.getApiKey(cred), newCredentials: cred } };
 			}
 
@@ -1062,17 +1075,25 @@ export class AuthStorage {
 				return { result: null };
 			}
 
-			const updated: OAuthCredential = { type: "oauth", ...refreshed.newCredentials };
-			if (selected && updated.accountId !== selected.accountId) {
+			const updated: OAuthCredential = {
+				...refreshed.newCredentials,
+				type: "oauth",
+				grantLineage: cred.grantLineage ?? randomUUID(),
+			};
+			// The locked refresh used the selected grant, so it may rotate both tokens.
+			if (selected && (updated.accountId !== cred.accountId || updated.enterpriseUrl !== cred.enterpriseUrl)) {
 				throw new OAuthAccountChangedError();
 			}
 			const merged: AuthStorageData = { ...currentData, [providerId]: updated };
-			if (selected) this.data[providerId] = updated;
-			else this.data = merged;
+			if (!selected) this.data = merged;
 			this.loadError = null;
-			return { result: refreshed, next: JSON.stringify(merged, null, 2) };
+			return {
+				result: { apiKey: refreshed.apiKey, newCredentials: updated },
+				next: JSON.stringify(merged, null, 2),
+			};
 		});
 
+		if (selected && result) this.data[providerId] = { ...result.newCredentials, type: "oauth" };
 		return result;
 	}
 
@@ -1113,9 +1134,8 @@ export class AuthStorage {
 		}
 
 		const selected = this.data[providerId];
-		const liveOAuth =
-			options?.liveOAuth && this.storage.readSnapshot && selected?.type === "oauth" ? selected : undefined;
-		if (liveOAuth) this.readSameAccountOAuth(providerId, liveOAuth);
+		const liveOAuth = options?.liveOAuth && selected?.type === "oauth" ? selected : undefined;
+		if (liveOAuth && this.storage.readSnapshot) this.readSameAccountOAuth(providerId, liveOAuth);
 		const cred = this.data[providerId];
 
 		if (cred?.type === "api_key") {
@@ -1170,7 +1190,11 @@ export class AuthStorage {
 						else this.reload();
 						const updatedCred = this.data[providerId];
 
-						if (updatedCred?.type === "oauth" && Date.now() < updatedCred.expires) {
+						if (
+							updatedCred?.type === "oauth" &&
+							(!liveOAuth || sameOAuthGrant(liveOAuth, updatedCred)) &&
+							Date.now() < updatedCred.expires
+						) {
 							const updatedCandidate = this.getStoredAuthCandidate(providerId);
 							return {
 								apiKey: provider.getApiKey(updatedCred),
