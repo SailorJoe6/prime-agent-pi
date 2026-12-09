@@ -656,14 +656,14 @@ describe("harness refinement", () => {
 	// reply as a formatting failure: swapping the two sends callers the wrong fix.
 	it.each<{ label: string; reply: string; stopReason?: "length"; error: RegExp }>([
 		{
-			label: "an exhausted output budget",
+			label: "an adapter-reported length stop",
 			reply: `{
   "summary": "s",
   "edits": [
     { "action": "create", "kind": "memory", "id": "a", "title": "t", "content": "first" },
     { "action": "create", "kind": "memory", "id": "b", "title": "t2", "content": "second`,
 			stopReason: "length",
-			error: /output budget was exhausted/,
+			error: /adapter reported a length stop.*locally requested output budget: 8192 tokens/,
 		},
 		{
 			label: "a truncated reply that never reports a length stop reason",

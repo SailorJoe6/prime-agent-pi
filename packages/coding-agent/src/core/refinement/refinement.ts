@@ -2,15 +2,38 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, Model, Usage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, Usage } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai";
 import { getAgentDir } from "../../config.js";
 import { realpathIfPresentSync, writeFileAtomicSync } from "../../utils/atomic-file.js";
 import { serializeConversation } from "../compaction/utils.js";
 import { convertToLlm } from "../messages.js";
-import { completeWithProviderRetry, type ProviderRetryPolicy } from "../provider-retry.js";
+import {
+	completeWithProviderRetry,
+	type ProviderRetryPolicy,
+	providerStreamFailureKind,
+	providerStreamFailureStatus,
+} from "../provider-retry.js";
 import type { CustomEntry } from "../session-manager.js";
 import { getAuxiliaryThinkingLevel } from "../thinking-levels.js";
+
+function refinementProviderFailure(response: AssistantMessage): string {
+	const kind = providerStreamFailureKind(response);
+	const status = providerStreamFailureStatus(response);
+	const httpStatus =
+		status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599 ? ` (HTTP ${status})` : "";
+	// Provider error text can include raw bodies and request data. Only use known kinds and numeric status here.
+	if (kind === "auth" || status === 401)
+		return `provider authentication failed${httpStatus}. Sign in again or check the provider credentials.`;
+	if (kind === "permission" || status === 403)
+		return `provider denied access${httpStatus}. Check account and model permissions.`;
+	if (kind === "safety" || kind === "refusal")
+		return `provider declined the request${httpStatus}. Check the provider's usage policy.`;
+	if (status === 429) return `provider rate or quota limit${httpStatus}. Check usage limits or try again later.`;
+	if (kind === "invalid_request")
+		return `provider rejected an invalid request${httpStatus}. Check model and provider settings.`;
+	return `provider request failed${httpStatus}. Check provider availability and settings.`;
+}
 
 export const REFINEMENT_CUSTOM_TYPE = "prime-agent.refinement";
 
@@ -1312,11 +1335,11 @@ export async function planRefinement(
 	onUsage?.(response.usage);
 
 	if (response.stopReason === "error") {
-		throw new Error(`Refinement failed: ${response.errorMessage || "Unknown error"}`);
+		throw new Error(`Refinement failed: ${refinementProviderFailure(response)}`);
 	}
 	if (response.stopReason === "length") {
 		throw new Error(
-			`Refinement failed: output budget was exhausted for ${requestModel.provider}/${requestModel.id} (requested limit: ${maxTokens} tokens). Try a smaller scope.`,
+			`Refinement failed: adapter reported a length stop for ${requestModel.provider}/${requestModel.id} (locally requested output budget: ${maxTokens} tokens). Try a smaller scope.`,
 		);
 	}
 
@@ -1405,11 +1428,11 @@ ${conversation}
 	onUsage?.(response.usage);
 
 	if (response.stopReason === "error") {
-		throw new Error(`Auto-refine review failed: ${response.errorMessage || "Unknown error"}`);
+		throw new Error(`Auto-refine review failed: ${refinementProviderFailure(response)}`);
 	}
 	if (response.stopReason === "length") {
 		throw new Error(
-			`Auto-refine review failed: output budget was exhausted for ${requestModel.provider}/${requestModel.id} (requested limit: ${maxTokens} tokens). Try a smaller scope.`,
+			`Auto-refine review failed: adapter reported a length stop for ${requestModel.provider}/${requestModel.id} (locally requested output budget: ${maxTokens} tokens). Try a smaller scope.`,
 		);
 	}
 	const text = response.content

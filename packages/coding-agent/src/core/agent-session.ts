@@ -5212,6 +5212,13 @@ export class AgentSession {
 						this._lastAutoRefineReviewAt = Date.now();
 						this._assistantTurnsSinceAutoRefine = 0;
 					}
+					if (
+						bgResult?.status === "failure" &&
+						bgResult.branchVersion === this._autoRefineBranchVersion &&
+						bgResult.error
+					) {
+						this._emitRefineFailed(bgResult.error);
+					}
 					// Preserve a consumed explicit request when its background plan failed,
 					// matching the turn-boundary recovery path. The pending drain below
 					// retries it once before disposal.
