@@ -1,0 +1,2 @@
+- Fixed refinement and review truncation errors to identify the model and requested output budget.
+- Fixed interactive compaction and scheduled automatic refinement to report failures instead of silently dropping them.

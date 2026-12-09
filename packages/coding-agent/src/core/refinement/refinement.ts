@@ -1315,7 +1315,9 @@ export async function planRefinement(
 		throw new Error(`Refinement failed: ${response.errorMessage || "Unknown error"}`);
 	}
 	if (response.stopReason === "length") {
-		throw new Error(`Refinement failed: ${TRUNCATED_JSON_ERROR}`);
+		throw new Error(
+			`Refinement failed: output budget was exhausted for ${requestModel.provider}/${requestModel.id} (requested limit: ${maxTokens} tokens). Try a smaller scope.`,
+		);
 	}
 
 	const text = response.content
@@ -1406,7 +1408,9 @@ ${conversation}
 		throw new Error(`Auto-refine review failed: ${response.errorMessage || "Unknown error"}`);
 	}
 	if (response.stopReason === "length") {
-		throw new Error(`Auto-refine review failed: ${TRUNCATED_JSON_ERROR}`);
+		throw new Error(
+			`Auto-refine review failed: output budget was exhausted for ${requestModel.provider}/${requestModel.id} (requested limit: ${maxTokens} tokens). Try a smaller scope.`,
+		);
 	}
 	const text = response.content
 		.filter((content): content is { type: "text"; text: string } => content.type === "text")

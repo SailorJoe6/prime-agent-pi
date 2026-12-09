@@ -641,6 +641,7 @@ export type SerializedBackgroundPlanResult =
 	| {
 			status: "failure";
 			explicit: boolean;
+			error?: Error;
 			options: { instructions?: string; rollbackId?: string; global?: boolean };
 			branchVersion: number;
 	  };
@@ -3506,6 +3507,9 @@ export class AgentSession {
 				// A separately queued refine.run may still be serviced below.
 				if (branchVersion === this._autoRefineBranchVersion) {
 					this._lastAutoRefineReviewAt = Date.now();
+					if (bgResult.branchVersion === branchVersion && bgResult.error) {
+						this._emitRefineFailed(bgResult.error);
+					}
 				}
 				// Re-queue an explicit refine.run whose background plan failed,
 				// but only when branchVersion is still current and no newer
@@ -3822,6 +3826,7 @@ export class AgentSession {
 			return {
 				status: "failure",
 				explicit: skipReview,
+				error: !skipReview && !refineAbort.signal.aborted ? this._asError(error) : undefined,
 				options,
 				branchVersion,
 			};
@@ -9709,11 +9714,14 @@ export class AgentSession {
 				return;
 			}
 			approvedReview = review;
-		} catch {
+		} catch (error) {
 			// Failed review: stamp the cooldown so a persistent failure (bad auth,
 			// unparseable output) doesn't retry a full review on every agent end.
 			if (branchVersion === this._autoRefineBranchVersion) {
 				this._lastAutoRefineReviewAt = Date.now();
+				if (!reviewAbort.signal.aborted && !this._disposed && !this._disposing) {
+					this._emitRefineFailed(error);
+				}
 			}
 		} finally {
 			if (this._autoRefineReviewAbort === reviewAbort) {
