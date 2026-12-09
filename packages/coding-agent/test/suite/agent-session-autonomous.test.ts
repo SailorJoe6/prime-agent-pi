@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	addAutonomousUsage,
 	createAutonomousRuntimeState,
@@ -692,19 +692,37 @@ describe("AgentSession autonomous continuations vs subagents", () => {
 		]);
 
 		await parent.session.runRlmChild("child task", { name: "worker" });
-		await expect.poll(() => parent.session.hasRunningRlmChildren()).toBe(true);
-
-		await parent.session.prompt("kick off");
-		expect(getUserTexts(parent)).toEqual(["kick off"]);
-		expect(parent.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 0 });
-
-		await expect
-			.poll(() => getAssistantTexts(parent), { timeout: 5_000 })
-			.toEqual(["delegated to the child; waiting", "checked on the still-running child"]);
-
-		const userTexts = getUserTexts(parent);
-		expect(userTexts[1]).toContain("[autonomous-continuation: subagent-keep-alive]");
-		expect(parent.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 1 });
 		expect(parent.session.hasRunningRlmChildren()).toBe(true);
+
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		let unsubscribe: (() => void) | undefined;
+		try {
+			await parent.session.prompt("kick off");
+			expect(getUserTexts(parent)).toEqual(["kick off"]);
+			expect(parent.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 0 });
+
+			const continued = createGate();
+			unsubscribe = parent.session.subscribe((event) => {
+				if (event.type === "agent_end") continued.resolve();
+			});
+			await vi.advanceTimersByTimeAsync(25);
+			await continued.promise;
+			expect(getAssistantTexts(parent)).toEqual([
+				"delegated to the child; waiting",
+				"checked on the still-running child",
+			]);
+
+			const userTexts = getUserTexts(parent);
+			expect(userTexts[1]).toContain("[autonomous-continuation: subagent-keep-alive]");
+			expect(parent.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 1 });
+			expect(parent.session.hasRunningRlmChildren()).toBe(true);
+		} finally {
+			try {
+				unsubscribe?.();
+				parent.session.dispose();
+			} finally {
+				vi.useRealTimers();
+			}
+		}
 	});
 });
