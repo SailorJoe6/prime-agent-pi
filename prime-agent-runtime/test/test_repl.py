@@ -1042,8 +1042,8 @@ class ReplTest(unittest.TestCase):
         ])
         return listener, shlex.join([sys.executable, "-c", script])
 
-    def _papi_24_manual_deadline(self, bound: int = 10) -> str:
-        # Hold only the requested ten-second deadline. Host replies advance it;
+    def _papi_24_manual_deadline(self, bound: int = 10, *, reject: int | None = None) -> str:
+        # Hold only the requested deadline. Host replies advance it;
         # unrelated runtime timers retain their real behavior.
         return "\n".join([
             "from rlm import bash, BashResult, BashSnapshot",
@@ -1054,6 +1054,7 @@ class ReplTest(unittest.TestCase):
             "real_call_later = loop.call_later",
             "deadline_ready = asyncio.Event()",
             "def hold_deadline(delay, callback, *args, context=None):",
+            f"    assert delay != {reject!r}, 'unexpected default deadline'",
             f"    if delay != {bound}:",
             "        return real_call_later(delay, callback, *args, context=context)",
             "    loop.call_later = real_call_later",
@@ -1070,10 +1071,31 @@ class ReplTest(unittest.TestCase):
             "deadline_driver = asyncio.create_task(advance_deadline())",
         ])
 
+    def _expect_cell_host_request(self, rid: str, kind: str) -> dict:
+        events = []
+        while True:
+            event = self.repl.read_event(timeout=10)
+            events.append(event)
+            if event.get("event") == "host_request":
+                self.assertEqual(event["data"]["type"], kind, events)
+                return event
+            if event.get("event") == "done" and event.get("id") == rid:
+                self.fail(f"Cell ended before {kind}: {events}")
+
     def test_papi_24_snapshot_keeps_live_handle_and_one_completion_after_cell(self):
+        self._check_bounded_snapshot(", yield_after=10", 10)
+
+    def test_papi_83_completion_aware_awaits_yield_across_cells(self):
+        self._check_bounded_snapshot(", completion_aware=True", 1, repeat=True)
+
+    def test_papi_83_numeric_bound_overrides_completion_aware_default(self):
+        self._check_bounded_snapshot(", completion_aware=True, yield_after=10", 10, reject=1)
+
+    def _check_bounded_snapshot(self, kwargs: str, bound: int, *, repeat: bool = False,
+                                reject: int | None = None) -> None:
         listener, command = self._papi_24_command_gate()
-        self.repl.send({"type": "execute", "id": "bounded", "code": self._papi_24_manual_deadline() + "\n" + "\n".join([
-            f"handle = bash({command!r}, yield_after=10)",
+        self.repl.send({"type": "execute", "id": "bounded", "code": self._papi_24_manual_deadline(bound, reject=reject) + "\n" + "\n".join([
+            f"handle = bash({command!r}{kwargs})",
             "snapshot = await handle",
             "assert isinstance(snapshot, BashSnapshot)",
             "assert snapshot.handle is handle and snapshot.running and snapshot.exit_code is None",
@@ -1081,8 +1103,7 @@ class ReplTest(unittest.TestCase):
             "assert handle.running and handle.poll() is None",
             "print('snapshot-ok')",
         ])})
-        deadline = wait_for_host_request(self.repl, [])
-        self.assertEqual(deadline["data"], {"type": "papi-24-deadline"})
+        deadline = self._expect_cell_host_request("bounded", "papi-24-deadline")
         gate, _ = listener.accept()
         with gate:
             gate.settimeout(10)
@@ -1092,6 +1113,20 @@ class ReplTest(unittest.TestCase):
             self.assertEqual(one(yielded, "done")["status"], "ok", yielded)
             self.assertIn("snapshot-ok", stream_text(yielded, "stdout"))
             self.assertIsNone(one(yielded, "host_request"))
+            if repeat:
+                repeat_code = self._papi_24_manual_deadline(bound) + "\n" + "\n".join([
+                    "again = await snapshot.handle",
+                    "assert isinstance(again, BashSnapshot)",
+                    "assert again.handle is snapshot.handle is handle",
+                    "assert again.running and again.exit_code is None",
+                    "assert again.output.startswith(snapshot.output) and 'after' not in again.output",
+                ])
+                self.repl.send({"type": "execute", "id": "bounded-repeat", "code": repeat_code})
+                repeated_deadline = self._expect_cell_host_request("bounded-repeat", "papi-24-deadline")
+                reply_ok(self.repl, repeated_deadline)
+                repeated = self.repl.until_done("bounded-repeat")
+                self.assertEqual(one(repeated, "done")["status"], "ok", repeated)
+                self.assertIsNone(one(repeated, "host_request"))
             gate.sendall(b"G")
             notice = wait_for_host_request(self.repl, [])
             self.assertEqual(notice["data"]["type"], "bash.completed")
@@ -1182,57 +1217,118 @@ class ReplTest(unittest.TestCase):
         self.assertEqual(self.repl.shutdown(), 0)
         self.assertFalse(any(json.loads(line).get("event") == "host_request" for line in self.repl.raw_lines))
 
+    def test_papi_83_persistent_commands_reject_completion_aware(self):
+        events = self.repl.execute("persistent-opt-in", "\n".join([
+            "from rlm import bash",
+            "import os",
+            "os.environ['PRIME_AGENT_PERSISTENT_SHELL_ROOT'] = ''",
+            "os.environ['PRIME_AGENT_PERSISTENT_SHELL_SESSION_ID'] = ''",
+            "bash('printf unexpected', persistent=True, completion_aware=True)",
+        ]))
+        self.assertEqual(one(events, "done")["status"], "error", events)
+        self.assertEqual(one(events, "error")["ename"], "ValueError", events)
+        self.assertIsNone(one(events, "host_request"))
+
+    def test_papi_83_completion_before_deadline_returns_final_without_notice(self):
+        listener, command = self._papi_24_command_gate()
+        code = self._papi_24_manual_deadline(1) + "\n" + "\n".join([
+            f"result = await bash({command!r}, completion_aware=True)",
+            "deadline_driver.cancel()",
+            "await asyncio.gather(deadline_driver, return_exceptions=True)",
+            "assert isinstance(result, BashResult) and result.exit_code == 7",
+            "assert result.output.endswith('after\\n')",
+        ])
+        rid = "completion-aware-fast"
+        self.repl.send({"type": "execute", "id": rid, "code": code})
+        self._expect_cell_host_request(rid, "papi-24-deadline")
+        # Release completion, not the fake deadline. No assumption about wall-clock speed.
+        gate, _ = listener.accept()
+        with gate:
+            gate.settimeout(10)
+            self.assertEqual(gate.recv(1), b"R")
+            gate.sendall(b"G")
+            events = self.repl.until_done(rid)
+        self.assertEqual(one(events, "done")["status"], "ok", events)
+        self.assertEqual(self.repl.shutdown(), 0)
+        self.assertEqual([event["data"]["type"] for event in map(json.loads, self.repl.raw_lines)
+                          if event.get("event") == "host_request"], ["papi-24-deadline"])
+
     def test_papi_24_omitted_none_and_unwired_bounds_keep_final_result(self):
-        for label, wiring, arguments in (("omitted", "1", ""), ("none", "1", ", yield_after=None"),
-                                          ("unwired", "", ", yield_after=10"),
-                                          ("thread", "1", ", yield_after=10"),
-                                          ("worker-loop", "1", ", yield_after=10")):
+        self._check_bash_final_fallbacks(10, (
+            ("omitted", "1", ""), ("none", "1", ", yield_after=None"),
+            ("unwired", "", ", yield_after=10"), ("thread", "1", ", yield_after=10"),
+            ("worker-loop", "1", ", yield_after=10"),
+        ))
+
+    def test_papi_83_legacy_unwired_and_degraded_awaits_return_final(self):
+        self._check_bash_final_fallbacks(1, (
+            ("omitted", "1", ""), ("false", "1", ", completion_aware=False"),
+            ("none", "1", ", yield_after=None"),
+            ("unwired", "", ", completion_aware=True"),
+            ("thread", "1", ", completion_aware=True"),
+            ("worker-loop", "1", ", completion_aware=True"),
+        ))
+
+    def _check_bash_final_fallbacks(self, bound: int, cases: tuple[tuple[str, str, str], ...]):
+        for label, wiring, arguments in cases:
             with self.subTest(label=label):
                 listener, command = self._papi_24_command_gate()
                 self.repl.send({"type": "execute", "id": label, "code": "\n".join([
                     "from rlm import bash, BashResult",
+                    "from rlm.repl import host_request",
                     "import asyncio, os",
                     f"os.environ['PRIME_AGENT_BASH_COMPLETION_NOTICES'] = {wiring!r}",
                     "loop = asyncio.get_running_loop()",
                     "real_call_later = loop.call_later",
                     "def reject_bound(delay, callback, *args, context=None):",
-                    "    assert delay != 10, 'fallback scheduled a yield deadline'",
+                    f"    assert delay != {bound}, 'fallback scheduled a yield deadline'",
                     "    return real_call_later(delay, callback, *args, context=context)",
                     "loop.call_later = reject_bound",
                     "try:",
                     *(["    async def worker_create():",
                        f"        return bash({command!r}{arguments})",
-                       "    handle = await asyncio.to_thread(lambda: asyncio.run(worker_create()))",
-                       "    result = await handle"] if label == "worker-loop" else
-                      [f"    handle = await asyncio.to_thread(bash, {command!r}{arguments})",
-                       "    result = await handle"] if label == "thread" else
-                      [f"    result = await bash({command!r}{arguments})"]),
+                       "    handle = await asyncio.to_thread(lambda: asyncio.run(worker_create()))"]
+                      if label == "worker-loop" else
+                      [f"    handle = await asyncio.to_thread(bash, {command!r}{arguments})"]
+                      if label == "thread" else
+                      [f"    handle = bash({command!r}{arguments})"]),
+                    # The task sends the barrier only after the await has entered.
+                    "    barrier = asyncio.create_task(host_request({'type': 'bash-fallback-ready'}))",
+                    "    result = await handle",
+                    "    await barrier",
                     "finally:",
                     "    loop.call_later = real_call_later",
                     "assert isinstance(result, BashResult) and result.exit_code == 7",
                     "assert result.output.endswith('after\\n')",
                 ])})
+                barrier = self._expect_cell_host_request(label, "bash-fallback-ready")
                 gate, _ = listener.accept()
                 with gate:
                     gate.settimeout(10)
                     self.assertEqual(gate.recv(1), b"R")
+                    reply_ok(self.repl, barrier)
                     gate.sendall(b"G")
                     events = self.repl.until_done(label)
                 self.assertEqual(one(events, "done")["status"], "ok", events)
                 self.assertIsNone(one(events, "host_request"))
 
     def test_papi_24_cancellation_before_deadline_preserves_ownership(self):
+        self._check_bash_cancellation(", yield_after=10", 10)
+
+    def test_papi_83_cancellation_before_deadline_preserves_ownership(self):
+        self._check_bash_cancellation(", completion_aware=True", 1)
+
+    def _check_bash_cancellation(self, kwargs: str, bound: int):
         for released in (False, True):
             with self.subTest(released=released):
                 listener, command = self._papi_24_command_gate()
-                code = self._papi_24_manual_deadline() + "\n" + "\n".join([
-                    f"handle = bash({command!r}, yield_after=10)",
-                    *( ["handle.pid"] if released else [] ),
+                code = self._papi_24_manual_deadline(bound) + "\n" + "\n".join([
+                    f"handle = bash({command!r}{kwargs})",
+                    *(["handle.pid"] if released else []),
                     "result = await handle",
                 ])
                 self.repl.send({"type": "execute", "id": "cancel-bounded", "code": code})
-                deadline = wait_for_host_request(self.repl, [])
-                self.assertEqual(deadline["data"]["type"], "papi-24-deadline")
+                self._expect_cell_host_request("cancel-bounded", "papi-24-deadline")
                 gate, _ = listener.accept()
                 with gate:
                     gate.settimeout(10)
