@@ -13,10 +13,10 @@ import {
 import * as os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as config from "../src/config.js";
-import type { AgentSession, AgentSessionEvent } from "../src/core/agent-session.js";
+import type { AgentSessionEvent } from "../src/core/agent-session.js";
 import * as platformMetadata from "../src/core/platform-fidelity.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import {
@@ -103,6 +103,21 @@ class FakeAgentSession {
 
 	async disposeAsync(): Promise<void> {
 		await this.disposeCallback?.();
+	}
+}
+
+class FakeAgentSessionWithModelUsage extends FakeAgentSession {
+	private usageListener?: (usage: Usage) => void;
+
+	subscribeModelUsage(listener: (usage: Usage) => void): () => void {
+		this.usageListener = listener;
+		return () => {
+			this.usageListener = undefined;
+		};
+	}
+
+	emitModelUsage(usage: Usage): void {
+		this.usageListener?.(usage);
 	}
 }
 
@@ -387,6 +402,7 @@ describe("PAPI-8 local telemetry mirror", () => {
 
 describe("agent telemetry aggregation", () => {
 	beforeEach(() => {
+		vi.stubEnv("PI_OFFLINE", "0");
 		vi.stubEnv("DO_NOT_TRACK", "0");
 		vi.stubEnv("PRIME_AGENT_TELEMETRY", "1");
 	});
@@ -429,7 +445,7 @@ describe("agent telemetry aggregation", () => {
 		const sink = new FakeTelemetrySink();
 		const fakeSession = new FakeAgentSession();
 
-		installAgentTelemetry(fakeSession as unknown as AgentSession, {
+		installAgentTelemetry(fakeSession, {
 			agentDir: "/not-used",
 			settingsManager: SettingsManager.inMemory(),
 			executionMode: "interactive",
@@ -494,6 +510,71 @@ describe("agent telemetry aggregation", () => {
 		expect(sink.flushCount).toBe(1);
 	});
 
+	it("PAPI-84 counts auxiliary model calls once and only attaches them to an active run", async () => {
+		const sink = new FakeTelemetrySink();
+		const session = new FakeAgentSessionWithModelUsage();
+		installAgentTelemetry(session, {
+			agentDir: "/not-used",
+			settingsManager: SettingsManager.inMemory(),
+			sink,
+		});
+
+		const assistant = assistantMessage();
+		const auxiliary: Usage = {
+			input: 11,
+			output: 2,
+			cacheRead: 3,
+			cacheWrite: 4,
+			totalTokens: 20,
+			cost: { input: 0.01, output: 0.02, cacheRead: 0.03, cacheWrite: 0.04, total: 0.1 },
+		};
+		session.emitModelUsage(auxiliary);
+		session.emit({
+			type: "session_action_update",
+			actions: { queuedCount: 0, steering: [], followUps: [], active: { kind: "turn", phase: "running" } },
+		});
+		session.emit({ type: "agent_start" });
+		session.emit({ type: "message_end", message: assistant });
+		session.emit({ type: "agent_end", messages: [assistant] });
+		// A successful summary reports usage while the turn action is still active.
+		session.emitModelUsage(auxiliary);
+		session.emit({
+			type: "compaction_end",
+			reason: "threshold",
+			result: { summary: "private summary", firstKeptEntryId: "entry", tokensBefore: 100, usage: auxiliary },
+			aborted: false,
+			willRetry: false,
+		});
+		session.emit({ type: "session_action_update", actions: { queuedCount: 0, steering: [], followUps: [] } });
+		session.emitModelUsage(auxiliary);
+		await session.disposeAsync();
+
+		expect(sink.events.map(({ name }) => name)).toEqual([
+			"agent started",
+			"agent run completed",
+			"agent session ended",
+		]);
+		expect(sink.events[1].properties).toMatchObject({
+			model_call_count: 2,
+			input_tokens: 111,
+			output_tokens: 22,
+			cache_read_tokens: 53,
+			cache_write_tokens: 4,
+			total_tokens: 190,
+			compaction_count: 1,
+		});
+		expect(sink.events[2].properties).toMatchObject({
+			run_count: 1,
+			model_call_count: 4,
+			input_tokens: 133,
+			output_tokens: 26,
+			cache_read_tokens: 59,
+			cache_write_tokens: 12,
+			total_tokens: 230,
+		});
+		expect(JSON.stringify(sink.events)).not.toContain("private");
+	});
+
 	it("awaits the final telemetry flush during async session disposal", async () => {
 		const sink = new FakeTelemetrySink();
 		const fakeSession = new FakeAgentSession();
@@ -507,7 +588,7 @@ describe("agent telemetry aggregation", () => {
 			await flushGate;
 		});
 
-		installAgentTelemetry(fakeSession as unknown as AgentSession, {
+		installAgentTelemetry(fakeSession, {
 			agentDir: "/not-used",
 			settingsManager: SettingsManager.inMemory(),
 			sink,

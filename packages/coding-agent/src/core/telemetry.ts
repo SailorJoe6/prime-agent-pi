@@ -650,7 +650,11 @@ function createActiveRun(now: () => number): ActiveRun {
 	};
 }
 
-export function installAgentTelemetry(session: AgentSession, options: InstallAgentTelemetryOptions): void {
+interface TelemetrySession extends Pick<AgentSession, "subscribe" | "registerDisposeCallback"> {
+	subscribeModelUsage?(listener: (usage: Usage) => void): () => void;
+}
+
+export function installAgentTelemetry(session: TelemetrySession, options: InstallAgentTelemetryOptions): void {
 	if (!isTelemetryEnabled(options.settingsManager)) {
 		return;
 	}
@@ -819,7 +823,13 @@ export function installAgentTelemetry(session: AgentSession, options: InstallAge
 		}
 	});
 
+	const unsubscribeModelUsage = session.subscribeModelUsage?.((usage) => {
+		// Active runs merge their usage into session totals when they finish.
+		addUsage(activeRun?.usage ?? sessionTotals.usage, usage);
+	});
+
 	session.registerDisposeCallback(async () => {
+		unsubscribeModelUsage?.();
 		unsubscribe();
 		finalizeRun();
 		sink.capture("agent session ended", {
