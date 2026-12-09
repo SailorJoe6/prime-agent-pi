@@ -318,6 +318,79 @@ describe("ACP mode end to end", () => {
 		harness.cleanup();
 	}, 30_000);
 
+	it.each([
+		{
+			kind: "empty",
+			reply: fauxAssistantMessage([]),
+			details: /no visible answer/i,
+		},
+		{
+			kind: "truncated",
+			reply: fauxAssistantMessage("Half an answer", { stopReason: "length" }),
+			details: /output limit/i,
+		},
+	])(
+		"PAPI-193 #3968: rejects an exhausted $kind reply without poisoning the next prompt",
+		async ({ reply, details }) => {
+			const harness = await createHarness();
+			harness.setResponses([reply, reply, fauxAssistantMessage("A fresh answer.")]);
+			const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
+			const { client, updates, close } = connectAcpClient(connection);
+			try {
+				await client.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {} });
+				const { sessionId } = await client.request("session/new", { cwd: harness.tempDir, mcpServers: [] });
+				const prompt = (text: string): Promise<acp.PromptResponse> =>
+					client.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+
+				await expect(prompt("Explain the result")).rejects.toMatchObject({
+					code: -32603,
+					data: { details: expect.stringMatching(details) },
+				});
+				expect(harness.faux.state.callCount).toBe(2);
+
+				const recoveryStart = updates.length;
+				await expect(prompt("Answer a new question")).resolves.toMatchObject({ stopReason: "end_turn" });
+				const text = updates
+					.slice(recoveryStart)
+					.filter((item) => item.update.sessionUpdate === "agent_message_chunk")
+					.map((item) => item.update.content.text)
+					.join("");
+				expect(text).toBe("A fresh answer.");
+			} finally {
+				close();
+				harness.cleanup();
+			}
+		},
+	);
+
+	it("PAPI-193 #3968: streams the visible retry answer after a thinking-only reply", async () => {
+		const harness = await createHarness();
+		harness.setResponses([
+			fauxAssistantMessage({ type: "thinking", thinking: "Plan the answer" }),
+			fauxAssistantMessage("The visible answer."),
+		]);
+		const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
+		const { client, updates, close } = connectAcpClient(connection);
+		try {
+			await client.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {} });
+			const { sessionId } = await client.request("session/new", { cwd: harness.tempDir, mcpServers: [] });
+			await expect(
+				client.request("session/prompt", {
+					sessionId,
+					prompt: [{ type: "text", text: "Explain the result" }],
+				}),
+			).resolves.toMatchObject({ stopReason: "end_turn" });
+			const text = updates
+				.filter((item) => item.update.sessionUpdate === "agent_message_chunk")
+				.map((item) => item.update.content.text)
+				.join("");
+			expect(text).toBe("The visible answer.");
+		} finally {
+			close();
+			harness.cleanup();
+		}
+	});
+
 	it("queues a follow-up prompt behind injected work instead of rejecting it", async () => {
 		const harness = await createHarness();
 		let releaseInjected!: () => void;
@@ -1415,10 +1488,11 @@ describe("ACP mode end to end", () => {
 	});
 
 	it.each(["stop", "length"] as const)(
-		"PAPI-71 #3363: preserves final %s after cancellation crosses the response boundary",
+		"PAPI-71 #3363 / PAPI-193 #3968: preserves the outcome for %s after cancellation crosses the response boundary",
 		async (stopReason) => {
 			const harness = await createHarness();
-			harness.setResponses([fauxAssistantMessage("answer", { stopReason })]);
+			const reply = fauxAssistantMessage("answer", { stopReason });
+			harness.setResponses(stopReason === "length" ? [reply, reply] : [reply]);
 			const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
 			let entered!: () => void;
 			let release!: () => void;
@@ -1455,11 +1529,15 @@ describe("ACP mode end to end", () => {
 				await client.notify("session/cancel", { sessionId: session.sessionId });
 				await abortStarted;
 				release();
-				const result = await pending;
-				expect(result.stopReason).toBe(stopReason === "length" ? "max_tokens" : "end_turn");
+				if (stopReason === "length") {
+					// Released #3968 supersedes #3363's max_tokens for exhausted ordinary replies.
+					await expect(pending).rejects.toMatchObject({ code: -32603 });
+				} else {
+					await expect(pending).resolves.toMatchObject({ stopReason: "end_turn" });
+				}
 				const metadata = updates.map((item) => item.update?._meta?.[PRIME_AGENT_META_NAMESPACE]).filter(Boolean);
 				expect(metadata.filter((item) => item.phase === "responseBoundary")).toEqual([
-					expect.objectContaining({ outcome: "result" }),
+					expect.objectContaining({ outcome: stopReason === "length" ? "error" : "result" }),
 				]);
 				expect(metadata.filter((item) => item.phase === "terminalQuiescence")).toEqual([]);
 			} finally {
