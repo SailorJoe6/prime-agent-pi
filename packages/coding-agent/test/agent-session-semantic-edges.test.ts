@@ -8,12 +8,14 @@ import {
 	type Context,
 	createAssistantMessageEventStream,
 	fauxAssistantMessage,
+	getApiProvider,
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSessionMessageController } from "../src/core/agent-messages.js";
 import { AgentSession } from "../src/core/agent-session.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
+import { readContextOwnUsage } from "../src/core/context-tree.js";
 import { convertToLlm, RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE } from "../src/core/messages.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import type { SubagentRuntimeHost } from "../src/core/rlm-runtime.js";
@@ -28,6 +30,7 @@ import {
 import { SessionManager } from "../src/core/session-manager.js";
 import { type Settings, SettingsManager } from "../src/core/settings-manager.js";
 import { startSideQuestion } from "../src/core/side-question.js";
+import { addAssistantUsage, emptyUsage } from "../src/core/usage.js";
 import { getCodingAgentFixtureModel } from "./fixture-models.js";
 import { createHarness, type Harness } from "./suite/harness.js";
 import { createTestExtensionsResult, createTestResourceLoader } from "./utilities.js";
@@ -1774,6 +1777,61 @@ describe("AgentSession semantic edges", () => {
 		expect(deriveSemanticEdges([finalEvents]).edges.filter((edge) => edge.target_request_id === afterId)).toEqual([
 			{ source_request_id: preCompactionIds.at(-1), target_request_id: afterId, type: "continuation" },
 		]);
+	});
+
+	it("PAPI-84 retains one bill when a split compaction fails after a billed slice", async () => {
+		const harness = await createHarness({
+			persistSession: true,
+			settings: { compaction: { keepRecentTokens: 1 } },
+		});
+		harnesses.push(harness);
+		harness.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
+		await harness.session.prompt("one");
+		await harness.session.prompt("two");
+
+		const sessionFile = harness.sessionManager.getSessionFile();
+		if (!sessionFile) throw new Error("Missing persisted owner session");
+		const expectedUsage = readContextOwnUsage(sessionFile);
+		if (!expectedUsage) throw new Error("Missing baseline owner spend");
+		const sliceUsage = usage();
+		addAssistantUsage(expectedUsage, sliceUsage);
+
+		const provider = getApiProvider(harness.faux.api);
+		if (!provider) throw new Error("Missing faux provider");
+		// Supply terminal events directly so the faux provider cannot replace fixed usage with estimates.
+		const success = createAssistantMessageEventStream();
+		const failure = createAssistantMessageEventStream();
+		const summary = { ...fauxAssistantMessage("billed summary slice"), usage: sliceUsage };
+		const rejection: AssistantMessage = {
+			...fauxAssistantMessage([], { stopReason: "error", errorMessage: "summary slice permanently rejected" }),
+			usage: emptyUsage(),
+			diagnostics: [
+				{ type: "provider_stream_failure", timestamp: 0, details: { kind: "invalid_request", status: 400 } },
+			],
+		};
+		const summaryCalls = vi
+			.spyOn(provider, "streamSimple")
+			.mockImplementation(() => {
+				throw new Error("Unexpected summary call");
+			})
+			.mockImplementationOnce(() => {
+				success.push({ type: "done", reason: "stop", message: summary });
+				return success;
+			})
+			.mockImplementationOnce(() => {
+				void success.result().then(() => failure.push({ type: "error", reason: "error", error: rejection }));
+				return failure;
+			});
+		try {
+			await expect(harness.session.compact()).rejects.toThrow("summary slice permanently rejected");
+			expect(summaryCalls).toHaveBeenCalledTimes(2);
+		} finally {
+			summaryCalls.mockRestore();
+		}
+
+		const reopened = SessionManager.open(sessionFile);
+		expect(reopened.getEntries().some((entry) => entry.type === "compaction")).toBe(false);
+		expect(readContextOwnUsage(sessionFile)).toEqual(expectedUsage);
 	});
 
 	it("settles a slice that resolves after a sibling already failed the compaction", async () => {
