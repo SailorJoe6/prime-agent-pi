@@ -1,10 +1,10 @@
 ---
 id: PAPI-83
 title: Bound completion-aware initial and repeat shell awaits
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T10:13:00Z'
+updated_date: '2026-12-09T10:25:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -36,9 +36,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 On the supported completion-aware path, a still-running initial await returns within the one-second bound with output so far and the same live handle.
-- [ ] #2 Repeated await of that live handle also yields within the bound and final completion remains obtainable without duplicate owner notices.
-- [ ] #3 Legacy completion-waiting callers, unavailable-notifier fallback and cancellation retain their supported behavior; any unavoidable public compatibility conflict is brought to Joe.
+- [x] #1 On the supported completion-aware path, a still-running initial await returns within the one-second bound with output so far and the same live handle.
+- [x] #2 Repeated await of that live handle also yields within the bound and final completion remains obtainable without duplicate owner notices.
+- [x] #3 Legacy completion-waiting callers, unavailable-notifier fallback and cancellation retain their supported behavior; any unavoidable public compatibility conflict is brought to Joe.
 <!-- AC:END -->
 
 ## Implementation Plan
