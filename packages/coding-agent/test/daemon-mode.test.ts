@@ -430,7 +430,10 @@ describe("daemon startup and model admission", () => {
 				message,
 				...(deliveryMode === undefined ? {} : { deliveryMode }),
 			};
-			const queued = { success: true, data: { deliveryStatus: "queued" } };
+			const queued = {
+				success: true,
+				data: { deliveryStatus: "queued", deliveryMode: deliveryMode ?? "steer" },
+			};
 			if (route === "CLI") {
 				// Use real daemon connections without starting process-wide daemon lifecycle handlers.
 				const sockets = new Set<Socket>();

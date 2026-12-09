@@ -6514,8 +6514,9 @@ export class AgentDaemon {
 			target: this.createAgentSessionMessageEndpoint(targetState),
 		};
 		try {
-			const { status } = await this.acceptAgentSessionMessage(targetState, payload, options.deliveryMode);
-			return createAgentSessionMessageReceipt(payload, status);
+			const deliveryMode = options.deliveryMode === "follow_up" ? "follow_up" : "steer";
+			const { status } = await this.acceptAgentSessionMessage(targetState, payload, deliveryMode);
+			return createAgentSessionMessageReceipt(payload, status, undefined, deliveryMode);
 		} catch (error) {
 			this.agentMessageRateLimiter.refund(rateLimitKey);
 			throw error;
@@ -6571,7 +6572,7 @@ export class AgentDaemon {
 	private async acceptAgentSessionMessage(
 		targetState: ActiveSessionState,
 		payload: AgentSessionMessagePayload,
-		deliveryMode?: AgentSessionMessageDeliveryMode,
+		deliveryMode: Exclude<AgentSessionMessageDeliveryMode, "auto">,
 	): Promise<{ status: AgentSessionMessageDeliveryStatus }> {
 		const message = createAgentSessionMessage(payload);
 		let preflightFailed = false;

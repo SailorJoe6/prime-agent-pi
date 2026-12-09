@@ -21,7 +21,7 @@ export const DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION = 20;
 export const DEFAULT_AGENT_MESSAGE_RATE_LIMIT_CAPACITY = 3;
 export const DEFAULT_AGENT_MESSAGE_RATE_LIMIT_REFILL_MS = 1000;
 
-/** Legacy daemon wire input accepted and ignored for compatibility. */
+/** Daemon wire delivery mode; legacy `auto` keeps the steering default. */
 export type AgentSessionMessageDeliveryMode = "auto" | "steer" | "follow_up";
 export type AgentSessionMessageDeliveryStatus = "delivered" | "queued";
 export type AgentSessionMessageRuntimeKind = "top-level" | "subagent";
@@ -157,7 +157,7 @@ export interface AgentSessionMessageReceipt {
 	deliveredAt?: string;
 	/** Present only for queued messages: when it was placed behind current work. */
 	queuedAt?: string;
-	deliveryMode?: "steer";
+	deliveryMode?: Exclude<AgentSessionMessageDeliveryMode, "auto">;
 }
 
 export interface AgentSessionMessageSendInput {
@@ -458,6 +458,7 @@ export function createAgentSessionMessageReceipt(
 	payload: AgentSessionMessagePayload,
 	status: AgentSessionMessageDeliveryStatus,
 	at = new Date().toISOString(),
+	deliveryMode: Exclude<AgentSessionMessageDeliveryMode, "auto"> = "steer",
 ): AgentSessionMessageReceipt {
 	return {
 		id: payload.id,
@@ -467,7 +468,7 @@ export function createAgentSessionMessageReceipt(
 		message: payload.message,
 		deliveryStatus: status,
 		...(status === "delivered" ? { deliveredAt: at } : { queuedAt: at }),
-		deliveryMode: "steer",
+		deliveryMode,
 	};
 }
 
