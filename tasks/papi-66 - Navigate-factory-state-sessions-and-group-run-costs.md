@@ -1,10 +1,10 @@
 ---
 id: PAPI-66
 title: Navigate factory state sessions and group run costs
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-09T08:33:00Z'
+updated_date: '2026-12-09T08:35:00Z'
 labels: []
 milestone: m-3
 dependencies:
