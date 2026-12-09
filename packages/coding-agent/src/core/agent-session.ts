@@ -1665,6 +1665,7 @@ export class AgentSession {
 	private _retryAbortController: AbortController | undefined = undefined;
 	private _retryAttempt = 0;
 	private _owesFinalAnswer = false;
+	private _startingCompactedTurnContinuation = false;
 	private _retriedIncompleteFinalAnswer = false;
 	private readonly _incompleteFinalAnswers = new WeakSet<AssistantMessage>();
 	/** Bumped by every retry resolution; stale scheduled-continue callbacks check it before touching retry state. */
@@ -3331,7 +3332,10 @@ export class AgentSession {
 		if (!this._goalState.objective) {
 			return false;
 		}
-		if (message.stopReason === "error" || message.stopReason === "aborted") {
+		if (
+			message.stopReason === "aborted" ||
+			(message.stopReason === "error" && !this._incompleteFinalAnswers.has(message))
+		) {
 			return false;
 		}
 		if (this._goalAccountedAssistantMessages.has(message)) {
@@ -4636,7 +4640,7 @@ export class AgentSession {
 	}
 
 	private _handleAgentEvent = (event: AgentEvent, signal: AbortSignal): void => {
-		if (event.type === "agent_start" && !this.isRetrying) {
+		if (event.type === "agent_start" && !this.isRetrying && !this._startingCompactedTurnContinuation) {
 			this._owesFinalAnswer = false;
 		} else if (event.type === "message_end" && event.message.role === "user") {
 			this._owesFinalAnswer = true;
@@ -4858,7 +4862,7 @@ export class AgentSession {
 				this._lastAssistantMessage = event.message;
 
 				const assistantMsg = event.message as AssistantMessage;
-				if (assistantMsg.stopReason !== "error") {
+				if (assistantMsg.stopReason !== "error" || this._incompleteFinalAnswers.has(assistantMsg)) {
 					addAutonomousUsage(this._autonomousState, assistantMsg.usage);
 				}
 				if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "aborted") {
@@ -8403,10 +8407,14 @@ export class AgentSession {
 		}
 	}
 
-	/** Waits out any owned post-compaction continuation and rejects when one cannot start; {@link waitForIdle} never rejects. */
+	/** Waits out owned post-compaction continuations and any final-answer retry they trigger. */
 	async waitForHeadlessIdle(): Promise<void> {
 		while (true) {
 			await this.waitForIdle();
+			if (this._retriedIncompleteFinalAnswer && this.isRetrying) {
+				await this.waitForRetry();
+				continue;
+			}
 			const postCompactionContinuation = this._postCompactionContinuationSettlement?.promise;
 			if (!postCompactionContinuation) return;
 			await postCompactionContinuation;
@@ -9508,7 +9516,13 @@ export class AgentSession {
 					waitForSessionInput = true;
 				} else {
 					this._postCompactionContinuationScheduled = false;
-					continuation = this.agent.continue();
+					// Agent.continue emits agent_start before its first suspension.
+					this._startingCompactedTurnContinuation = settlement.continueAfterSessionInput;
+					try {
+						continuation = this.agent.continue();
+					} finally {
+						this._startingCompactedTurnContinuation = false;
+					}
 				}
 			} finally {
 				commitFence.release();
