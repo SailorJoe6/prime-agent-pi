@@ -1,9 +1,10 @@
 ---
 id: PAPI-81
 title: Accept equivalent trailing-slash MCP OAuth issuers
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
+updated_date: '2026-12-09T18:52:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -37,3 +38,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Different origin/path/query and extra slash variants remain rejected; supported login uses the accepted metadata without changing credential or audience binding.
 - [ ] #3 The focused regression fails without the equivalence behavior and existing OAuth controls remain valid.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Scope the compatibility change to the protected-resource-selected issuer check in `packages/ai/src/mcp/oauth.ts`. On Pi `ff4067c3b47c2d0adaa3764a13de6f6218e36656`, that path still requires literal equality; v0.10.2 / #3761 documents accepting only a single trailing slash difference. Keep exact matches accepted; also accept the single trailing-slash spelling in either direction, including tenant paths. Compare the original issuer strings without general URL normalization. Keep all other origin, path, query and extra-slash mismatches rejected. Leave discovery order, origin-only behavior, endpoint validation, selected issuer spelling, resource indicator, credential and audience binding, and refresh equality unchanged. No new fallback, dependency or framework.
+2. Extend the existing `packages/ai/test/mcp-oauth.test.ts` suite using its supported login entry point and offline fixtures. Exercise protected-resource metadata and authorization-server discovery, covering both directions and tenant paths; verify login uses the accepted metadata while the advertised issuer, resource, credential and audience binding stay the same as for exact-match metadata. Cover fail-closed origin/path/query/extra-slash mismatches without alternate-server selection or credential exchange. Use synthetic data only, with no live OAuth, browser or provider traffic, account state, or real credentials.
+3. When execution is separately authorized, demonstrate the focused positive regression fails specifically with strict equality, then passes with the narrow comparison restored; rerun the full existing MCP OAuth suite and repository checks. Record bounded offline results and add the ordinary AI changelog fragment for the user-visible fix. Keep later placement DIRECT; this plan does not authorize implementation or live validation.
+<!-- SECTION:PLAN:END -->
