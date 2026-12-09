@@ -1,16 +1,28 @@
 import { existsSync } from "node:fs";
 import type { AgentContext, AgentTool } from "@earendil-works/pi-agent-core";
 import { Agent } from "@earendil-works/pi-agent-core";
-import { type AssistantMessage, fauxAssistantMessage, fauxToolCall, type Usage } from "@earendil-works/pi-ai";
+import {
+	type AssistantMessage,
+	createAssistantMessageEventStream,
+	fauxAssistantMessage,
+	fauxToolCall,
+	getApiProvider,
+	registerApiProvider,
+	type Usage,
+	unregisterApiProviders,
+} from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSession } from "../../src/core/agent-session.js";
+import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.js";
 import { AuthStorage } from "../../src/core/auth-storage.js";
 import type { ExtensionFactory } from "../../src/core/extensions/types.js";
 import { GOAL_STATE_CUSTOM_TYPE } from "../../src/core/goals.js";
 import { ModelRegistry } from "../../src/core/model-registry.js";
 import { SessionManager } from "../../src/core/session-manager.js";
 import { SettingsManager } from "../../src/core/settings-manager.js";
+import type { SideQuestionEvent } from "../../src/core/side-question.js";
+import { InProcessAgentConnection } from "../../src/modes/agent-connection/in-process-agent-connection.js";
 import { createTestResourceLoader } from "../utilities.js";
 import {
 	conversationMessages,
@@ -20,6 +32,7 @@ import {
 	type Harness,
 	type HarnessOptions,
 } from "./harness.js";
+import { createDeferred } from "./scheduling.js";
 
 function assistantWithUsage(message: string | AssistantMessage, usage: Partial<Usage>): AssistantMessage {
 	const base = typeof message === "string" ? fauxAssistantMessage(message) : message;
@@ -262,6 +275,98 @@ describe("AgentSession goals", () => {
 		}
 
 		expect(() => harness.session.handleGoalHostRequest(type, payload)).toThrow(error);
+	});
+
+	it.each([
+		{ scenario: "billed side question", replace: false, cancel: false, sideTokens: 17 },
+		{ scenario: "billed side question before goal replacement", replace: true, cancel: false, sideTokens: 0 },
+		{ scenario: "unbilled cancelled side question", replace: false, cancel: true, sideTokens: 0 },
+	])("accounts the next goal turn after a $scenario (PAPI-84)", async ({ replace, cancel, sideTokens }) => {
+		const harness = await createGoalHarness();
+		const connection = new InProcessAgentConnection({
+			session: harness.session,
+			setRebindSession() {},
+			async dispose() {},
+		} as unknown as AgentSessionRuntime);
+		const sideStarted = createDeferred();
+		const sideDone = createDeferred<SideQuestionEvent>();
+		const unsubscribe = connection.subscribe((event) => {
+			if (event.type === "side_question_event" && event.event.status !== "running") {
+				sideDone.resolve(event.event);
+			}
+		});
+		const question = "What belongs in the sidebar?";
+		const providerSource = `goal-usage:${harness.faux.api}`;
+		try {
+			const provider = getApiProvider(harness.faux.api)!;
+			// Faux estimates usage. Supply fixed bills at its provider boundary instead.
+			const streamSimple: typeof provider.streamSimple = (model, context, options) => {
+				const isSide = context.messages.some((message) => getMessageText(message).includes(question));
+				const outer = createAssistantMessageEventStream();
+				void (async () => {
+					for await (const event of provider.streamSimple(model, context, options)) {
+						if (isSide && (event.type === "done" || event.type === "error")) {
+							const turn = event.type === "done" ? event.message : event.error;
+							const cost = event.type === "done" ? 0.25 : 0;
+							turn.usage = {
+								input: 12,
+								output: 5,
+								cacheRead: 60,
+								cacheWrite: 30,
+								totalTokens: 107,
+								cost: { input: 0, output: cost, cacheRead: 0, cacheWrite: 0, total: cost },
+							};
+						}
+						outer.push(event);
+					}
+				})();
+				return outer;
+			};
+			registerApiProvider({ ...provider, streamSimple }, providerSource);
+			harness.setResponses([
+				async (_context, options) => {
+					if (cancel) {
+						const aborted = new Promise<void>((resolve) => {
+							options?.signal?.addEventListener("abort", () => resolve(), { once: true });
+						});
+						sideStarted.resolve();
+						await aborted;
+					}
+					return fauxAssistantMessage("Side answer.");
+				},
+				...completeGoalResponses(),
+			]);
+			const original = harness.session.handleGoalHostRequest("goal.create", { objective: "Finish the task" });
+			await connection.startSideQuestion("goal-side", question);
+			if (cancel) {
+				await sideStarted.promise;
+				expect(await connection.abortSideQuestion("goal-side")).toBe(true);
+			}
+			expect(await sideDone.promise).toMatchObject({ status: cancel ? "cancelled" : "complete" });
+			expect(harness.session.goalState).toMatchObject({ status: "active", tokensUsed: 0 });
+			if (replace) {
+				await harness.session.prompt("/goal clear");
+				const replacement = harness.session.handleGoalHostRequest("goal.create", { objective: "Replacement task" });
+				expect(replacement.goal?.goal_id).not.toBe(original.goal?.goal_id);
+			}
+
+			await harness.session.prompt("Finish now.");
+
+			const firstTurn = harness.session.messages.find((message) => message.role === "assistant");
+			if (firstTurn?.role !== "assistant") {
+				throw new Error("expected the main assistant tool-call turn");
+			}
+			expect(firstTurn.stopReason).toBe("toolUse");
+			expect(harness.session.goalState).toMatchObject({
+				status: "complete",
+				tokensUsed: firstTurn.usage.input + firstTurn.usage.output + sideTokens,
+			});
+			expect(harness.getPendingResponseCount()).toBe(0);
+		} finally {
+			unsubscribe();
+			unregisterApiProviders(providerSource);
+			await connection.dispose();
+		}
 	});
 
 	it("does not count post-completion turns against the finished goal", async () => {
