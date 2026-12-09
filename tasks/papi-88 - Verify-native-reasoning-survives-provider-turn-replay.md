@@ -4,7 +4,7 @@ title: Verify native reasoning survives provider turn replay
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T16:58:00Z'
+updated_date: '2026-12-09T17:17:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -56,6 +56,8 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 3. Record the exact source revision, route, expected/observed stored data and wire result, and safe or faulty disposition for each case. Establish baseline results before proposing repairs. Use a targeted break-and-restore control for passing coverage; locate any failure at stream parsing, storage, or payload conversion. Propose only small, independently demonstrated repairs with focused red/green evidence; leave proven paths unchanged. In the later authorized phase, run the touched suites offline from their package roots and the repository checks for any code changes. Record results and remaining gaps in PAPI-88; no live requests, paid tokens, provider/account fallback, compatibility changes, provider rewrite, or package/release qualification.
 
 4. Apply the accepted minimal adapter repairs from the refined offline matrix. Preserve signed-empty replay, opaque Bedrock bytes and block boundaries, Google/Vertex signed parts and unsigned continuations, and nonempty configured Chat reasoning. Do not change Responses behavior. Run the touched and relevant existing offline suites, shuffle ordering cases, verify sensitivity and restoration, and return the exact candidate for review without advancing acceptance criteria.
+
+5. Keep signed Google and Vertex SDK sibling parts separate within one event without splitting genuine cross-event continuations. Cover both adapters via stream, stored assistant JSON, and next request. Keep the DeepSeek fixture on the existing thinking-enabled route and verify the first request; no Chat production change. Review the exact local revision before any integration.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -64,4 +66,6 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 Baseline at a39e91e9449c357695646aae9fc9bd85005cc96d: see /Users/jlanders/.prime/agent/session-artifacts/01a20f77-07d4-756a-a66f-a73feeea8125/papi88-offline-baseline/baseline-review.md and SHA256.json for the immutable initial runs and fixture snapshot. Read-only review accepted the bounded codec findings; see /Users/jlanders/.prime/agent/session-artifacts/01a21997-5572-7559-be8b-c5e6e1059149/papi88-baseline-review-openai-google.md for qualifications. SDK/HTTP capture proves serialized replay behavior, not service acceptance.
 
 Superseding clarification: normal Responses item-done encryption (#3976) replayed correctly. The synthetic regular-GPT terminal-only scenario is unverified as a provider behavior and not a required parity failure; terminal backfill remains xAI-only in Pi and released upstream. No gate expansion. The generic Chat alias failures exercise one omission condition, not three endpoint defects. Refined matrix accepted: 177 passed and 9 failed twice, including seed 4012. See /Users/jlanders/.prime/agent/session-artifacts/01a20f77-07d4-756a-a66f-a73feeea8125/papi88-refined-baseline/refined-baseline-review.md. Supported DeepSeek V4 Flash loses a length-limited reasoning-only turn on replay; the incoming alias survived JSON. Google/Vertex merge signed thoughts and visible parts and omit stored empty signed thought on replay; unsigned continuation passed. Isolated empty signed visible replay was not measured separately. Root authorized the same direct worktree to repair only the measured Anthropic, Bedrock, Google/Vertex and configured Chat omissions. No Responses changes or completion authority.
+
+Root review of 5949f39f0 found no material Anthropic or Bedrock defect. Gemini and Vertex merged a signed empty thought with an unsigned SDK sibling in the same event and transferred the signature to the sibling. Root authorized a bounded revision of the three Google source files and both adapters’ stored-JSON and next-request regressions. The Chat fixture now enables thinking with the existing high reasoning option and asserts that on the first request; no new Chat production defect or change. Provisional local candidate b6f1922cfd7232f8a2202e767d9eba684f0c4115: both Google regressions failed before the revision; 284 offline tests passed on each of seeds 88 and 4012 after it, and full checks passed. Candidate awaits Root review; no integration or completion authorized.
 <!-- SECTION:NOTES:END -->
