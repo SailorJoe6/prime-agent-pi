@@ -311,6 +311,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			};
 
 			let terminalFinish = false;
+			let reportedCost: number | undefined;
 			let responseServiceTier: ChatCompletionChunk["service_tier"] | undefined;
 			for await (const chunk of openaiStream) {
 				if (!chunk || typeof chunk !== "object") continue;
@@ -325,7 +326,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 					output.responseModel ||= chunk.model;
 				}
 				if (chunk.usage) {
-					output.usage = parseChunkUsage(chunk.usage, model, cacheWriteCost);
+					({ usage: output.usage, reportedCost } = parseChunkUsage(chunk.usage, model, cacheWriteCost));
 				}
 
 				const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
@@ -334,7 +335,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				// Fallback: some providers (e.g., Moonshot) return usage
 				// in choice.usage instead of the standard chunk.usage
 				if (!chunk.usage && (choice as any).usage) {
-					output.usage = parseChunkUsage((choice as any).usage, model, cacheWriteCost);
+					({ usage: output.usage, reportedCost } = parseChunkUsage((choice as any).usage, model, cacheWriteCost));
 				}
 
 				if (choice.finish_reason) {
@@ -468,9 +469,8 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 				}
 			}
 
-			// The multiplier table is OpenAI's own; gateways price tiers per endpoint
-			// (OpenRouter reports its cost in usage instead, see parseChunkUsage).
-			if (model.provider === "openai") {
+			// OpenAI's tier multiplier applies only to estimates, not reported spend.
+			if (model.provider === "openai" && reportedCost === undefined) {
 				applyServiceTierPricing(output.usage, responseServiceTier, model.id);
 			}
 
@@ -1215,7 +1215,7 @@ function parseChunkUsage(
 	},
 	model: Model<"openai-completions">,
 	cacheWriteCost?: number,
-): AssistantMessage["usage"] {
+): { usage: AssistantMessage["usage"]; reportedCost: number | undefined } {
 	const promptTokens = rawUsage.prompt_tokens || 0;
 	const reportedCachedTokens = rawUsage.prompt_tokens_details?.cached_tokens ?? rawUsage.prompt_cache_hit_tokens ?? 0;
 	const cacheWriteTokens = rawUsage.prompt_tokens_details?.cache_write_tokens || 0;
@@ -1259,7 +1259,7 @@ function parseChunkUsage(
 		}
 		usage.cost.total = reportedCost;
 	}
-	return usage;
+	return { usage, reportedCost };
 }
 
 function positiveReportedCost(cost: number | undefined): number | undefined {
