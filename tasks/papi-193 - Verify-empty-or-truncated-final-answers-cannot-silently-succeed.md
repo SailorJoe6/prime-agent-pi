@@ -1,10 +1,10 @@
 ---
 id: PAPI-193
 title: Verify empty or truncated final answers cannot silently succeed
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T12:48:00Z'
+updated_date: '2026-12-09T12:50:00Z'
 labels: []
 milestone: m-3
 dependencies: []
