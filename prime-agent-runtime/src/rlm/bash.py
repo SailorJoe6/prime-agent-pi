@@ -41,6 +41,7 @@ _COMPLETION_SUFFIX = b"\x1f"
 _CANCEL_TERM_GRACE = 0.5
 _CANCEL_KILL_WAIT = 2.0
 _COMPLETION_NOTICE_COMMAND_CAP = 1000
+_COMPLETION_AWARE_WAIT_SECONDS = 1.0
 _BASH_COMMAND_MIME = "application/vnd.prime-agent.bash-command+json"
 _ASYNCIO_WRAPPER_CALLBACKS = {
     ("asyncio.tasks", "gather.<locals>._done_callback"),
@@ -1009,7 +1010,10 @@ class BashHandle:
 
 
 @overload
-def bash(command: str, *, persistent: Literal[False] = False, yield_after: float | None = None) -> BashHandle: ...
+def bash(
+    command: str, *, persistent: Literal[False] = False, yield_after: float | None = None,
+    completion_aware: bool = False,
+) -> BashHandle: ...
 
 
 @overload
@@ -1017,19 +1021,25 @@ def bash(command: str, *, persistent: Literal[True]) -> PersistentShellHandle: .
 
 
 @overload
-def bash(command: str, *, persistent: bool, yield_after: float | None = None) -> BashHandle | PersistentShellHandle: ...
+def bash(
+    command: str, *, persistent: bool, yield_after: float | None = None,
+    completion_aware: bool = False,
+) -> BashHandle | PersistentShellHandle: ...
 
 
 def bash(
-    command: str, *, persistent: bool = False, yield_after: float | None = None
+    command: str, *, persistent: bool = False, yield_after: float | None = None,
+    completion_aware: bool = False,
 ) -> BashHandle | PersistentShellHandle:
     """Start a shell command immediately; await the handle for the result.
 
-    `yield_after=10` opts ordinary commands into bounded awaits (positive seconds,
-    capped at 300). With host completion delivery wired, a timeout returns a
-    BashSnapshot with output so far, running=True, exit_code=None and the live
-    .handle. End the turn and collect its final result on completion. Omitted
-    bounds and unwired/standalone callers wait for the original BashResult.
+    `completion_aware=True` sets a one-second default for initial and repeat
+    awaits of ordinary commands. An explicit numeric `yield_after` takes
+    precedence (positive seconds, capped at 300). With host completion delivery
+    wired, reaching the bound returns a BashSnapshot with output so far,
+    running=True, exit_code=None and the live .handle. End the turn and collect
+    its final result on completion. Without either opt-in or without completion
+    delivery, awaits return the original completed BashResult.
     Cancelling before the bound preserves the ownership rules below; after
     yielding the handle is background work. Persistent shells do not opt in.
 
@@ -1063,11 +1073,15 @@ def bash(
             raise ValueError("yield_after is only supported for ordinary bash commands")
         yield_after = min(yield_after, 300.0)
     if persistent:
+        if completion_aware:
+            raise ValueError("completion_aware is only supported for ordinary bash commands")
         from ._persistent_shell import start
 
         return start(command)
     _install_shutdown_hook()
     handle = BashHandle(command)
+    if yield_after is None and completion_aware:
+        yield_after = _COMPLETION_AWARE_WAIT_SECONDS
     handle._yield_after = yield_after
     repl = sys.modules.get("rlm.repl")
     if repl is not None and repl.is_active() and repl.current_cell_completion_context() is not None:
