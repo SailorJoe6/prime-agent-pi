@@ -1,10 +1,10 @@
 ---
 id: PAPI-28
 title: End turn explicitly from a cell
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-09T04:11:00Z'
+updated_date: '2026-12-09T04:14:00Z'
 labels: []
 milestone: m-3
 dependencies: []
