@@ -70,6 +70,7 @@ export function rlmSubagentRuntimeSpec(options: CreateRlmSubagentRuntimeOptions)
 			rlmSessionDir: options.sessionDir,
 			rlmParentNodeId: options.rlmParentNodeId,
 			rlmParentAgent: options.parentSession.sessionName ?? options.parentSession.sessionId,
+			factoryChild: options.factoryChild,
 			semanticParentSessionId: options.parentSession.sessionId,
 			semanticSpawnedByRequestId: options.spawnedByRequestId,
 		},

@@ -34,6 +34,7 @@ import type { LoadExtensionsResult } from "../src/core/extensions/index.js";
 import { type HostRequestHandler, type HostRequestHandlers, ReplKernelManager } from "../src/core/kernel/index.js";
 import { ASYNC_BASH_COMPLETION_CUSTOM_TYPE, convertToLlm } from "../src/core/messages.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { buildChildAgentDoctrine } from "../src/core/prompts/rlm.js";
 import {
 	DefaultResourceLoader,
 	type DefaultResourceLoaderOptions,
@@ -402,6 +403,49 @@ describe("AgentSession rlm recursion", () => {
 		}));
 		return session;
 	}
+
+	it.each([
+		{ label: "factory", factoryChild: true },
+		{ label: "ordinary", factoryChild: false },
+	])("PAPI-65: sends $label guidance in the initial child model request", async ({ factoryChild }) => {
+		const task = "Summarize the sample notes";
+		const initialChildPrompts: string[] = [];
+		const root = createSession({
+			depth: 0,
+			maxDepth: 2,
+			streamFn: (_model, context) => {
+				if (userText(context) === task) initialChildPrompts.push(context.systemPrompt ?? "");
+				return streamAnswer("Sample notes summarized");
+			},
+		});
+		await hostHandler(
+			root,
+			"rlm.run",
+		)({
+			prompt: task,
+			kwargs: { name: "notes-worker" },
+			...(factoryChild ? { factory_child: true } : {}),
+		});
+		await root.waitForRlmQuiescence();
+
+		expect(initialChildPrompts).toHaveLength(1);
+		const [prompt] = initialChildPrompts;
+		const stateOutput = /final (?:answer|message).*state.s output/i;
+		expect(prompt).toMatch(/you are a child agent/i);
+		expect(prompt).toContain("rlm.progress_note");
+		if (factoryChild) {
+			expect(prompt).toMatch(stateOutput);
+		} else {
+			expect(prompt).not.toMatch(stateOutput);
+		}
+	});
+
+	it("PAPI-65: retains ordinary reply doctrine when agent messaging is available", () => {
+		const options = { depth: 1, installedSkills: ["agent_message"], activeTools: ["ipython"] };
+		const replyInstruction = /when a task calls for an answer, reply explicitly.*agent_message\.send/i;
+		expect(buildChildAgentDoctrine(options)).toMatch(replyInstruction);
+		expect(buildChildAgentDoctrine({ ...options, factoryChild: true })).not.toMatch(replyInstruction);
+	});
 
 	it("PAPI-21: inline children select cwd and stock context without changing their SDK parent", async () => {
 		const childDir = join(tempDir, "child workspace");

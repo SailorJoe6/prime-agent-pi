@@ -179,11 +179,14 @@ bind from the exact child's settled answer, separate from the public
 65,536 Unicode characters per child. JSON ports use the last fenced `json`
 object with the declared key, a whole-answer object, or a trailing bare object.
 Truncating an object can prevent binding. JSON `null` is a value. Text ports
-receive the captured answer. `watch(..., compact=True)` omits answer previews.
+receive the captured answer. Graph reads show at most 200 characters per answer
+preview; `watch(..., compact=True)` omits previews.
 
 A task state can declare `python: {"import": "local_counts", "callable": "count"}`
 instead of `subagent`, in either machine or DAG form. The callable receives one
 dict of declared inputs and returns a dict with exactly the declared output keys.
+Async callables are awaited. Logs from the callable do not become port values.
+A timed-out call follows the state's failure policy without an automatic retry.
 Text ports require strings; JSON ports carry JSON values. Python states use a
 parallel slot but do not spawn an agent session. They cannot be resident or use
 `foreach`. The diagram labels them `(py local_counts.count)`.

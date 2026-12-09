@@ -8,6 +8,7 @@ export interface RlmPromptOptions {
 	allowRecursion?: boolean;
 	depth?: number;
 	parentAgent?: string;
+	factoryChild?: boolean;
 	activeTools?: string[];
 }
 
@@ -56,6 +57,7 @@ const REPL_CONTROL_PROMPT = [
 export interface ChildAgentDoctrineOptions {
 	depth?: number;
 	parentAgent?: string;
+	factoryChild?: boolean;
 	installedSkills?: string[];
 	activeTools?: string[];
 }
@@ -69,7 +71,11 @@ export function buildChildAgentDoctrine(options: ChildAgentDoctrineOptions): str
 	const lines = [
 		`You are a child agent spawned by ${options.parentAgent ?? "your parent agent"}. Task prompts are labeled \`[task from parent]\`.`,
 	];
-	if (hasAgentMessage && hasIpython) {
+	if (options.factoryChild) {
+		lines.push(
+			"Your final answer is this state's output, which the factory reads. Do not send ordinary state results to the parent as agent messages.",
+		);
+	} else if (hasAgentMessage && hasIpython) {
 		lines.push(
 			'When a task calls for an answer, reply explicitly with `await agent_message.send(message, receiver_role="parent")`. Not every message or task needs a reply; continue cleanup after sending and go idle normally.',
 		);
@@ -183,7 +189,7 @@ export function buildRlmPromptParts(options: RlmPromptOptions) {
 		);
 		if (hasAgentMessage) {
 			parts.push(
-				"Children reply explicitly with `await agent_message.send(message, receiver_role='parent')` when an answer is needed. Replies and follow-ups arrive as ordinary agent messages; not every task requires a reply.",
+				"When you delegate to an ordinary RLM child, it replies explicitly with `await agent_message.send(message, receiver_role='parent')` when an answer is needed. Replies and follow-ups arrive as ordinary agent messages; not every task requires a reply.",
 				"Use `agent_message.send(..., receiver_role='child', receiver_name=child.name)` for follow-ups.",
 			);
 		}
@@ -234,7 +240,7 @@ export function buildSubagentGuidance(
 	];
 	if (options.hasAgentMessage) {
 		lines.push(
-			"Ask for an explicit reply when needed. A child replies with `await agent_message.send(message, receiver_role='parent')`; parent follow-ups use `receiver_role='child'` plus the child's name or id. Not every message needs a reply.",
+			"When you delegate to an ordinary RLM child, ask it for an explicit reply when needed. It replies with `await agent_message.send(message, receiver_role='parent')`; parent follow-ups use `receiver_role='child'` plus the child's name or id. Not every message needs a reply.",
 		);
 	}
 	lines.push("Use `await rlm.list_subagents()` after kernel restart or compaction.");

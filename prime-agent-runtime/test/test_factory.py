@@ -493,6 +493,54 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["state"], "done", result.get("error"))
         self.assertEqual(prompts, ["Tag the items", "Count: 2"])
 
+    async def test_papi_65_python_callable_result_is_separate_from_stdout(self):
+        from rlm.factory import _call_python
+
+        (self.directory / "factory_fixture.py").write_text(
+            "import os, subprocess, sys\n"
+            "async def async_count(inputs):\n"
+            "    return {'count': len(inputs['tags'])}\n"
+            "def noisy_count(inputs):\n"
+            "    subprocess.run([sys.executable, '-I', '-c', 'print(123)'], check=True)\n"
+            "    os.write(1, b'local log\\n')\n"
+            "    return {'count': len(inputs['tags'])}\n"
+        )
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.directory)
+        for name in ("async_count", "noisy_count"):
+            with self.subTest(name=name):
+                state = {"python": {"import": "factory_fixture", "callable": name},
+                         "outputs": [{"name": "count", "type": "json"}]}
+                self.assertEqual(await _call_python(state, {"tags": ["red", "blue"]}, 2000), {"count": "2"})
+
+    async def test_papi_65_timed_out_python_call_does_not_retry(self):
+        self.settings.write_text('{"factory":{"enabled":true}}')
+        (self.directory / "factory_fixture.py").write_text("import time\ndef run(inputs):\n    time.sleep(30)\n    return {}\n")
+        spec = {"run": {"failure_policy": "fail_fast"}, "nodes": [
+            {"id": "compute", "python": {"import": "factory_fixture", "callable": "run"},
+             "budget_ms": 100, "retries": 2},
+        ]}
+        rlm.harness.save_factory("timeout-compute", spec)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.directory)
+        finished = asyncio.Event()
+
+        async def host(kind, data):
+            self.assertEqual(kind, "factory.progress")
+            if data["kind"] == "failed":
+                finished.set()
+            return {}
+
+        with (patch("asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec) as launch,
+              patch("rlm.host_request", side_effect=host)):
+            run_id = (await rlm.factory.run("timeout-compute"))["run_id"]
+            async with asyncio.timeout(3):
+                await finished.wait()
+            result = await rlm.factory.graph(run_id)
+        self.assertEqual(result["state"], "error")
+        self.assertIn("time limit", result["error"])
+        self.assertEqual(launch.await_count, 1)
+
     async def test_papi_65_rejects_undeclared_python_output(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
         (self.directory / "factory_fixture.py").write_text("def run(inputs):\n    return {'extra': 1}\n")
@@ -557,9 +605,11 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
         rlm.harness.save_factory("fixture", spec)
         answer = ('Line one. ```json {"shape":"old"} ``` '
                   '```json {"shape":{"color":"red","count":2}} ``` ```json {"shade":null} ```')
+        long_answer = 'x' * 9000 + '\n```json {"shape":2,"shade":null} ```'
         cut = '{"shape":[1,2],"shade":"' + 'x' * 130 + '...'
         for full, expected in (
             (answer, f'Text: {answer}\nShape: {{"color": "red", "count": 2}}\n\n## Inputs\n- shade: null\n'),
+            (long_answer, f'Text: {long_answer}\nShape: 2\n\n## Inputs\n- shade: null\n'),
             (cut, None),
             ('Report complete. {"shape":[1,2],"shade":false}',
              'Text: Report complete. {"shape":[1,2],"shade":false}\nShape: [1, 2]\n\n## Inputs\n- shade: false\n'),
@@ -588,7 +638,12 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                     async with asyncio.timeout(3):
                         snapshot = await rlm.factory.watch(run_id, timeout=2)
                 producer_node = next(row for row in snapshot["nodes"] if row["state_id"] == "produce")
-                self.assertEqual(producer_node.get("answer_preview"), full)
+                preview = producer_node.get("answer_preview")
+                if full == long_answer:
+                    self.assertEqual(len(preview), 200)
+                    self.assertEqual(preview, long_answer[:200])
+                else:
+                    self.assertEqual(preview, full)
                 compact = await rlm.factory.watch(run_id, compact=True)
                 self.assertTrue(all("answer_preview" not in row for row in compact["nodes"]))
                 if expected is None:

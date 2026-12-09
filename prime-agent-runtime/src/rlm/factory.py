@@ -48,6 +48,7 @@ class _DeleteChild(Protocol):
 
 WATCH_TIMEOUT_CAP_SECONDS = 60.0
 GRAPH_RUNS_WINDOW = 20
+ANSWER_PREVIEW_CAP = 200
 
 FACTORY_DISABLED_MESSAGE = (
     'the factory is disabled; set factory.enabled to true in your agent settings.json'
@@ -413,18 +414,28 @@ def _render_prompt(template: str, values: dict[str, str]) -> str:
 
 
 _PYTHON_RUNNER = """
-import contextlib
+import asyncio
 import importlib
+import inspect
 import json
 import os
 import sys
 
 sys.path.insert(0, os.getcwd())
-inputs = json.load(sys.stdin)
-with contextlib.redirect_stdout(sys.stderr):
+inputs = json.load(sys.stdin.buffer)
+# Only the returned value belongs in the result file, even if a helper logs to fd 1.
+with os.fdopen(os.dup(1), "w", encoding="utf-8") as result_stream:
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
     result = getattr(importlib.import_module(sys.argv[1]), sys.argv[2])(inputs)
-json.dump(result, sys.stdout, allow_nan=False)
+    if inspect.iscoroutine(result):
+        result = asyncio.run(result)
+    json.dump(result, result_stream, allow_nan=False)
 """
+
+
+class _PythonStateTimeout(ValueError):
+    pass
 
 
 def _python_inputs(state: dict[str, Any], outputs: dict[str, dict[str, str]]) -> dict[str, Any]:
@@ -456,7 +467,7 @@ async def _call_python(state: dict[str, Any], inputs: dict[str, Any], limit_ms: 
                 async with asyncio.timeout(limit_ms / 1000):
                     await proc.wait()
             except TimeoutError as exc:
-                raise ValueError(f"Python state exceeded its {limit_ms}ms time limit") from exc
+                raise _PythonStateTimeout(f"Python state exceeded its {limit_ms}ms time limit") from exc
         finally:
             if proc is None and not launch.cancelled() and not launch.done():
                 proc = await launch
@@ -821,7 +832,7 @@ class FactoryRuns:
                 outputs[key] = captured
                 settled[key] = entry.sequence
                 if answer and not entry.failed:
-                    run.answer_previews[key] = answer
+                    run.answer_previews[key] = answer[:ANSWER_PREVIEW_CAP]
                 else:
                     run.answer_previews.pop(key, None)
             guard_values = {
@@ -1006,6 +1017,8 @@ class FactoryRuns:
                         current = entry.key
                         try:
                             entry.python_outputs = finished_call.result()
+                        except _PythonStateTimeout as exc:
+                            await fail_admission(entry, 0, str(exc))
                         except Exception as exc:
                             if attempt <= by_id[current].get("retries", schema.NODE_RETRIES_DEFAULT):
                                 pending.appendleft((entry, 0, attempt + 1))

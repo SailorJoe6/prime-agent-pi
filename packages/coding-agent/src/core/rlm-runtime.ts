@@ -514,6 +514,8 @@ export interface CreateRlmSubagentRuntimeOptions {
 	rlmDepth: number;
 	rlmMaxDepth: number;
 	rlmParentNodeId: string;
+	/** The factory reads this state child's final answer as its output. */
+	factoryChild?: boolean;
 	/** Request ID of the parent model call whose tool call caused this spawn. */
 	spawnedByRequestId?: string;
 	/** Source of the Python cell that spawned this subagent, for display. */

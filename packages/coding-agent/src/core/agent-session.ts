@@ -577,6 +577,7 @@ export interface AgentSessionConfig {
 	rlmSessionDir?: string;
 	rlmParentNodeId?: string;
 	rlmParentAgent?: string;
+	factoryChild?: boolean;
 	semanticParentSessionId?: string;
 	semanticSpawnedByRequestId?: string;
 	subagentRuntimeHost?: SubagentRuntimeHost;
@@ -1763,6 +1764,7 @@ export class AgentSession {
 	private readonly _semanticEdges: SemanticEdgeRecorder;
 	private _rlmParentNodeId?: string;
 	private _rlmParentAgent?: string;
+	private readonly _factoryChild: boolean;
 	private _renameInlineRlmSelf?: (name: string) => Promise<void>;
 	private _repliedToParentSinceTask: boolean | undefined;
 	private _parentReplyCount = 0;
@@ -1894,6 +1896,7 @@ export class AgentSession {
 		this._rlmSessionDir = config.rlmSessionDir;
 		this._rlmParentNodeId = config.rlmParentNodeId;
 		this._rlmParentAgent = config.rlmParentAgent;
+		this._factoryChild = config.factoryChild ?? false;
 		this._semanticEdges = new SemanticEdgeRecorder({
 			ledgerPath: semanticEdgeLedgerPath({
 				rlmSessionDir: this._rlmSessionDir,
@@ -5573,6 +5576,7 @@ export class AgentSession {
 			allowRecursion: this._rlmDepth < this._rlmMaxDepth,
 			rlmDepth: this._rlmDepth,
 			rlmParentAgent: this._rlmParentAgent,
+			factoryChild: this._factoryChild,
 			genericMcpServers: this._mcpManager?.getEnabledPersistentGenericServers(),
 		};
 		return buildSystemPrompt(this._baseSystemPromptOptions);
@@ -11631,6 +11635,7 @@ export class AgentSession {
 			rlmSessionDir: options.sessionDir,
 			rlmParentNodeId: options.rlmParentNodeId,
 			rlmParentAgent: options.parentSession.sessionName ?? options.parentSession.sessionId,
+			factoryChild: options.factoryChild,
 			semanticParentSessionId: options.parentSession.sessionId,
 			semanticSpawnedByRequestId: options.spawnedByRequestId,
 			sessionStartEvent: { type: "session_start", reason: "startup" },
@@ -13305,6 +13310,7 @@ export class AgentSession {
 		};
 		const subagentOptions: CreateRlmSubagentRuntimeOptions = {
 			...(childCwd !== undefined ? { cwd: childCwd } : {}),
+			...(factoryChild ? { factoryChild: true } : {}),
 			...this._createRlmSubagentRuntimeOptions({
 				id: childNodeId,
 				prompt,

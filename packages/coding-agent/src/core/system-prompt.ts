@@ -33,6 +33,8 @@ export interface BuildSystemPromptOptions {
 	rlmDepth?: number;
 	/** Human-readable parent name or id for child communication doctrine. */
 	rlmParentAgent?: string;
+	/** Use factory-state result guidance instead of an ordinary child reply. */
+	factoryChild?: boolean;
 	/** Enabled user-configured servers available through the generic kernel MCP API. */
 	genericMcpServers?: string[];
 }
@@ -116,6 +118,7 @@ function assembleSystemPrompt(options: BuildSystemPromptOptions) {
 		const childDoctrine = buildChildAgentDoctrine({
 			depth: options.rlmDepth,
 			parentAgent: options.rlmParentAgent,
+			factoryChild: options.factoryChild,
 			installedSkills: visiblePythonSkillImportNames,
 			activeTools: tools,
 		});
@@ -130,6 +133,7 @@ function assembleSystemPrompt(options: BuildSystemPromptOptions) {
 			allowRecursion,
 			depth: options.rlmDepth,
 			parentAgent: options.rlmParentAgent,
+			factoryChild: options.factoryChild,
 		});
 		add("static", beforeRuntime);
 		add("dynamic", runtime);
