@@ -1,9 +1,10 @@
 ---
 id: PAPI-196
 title: Verify pre-send cancellation leaves Codex connection reusable
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-09T14:56:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -37,3 +38,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Gate socket admission/send and cancel at that point; next request proceeds on the intended session chain with no stuck-busy state or unnecessary full-context resend.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Compare released v0.10.3 #4010 with the current Pi adapter and use a fresh ordinary direct worktree from verified main after the plan and In Progress status are published. Use the existing offline Codex stream suite in packages/ai; no live requests or credentials.
+2. Run a baseline through the real adapter with a disposable controlled transport. Complete one cached turn to seed an acknowledged response anchor. Gate the next request at the pre-send boundary after reservation, cancel there, and independently measure cancellation settlement, outbound sends, and what the next same-session turn does. Compare an uninterrupted control. Verify that the follow-on can continue from the last acknowledged response with only the new input and is not stuck busy; record connection/reconnect behavior as evidence, not a separate physical-socket requirement. Use deterministic events, not a delay.
+3. Record exact baseline source and fixture results, and classify already safe, architecture-specific N/A, or demonstrated defect. Repair only a demonstrated in-scope defect. Keep post-send abort and failed transport behavior, public APIs, state and session ownership, Python callers, and selected provider/account unchanged; no new fallback. Where a production repair is needed, demonstrate the failing control and restored result. Run the focused Codex suite on multiple shuffle seeds and npm run check for code changes. Submit the exact evidence and candidate for independent review before any integration.
+<!-- SECTION:PLAN:END -->
