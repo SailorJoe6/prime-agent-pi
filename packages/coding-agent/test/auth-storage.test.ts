@@ -558,6 +558,35 @@ describe("AuthStorage", () => {
 		}
 	});
 
+	test("PAPI-56 explicitly reloads the selected provider credential and its removal", () => {
+		const providerId = "papi-56-explicit-reload";
+		const writer = AuthStorage.create(authJsonPath);
+		const initial = {
+			type: "oauth" as const,
+			accountId: "synthetic-initial-account",
+			access: "synthetic-initial-access",
+			refresh: "synthetic-initial-refresh",
+			expires: Date.now() + 60_000,
+		};
+		const selected = {
+			...initial,
+			accountId: "synthetic-selected-account",
+			access: "synthetic-selected-access",
+			refresh: "synthetic-selected-refresh",
+		};
+		writer.set(providerId, initial);
+		const reader = AuthStorage.create(authJsonPath);
+		expect(reader.get(providerId)).toEqual(initial);
+
+		writer.set(providerId, selected);
+		reader.reloadProvider(providerId);
+		expect(reader.get(providerId)).toEqual(selected);
+
+		writer.removeVerified(providerId);
+		reader.reloadProvider(providerId);
+		expect(reader.get(providerId)).toBeUndefined();
+	});
+
 	describe("oauth lock compromise handling", () => {
 		test("returns undefined on compromised lock and allows a later retry", async () => {
 			const providerId = `test-oauth-provider-${Date.now()}-${Math.random().toString(36).slice(2)}`;
