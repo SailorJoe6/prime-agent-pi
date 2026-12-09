@@ -4,7 +4,7 @@ title: End turn explicitly from a cell
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-09T04:14:00Z'
+updated_date: '2026-12-09T04:32:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -47,3 +47,15 @@ Adapt released upstream v0.10.3 `74591cddef28d11249c3171112114fc4755375d7` (#383
 ## Evidence and documentation
 Use existing Python runtime, kernel/tool and agent-loop suites plus a real-kernel offline faux-provider session in the coding-agent harness. Prove one provider response for a marked cell, all allocated sibling results before turn end, and no re-entry from an ordinary cell or extension result with lookalike text/details/`terminate`. Keep controls for mixed/all-true public termination, hook replacement, unsupported/no-active host request, failed or aborted cell, and the next normal prompt/replay. Exercise current headless answer selection where affected. Use event-driven fixtures and existing scoped cleanup, run modified modules directly in their project environments, show material RED/restored GREEN, run relevant ordering suites with shuffle seeds, and run `npm run check:test-policy` and `npm run check`. Update existing RLM guidance and the appropriate changelog fragments. Record actual evidence and any genuine compatibility conflict in this ticket; implementation details are revisable, not extra acceptance criteria. No tests or code changes are required to publish this plan.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review of candidate `89ec491f50268853c647e18357c83ab5add4a6f1` (base `fe5c8d6a9d07e5f2a330c0162bb85c09ccfa9ae8`) found three material gaps by source inspection, not independent test reproduction. The original candidate and its validation remain in history.
+
+1. Threshold compaction can restart a marked terminal batch. Preserve compaction and independent queued work, but do not request an automatic model continuation for that marked batch.
+2. Bind the end request to the originating live Python cell. A completed cell cannot mark another cell; ordinary background work stays unchanged.
+3. Remove the marker from the public agent and extension namespace. Keep the internal built-in path and public mixed/all-true terminate semantics.
+
+The same direct-work branch will receive scoped repairs and offline regression evidence. No merge or status promotion is authorized by this review.
+<!-- SECTION:NOTES:END -->
