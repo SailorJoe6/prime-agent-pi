@@ -4466,6 +4466,7 @@ export class AgentSession {
 		this._clearQueuedGoalContexts();
 		this._setGoalState({
 			...goal,
+			tokensUsed: goal.tokensUsed + this._pendingAuxiliaryGoalTokens,
 			active: false,
 			status: "complete",
 			lastReason: "Goal achieved",
