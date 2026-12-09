@@ -664,11 +664,10 @@ function runChildProcess(
 		if (child.pid) {
 			trackDetachedChildPid(child.pid);
 		}
-		let stdout = "";
-		let stderr = "";
+		const stdout = { text: "", truncated: false };
+		const stderr = { text: "", truncated: false };
 		let error: Error | undefined;
 		let timedOut = false;
-		let outputTruncated = false;
 		let settled = false;
 		const maxOutputChars = options.maxOutputChars ?? MAX_CHILD_PROCESS_OUTPUT_CHARS;
 		const finish = (result: Pick<ChildProcessResult, "status" | "signal">) => {
@@ -683,7 +682,14 @@ function runChildProcess(
 			if (child.pid) {
 				untrackDetachedChildPid(child.pid);
 			}
-			resolve({ ...result, stdout, stderr, error, timedOut, outputTruncated });
+			resolve({
+				...result,
+				stdout: stdout.text,
+				stderr: stderr.text,
+				error,
+				timedOut,
+				outputTruncated: stdout.truncated || stderr.truncated,
+			});
 		};
 		const timer = options.timeoutMs
 			? setTimeout(() => {
@@ -708,20 +714,15 @@ function runChildProcess(
 		}
 		child.stdout?.setEncoding("utf8");
 		child.stderr?.setEncoding("utf8");
-		child.stdout?.on("data", (chunk: string) => {
-			const remaining = maxOutputChars - stdout.length;
-			if (remaining > 0) {
-				stdout += chunk.slice(0, remaining);
-			}
-			outputTruncated ||= chunk.length > remaining;
-		});
-		child.stderr?.on("data", (chunk: string) => {
-			const remaining = maxOutputChars - stderr.length;
-			if (remaining > 0) {
-				stderr += chunk.slice(0, remaining);
-			}
-			outputTruncated ||= chunk.length > remaining;
-		});
+		const capture = (pipe: { text: string; truncated: boolean }, chunk: string) => {
+			// Keep draining without filling any space left by a dropped code point.
+			if (pipe.truncated) return;
+			const remaining = maxOutputChars - pipe.text.length;
+			pipe.truncated = chunk.length > remaining;
+			pipe.text += pipe.truncated ? sliceOutputPrefix(chunk, remaining) : chunk;
+		};
+		child.stdout?.on("data", (chunk: string) => capture(stdout, chunk));
+		child.stderr?.on("data", (chunk: string) => capture(stderr, chunk));
 		void waitForChildProcess(child).then(
 			(status) => finish({ status, signal: child.signalCode }),
 			(err: Error) => {
@@ -746,7 +747,13 @@ function truncateGateOutput(output: string, outputAlreadyTruncated = false, maxC
 	if (output.length <= maxChars && !outputAlreadyTruncated) {
 		return output;
 	}
-	return `${output.slice(0, maxChars)}\n... [truncated]`;
+	return `${sliceOutputPrefix(output, maxChars)}\n... [truncated]`;
+}
+
+function sliceOutputPrefix(output: string, maxChars: number): string {
+	// A supplementary code point starting at the last allowed unit would be split.
+	const lastCodePoint = output.codePointAt(maxChars - 1) ?? 0;
+	return output.slice(0, lastCodePoint > 0xffff ? maxChars - 1 : maxChars);
 }
 
 function normalizeLimit(value: number | undefined, fallback: number): number {

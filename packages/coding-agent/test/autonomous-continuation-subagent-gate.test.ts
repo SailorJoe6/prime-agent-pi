@@ -1,11 +1,16 @@
+import { ChildProcess } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.js";
 import {
 	type AutonomousRuntimeState,
+	createAutonomousGateFailureContinuationMessage,
 	createAutonomousRuntimeState,
 	DEFAULT_AUTONOMOUS_LIMITS,
 	DEFAULT_AUTONOMOUS_SUBAGENT_KEEP_ALIVE_MS,
+	refreshAutonomousQualityGates,
 } from "../src/core/autonomous.js";
+import * as childProcesses from "../src/utils/child-process.js";
 
 type FakeAssistantMessage = { role: "assistant"; stopReason: string };
 
@@ -126,6 +131,102 @@ function fakeSession(overrides: Partial<FakeSession> = {}): FakeSession {
 
 const stoppedTurn = { role: "assistant", stopReason: "stop" } as FakeAssistantMessage;
 const context = { message: stoppedTurn, newMessages: [] };
+
+async function captureGateFailure(write: (stdout: PassThrough, stderr: PassThrough) => (() => void) | undefined) {
+	const command = "utf8-gate-fixture";
+	const state = createAutonomousRuntimeState({ enabled: true, gates: { commands: [command] } });
+	// Replace only process launch: real capture and exit/drain code read the two byte streams.
+	const spawn = vi.spyOn(childProcesses, "spawnHidden").mockImplementation((program) => {
+		const stdout = new PassThrough();
+		const stderr = new PassThrough();
+		const child = Object.assign(new ChildProcess(), { stdout, stderr });
+		queueMicrotask(() => {
+			const isGate = program === command;
+			const tail = isGate ? write(stdout, stderr) : undefined;
+			child.emit("exit", isGate ? 7 : 128, null);
+			queueMicrotask(() => {
+				tail?.();
+				stdout.end();
+				stderr.end();
+			});
+		});
+		return child;
+	});
+	try {
+		expect(await refreshAutonomousQualityGates(state, { cwd: process.cwd() })).toBe("failed");
+		expect(state.lastGateFailure?.exitText).toBe("exited 7");
+		return state;
+	} finally {
+		spawn.mockRestore();
+	}
+}
+
+describe("PAPI-189 autonomous gate output baseline", () => {
+	const astral = "\u{10437}";
+	const marker = "\n... [truncated]";
+
+	it("decodes split UTF-8 independently on both pipes and drains their tails after exit", async () => {
+		const out = Buffer.from(astral);
+		const err = Buffer.from("\u20ac");
+		const state = await captureGateFailure((stdout, stderr) => {
+			stdout.write(out.subarray(0, 2));
+			stderr.write(err.subarray(0, 1));
+			return () => {
+				stderr.write(err.subarray(1));
+				stdout.write(out.subarray(2));
+			};
+		});
+		expect(state.lastGateFailure?.output).toBe(`${astral}\n\u20ac`);
+	});
+
+	it.each(["stdout", "stderr"] as const)("keeps the %s cap marker after trimming", async (pipe) => {
+		const retained = astral.repeat(2999);
+		const state = await captureGateFailure((stdout, stderr) => {
+			const stream = pipe === "stdout" ? stdout : stderr;
+			stream.write(Buffer.from(`${retained}  `)); // 6000 UTF-16 code units before trim.
+			return () => stream.write(Buffer.from("discarded tail"));
+		});
+		expect(state.lastGateFailure?.output).toBe(`${retained}${marker}`);
+	});
+
+	it.each(["stdout", "stderr"] as const)("drops a whole character at the %s cap edge", async (pipe) => {
+		const retained = "x".repeat(5999);
+		const state = await captureGateFailure((stdout, stderr) => {
+			const stream = pipe === "stdout" ? stdout : stderr;
+			stream.write(Buffer.from(retained));
+			return () => {
+				stream.write(Buffer.from(astral));
+				stream.write(Buffer.from("discarded tail"));
+			};
+		});
+		expect(state.lastGateFailure?.output).toBe(retained + marker);
+	});
+
+	it("drops a whole character at the combined cap edge", async () => {
+		const left = "x".repeat(5998);
+		const state = await captureGateFailure((stdout, stderr) => {
+			stdout.write(Buffer.from(left));
+			stderr.write(Buffer.from(`${astral}discarded tail`));
+			return undefined;
+		});
+		expect(state.lastGateFailure?.output).toBe(`${left}\n${marker}`);
+	});
+
+	it.each([false, true])("formats the combined 6000-unit budget (overflow: %s)", async (overflow) => {
+		const left = "x".repeat(2999);
+		const right = astral.repeat(1500);
+		const state = await captureGateFailure((stdout, stderr) => {
+			stderr.write(Buffer.from(right + (overflow ? "!" : "")));
+			stdout.write(Buffer.from(left));
+			return undefined;
+		});
+		const output = `${left}\n${right}${overflow ? marker : ""}`;
+		expect(state.lastGateFailure?.output).toBe(output);
+		const content = createAutonomousGateFailureContinuationMessage(state, 0)?.content;
+		const block = Array.isArray(content) ? content[0] : undefined;
+		expect(block?.type === "text" ? block.text : undefined).toContain(`\nOutput:\n${output}\n\n`);
+	});
+});
 
 describe("autonomous continuation vs active subagents", () => {
 	afterEach(() => {
