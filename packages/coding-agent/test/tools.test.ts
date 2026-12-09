@@ -1,3 +1,5 @@
+import { ChildProcess } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -8,6 +10,7 @@ import { type BashOperations, createBashTool, createLocalBashOperations } from "
 import { createEditToolDefinition } from "../src/core/tools/edit.js";
 import { computeEditsDiff } from "../src/core/tools/edit-diff.js";
 import { createEditTool } from "../src/index.js";
+import * as childProcessModule from "../src/utils/child-process.js";
 import * as shellModule from "../src/utils/shell.js";
 
 const editTool = createEditTool(process.cwd());
@@ -21,6 +24,28 @@ function getTextOutput(result: any): string {
 			.map((c: any) => c.text)
 			.join("\n") || ""
 	);
+}
+
+type PipeWrite = [stream: "stdout" | "stderr", bytes: Buffer];
+
+async function withShellPipes<T>(writes: PipeWrite[], run: () => Promise<T>): Promise<T> {
+	const stdout = new PassThrough();
+	const stderr = new PassThrough();
+	const child = Object.assign(new ChildProcess(), { stdout, stderr });
+	const spawn = vi.spyOn(childProcessModule, "spawnHidden").mockReturnValueOnce(child);
+	try {
+		const result = run();
+		// Control data-event order without depending on OS pipe chunking.
+		for (const [stream, bytes] of writes) child[stream].write(bytes);
+		child.emit("exit", 0, null);
+		stdout.end();
+		stderr.end();
+		return await result;
+	} finally {
+		stdout.destroy();
+		stderr.destroy();
+		spawn.mockRestore();
+	}
 }
 
 describe("Coding Agent Tools", () => {
@@ -404,6 +429,57 @@ describe("Coding Agent Tools", () => {
 			const result = await bash.execute("test-call-split-utf8", { command: "split-utf8" });
 
 			expect(getTextOutput(result).trim()).toBe("€");
+		});
+
+		const utf8PipeCases: Array<{ name: string; writes: PipeWrite[]; expected: string }> = [
+			{
+				name: "split character on stdout",
+				writes: [
+					["stdout", Buffer.from([0xe2])],
+					["stdout", Buffer.from([0x82, 0xac])],
+				],
+				expected: "€",
+			},
+			{
+				name: "stderr between stdout fragments",
+				writes: [
+					["stdout", Buffer.from([0xe2])],
+					["stderr", Buffer.from("stderr:")],
+					["stdout", Buffer.from([0x82, 0xac])],
+				],
+				expected: "stderr:€",
+			},
+			{
+				name: "incomplete character at EOF",
+				writes: [
+					["stdout", Buffer.from("before:")],
+					["stdout", Buffer.from([0xe2, 0x82])],
+				],
+				expected: "before:\uFFFD",
+			},
+		];
+
+		it.each(utf8PipeCases)("PAPI-189 !/!! shell executor: $name", async ({ writes, expected }) => {
+			const chunks: string[] = [];
+			const operations = createLocalBashOperations({ shellPath: process.execPath });
+			const result = await withShellPipes(writes, () =>
+				executeBashWithOperations("printf fixture", testDir, operations, {
+					onChunk: (chunk) => chunks.push(chunk),
+				}),
+			);
+
+			expect(result.exitCode).toBe(0);
+			expect(result.output).toBe(expected);
+			expect(chunks.join("")).toBe(expected);
+		});
+
+		it.each(utf8PipeCases)("PAPI-189 model bash tool: $name", async ({ writes, expected }) => {
+			const bash = createBashTool(testDir, { shellPath: process.execPath });
+			const result = await withShellPipes(writes, () =>
+				bash.execute("test-call-utf8-pipes", { command: "printf fixture" }),
+			);
+
+			expect(getTextOutput(result)).toBe(expected);
 		});
 
 		it("should expose local bash operations for extension reuse", async () => {
