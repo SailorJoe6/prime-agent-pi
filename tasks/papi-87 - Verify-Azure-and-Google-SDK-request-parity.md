@@ -1,10 +1,10 @@
 ---
 id: PAPI-87
 title: Verify Azure and Google SDK request parity
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T18:31:00Z'
+updated_date: '2026-12-09T18:40:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -40,9 +40,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Offline captured Azure requests establish v1/custom-base path, api-version query and deployment model placement.
-- [ ] #2 Offline Google and Vertex requests establish valid system-instruction content shape through actual SDK serialization.
-- [ ] #3 Record exact Pi source/SDK inputs and either safe evidence or a narrowly scoped repair proposal for each observed invalid request; do not infer a bug from SDK input differences alone.
+- [x] #1 Offline captured Azure requests establish v1/custom-base path, api-version query and deployment model placement.
+- [x] #2 Offline Google and Vertex requests establish valid system-instruction content shape through actual SDK serialization.
+- [x] #3 Record exact Pi source/SDK inputs and either safe evidence or a narrowly scoped repair proposal for each observed invalid request; do not infer a bug from SDK input differences alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -66,3 +66,9 @@ Google/Vertex: google.ts:365-369 and google-vertex.ts:453-457 pass sanitized non
 
 Still required by the unchanged ACs: disposable offline captures through actual Pi entrypoints and SDK dispatch for default/custom Azure URLs, explicit apiVersion/deployment/map inputs, and nonempty/omitted Google and Vertex system instructions. Inspect custom path/trailing slash and query-bearing base only within supported claims. Source-derived shapes are not captured wire fixtures or live API validation. Propose a repair only for a demonstrated supported-path mismatch.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Offline evidence-only verification at unchanged Pi ff4067c3b47c2d0adaa3764a13de6f6218e36656 (tree 91623e0c4864465135261bb58db2b27f04c449e6), with locked and installed openai 6.47.0, @google/genai 1.52.0, and google-auth-library 10.6.2. All 12 real SDK-serialized requests captured at non-forwarding fetch matched the tested contract: six Azure Responses URL/API-version/body-deployment cases and nonempty sanitized top-level Content or empty omission on built-in Gemini, Vertex project/location, and Vertex API-key routes. Vertex project/location stubbed only auth headers. The first run had two Gemini URL assertion failures because the synthetic base omitted /v1beta; using the actual generated built-in model corrected both. Independent review inspected the captures and evidence. No supported-path mismatch or repair proposal within this matrix. Evidence: /Users/jlanders/.prime/agent/session-artifacts/01a20f77-07d4-756a-a66f-a73feeea8125/papi87-sdk-wire/evidence.json (SHA-256 9a798be61d164eeaaec8d9917445c25ffe97c87f51498fc5cafa23acee9bb3c4). No live service or auth acceptance, undocumented query/fragment or arbitrary custom Gemini base coverage, all-route/full parity, release, or packaging claim. No source or CI change and no merge.
+<!-- SECTION:FINAL_SUMMARY:END -->
