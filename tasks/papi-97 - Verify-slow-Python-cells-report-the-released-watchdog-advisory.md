@@ -1,9 +1,10 @@
 ---
 id: PAPI-97
 title: Verify slow Python cells report the released watchdog advisory
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:11:00Z'
+updated_date: '2026-12-09T19:37:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -40,3 +41,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Record current default/configuration/disabled behavior and the released daemonless boundary; distinguish an internal transport timeout or interrupt from the warn-only advisory outcome.
 - [ ] #3 If missing behavior is reproduced, publish its m-2 repair scope or an explicitly approved compatible superseding delivery before implementation; retain PAPI-27 mixed history and do not claim future .3 work is already .2 parity.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Use v0.10.2 #3691 (f07099812c4a025c68b35218d25df870bf0d67f3) as the reference: successful daemon-backed user cells that exceed their execution budget append actionable guidance to stderr at completion and retain the ordinary result and namespace changes. The released default is 60,000 ms, a positive pythonCellTimeoutMs overrides it, zero disables it, and daemonless sessions do not arm it. Startup, queue wait and internal maintenance are not user-cell execution time.
+2. Once separately authorized, exercise Pi’s supported daemon session through the public ipython tool in a disposable offline fixture using a faux provider and a real Python kernel. Use a concrete cell-start signal and controlled completion, with a controllable host clock where available; measure cell time separately from startup/queue time and set the independent failure deadline beyond the exercised budget. Compare no setting (short and over the released default), an explicit positive override (under and over), and zero (same over-budget workload); if the default case cannot be driven deterministically, record the limitation rather than infer parity from the override. Capture the terminal tool result and stderr, including user stderr plus actionable bash()/smaller-cell guidance when expected. Read back a sentinel in a follow-up cell to show the original cell committed state and did not restart the kernel. Check the same workload in a supported daemonless route if available; otherwise record the released boundary and any Pi route limitation explicitly.
+3. Retain the source revision, fixture route, settings, measured timing and raw outcomes. An ordinary traceback, a transport timeout, an interrupt or a Python owner-watchdog exit is not the released successful-cell advisory. If the evidence establishes a missing behavior, record the narrow m-2 repair scope (daemon-only settings and successful-result stderr guidance) or obtain a separate decision on a compatible superseding delivery before code work. Preserve existing settings, state and public Pi interfaces. Leave PAPI-27’s hold and mixed history unchanged; interruption is not v0.10.2 parity.
+<!-- SECTION:PLAN:END -->
