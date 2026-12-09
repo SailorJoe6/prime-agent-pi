@@ -164,6 +164,92 @@ describe("ENG-6108 OAuth client identity wiring", () => {
 	});
 
 	it.each([
+		{ issuer: "https://accounts.google.com", consent: "consent", access: "offline" },
+		{ issuer: "https://accounts.google.com.example.test", consent: null, access: null },
+	])("PAPI-49 requests offline consent only for the Google issuer ($issuer)", async ({ issuer, consent, access }) => {
+		const url = "https://sheetsmcp.googleapis.com/mcp/v1";
+		const exchangeUrl = `${issuer}/token`;
+		const redirectUri = "http://localhost:8719/callback";
+		const scopes = ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/spreadsheets"];
+		const settings = SettingsManager.inMemory({
+			mcpServers: {
+				workspace: {
+					type: "http",
+					url,
+					oauth: true,
+					oauthClientId: "workspace-client",
+					oauthRedirectUri: redirectUri,
+					oauthClientSecretEnvVar: "ACME_IDENTITY_SECRET",
+					oauthScopes: scopes,
+				},
+			},
+		});
+		const provider = createConfiguredMcpProvider({
+			server: "workspace",
+			url,
+			identity: resolveMcpOAuthIdentity(settings.getGlobalMcpServers()?.workspace),
+		});
+		globalThis.fetch = async (input, init) => {
+			switch (String(input)) {
+				case url:
+					return new Response(null, { status: 401 });
+				case "https://sheetsmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1":
+					return Response.json({
+						resource: url,
+						authorization_servers: [issuer],
+						scopes_supported: [...scopes, "extra"],
+					});
+				case `${issuer}/.well-known/oauth-authorization-server`:
+					return Response.json({
+						issuer,
+						authorization_endpoint: `${issuer}/authorize`,
+						token_endpoint: exchangeUrl,
+						response_types_supported: ["code"],
+						token_endpoint_auth_methods_supported: ["client_secret_post"],
+					});
+				case exchangeUrl:
+					expect(init?.method).toBe("POST");
+					expect(new URLSearchParams(String(init?.body)).get("client_secret")).toBe("configured-secret");
+					return Response.json({ access_token: "fixture-access", token_type: "Bearer", expires_in: 3600 });
+				default:
+					throw new Error(`Unexpected offline OAuth request: ${input}`);
+			}
+		};
+		const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args) {
+			const onListening = args.at(-1);
+			if (typeof onListening !== "function") throw new Error("Expected an OAuth listen callback");
+			onListening();
+			return this;
+		});
+		const close = vi.spyOn(Server.prototype, "close").mockImplementation(function (this: Server) {
+			return this;
+		});
+		try {
+			let authUrl = "";
+			const creds = await provider.login({
+				onAuth: ({ url }) => {
+					authUrl = url;
+				},
+				onPrompt: async () => {
+					throw new Error("Expected a manual callback URL paste");
+				},
+				onManualCodeInput: async () =>
+					`${redirectUri}?code=fixture-code&state=${new URL(authUrl).searchParams.get("state")}`,
+			});
+			const params = new URL(authUrl).searchParams;
+			expect(params.get("scope")).toBe(scopes.join(" "));
+			expect(params.has("client_secret")).toBe(false);
+			expect(authUrl).not.toContain("configured-secret");
+			expect(creds.access).toBe("fixture-access");
+			expect(params.get("access_type")).toBe(access);
+			expect(params.get("prompt")).toBe(consent);
+		} finally {
+			close.mockRestore();
+			listen.mockRestore();
+		}
+	});
+
+	it.each([
 		"https://mcp.slack.com/mcp/",
 		"https://mcp.slack.com/mcp?tenant=custom",
 		"https://mcp.slack.com.example.test/mcp",

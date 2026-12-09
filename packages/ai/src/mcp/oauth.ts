@@ -885,6 +885,10 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): OAuthProviderInt
 			});
 			if (scope) authParams.set("scope", scope);
 			if (discovery.resource) authParams.set("resource", discovery.resource);
+			if (meta.issuer === "https://accounts.google.com") {
+				authParams.set("access_type", "offline");
+				authParams.set("prompt", "consent");
+			}
 
 			const authorizationUrl = new URL(meta.authorization_endpoint);
 			for (const [name, value] of authParams) authorizationUrl.searchParams.set(name, value);

@@ -1,0 +1,1 @@
+- Added offline consent for user-configured Google Workspace MCP connections.
