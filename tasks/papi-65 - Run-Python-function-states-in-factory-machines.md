@@ -1,10 +1,10 @@
 ---
 id: PAPI-65
 title: Run Python function states in factory machines
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-26T20:37:00Z'
-updated_date: '2026-12-09T07:56:00Z'
+updated_date: '2026-12-09T08:26:00Z'
 labels: []
 milestone: m-3
 dependencies:
@@ -29,8 +29,8 @@ Track the v0.10.3 runtime additions to factory execution and feedback.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A bounded tag/count graph passes declared outputs between agent states and an isolated Python function state; the diagram identifies Python states.
-- [ ] #2 Ordinary state exits do not wake the parent once per state. Supported longer settle output and trailing bare JSON still bind declared ports.
+- [x] #1 A bounded tag/count graph passes declared outputs between agent states and an isolated Python function state; the diagram identifies Python states.
+- [x] #2 Ordinary state exits do not wake the parent once per state. Supported longer settle output and trailing bare JSON still bind declared ports.
 <!-- AC:END -->
 
 ## Implementation Plan
