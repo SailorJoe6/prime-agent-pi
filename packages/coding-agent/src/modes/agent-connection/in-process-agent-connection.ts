@@ -414,13 +414,15 @@ export class InProcessAgentConnection implements AgentConnection {
 		if (this.sideQuestionRuns.has(id)) {
 			throw new Error(`Side question already exists: ${id}`);
 		}
+		const session = this.session;
 		const run = startSideQuestion(
-			this.session.agent,
+			session.agent,
 			id,
 			question,
 			(event) => this.emit({ type: "side_question_event", event }),
 			previousTurns,
-			providerRetryPolicy(this.session.settingsManager),
+			providerRetryPolicy(session.settingsManager),
+			(usage) => session.recordAuxiliaryUsage("side_question", usage),
 		);
 		this.sideQuestionRuns.set(id, run);
 		const removeRun = () => {

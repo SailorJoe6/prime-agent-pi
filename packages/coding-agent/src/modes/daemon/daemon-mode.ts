@@ -4746,8 +4746,9 @@ export class AgentDaemon {
 				if (this.hasActiveSideQuestionFor(client, state.activeSessionId)) {
 					throw new Error("A side question is already running for this client and session");
 				}
+				const session = state.runtime.session;
 				const run = startSideQuestion(
-					state.runtime.session.agent,
+					session.agent,
 					command.sideQuestionId,
 					command.question,
 					(event) => {
@@ -4761,7 +4762,8 @@ export class AgentDaemon {
 						}
 					},
 					command.previousTurns,
-					providerRetryPolicy(state.runtime.session.settingsManager),
+					providerRetryPolicy(session.settingsManager),
+					(usage) => session.recordAuxiliaryUsage("side_question", usage),
 				);
 				this.sideQuestionRuns.set(command.sideQuestionId, {
 					run,

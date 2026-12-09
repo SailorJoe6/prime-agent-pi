@@ -1,5 +1,5 @@
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Usage, UserMessage } from "@earendil-works/pi-ai";
 import {
 	completeWithProviderRetry,
 	DEFAULT_PROVIDER_RETRY_POLICY,
@@ -57,6 +57,7 @@ export function startSideQuestion(
 	onEvent: (event: SideQuestionEvent) => void | Promise<void>,
 	previousTurns: SideQuestionTurn[] = [],
 	retry: ProviderRetryPolicy = DEFAULT_PROVIDER_RETRY_POLICY,
+	onUsage?: (usage: Usage) => void,
 ): SideQuestionRun {
 	const model = parent.state.model;
 	if (!model) {
@@ -141,6 +142,13 @@ export function startSideQuestion(
 	const unsubscribe = sideAgent.subscribe(async (event) => {
 		if (event.type !== "message_update" && event.type !== "message_end") {
 			return;
+		}
+		// Account for each new assistant turn before a retry can discard it from this clone.
+		if (event.type === "message_end" && event.message.role === "assistant") {
+			const { stopReason, usage } = event.message;
+			if ((stopReason !== "error" && stopReason !== "aborted") || usage.cost.total > 0) {
+				onUsage?.(usage);
+			}
 		}
 		const nextAnswer = readAssistantText(event.message);
 		if (!nextAnswer || nextAnswer === answer) {

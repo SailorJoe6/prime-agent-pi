@@ -1,11 +1,21 @@
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { readFileSync } from "node:fs";
+import {
+	createAssistantMessageEventStream,
+	fauxAssistantMessage,
+	getApiProvider,
+	registerApiProvider,
+	unregisterApiProviders,
+} from "@earendil-works/pi-ai";
 import { Container } from "@earendil-works/pi-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { AgentSessionRuntime } from "../../../src/core/agent-session-runtime.js";
 import { type SideQuestionEvent, startSideQuestion } from "../../../src/core/side-question.js";
+import { InProcessAgentConnection } from "../../../src/modes/agent-connection/in-process-agent-connection.js";
 import { BashExecutionComponent } from "../../../src/modes/interactive/components/bash-execution.js";
 import { InteractiveMode } from "../../../src/modes/interactive/interactive-mode.js";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.js";
-import { createHarness } from "../harness.js";
+import { conversationMessages, createHarness, getMessageText } from "../harness.js";
+import { createDeferred } from "../scheduling.js";
 
 type Host = Record<string, unknown>;
 
@@ -45,6 +55,80 @@ const handleEvent = (
 describe("side questions: abort, bash slot races, foreign-run isolation (ENG-4509)", () => {
 	beforeAll(() => {
 		initTheme("dark");
+	});
+
+	it("charges the owning session once without replaying side-question text (PAPI-84)", async () => {
+		const owner = await createHarness({ persistSession: true });
+		const connection = new InProcessAgentConnection({
+			session: owner.session,
+			setRebindSession() {},
+			async dispose() {},
+		} as unknown as AgentSessionRuntime);
+		const sideDone = createDeferred<SideQuestionEvent>();
+		const unsubscribe = connection.subscribe((event) => {
+			if (event.type === "side_question_event" && event.event.status !== "running") {
+				sideDone.resolve(event.event);
+			}
+		});
+		const question = "What is the sidebar-only question?";
+		const answer = "This answer belongs only in the sidebar.";
+		const providerSource = `billed:${owner.faux.api}`;
+		try {
+			const provider = getApiProvider(owner.faux.api)!;
+			// Faux estimates usage but always emits zero cost. Set only the billed cost at its stream boundary.
+			const streamSimple: typeof provider.streamSimple = (model, context, options) => {
+				const outer = createAssistantMessageEventStream();
+				const cost = context.messages.some((message) => getMessageText(message).includes(question)) ? 0.25 : 0.125;
+				void (async () => {
+					for await (const event of provider.streamSimple(model, context, options)) {
+						if (event.type === "done") {
+							event.message.usage.cost = { ...event.message.usage.cost, output: cost, total: cost };
+						}
+						outer.push(event);
+					}
+				})();
+				return outer;
+			};
+			registerApiProvider({ ...provider, streamSimple }, providerSource);
+			owner.setResponses([fauxAssistantMessage("Main reply."), fauxAssistantMessage(answer)]);
+			await connection.promptAndWait("Main request.");
+			const before = await connection.getSessionStats();
+			expect(before.cost).toBe(0.125);
+			const transcript = ["Main request.", "Main reply."];
+
+			await connection.startSideQuestion("billed-side-question", question);
+			expect(await sideDone.promise).toMatchObject({
+				id: "billed-side-question",
+				question,
+				answer,
+				status: "complete",
+			});
+			expect(conversationMessages({ messages: await connection.getMessages() }).map(getMessageText)).toEqual(
+				transcript,
+			);
+			const sessionFile = before.sessionFile!;
+			const saved = readFileSync(sessionFile, "utf8");
+			expect(saved).not.toContain(question);
+			expect(saved).not.toContain(answer);
+			expect.soft((await connection.getSessionStats()).cost, "live owner cost").toBe(0.375);
+
+			const reopened = await createHarness({ existingSessionFile: sessionFile });
+			try {
+				expect(reopened.session.sessionId).toBe(before.sessionId);
+				expect(conversationMessages(reopened.session).map(getMessageText)).toEqual(transcript);
+				expect.soft(reopened.session.getSessionStats().cost, "reopened owner cost").toBe(0.375);
+			} finally {
+				reopened.cleanup();
+			}
+		} finally {
+			unsubscribe();
+			unregisterApiProviders(providerSource);
+			try {
+				await connection.dispose();
+			} finally {
+				owner.cleanup();
+			}
+		}
 	});
 
 	it("cancels independently of the main agent", async () => {
