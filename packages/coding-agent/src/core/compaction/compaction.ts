@@ -18,7 +18,7 @@ import {
 } from "../messages.js";
 import { completeWithProviderRetry, type ProviderRetryPolicy } from "../provider-retry.js";
 import { buildSessionContext, type CompactionEntry, type SessionEntry } from "../session-manager.js";
-import { addAssistantUsage, emptyUsage } from "../usage.js";
+import { AUXILIARY_USAGE_CUSTOM_TYPE, addAssistantUsage, emptyUsage } from "../usage.js";
 import {
 	computeFileLists,
 	createFileOps,
@@ -649,8 +649,12 @@ export function prepareCompaction(
 	pathEntries: SessionEntry[],
 	settings: CompactionSettings,
 ): CompactionPreparation | undefined {
-	if (pathEntries.length > 0 && pathEntries[pathEntries.length - 1].type === "compaction") {
-		return undefined;
+	// Auxiliary spend records do not make an already-compacted branch eligible again.
+	for (let i = pathEntries.length - 1; i >= 0; i--) {
+		const entry = pathEntries[i];
+		if (entry.type === "custom" && entry.customType === AUXILIARY_USAGE_CUSTOM_TYPE) continue;
+		if (entry.type === "compaction") return undefined;
+		break;
 	}
 
 	let prevCompactionIndex = -1;

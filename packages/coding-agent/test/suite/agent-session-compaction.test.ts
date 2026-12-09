@@ -319,6 +319,31 @@ describe("AgentSession compaction", () => {
 		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
 	});
 
+	it("PAPI-84 skips manual compaction after trailing auxiliary usage records", async () => {
+		const harness = await createHarness({
+			persistSession: true,
+			settings: { compaction: { keepRecentTokens: 4 } },
+		});
+		harnesses.push(harness);
+		harness.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two"), fauxAssistantMessage("summary")]);
+		await harness.session.prompt("First turn.");
+		await harness.session.prompt("Keep this more recent turn and its short reply.");
+		const first = await harness.session.compact();
+		const [kept] = harness.sessionManager.getBranch().filter((entry) => entry.id === first.firstKeptEntryId);
+		expect(kept).toMatchObject({ type: "message", message: { role: "user" } });
+
+		harness.session.recordAuxiliaryUsage("side_question", createUsage(12));
+		harness.session.recordAuxiliaryUsage("refinement_review", createUsage(8));
+		const branch = harness.sessionManager.getBranch();
+		const providerCalls = harness.faux.state.callCount;
+		harness.setResponses([fauxAssistantMessage("unexpected repeated summary")]);
+		const [repeat] = await Promise.allSettled([harness.session.compact()]);
+
+		expect(harness.faux.state.callCount - providerCalls).toBe(0);
+		expect(repeat.status).toBe("rejected");
+		expect(harness.sessionManager.getBranch()).toEqual(branch);
+	});
+
 	it("hands session_before_compact a branch snapshot that later appends do not change", async () => {
 		let capturedBranchEntries: SessionEntry[] | undefined;
 		let capturedLength = -1;
