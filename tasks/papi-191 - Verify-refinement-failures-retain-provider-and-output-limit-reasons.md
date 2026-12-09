@@ -1,10 +1,10 @@
 ---
 id: PAPI-191
 title: Verify refinement failures retain provider and output-limit reasons
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T13:36:00Z'
+updated_date: '2026-12-09T14:06:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -34,9 +34,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Refinement/review failures distinguish provider rejection from output-limit truncation and identify the relevant model/limit without collapsing to a generic JSON error.
-- [ ] #2 Offline provider-error, truncated structured response and genuinely malformed JSON fixtures produce distinct nonsecret actionable diagnostics and do not apply partial edits.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Refinement/review failures distinguish provider rejection from output-limit truncation and identify the relevant model/limit without collapsing to a generic JSON error.
+- [x] #2 Offline provider-error, truncated structured response and genuinely malformed JSON fixtures produce distinct nonsecret actionable diagnostics and do not apply partial edits.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
