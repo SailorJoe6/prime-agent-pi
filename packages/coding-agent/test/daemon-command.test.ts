@@ -30,6 +30,8 @@ const daemonClientMock = vi.hoisted(() => {
 		promptSucceeds: false,
 		emitStaleAgentEndOnAttach: false,
 		connectFails: false,
+		serverCapabilities: ["send_follow_up"],
+		hello: undefined as Promise<void> | undefined,
 		sessions: [] as Array<Record<string, unknown>>,
 		/** Optional live-session summary returned by the mocked create request. */
 		createdSession: undefined as Record<string, unknown> | undefined,
@@ -48,6 +50,14 @@ const daemonClientMock = vi.hoisted(() => {
 
 		async connect(): Promise<void> {
 			if (behavior.connectFails) throw new Error("mock connect failed");
+		}
+
+		async waitForHello(): Promise<void> {
+			await behavior.hello;
+		}
+
+		supportsServerCapability(capability: string): boolean {
+			return behavior.serverCapabilities.includes(capability);
 		}
 
 		async request(command: Command): Promise<Response> {
@@ -197,6 +207,105 @@ describe("daemon command", () => {
 		expect(daemonClientMock.instances[0]?.requests[0]).toMatchObject(expected);
 	});
 
+	it.each<[string, string[], string, "steer" | "follow_up" | undefined]>([
+		["default omits deliveryMode", ["worker", "hello"], "hello", undefined],
+		["--steer sends steer", ["--steer", "worker", "hello"], "hello", "steer"],
+		["--follow-up sends follow_up", ["worker", "--follow-up", "hello"], "hello", "follow_up"],
+		[
+			"last --follow-up before -- wins",
+			["worker", "--steer", "--follow-up", "--", "--steer"],
+			"--steer",
+			"follow_up",
+		],
+		[
+			"last --steer before --message wins",
+			["worker", "--follow-up", "--steer", "--message", "--follow-up"],
+			"--follow-up",
+			"steer",
+		],
+		[
+			"mode tokens after -- are literal",
+			["worker", "--", "--steer", "--follow-up"],
+			"--steer --follow-up",
+			undefined,
+		],
+		[
+			"mode tokens in --message are literal",
+			["worker", "--message", "--follow-up --steer"],
+			"--follow-up --steer",
+			undefined,
+		],
+	])("PAPI-190 send: %s", async (_name, args, message, deliveryMode) => {
+		await expect(handleDaemonCommand(["daemon", "--socket", "/tmp/prime-agent.sock", "send", ...args])).resolves.toBe(
+			true,
+		);
+
+		expect(process.exitCode).toBeUndefined();
+		expect(consoleErrorMessages).toEqual([]);
+		expect(capturedSendPayloads()).toStrictEqual([
+			{ type: "send_message", targetActiveSessionId: "worker", message, ...(deliveryMode && { deliveryMode }) },
+		]);
+	});
+
+	it.each([
+		["default", ["worker", "hello"]],
+		["explicit steer", ["--steer", "worker", "hello"]],
+		["follow-up overridden by steer", ["worker", "--follow-up", "--steer", "hello"]],
+	])("PAPI-190 send: %s omits deliveryMode against an older daemon", async (_name, args) => {
+		daemonClientMock.behavior.serverCapabilities = [];
+		await expect(handleDaemonCommand(["daemon", "--socket", "/tmp/prime-agent.sock", "send", ...args])).resolves.toBe(
+			true,
+		);
+
+		expect(process.exitCode).toBeUndefined();
+		expect(consoleErrorMessages).toEqual([]);
+		expect(capturedSendPayloads()).toStrictEqual([
+			{ type: "send_message", targetActiveSessionId: "worker", message: "hello" },
+		]);
+	});
+
+	it("PAPI-190 send: refuses follow-up without its negotiated capability instead of sending as steer", async () => {
+		daemonClientMock.behavior.serverCapabilities = [];
+		await expect(
+			handleDaemonCommand(["daemon", "--socket", "/tmp/prime-agent.sock", "send", "worker", "--follow-up", "hello"]),
+		).resolves.toBe(true);
+
+		expect(process.exitCode).toBe(1);
+		expect(consoleErrorMessages.join(" ")).toMatch(/does not support.*follow[-_]up/i);
+		expect(capturedSendPayloads()).toEqual([]);
+	});
+
+	it("PAPI-190 send: waits for capability advertisement before transmitting an explicit mode", async () => {
+		const behavior = daemonClientMock.behavior;
+		behavior.serverCapabilities = [];
+		let resolveHello!: () => void;
+		behavior.hello = new Promise<void>((resolve) => {
+			resolveHello = resolve;
+		});
+		const command = handleDaemonCommand([
+			"daemon",
+			"--socket",
+			"/tmp/prime-agent.sock",
+			"send",
+			"worker",
+			"--follow-up",
+			"hello",
+		]);
+
+		try {
+			await flushPromises();
+			expect(capturedSendPayloads()).toEqual([]);
+		} finally {
+			behavior.serverCapabilities = ["send_follow_up"];
+			resolveHello();
+			await command;
+		}
+		expect(process.exitCode).toBeUndefined();
+		expect(capturedSendPayloads()).toStrictEqual([
+			{ type: "send_message", targetActiveSessionId: "worker", message: "hello", deliveryMode: "follow_up" },
+		]);
+	});
+
 	// Rejected argv must never reach the daemon: a half-parsed command would run the wrong thing.
 	it.each([
 		["rejects unknown send options instead of folding them into the message", ["send", "worker", "--bogus", "hello"]],
@@ -220,6 +329,8 @@ describe("daemon command", () => {
 		daemonClientMock.behavior.promptSucceeds = false;
 		daemonClientMock.behavior.emitStaleAgentEndOnAttach = false;
 		daemonClientMock.behavior.connectFails = false;
+		daemonClientMock.behavior.serverCapabilities = ["send_follow_up"];
+		daemonClientMock.behavior.hello = undefined;
 		daemonClientMock.behavior.sessions = [];
 		daemonClientMock.behavior.createdSession = undefined;
 		consoleErrorMessages = [];
@@ -409,6 +520,11 @@ describe("daemon command", () => {
 		expect(() => JSON.parse(String(logCalls[0]?.[0]))).not.toThrow();
 	});
 });
+
+function capturedSendPayloads(): unknown {
+	// Match the daemon's JSON representation, which omits undefined optional fields.
+	return JSON.parse(JSON.stringify(daemonClientMock.instances[0]?.requests ?? []));
+}
 
 function makeSessionSummary(activeSessionId: string, sessionId: string, sessionName: string): Record<string, unknown> {
 	return {
