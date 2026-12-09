@@ -1,10 +1,10 @@
 ---
 id: PAPI-42
 title: Show the actual Prime serving route
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-09T04:55:00Z'
+updated_date: '2026-12-09T04:57:00Z'
 labels: []
 milestone: m-3
 dependencies: []
