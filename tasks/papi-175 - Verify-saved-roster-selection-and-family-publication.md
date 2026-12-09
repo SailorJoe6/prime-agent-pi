@@ -1,10 +1,10 @@
 ---
 id: PAPI-175
 title: Verify saved roster selection and family publication
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
-updated_date: '2026-12-09T20:56:00Z'
+updated_date: '2026-12-09T21:00:00Z'
 labels: []
 milestone: m-2
 dependencies: []
