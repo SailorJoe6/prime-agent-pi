@@ -310,6 +310,7 @@ describe("AgentSession goals", () => {
 		{ scenario: "billed side question before goal replacement", action: "replace", sideTokens: 0 },
 		{ scenario: "unbilled cancelled side question", action: "cancel", sideTokens: 0 },
 		{ scenario: "billed side question before reopening", action: "reopen", sideTokens: 17 },
+		{ scenario: "pending side question before goal completion", action: "complete", sideTokens: 17 },
 		{ scenario: "checkpointed side question before a resumed turn", action: "checkpoint", sideTokens: 17 },
 		{ scenario: "pending side question before summary navigation", action: "summarize", sideTokens: 17 },
 		{ scenario: "accounted side question before summary navigation", action: "summarize-accounted", sideTokens: 17 },
@@ -317,7 +318,7 @@ describe("AgentSession goals", () => {
 	])("accounts goal usage after a $scenario (PAPI-84)", async ({ action, sideTokens }) => {
 		const cancel = action === "cancel";
 		const summarize = action === "summarize" || action === "summarize-accounted";
-		const persistSession = summarize || ["reopen", "checkpoint", "rewind"].includes(action);
+		const persistSession = summarize || ["reopen", "complete", "checkpoint", "rewind"].includes(action);
 		const waiting = createWaitingTool();
 		const accountedTokens = action === "summarize-accounted" ? 20 : 0;
 		const harness = await createGoalHarness(accountedTokens ? [waiting.tool] : [], {
@@ -420,10 +421,24 @@ describe("AgentSession goals", () => {
 			if (persistSession) {
 				const sessionFile = harness.sessionManager.getSessionFile();
 				if (!sessionFile) throw new Error("expected a persistent session file");
+				if (action === "complete") {
+					harness.session.handleGoalHostRequest("goal.complete");
+					expect.soft(harness.session.goalState, "resident goal").toMatchObject({
+						status: "complete",
+						tokensUsed: sideTokens,
+					});
+				}
 				harness.session.dispose();
 
 				const reopened = await createHarness({ existingSessionFile: sessionFile, tools: [waiting.tool] });
 				harnesses.push(reopened);
+				if (action === "complete") {
+					expect(reopened.session.goalState, "reopened goal").toMatchObject({
+						status: "complete",
+						tokensUsed: sideTokens,
+					});
+					return;
+				}
 				expect(reopened.session.goalState).toMatchObject({ status: "active", tokensUsed: accountedTokens });
 				if (action === "checkpoint") {
 					await accountThreeTokenTurn(reopened, waiting);
