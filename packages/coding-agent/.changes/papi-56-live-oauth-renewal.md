@@ -1,0 +1,1 @@
+- Fixed model requests to pick up renewed OAuth credentials for the selected account without restarting the session.

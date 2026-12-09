@@ -1515,6 +1515,7 @@ export class ModelRegistry {
 			const providerConfig = this.providerRequestConfigs.get(model.provider);
 			const authStorageAuth = await this.authStorage.getApiKeyWithSourceToken(model.provider, {
 				includeFallback: false,
+				liveOAuth: true,
 			});
 			let apiKey = authStorageAuth.apiKey;
 			let authSourceToken = authStorageAuth.sourceToken;

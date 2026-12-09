@@ -114,13 +114,25 @@ type AuthApiKeyResult = {
 	credentialType?: AuthCredential["type"];
 };
 
+class OAuthAccountChangedError extends Error {
+	constructor() {
+		super("The stored OAuth account changed. Select the account explicitly before continuing.");
+	}
+}
+
 export interface AuthStorageBackend {
+	readSnapshot?(): string | undefined;
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T;
 	withLockAsync<T>(fn: (current: string | undefined) => Promise<LockResult<T>>): Promise<T>;
 }
 
 export class FileAuthStorageBackend implements AuthStorageBackend {
 	constructor(private authPath: string = join(getAgentDir(), "auth.json")) {}
+
+	readSnapshot(): string {
+		// Writers atomically replace the document. A read need not wait for an OAuth refresh.
+		return readFileSync(this.authPath, "utf-8");
+	}
 
 	private ensureParentDir(): void {
 		const dir = dirname(this.authPath);
@@ -997,12 +1009,24 @@ export class AuthStorage {
 		this.remove(provider);
 	}
 
+	private readSameAccountOAuth(providerId: string, selected: OAuthCredential): void {
+		try {
+			const current = this.parseStorageData(this.storage.readSnapshot?.())[providerId];
+			if (current?.type === "oauth" && current.accountId === selected.accountId && Date.now() < current.expires) {
+				this.data[providerId] = current;
+			}
+		} catch {
+			// A failed snapshot read must not replace the last usable credential.
+		}
+	}
+
 	/**
 	 * Refresh OAuth token with backend locking to prevent race conditions.
 	 * Multiple pi instances may try to refresh simultaneously when tokens expire.
 	 */
 	private async refreshOAuthTokenWithLock(
 		providerId: OAuthProviderId,
+		selected?: OAuthCredential,
 	): Promise<{ apiKey: string; newCredentials: OAuthCredentials } | null> {
 		const provider = getOAuthProvider(providerId);
 		if (!provider) {
@@ -1011,15 +1035,18 @@ export class AuthStorage {
 
 		const result = await this.storage.withLockAsync(async (current) => {
 			const currentData = this.parseStorageData(current);
-			this.data = currentData;
-			this.loadError = null;
-
 			const cred = currentData[providerId];
+			if (selected && (cred?.type !== "oauth" || cred.accountId !== selected.accountId)) {
+				throw new OAuthAccountChangedError();
+			}
+			if (!selected) this.data = currentData;
+			this.loadError = null;
 			if (cred?.type !== "oauth") {
 				return { result: null };
 			}
 
 			if (Date.now() < cred.expires) {
+				this.data[providerId] = cred;
 				return { result: { apiKey: provider.getApiKey(cred), newCredentials: cred } };
 			}
 
@@ -1035,11 +1062,13 @@ export class AuthStorage {
 				return { result: null };
 			}
 
-			const merged: AuthStorageData = {
-				...currentData,
-				[providerId]: { type: "oauth", ...refreshed.newCredentials },
-			};
-			this.data = merged;
+			const updated: OAuthCredential = { type: "oauth", ...refreshed.newCredentials };
+			if (selected && updated.accountId !== selected.accountId) {
+				throw new OAuthAccountChangedError();
+			}
+			const merged: AuthStorageData = { ...currentData, [providerId]: updated };
+			if (selected) this.data[providerId] = updated;
+			else this.data = merged;
 			this.loadError = null;
 			return { result: refreshed, next: JSON.stringify(merged, null, 2) };
 		});
@@ -1057,7 +1086,7 @@ export class AuthStorage {
 	 */
 	async getApiKeyWithSourceToken(
 		providerId: string,
-		options?: { includeFallback?: boolean },
+		options?: { includeFallback?: boolean; liveOAuth?: boolean },
 	): Promise<AuthApiKeyResult> {
 		// Runtime overrides take precedence over stored credentials and environment keys.
 		const runtimeCandidate = this.getRuntimeAuthCandidate(providerId);
@@ -1083,6 +1112,10 @@ export class AuthStorage {
 			};
 		}
 
+		const selected = this.data[providerId];
+		const liveOAuth =
+			options?.liveOAuth && this.storage.readSnapshot && selected?.type === "oauth" ? selected : undefined;
+		if (liveOAuth) this.readSameAccountOAuth(providerId, liveOAuth);
 		const cred = this.data[providerId];
 
 		if (cred?.type === "api_key") {
@@ -1119,7 +1152,7 @@ export class AuthStorage {
 
 				if (needsRefresh) {
 					try {
-						const result = await this.refreshOAuthTokenWithLock(providerId);
+						const result = await this.refreshOAuthTokenWithLock(providerId, liveOAuth);
 						if (result) {
 							const refreshedCandidate = this.getStoredAuthCandidate(providerId);
 							return {
@@ -1133,7 +1166,8 @@ export class AuthStorage {
 					} catch (error) {
 						this.recordError(error);
 						// A peer may have refreshed successfully; reload before treating this refresh as failed.
-						this.reload();
+						if (liveOAuth) this.readSameAccountOAuth(providerId, liveOAuth);
+						else this.reload();
 						const updatedCred = this.data[providerId];
 
 						if (updatedCred?.type === "oauth" && Date.now() < updatedCred.expires) {
@@ -1147,6 +1181,7 @@ export class AuthStorage {
 							};
 						}
 
+						if (error instanceof OAuthAccountChangedError) throw error;
 						// Preserve credentials for a later /login retry while discovery skips this provider.
 						return {};
 					}
