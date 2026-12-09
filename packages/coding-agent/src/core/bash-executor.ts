@@ -10,6 +10,7 @@ import stripAnsi from "strip-ansi";
 import { sanitizeBinaryOutput } from "../utils/shell.js";
 import type { BashOperations } from "./tools/bash.js";
 import { OutputSpill } from "./tools/output-accumulator.js";
+import { type OutputPipe, OutputUtf8Decoder } from "./tools/output-utf8.js";
 import { DEFAULT_MAX_BYTES, truncateTail } from "./tools/truncate.js";
 export interface BashExecutorOptions {
 	/** Callback for streaming output chunks (already sanitized) */
@@ -47,11 +48,10 @@ export async function executeBashWithOperations(
 	const spill = new OutputSpill("pi-bash");
 	let totalBytes = 0;
 
-	const decoder = new TextDecoder();
+	const decoder = new OutputUtf8Decoder();
 
-	const onData = (data: Buffer) => {
-		totalBytes += data.length;
-		const text = sanitizeBinaryOutput(stripAnsi(decoder.decode(data, { stream: true }))).replace(/\r/g, "");
+	const appendText = (decoded: string) => {
+		const text = sanitizeBinaryOutput(stripAnsi(decoded)).replace(/\r/g, "");
 		if (totalBytes > DEFAULT_MAX_BYTES) {
 			spill.open(outputChunks);
 		}
@@ -68,11 +68,23 @@ export async function executeBashWithOperations(
 		}
 	};
 
+	const onData = (data: Buffer, pipe?: OutputPipe) => {
+		totalBytes += data.length;
+		appendText(decoder.decode(data, pipe));
+	};
+	const flushOutput = () => {
+		for (const text of decoder.finish()) {
+			if (text) appendText(text);
+		}
+	};
+
 	try {
 		const result = await operations.exec(command, cwd, {
 			onData,
+			identifyPipes: true,
 			signal: options?.signal,
 		});
+		flushOutput();
 
 		const fullOutput = outputChunks.join("");
 		const truncationResult = truncateTail(fullOutput);
@@ -92,6 +104,7 @@ export async function executeBashWithOperations(
 		};
 	} catch (err) {
 		if (options?.signal?.aborted) {
+			flushOutput();
 			const fullOutput = outputChunks.join("");
 			const truncationResult = truncateTail(fullOutput);
 			if (truncationResult.truncated) {

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createWriteStream, rmSync, type WriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type OutputPipe, OutputUtf8Decoder } from "./output-utf8.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, type TruncationResult, truncateTail } from "./truncate.js";
 
 export interface OutputAccumulatorOptions {
@@ -108,7 +109,7 @@ export class OutputAccumulator {
 	private readonly maxBytes: number;
 	private readonly maxRollingBytes: number;
 	private readonly tempFilePrefix: string;
-	private readonly decoder = new TextDecoder();
+	private readonly decoder = new OutputUtf8Decoder();
 
 	private rawChunks: Buffer[] = [];
 	private tailText = "";
@@ -130,13 +131,13 @@ export class OutputAccumulator {
 		this.spill = new OutputSpill(this.tempFilePrefix);
 	}
 
-	append(data: Buffer): void {
+	append(data: Buffer, pipe?: OutputPipe): void {
 		if (this.finished) {
 			throw new Error("Cannot append to a finished output accumulator");
 		}
 
 		this.totalRawBytes += data.length;
-		this.appendDecodedText(this.decoder.decode(data, { stream: true }));
+		this.appendDecodedText(this.decoder.decode(data, pipe));
 
 		if (this.spill.isOpen || this.shouldUseTempFile()) {
 			this.ensureTempFile();
@@ -151,7 +152,7 @@ export class OutputAccumulator {
 			return;
 		}
 		this.finished = true;
-		this.appendDecodedText(this.decoder.decode());
+		for (const text of this.decoder.finish()) this.appendDecodedText(text);
 		if (this.shouldUseTempFile()) {
 			this.ensureTempFile();
 		}

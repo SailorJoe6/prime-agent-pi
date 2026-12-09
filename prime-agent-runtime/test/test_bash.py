@@ -641,6 +641,13 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(result.output, "delayed-output-complete")
 
+    async def test_papi_189_merged_output_preserves_split_utf8(self):
+        # A one-byte read limit guarantees that every UTF-8 sequence is split.
+        with mock.patch.object(bash_module, "_READ_CHUNK", 1):
+            result = await bash(r"printf '\342\202\254'; printf '\360\237\230\200' >&2")
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.output, "€😀")
+
     async def test_completion_marker_split_across_reads_is_removed(self):
         with mock.patch.object(bash_module, "_READ_CHUNK", 7):
             result = await asyncio.wait_for(bash("printf exact-pre-fence-output"), timeout=5)

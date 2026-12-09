@@ -16,6 +16,7 @@ import {
 import type { ToolDefinition, ToolRenderResultOptions } from "../extensions/types.js";
 import { previewBashCommand } from "./code-preview.js";
 import { OutputAccumulator } from "./output-accumulator.js";
+import type { OutputPipe } from "./output-utf8.js";
 import { getTextOutput, invalidArgText, str } from "./render-utils.js";
 import { wrapToolDefinition } from "./tool-definition-wrapper.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, type TruncationResult } from "./truncate.js";
@@ -54,7 +55,9 @@ export interface BashOperations {
 		command: string,
 		cwd: string,
 		options: {
-			onData: (data: Buffer) => void;
+			onData: (data: Buffer, pipe?: OutputPipe) => void;
+			/** Opt in to receiving the source pipe as onData’s second argument. */
+			identifyPipes?: boolean;
 			signal?: AbortSignal;
 			timeout?: number;
 			env?: NodeJS.ProcessEnv;
@@ -70,7 +73,7 @@ export interface BashOperations {
  */
 export function createLocalBashOperations(options?: { shellPath?: string }): BashOperations {
 	return {
-		exec: (command, cwd, { onData, signal, timeout, env }) => {
+		exec: (command, cwd, { onData, identifyPipes, signal, timeout, env }) => {
 			return new Promise((resolve, reject) => {
 				const { shell, args } = getShellConfig(options?.shellPath);
 				if (!existsSync(cwd)) {
@@ -92,8 +95,8 @@ export function createLocalBashOperations(options?: { shellPath?: string }): Bas
 						if (child.pid) killProcessTree(child.pid);
 					}, timeout * 1000);
 				}
-				child.stdout?.on("data", onData);
-				child.stderr?.on("data", onData);
+				child.stdout?.on("data", identifyPipes ? (data: Buffer) => onData(data, "stdout") : onData);
+				child.stderr?.on("data", identifyPipes ? (data: Buffer) => onData(data, "stderr") : onData);
 				const onAbort = () => {
 					if (child.pid) killProcessTree(child.pid);
 				};
@@ -765,8 +768,8 @@ export function createBashToolDefinition(
 				onUpdate({ content: [], details: undefined });
 			}
 
-			const handleData = (data: Buffer) => {
-				output.append(data);
+			const handleData = (data: Buffer, pipe?: OutputPipe) => {
+				output.append(data, pipe);
 				scheduleOutputUpdate();
 			};
 
@@ -810,6 +813,7 @@ export function createBashToolDefinition(
 				try {
 					const result = await ops.exec(spawnContext.command, spawnContext.cwd, {
 						onData: handleData,
+						identifyPipes: true,
 						signal,
 						timeout,
 						env: spawnContext.env,
