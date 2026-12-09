@@ -19,7 +19,12 @@ import {
 	resolvePrimeInferenceAuthConfig,
 } from "../../core/prime-inference-auth.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../../core/provider-display-names.js";
-import { SERPER_CREDENTIAL_ID, SERPER_CREDENTIAL_NAME } from "../../core/websearch-credential.js";
+import {
+	ECO_CREDENTIAL_ID,
+	ECO_CREDENTIAL_NAME,
+	SERPER_CREDENTIAL_ID,
+	SERPER_CREDENTIAL_NAME,
+} from "../../core/websearch-credential.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
 import { LoginDialogComponent } from "./components/login-dialog.js";
 import {
@@ -76,6 +81,11 @@ export async function getAnthropicSubscriptionAuthWarning(
 	}
 	return undefined;
 }
+
+const WEBSEARCH_CREDENTIAL_NAMES: ReadonlyMap<string, string> = new Map([
+	[SERPER_CREDENTIAL_ID, SERPER_CREDENTIAL_NAME],
+	[ECO_CREDENTIAL_ID, ECO_CREDENTIAL_NAME],
+]);
 
 const BUILT_IN_MODEL_PROVIDERS = new Set<string>(getProviders());
 
@@ -338,13 +348,10 @@ export class ProviderAuthFlows {
 			});
 		}
 
-		// Serper is a skill credential, not a model provider, so add it manually.
-		options.push({
-			id: SERPER_CREDENTIAL_ID,
-			name: SERPER_CREDENTIAL_NAME,
-			authType: "api_key",
-			category: "service",
-		});
+		// Web search credentials are services, not model providers.
+		for (const [id, name] of WEBSEARCH_CREDENTIAL_NAMES) {
+			options.push({ id, name, authType: "api_key", category: "service" });
+		}
 
 		const filteredOptions = authType ? options.filter((option) => option.authType === authType) : options;
 		return filteredOptions.sort(compareAuthSelectorProviders);
@@ -360,20 +367,20 @@ export class ProviderAuthFlows {
 			if (!credential) {
 				continue;
 			}
-			const isSerper = providerId === SERPER_CREDENTIAL_ID;
+			const websearchName = WEBSEARCH_CREDENTIAL_NAMES.get(providerId);
 			const isMcp = providerId.startsWith("mcp:");
-			const name = isSerper
-				? SERPER_CREDENTIAL_NAME
-				: isMcp
+			const name =
+				websearchName ??
+				(isMcp
 					? (oauthProvidersById.get(providerId)?.name ?? providerId.slice("mcp:".length))
-					: this.host.modelRegistry.getProviderDisplayName(providerId);
+					: this.host.modelRegistry.getProviderDisplayName(providerId));
 			options.push({
 				id: providerId,
 				name,
 				// A pasted MCP static token is key-shaped for the selector: it
 				// is removed exactly like a stored API key.
 				authType: credential.type === "mcp_static_token" ? "api_key" : credential.type,
-				category: isSerper || isMcp ? "service" : "provider",
+				category: websearchName || isMcp ? "service" : "provider",
 			});
 		}
 
@@ -855,7 +862,11 @@ export class ProviderAuthFlows {
 		const closeDialog = this.host.showAuthPanel(dialog);
 
 		try {
-			const apiKey = (await dialog.showPrompt("Enter API key:")).trim();
+			const instructions =
+				providerId === ECO_CREDENTIAL_ID && kind === "service"
+					? "Create a You.com API key in the You.com developer dashboard, then select eco under Web search provider in /settings to use it in new sessions."
+					: undefined;
+			const apiKey = (await dialog.showPrompt("Enter API key:", undefined, instructions)).trim();
 			if (!apiKey) {
 				throw new Error("API key cannot be empty.");
 			}

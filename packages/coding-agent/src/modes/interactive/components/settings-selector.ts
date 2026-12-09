@@ -11,7 +11,7 @@ import {
 	Text,
 } from "@earendil-works/pi-tui";
 import type { IdleEvictionMinutes } from "../../../core/session-action-store.js";
-import type { MermaidRenderingMode, WarningSettings } from "../../../core/settings-manager.js";
+import type { MermaidRenderingMode, SettingsManager, WarningSettings } from "../../../core/settings-manager.js";
 import { getSelectListTheme, getSettingsListTheme, theme } from "../theme/theme.js";
 import { DynamicBorder } from "./dynamic-border.js";
 
@@ -37,6 +37,8 @@ const THINKING_DESCRIPTIONS: Record<ThinkingLevel, string> = {
 	max: "Maximum reasoning",
 };
 
+type WebSearchProvider = ReturnType<SettingsManager["getWebSearchProvider"]>;
+
 export interface SettingsConfig {
 	autoCompact: boolean;
 	harnessRefinements?: boolean;
@@ -49,6 +51,7 @@ export interface SettingsConfig {
 	steeringMode: "all" | "one-at-a-time";
 	followUpMode: "all" | "one-at-a-time";
 	transport: Transport;
+	webSearchProvider: WebSearchProvider;
 	defaultServiceTier: Exclude<ServiceTier, null>;
 	thinkingLevel: ThinkingLevel;
 	availableThinkingLevels: ThinkingLevel[];
@@ -78,6 +81,7 @@ export interface SettingsCallbacks {
 	onSteeringModeChange: (mode: "all" | "one-at-a-time") => void;
 	onFollowUpModeChange: (mode: "all" | "one-at-a-time") => void;
 	onTransportChange: (transport: Transport) => void;
+	onWebSearchProviderChange: (provider: WebSearchProvider) => void;
 	onDefaultServiceTierChange: (serviceTier: Exclude<ServiceTier, null>) => void;
 	onThinkingLevelChange: (level: ThinkingLevel) => void;
 	onThemeChange: (theme: string) => void;
@@ -252,6 +256,14 @@ export class SettingsSelectorComponent extends Container {
 				description: "Preferred transport for providers that support multiple transports",
 				currentValue: config.transport,
 				values: ["sse", "websocket", "websocket-cached", "auto"],
+			},
+			{
+				id: "web-search-provider",
+				label: "Web search provider",
+				description:
+					"Serper (default) or You.com Eco. Applies to new sessions. Add keys in /login → MCP Connections.",
+				currentValue: config.webSearchProvider,
+				values: ["serper", "eco"],
 			},
 			{
 				id: "default-service-tier",
@@ -504,6 +516,9 @@ export class SettingsSelectorComponent extends Container {
 						break;
 					case "transport":
 						callbacks.onTransportChange(newValue as Transport);
+						break;
+					case "web-search-provider":
+						callbacks.onWebSearchProviderChange(newValue as WebSearchProvider);
 						break;
 					case "default-service-tier":
 						callbacks.onDefaultServiceTierChange(newValue as Exclude<ServiceTier, null>);

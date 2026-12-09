@@ -219,8 +219,12 @@ export class LoginDialogComponent extends Container implements Focusable {
 	 * Called by onPrompt callback - show prompt and wait for input
 	 * Note: Does NOT clear content, appends to existing (preserves URL from showAuth)
 	 */
-	showPrompt(message: string, placeholder?: string): Promise<string> {
+	showPrompt(message: string, placeholder?: string, instructions?: string): Promise<string> {
 		this.addSectionSpacer();
+		if (instructions) {
+			this.addMutedText(instructions);
+			this.addSectionSpacer();
+		}
 		this.addSectionTitle(message);
 		if (placeholder) {
 			this.contentContainer.addChild(new Text(theme.fg("muted", `e.g., ${placeholder}`), 0, 0));

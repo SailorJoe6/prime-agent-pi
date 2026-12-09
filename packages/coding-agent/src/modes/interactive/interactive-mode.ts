@@ -8376,6 +8376,7 @@ export class InteractiveMode {
 					steeringMode: state.steeringMode,
 					followUpMode: state.followUpMode,
 					transport: this.settingsManager.getTransport(),
+					webSearchProvider: this.settingsManager.getWebSearchProvider(),
 					defaultServiceTier: this.settingsManager.getDefaultServiceTier() ?? "default",
 					thinkingLevel: state.thinkingLevel,
 					availableThinkingLevels: state.availableThinkingLevels,
@@ -8446,6 +8447,9 @@ export class InteractiveMode {
 							() => serviceTier,
 							(applied) => `Default service tier: ${serviceTier} (session: ${applied ?? "default"})`,
 						);
+					},
+					onWebSearchProviderChange: (provider) => {
+						this.settingsManager.setWebSearchProvider(provider);
 					},
 					onTransportChange: (transport) => {
 						void this.agentConnection.setTransport(transport).catch((error) => {

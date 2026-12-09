@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Component, type Container, getKeybindings, setKeybindings, Text, TUI } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.js";
 import type { FactoryRunAction, FactoryRunGraph, FactoryRunsRead } from "../src/core/kernel/shared.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
@@ -118,6 +118,46 @@ describe("InteractiveMode no-argument command usage errors", () => {
 		await context.defaultEditor.onSubmit?.("/speed banana");
 		expect(context.showError).toHaveBeenCalledWith("Usage: /speed [on|off]");
 		expect((context.agentConnection as { prompt: ReturnType<typeof vi.fn> }).prompt).not.toHaveBeenCalled();
+	});
+});
+
+describe("InteractiveMode settings", () => {
+	beforeAll(() => initTheme("dark"));
+
+	it("PAPI-46 changes the web search provider in /settings and persists both choices", async () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "prime-web-search-settings-"));
+		onTestFinished(() => rmSync(tempDir, { recursive: true, force: true }));
+		const settingsManager = SettingsManager.create(tempDir, tempDir);
+		const context = makeSubmitContext();
+		Object.setPrototypeOf(context, InteractiveMode.prototype);
+		delete context.showSettingsSelector;
+		const showSelector = vi.fn((create: (done: () => void) => { component: Component; focus: Component }) =>
+			create(() => {}),
+		);
+		Object.assign(context, {
+			uiServices: { settingsManager },
+			agentConnection: { getState: async () => ({ autoCompactionEnabled: true, availableThinkingLevels: [] }) },
+			applyConnectionStateSnapshot: () => {},
+			showSelector,
+		});
+		prototype.setupEditorSubmitHandler.call(context);
+
+		await context.defaultEditor.onSubmit!("/settings");
+		const { focus } = showSelector.mock.results[0].value;
+		focus.handleInput!("websearchprovider");
+		expect(stripAnsi(focus.render(120).join("\n"))).toMatch(/Web search provider\s+serper/);
+		focus.handleInput!("\r");
+		await settingsManager.flush();
+		expect(SettingsManager.create(tempDir, tempDir).getWebSearchProvider()).toBe("eco");
+
+		await context.defaultEditor.onSubmit!("/settings");
+		const reopened = showSelector.mock.results[1].value.focus;
+		reopened.handleInput!("websearchprovider");
+		expect(stripAnsi(reopened.render(120).join("\n"))).toMatch(/Web search provider\s+eco/);
+		reopened.handleInput!("\r");
+		await settingsManager.flush();
+		expect(SettingsManager.create(tempDir, tempDir).getWebSearchProvider()).toBe("serper");
+		expect(context.showError).not.toHaveBeenCalled();
 	});
 });
 

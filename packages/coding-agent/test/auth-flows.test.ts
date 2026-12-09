@@ -488,10 +488,50 @@ describe("ProviderAuthFlows", () => {
 		expect(panels[0]).toBeInstanceOf(OAuthSelectorComponent);
 		const output = stripAnsi(panels[0]?.render(80).join("\n") ?? "");
 		expect(output).toContain("Serper (web search)");
+		expect(output).toContain("You.com Eco (web search)");
 		expect(output).not.toContain("Anthropic");
 		panels[0]?.handleInput?.("\x1b");
 		await expect(loginResult).resolves.toEqual({ status: "cancelled" });
 		expect(panels).toHaveLength(0);
+	});
+
+	it("PAPI-46 saves and removes Eco through service auth without changing Serper", async () => {
+		const authStorage = AuthStorage.create(authJsonPath, { usePrimeCliConfig: false });
+		const serper = { type: "api_key", key: "dummy-serper-key" } as const;
+		authStorage.set("serper", serper);
+		const { host, panels, errorMessages } = createHost(authStorage);
+		const flows = new ProviderAuthFlows(host);
+
+		const loginResult = flows.runLogin();
+		const selector = panels[0] as OAuthSelectorComponent;
+		expect(stripAnsi(selector.render(100).join("\n"))).not.toContain("You.com Eco (web search)");
+		selector.handleInput("\x1b[C");
+		expect(stripAnsi(selector.render(100).join("\n"))).toContain("You.com Eco (web search)");
+		selector.handleInput("Eco");
+		selector.handleInput("\r");
+
+		const dialog = panels[0] as LoginDialogComponent;
+		expect(dialog).toBeInstanceOf(LoginDialogComponent);
+		const dialogOutput = stripAnsi(dialog.render(100).join("\n"));
+		expect(dialogOutput).toMatch(/You\.com developer dashboard/);
+		expect(dialogOutput).toContain("/settings");
+		dialog.handleInput("dummy-eco-key");
+		dialog.handleInput("\r");
+
+		await expect(loginResult).resolves.toMatchObject({ status: "success", providerId: "eco", kind: "service" });
+		const readSaved = () => AuthStorage.create(authJsonPath, { usePrimeCliConfig: false });
+		expect(readSaved().get("eco")).toEqual({ type: "api_key", key: "dummy-eco-key" });
+		expect(readSaved().get("serper")).toEqual(serper);
+
+		const logoutResult = flows.runLogout();
+		const savedSelector = panels[0] as OAuthSelectorComponent;
+		expect(stripAnsi(savedSelector.render(100).join("\n"))).toContain("You.com Eco (web search)");
+		savedSelector.handleInput("Eco");
+		savedSelector.handleInput("\r");
+		await expect(logoutResult).resolves.toBe("eco");
+		expect(readSaved().get("eco")).toBeUndefined();
+		expect(readSaved().get("serper")).toEqual(serper);
+		expect(errorMessages).toEqual([]);
 	});
 
 	it("mounts the API key login dialog inline and unmounts it after submitting", async () => {
