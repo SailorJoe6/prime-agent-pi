@@ -1,10 +1,10 @@
 ---
 id: PAPI-191
 title: Verify refinement failures retain provider and output-limit reasons
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T13:35:00Z'
+updated_date: '2026-12-09T13:36:00Z'
 labels: []
 milestone: m-3
 dependencies: []
