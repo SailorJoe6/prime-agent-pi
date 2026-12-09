@@ -2308,8 +2308,10 @@ export class AgentSession {
 				entry.customType === GOAL_STATE_CUSTOM_TYPE &&
 				isPersistedGoalState(entry.data)
 			) {
-				const state = normalizeGoalState(entry.data);
-				const carried = "pendingAuxiliaryTokens" in entry.data ? entry.data.pendingAuxiliaryTokens : undefined;
+				const { pendingAuxiliaryTokens: carried, ...savedState } = entry.data as GoalState & {
+					pendingAuxiliaryTokens?: unknown;
+				};
+				const state = normalizeGoalState(savedState);
 				if (typeof carried === "number" && Number.isSafeInteger(carried) && carried > 0) pendingTokens += carried;
 				return { state, pendingTokens: state.status === "active" ? pendingTokens : 0 };
 			}
@@ -2368,6 +2370,8 @@ export class AgentSession {
 				continuationsUsed: Math.max(previous.continuationsUsed, reloaded.continuationsUsed),
 				timeUsedSeconds: Math.max(previous.timeUsedSeconds, reloaded.timeUsedSeconds),
 			};
+			// A summary can move the bill off the active branch while preserving the goal.
+			if (this._pendingAuxiliaryGoalTokens !== pendingTokens) this._persistGoalState(this._goalState);
 		} else {
 			this._goalState = reloaded;
 			this._pendingAuxiliaryGoalTokens = pendingTokens;
