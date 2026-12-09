@@ -1,10 +1,10 @@
 ---
 id: PAPI-81
 title: Accept equivalent trailing-slash MCP OAuth issuers
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T18:57:00Z'
+updated_date: '2026-12-09T19:24:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -34,9 +34,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Offline protected-resource discovery accepts one trailing-slash difference in either direction, including a tenant path.
-- [ ] #2 Different origin/path/query and extra slash variants remain rejected; supported login uses the accepted metadata without changing credential or audience binding.
-- [ ] #3 The focused regression fails without the equivalence behavior and existing OAuth controls remain valid.
+- [x] #1 Offline protected-resource discovery accepts one trailing-slash difference in either direction, including a tenant path.
+- [x] #2 Different origin/path/query and extra slash variants remain rejected; supported login uses the accepted metadata without changing credential or audience binding.
+- [x] #3 The focused regression fails without the equivalence behavior and existing OAuth controls remain valid.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,3 +46,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 2. Extend the existing `packages/ai/test/mcp-oauth.test.ts` suite using its supported login entry point and offline fixtures. Exercise protected-resource metadata and authorization-server discovery, covering both directions and tenant paths; verify login uses the accepted metadata while the advertised issuer, resource, credential and audience binding stay the same as for exact-match metadata. Cover fail-closed origin/path/query/extra-slash mismatches without alternate-server selection or credential exchange. Use synthetic data only, with no live OAuth, browser or provider traffic, account state, or real credentials.
 3. When execution is separately authorized, demonstrate the focused positive regression fails specifically with strict equality, then passes with the narrow comparison restored; rerun the full existing MCP OAuth suite and repository checks. Record bounded offline results and add the ordinary AI changelog fragment for the user-visible fix. Keep later placement DIRECT; this plan does not authorize implementation or live validation.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Published on main at 8701e1931a20e71ee2f9c86e3de489efb270054a (tree 48c77b85659a246cb4c7e70255a4a35dfbded9bd). Protected-resource-selected MCP OAuth discovery accepts only a single terminal issuer-path slash difference in either direction, including tenant paths. Exact matches remain accepted; other origin/path/query/extra-slash mismatches remain rejected. Discovery order and resource, selected issuer, credential, audience, and refresh binding remain unchanged. Offline supported-login regression: four expected compatibility failures and five passing controls under strict equality; with the fix, 56/56 MCP OAuth tests and npm run check passed. Independent review inspected the candidate and evidence without rerunning tests. Evidence: /Users/jlanders/.prime/agent/session-artifacts/01a20f77-07d4-756a-a66f-a73feeea8125/papi81-mcp-oauth-issuer/candidate-review.json (SHA-256 35bfdd5f0e80610392957b08955a4050a52ea2a010f703eebe9838a96764852d). No live OAuth, activation, release, or full parity claim.
+<!-- SECTION:FINAL_SUMMARY:END -->
