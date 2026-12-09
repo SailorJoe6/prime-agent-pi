@@ -897,18 +897,32 @@ export class DaemonAgentConnection implements AgentConnection {
 		return data.models;
 	}
 
-	async getModelCatalog(): Promise<AgentConnectionModelCatalog> {
-		if (!this.client.supportsServerCapability("model_catalog")) {
+	async getModelCatalog(includeServing = false): Promise<AgentConnectionModelCatalog> {
+		const base = { type: "get_model_catalog", activeSessionId: this.activeSessionId } as const;
+		const supportsCatalog =
+			this.client instanceof DaemonRoutedClient
+				? this.client.supportsAttachedSessionCommand(base)
+				: this.client.supportsServerCapability("model_catalog");
+		if (!supportsCatalog) {
 			const models = await this.getAvailableModels();
 			return {
 				models,
 				configuredProviders: [...new Set(models.map((model) => model.provider))],
 			};
 		}
-		return this.requestData<AgentConnectionModelCatalog>({
-			type: "get_model_catalog",
-			activeSessionId: this.activeSessionId,
-		});
+		if (includeServing) {
+			const request = { ...base, includeServing: true } as const;
+			const supportsServing =
+				this.client instanceof DaemonRoutedClient
+					? this.client.supportsAttachedSessionCommand(request)
+					: !!this.client.hello &&
+						meetsDaemonCommandCompatibility(
+							this.client.hello,
+							DAEMON_MESSAGE_FIELD_COMPATIBILITY["modelCatalog.primeServing"],
+						);
+			if (supportsServing) return this.requestData<AgentConnectionModelCatalog>(request);
+		}
+		return this.requestData<AgentConnectionModelCatalog>(base);
 	}
 
 	async getSessionStats(): Promise<SessionStats> {

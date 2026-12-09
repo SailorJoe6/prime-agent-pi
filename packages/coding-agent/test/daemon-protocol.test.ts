@@ -9,7 +9,9 @@ import {
 	DAEMON_COMMAND_PLANE,
 	DAEMON_COMMAND_TYPES,
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
+	DAEMON_MESSAGE_FIELD_COMPATIBILITY,
 	DAEMON_PROTOCOL_INFO,
+	DAEMON_SCHEMA_ID,
 	DAEMON_SCHEMA_REVISION,
 	type DaemonCommand,
 	type DaemonSavedSessionInfo,
@@ -53,6 +55,19 @@ function deserializeSchema32SavedSessionInfo(
 }
 
 describe("daemon protocol helpers", () => {
+	it("PAPI-42 gates opt-in model serving metadata without changing the startup fingerprint", () => {
+		const base = { type: "get_model_catalog", activeSessionId: "active" } as const;
+		const serving = { minProtocol: 7, minSchemaRevision: 41, capability: "model_catalog_serving" };
+		expect(DAEMON_SCHEMA_REVISION).toBe(41);
+		expect(DAEMON_SCHEMA_ID).toBe("protocol-7-schema-34-bf6c13307bb5");
+		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("model_catalog_serving");
+		expect(DAEMON_MESSAGE_FIELD_COMPATIBILITY["modelCatalog.primeServing"]).toEqual(serving);
+		expect(getDaemonCommandCompatibilities(base)).toEqual([DAEMON_COMMAND_COMPATIBILITY.get_model_catalog]);
+		expect(getDaemonCommandCompatibilities({ ...base, includeServing: true })).toEqual([
+			serving,
+			DAEMON_COMMAND_COMPATIBILITY.get_model_catalog,
+		]);
+	});
 	it("PAPI-26 gates the optional incomplete-coverage command shape separately from legacy inventory", () => {
 		const base = { type: "list_persistent_shells", catalogId: "catalog" } as const;
 		const coverage = { minProtocol: 7, minSchemaRevision: 40, capability: "persistent_shell_coverage" };
@@ -86,7 +101,7 @@ describe("daemon protocol helpers", () => {
 
 	it("PAPI-76 advertises optional saved metadata without changing the protocol floor", () => {
 		expect(DAEMON_PROTOCOL_INFO.version).toBe(7);
-		expect(DAEMON_SCHEMA_REVISION).toBe(40);
+
 		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).toContain("saved_deleted_child_cost");
 	});
 

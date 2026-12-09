@@ -91,6 +91,7 @@ import {
 	DAEMON_COMMAND_TYPES,
 	DAEMON_DEFAULT_CLIENT_CAPABILITIES,
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
+	DAEMON_MESSAGE_FIELD_COMPATIBILITY,
 	DAEMON_PROTOCOL_INFO,
 	DAEMON_SCHEMA_ID,
 	DAEMON_SCHEMA_REVISION,
@@ -5487,7 +5488,20 @@ export class DaemonSupervisor {
 			await worker.recovery;
 		}
 		const client = this.requireAvailableWorkerClient(worker, command.type === "kill");
-		const response = await client.request(withoutCommandId(command), timeoutMs);
+		let workerCommand = withoutCommandId(command);
+		// The public hello describes the supervisor, not the worker serving this request.
+		if (
+			workerCommand.type === "get_model_catalog" &&
+			workerCommand.includeServing === true &&
+			(!client.hello ||
+				!meetsDaemonCommandCompatibility(
+					client.hello,
+					DAEMON_MESSAGE_FIELD_COMPATIBILITY["modelCatalog.primeServing"],
+				))
+		) {
+			workerCommand = { type: "get_model_catalog", activeSessionId: workerCommand.activeSessionId };
+		}
+		const response = await client.request(workerCommand, timeoutMs);
 		if (command.type === "get_state" && response.success && isSessionSummary(response.data)) {
 			return { ...response, id: command.id, data: this.publicSummary(worker, response.data) };
 		}

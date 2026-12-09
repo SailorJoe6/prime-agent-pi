@@ -79,8 +79,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 38 adds capability-gated persistent-shell stop.
 // Revision 39 binds optional shell actions to a daemon-issued saved-catalog identity.
 // Revision 40 adds capability-gated incomplete persistent-shell inventory coverage.
-export const DAEMON_SCHEMA_REVISION = 40;
-// Startup fingerprint is unchanged: revisions 35 through 40 are optional.
+// Revision 41 adds capability-gated Prime model serving labels.
+export const DAEMON_SCHEMA_REVISION = 41;
+// Startup fingerprint is unchanged: revisions 35 through 41 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -108,6 +109,7 @@ export type DaemonServerCapability =
 	| "heartbeat_catalog"
 	| "heartbeat_management"
 	| "model_catalog"
+	| "model_catalog_serving"
 	// The daemon honors previousTurns on start_side_question (multi-turn side
 	// conversations). Clients must check before sending follow-up transcripts.
 	| "side_question_transcript"
@@ -171,6 +173,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"delete_rlm_subagent",
 	"heartbeat_management",
 	"model_catalog",
+	"model_catalog_serving",
 	"side_question_transcript",
 	"transient_bash",
 	"session_input_admission",
@@ -658,7 +661,7 @@ export type DaemonCommand =
 			ownerId: string;
 			servers: AcpMcpServerConfig[];
 	  }
-	| { id?: string; type: "get_model_catalog"; activeSessionId: string }
+	| { id?: string; type: "get_model_catalog"; activeSessionId: string; includeServing?: true }
 	| { id?: string; type: "get_available_models"; activeSessionId: string }
 	| { id?: string; type: "get_queue"; activeSessionId: string }
 	| {
@@ -1100,6 +1103,9 @@ export function isSessionPlaneDaemonCommand(type: string): boolean {
 
 export function getDaemonCommandCompatibilities(command: DaemonCommand): readonly DaemonCommandCompatibility[] {
 	const requirements: DaemonCommandCompatibility[] = [];
+	if (command.type === "get_model_catalog" && command.includeServing === true) {
+		requirements.push(DAEMON_MESSAGE_FIELD_COMPATIBILITY["modelCatalog.primeServing"]);
+	}
 	if (command.type === "list_persistent_shells" && command.includeIncomplete === true) {
 		requirements.push({ minProtocol: 7, minSchemaRevision: 40, capability: "persistent_shell_coverage" });
 	}
@@ -1335,6 +1341,7 @@ export type DaemonOutbound =
 export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
 	"toolResult.interrupted": { minProtocol: 7, minSchemaRevision: 34, capability: "tool_result_interruption" },
 	"sessionSummary.progressNote": { minProtocol: 7, minSchemaRevision: 35, capability: "roster_child_progress_notes" },
+	"modelCatalog.primeServing": { minProtocol: 7, minSchemaRevision: 41, capability: "model_catalog_serving" },
 } as const satisfies Record<string, DaemonCommandCompatibility>;
 
 const _DAEMON_OUTBOUND_COMPATIBILITY = {

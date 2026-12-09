@@ -4942,6 +4942,75 @@ describe("daemon snapshot transfers", () => {
 		});
 	}
 
+	it("PAPI-42 sends serving labels only in opt-in catalog responses", async () => {
+		const daemon = makeWorkerDaemon(snapshotRoot());
+		const internals = daemon as unknown as {
+			sessions: Map<string, ActiveSessionState>;
+			handleCommand(client: DaemonSocketClient, command: DaemonCommand): Promise<DaemonResponse>;
+		};
+		const catalog = {
+			models: [{ id: "org/model", provider: "prime-inference" }],
+			configuredProviders: ["prime-inference"],
+		};
+		const primeServing = { "org/model": "hosted" };
+		const session = {
+			modelRegistry: {
+				refreshModelCatalog: async (includeServing = false) =>
+					includeServing ? { ...catalog, primeServing } : catalog,
+				refreshAvailableModels: async () => catalog.models,
+			},
+			refreshModelMetadata: () => {},
+		};
+		internals.sessions.set(snapshotSessionId, { runtime: { session } } as unknown as ActiveSessionState);
+		const client = makeClient("model-catalog", snapshotSessionId);
+		const command = { type: "get_model_catalog", activeSessionId: snapshotSessionId } as const;
+		await expect(internals.handleCommand(client, command)).resolves.toHaveProperty("data", catalog);
+		await expect(internals.handleCommand(client, { ...command, includeServing: true })).resolves.toHaveProperty(
+			"data",
+			{ ...catalog, primeServing },
+		);
+		await expect(
+			internals.handleCommand(client, { ...command, type: "get_available_models" }),
+		).resolves.toHaveProperty("data", { models: catalog.models });
+	});
+
+	it("PAPI-42 downgrades the optional flag at the supervisor boundary for an older resident worker", async () => {
+		const supervisor = makeSupervisor(snapshotRoot());
+		const fixture = snapshotWorker(snapshotResult(snapshotSessionId, 0, 0));
+		const request = vi.fn(
+			async (command: DaemonCommand) =>
+				({
+					type: "response",
+					command: command.type,
+					success: true,
+				}) satisfies DaemonResponse,
+		);
+		const workerClient = {
+			...fixture.client,
+			request,
+			hello: {
+				protocol: DAEMON_PROTOCOL_INFO,
+				schemaRevision: 40,
+				serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES,
+			},
+		};
+		const worker = { ...fixture, client: workerClient };
+		const internals = supervisor as unknown as {
+			workers: Map<string, typeof worker>;
+			handleCommand(client: DaemonSocketClient, command: DaemonCommand): Promise<DaemonResponse>;
+		};
+		internals.workers.set(worker.descriptor.workerId, worker);
+		seedSupervisorRoster(supervisor, worker);
+		const client = makeClient("model-catalog", snapshotSessionId);
+		const legacy = { type: "get_model_catalog", activeSessionId: snapshotSessionId } as const;
+		const optIn = { ...legacy, includeServing: true } as const;
+		await expect(internals.handleCommand(client, optIn)).resolves.toMatchObject({ success: true });
+		workerClient.hello.schemaRevision = 41;
+		await expect(internals.handleCommand(client, optIn)).resolves.toMatchObject({ success: true });
+		await expect(internals.handleCommand(client, legacy)).resolves.toMatchObject({ success: true });
+		expect(request.mock.calls.map(([command]) => command)).toEqual([legacy, optIn, legacy]);
+	});
+
 	it("PAPI-14: gates older resident workers and forwards the exact attached run to supported workers", async () => {
 		const supervisor = makeSupervisor(snapshotRoot());
 		const fixture = snapshotWorker(snapshotResult("factory", 0, 0));

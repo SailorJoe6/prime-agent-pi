@@ -210,6 +210,7 @@ class FakeDaemonClient {
 					data: {
 						models: [getCodingAgentFixtureModel("openai", "gpt-5.1")],
 						configuredProviders: ["openai"],
+						...(command.includeServing ? { primeServing: { "org/model": "gateway" } } : {}),
 					},
 				};
 			case "get_available_models":
@@ -1009,6 +1010,62 @@ describe("DaemonAgentConnection", () => {
 				await connection.flushBufferedSessionEvents();
 				expect(live).toEqual([result]);
 				expect(present(live[0]!)).toBe(supported ? 1_025 : undefined);
+			} finally {
+				await connection.dispose();
+			}
+		},
+	);
+
+	it.each([
+		["current endpoint", 41, true, undefined, "get_model_catalog"],
+		["previous schema even with the capability", 40, true, undefined, "get_model_catalog"],
+		["current schema without the capability", 41, false, undefined, "get_model_catalog"],
+		["new supervisor with an old direct worker", 40, false, true, "get_model_catalog"],
+		["old supervisor with a new direct worker", 41, true, false, "get_model_catalog"],
+		["pre-catalog endpoint", 40, false, undefined, "get_available_models"],
+	] as const)(
+		"PAPI-42 negotiates model serving on the actual route: %s",
+		async (_, revision, serving, routed, type) => {
+			const endpoint = new FakeDaemonClient();
+			const capabilities = DAEMON_DEFAULT_SERVER_CAPABILITIES.filter((capability) =>
+				capability === "model_catalog_serving"
+					? serving
+					: capability !== "model_catalog" || type === "get_model_catalog",
+			);
+			endpoint.hello = { ...endpoint.hello!, schemaRevision: revision, serverCapabilities: capabilities };
+			endpoint.serverCapabilities = new Set(capabilities);
+			Object.defineProperty(endpoint, "isConnected", { get: () => endpoint.connected });
+			const supervisor = new FakeDaemonClient();
+			const supervisorCapabilities = DAEMON_DEFAULT_SERVER_CAPABILITIES.filter(
+				(capability) => routed || capability !== "model_catalog_serving",
+			);
+			supervisor.hello = {
+				...supervisor.hello!,
+				schemaRevision: routed ? 41 : 40,
+				serverCapabilities: supervisorCapabilities,
+			};
+			supervisor.serverCapabilities = new Set(supervisorCapabilities);
+			const client =
+				routed === undefined
+					? asDaemonClient(endpoint)
+					: new DaemonRoutedClient(asDaemonClient(supervisor), endpoint as unknown as DaemonWorkerClient);
+			const connection = await DaemonAgentConnection.attach(client, "active-1");
+			try {
+				const catalog = {
+					models: [getCodingAgentFixtureModel("openai", "gpt-5.1")],
+					configuredProviders: ["openai"],
+				};
+				const optIn = serving && revision >= 41;
+				const legacy = { type, activeSessionId: "active-1" };
+				await expect(connection.getModelCatalog()).resolves.toEqual(catalog);
+				await expect(connection.getModelCatalog(true)).resolves.toEqual(
+					optIn ? { ...catalog, primeServing: { "org/model": "gateway" } } : catalog,
+				);
+				expect(endpoint.requests.filter((request) => request.type === type)).toEqual([
+					legacy,
+					optIn ? { ...legacy, includeServing: true } : legacy,
+				]);
+				expect(supervisor.requests.filter((request) => request.type === type)).toEqual([]);
 			} finally {
 				await connection.dispose();
 			}

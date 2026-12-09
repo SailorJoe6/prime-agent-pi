@@ -5036,7 +5036,7 @@ export class AgentDaemon {
 
 			case "get_model_catalog": {
 				const { session } = this.getSessionState(command.activeSessionId).runtime;
-				const catalog = await session.modelRegistry.refreshModelCatalog();
+				const catalog = await session.modelRegistry.refreshModelCatalog(command.includeServing === true);
 				session.refreshModelMetadata();
 				return success(command.id, "get_model_catalog", catalog);
 			}
