@@ -386,6 +386,7 @@ import {
 	addAssistantUsage,
 	cloneUsage,
 	emptyUsage,
+	readAuxiliaryUsage,
 	type SessionUsageSummary,
 	sessionUsageSummaryFrom,
 	subtractAssistantUsage,
@@ -1948,7 +1949,7 @@ export class AgentSession {
 			cwd: this._cwd,
 			defaultLimits: this.settingsManager.getAutonomousLimits(),
 		});
-		this._goalState = this._loadPersistedGoalState();
+		({ state: this._goalState, pendingTokens: this._pendingAuxiliaryGoalTokens } = this._loadPersistedGoalState());
 		// Seed initial goal from CLI --goal flag, but only for top-level sessions
 		// and only when the branch contains only bootstrap entry types (model_change,
 		// thinking_level_change, service_tier_change) and no persisted
@@ -2297,8 +2298,9 @@ export class AgentSession {
 		return { maxDepth: 2, source: "default" };
 	}
 
-	private _loadPersistedGoalState(): GoalState {
+	private _loadPersistedGoalState(): { state: GoalState; pendingTokens: number } {
 		const branch = this.sessionManager.getBranch();
+		let pendingTokens = 0;
 		for (let i = branch.length - 1; i >= 0; i--) {
 			const entry = branch[i];
 			if (
@@ -2306,10 +2308,20 @@ export class AgentSession {
 				entry.customType === GOAL_STATE_CUSTOM_TYPE &&
 				isPersistedGoalState(entry.data)
 			) {
-				return normalizeGoalState(entry.data);
+				const state = normalizeGoalState(entry.data);
+				const carried = "pendingAuxiliaryTokens" in entry.data ? entry.data.pendingAuxiliaryTokens : undefined;
+				if (typeof carried === "number" && Number.isSafeInteger(carried) && carried > 0) pendingTokens += carried;
+				return { state, pendingTokens: state.status === "active" ? pendingTokens : 0 };
 			}
+			const usage =
+				entry.type === "custom" && entry.customType === AUXILIARY_USAGE_CUSTOM_TYPE
+					? readAuxiliaryUsage(entry.data)
+					: entry.type === "compaction" || entry.type === "branch_summary"
+						? entry.usage
+						: undefined;
+			if (usage) pendingTokens += goalTokenDeltaForUsage(usage);
 		}
-		return emptyGoalState();
+		return { state: emptyGoalState(), pendingTokens: 0 };
 	}
 
 	/**
@@ -2342,7 +2354,7 @@ export class AgentSession {
 
 	private _reloadGoalStateFromBranch(options: { monotonicTokens?: boolean } = {}): void {
 		const previous = this._goalState;
-		const reloaded = this._loadPersistedGoalState();
+		const { state: reloaded, pendingTokens } = this._loadPersistedGoalState();
 		if (options.monotonicTokens && reloaded.goalId !== undefined && reloaded.goalId === previous.goalId) {
 			// A context rebuild continues the same timeline, but the rebuilt branch's
 			// last persisted goal entry can lag the in-memory state (queue/flush
@@ -2358,7 +2370,7 @@ export class AgentSession {
 			};
 		} else {
 			this._goalState = reloaded;
-			this._pendingAuxiliaryGoalTokens = 0;
+			this._pendingAuxiliaryGoalTokens = pendingTokens;
 		}
 		this._goalAccountingStartedAt = this._goalState.status === "active" ? Date.now() : undefined;
 		this._emitGoalUpdate();
@@ -2376,7 +2388,10 @@ export class AgentSession {
 	}
 
 	private _persistGoalState(goal: GoalState): void {
-		this.sessionManager.appendCustomEntry(GOAL_STATE_CUSTOM_TYPE, goal);
+		this.sessionManager.appendCustomEntry(GOAL_STATE_CUSTOM_TYPE, {
+			...goal,
+			...(this._pendingAuxiliaryGoalTokens > 0 ? { pendingAuxiliaryTokens: this._pendingAuxiliaryGoalTokens } : {}),
+		});
 		// Force flush so the goal state is durable on disk immediately,
 		// even before the first assistant response. This ensures idempotent
 		// restart/rehydration can detect the persisted goal.
@@ -9190,6 +9205,7 @@ export class AgentSession {
 			for (const slice of uncommittedUsage) this.recordAuxiliaryUsage("discarded_compaction", slice);
 			throw error;
 		}
+		if (fromExtension && usage) this._reportAuxiliaryUsage(usage);
 		for (const slice of uncommittedUsage) this._reportAuxiliaryUsage(slice);
 		const newEntries = this.sessionManager.getEntries();
 		this.agent.state.messages = this.sessionManager.buildSessionContext().messages;
@@ -15438,7 +15454,7 @@ export class AgentSession {
 					summaryUsage,
 				);
 				summaryEntry = this.sessionManager.getEntry(summaryId) as BranchSummaryEntry;
-				if (summaryUsage && !fromExtension) this._reportAuxiliaryUsage(summaryUsage);
+				if (summaryUsage) this._reportAuxiliaryUsage(summaryUsage);
 
 				if (label) {
 					this.sessionManager.appendLabelChange(summaryId, label);
