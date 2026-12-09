@@ -3,6 +3,7 @@ import { Container, Input, setKeybindings, type TUI } from "@earendil-works/pi-t
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { KEYBINDINGS, KeybindingsManager } from "../../../src/core/keybindings.js";
+import { PRIME_INFERENCE_BASE_URL } from "../../../src/core/prime-inference-model-catalog.js";
 import type { ConfigurationMenuComponent } from "../../../src/modes/interactive/components/configuration-menu.js";
 import { ModelSelectorComponent } from "../../../src/modes/interactive/components/model-selector.js";
 import { InteractiveMode } from "../../../src/modes/interactive/interactive-mode.js";
@@ -210,6 +211,57 @@ it("refreshes a fresh model catalog when the picker opens without a search", asy
 	expect(listed()).toContain("Plain");
 	f.menu().handleInput("\x1b");
 	await done;
+});
+
+it("PAPI-42: serving labels render and filter without changing the selection", async () => {
+	const f = await fixture();
+	const prime = { ...f.model, provider: "prime-inference", baseUrl: PRIME_INFERENCE_BASE_URL, reasoning: false };
+	const hosted = { ...prime, id: "vendor/a", name: "Alpha" };
+	const gateway = { ...prime, id: "vendor/b", name: "Beta" };
+	const unlabeled = { ...prime, id: "vendor/c", name: "Gamma" };
+	const override = { ...hosted, id: "vendor/d", name: "Delta", baseUrl: "https://example.com/v1" };
+	const other = { ...gateway, id: "vendor/e", name: "Epsilon", provider: "openai" };
+	const availableModels = [hosted, gateway, unlabeled, override, other];
+	const configuredProviders = ["prime-inference", "openai"];
+	const mode = InteractiveMode.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+	mode.applyConnectionModelCatalog!.call(f.mode, {
+		models: availableModels,
+		configuredProviders,
+		primeServing: { [hosted.id]: "hosted", [gateway.id]: "gateway", [override.id]: "hosted", [other.id]: "gateway" },
+	});
+	const selected = vi.fn();
+	const picker = (query?: string) =>
+		new ModelSelectorComponent(
+			{ requestRender: () => {} } as TUI,
+			hosted,
+			f.harness.session.modelRegistry,
+			[],
+			selected,
+			vi.fn(),
+			query,
+			{ availableModels, configuredProviders: new Set(configuredProviders), inline: true },
+		);
+	const lines = (selector: ModelSelectorComponent) => selector.render(120).map(stripAnsi);
+	const all = lines(picker());
+	for (const [name, label] of [
+		["Alpha", "prime-hosted"],
+		["Beta", "prime-gateway"],
+		["Gamma", "prime-inference"],
+		["Delta", "prime-inference"],
+		["Epsilon", "openai"],
+	]) {
+		expect(all.find((line) => line.includes(name))).toContain(label);
+	}
+	for (const [label, model, excluded] of [
+		["prime-hosted", hosted, "Beta"],
+		["prime-gateway", gateway, "Alpha"],
+	] as const) {
+		const matched = picker(label);
+		expect(lines(matched).join("\n")).toContain(model.name);
+		expect(lines(matched).join("\n")).not.toContain(excluded);
+		matched.handleInput("\r");
+		expect(selected.mock.lastCall?.[0]).toBe(model);
+	}
 });
 
 it("does not publish the removed configuration tab action", () => {

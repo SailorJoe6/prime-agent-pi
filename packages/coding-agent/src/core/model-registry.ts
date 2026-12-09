@@ -16,6 +16,7 @@ import {
 	type OAuthProviderInterface,
 	type OpenAICompletionsCompat,
 	type OpenAIResponsesCompat,
+	type PrimeInferenceServing,
 	parsePrimeInferenceModelCatalog,
 	registerApiProvider,
 	resetApiProviders,
@@ -37,9 +38,11 @@ import { CATALOG_REFRESH_INTERVAL_MS, CatalogCache, isCatalogOffline } from "./m
 import { PRIME_INFERENCE_PROVIDER_ID } from "./prime-inference-auth.js";
 import {
 	buildPrimeInferenceModels,
+	getPrimeModelServing,
 	mergePrimeInferenceModels,
 	readCachedPrimeInferenceModels,
 	refreshPrimeInferenceModels,
+	setPrimeModelServing,
 } from "./prime-inference-model-catalog.js";
 import {
 	fetchAuthorizedPrivatePrimeInferenceModels,
@@ -285,6 +288,7 @@ export type ResolvedRequestAuth =
 export interface ModelCatalogSnapshot {
 	models: Model<Api>[];
 	configuredProviders: string[];
+	primeServing?: Record<string, PrimeInferenceServing>;
 }
 
 /** Result of loading custom models from models.json */
@@ -582,7 +586,9 @@ export class ModelRegistry {
 			}
 
 			const modelOverride = perModelOverrides?.get(model.id);
-			return modelOverride ? applyModelOverride(configuredModel, modelOverride) : configuredModel;
+			const result = modelOverride ? applyModelOverride(configuredModel, modelOverride) : configuredModel;
+			if (result !== model) setPrimeModelServing(result, getPrimeModelServing(model));
+			return result;
 		});
 	}
 
@@ -1117,6 +1123,7 @@ export class ModelRegistry {
 		const data = cache.models.map((model) => ({
 			id: model.id,
 			display_name: model.name,
+			serving: getPrimeModelServing(model),
 			pricing: {
 				input_usd_per_mtok: model.cost.input,
 				output_usd_per_mtok: model.cost.output,
@@ -1141,19 +1148,26 @@ export class ModelRegistry {
 		}
 	}
 
-	async refreshModelCatalog(): Promise<ModelCatalogSnapshot> {
+	async refreshModelCatalog(includeServing = false): Promise<ModelCatalogSnapshot> {
 		this.startCatalogRefreshTimer();
 		await this.refreshProviderCatalog(false);
 		const availableModels = await this.refreshAvailableModels();
 		const availablePrivateModels = new Set(
 			availableModels.filter(isPrivatePrimeInferenceModel).map((model) => `${model.provider}/${model.id}`),
 		);
+		const models = this.getAll().filter(
+			(model) => !isPrivatePrimeInferenceModel(model) || availablePrivateModels.has(`${model.provider}/${model.id}`),
+		);
+		const serving = includeServing
+			? models.flatMap((model) => {
+					const label = getPrimeModelServing(model);
+					return label ? [[model.id, label] as const] : [];
+				})
+			: [];
 		return {
-			models: this.getAll().filter(
-				(model) =>
-					!isPrivatePrimeInferenceModel(model) || availablePrivateModels.has(`${model.provider}/${model.id}`),
-			),
+			models,
 			configuredProviders: [...new Set(availableModels.map((model) => model.provider))],
+			...(serving.length ? { primeServing: Object.fromEntries(serving) } : {}),
 		};
 	}
 

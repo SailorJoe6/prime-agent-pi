@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type { ModelRegistry } from "../../../core/model-registry.js";
 import { PRIME_INFERENCE_PROVIDER_ID } from "../../../core/prime-inference-auth.js";
+import { getPrimeModelServing } from "../../../core/prime-inference-model-catalog.js";
 import { theme } from "../theme/theme.js";
 import { keyHint } from "./keybinding-hints.js";
 import {
@@ -60,13 +61,19 @@ function normalizeModelSearchText(value: string): string {
 	return value.toLowerCase().replace(/[\s\-_.:/]+/g, "");
 }
 
+function getProviderLabel(item: ModelItem): string {
+	const serving = getPrimeModelServing(item.model);
+	return serving ? `prime-${serving}` : item.provider;
+}
+
 function getModelSearchFields(item: ModelItem): { shortId: string; fullIds: string[]; all: string[] } {
 	const shortId = item.id.slice(item.id.lastIndexOf("/") + 1);
 	const fullIds = [item.id, `${item.provider}/${item.id}`];
+	const label = getProviderLabel(item);
 	return {
 		shortId,
 		fullIds,
-		all: [shortId, ...fullIds, item.model.name, item.provider],
+		all: [shortId, ...fullIds, item.model.name, item.provider, ...(label === item.provider ? [] : [label])],
 	};
 }
 
@@ -437,7 +444,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		const segments: string[] = [];
 		if (isCurrent) segments.push("current");
 		if (!isConfigured) segments.push("require sign in");
-		segments.push(item.provider);
+		segments.push(getProviderLabel(item));
 		return segments;
 	}
 

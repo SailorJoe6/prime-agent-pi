@@ -5,6 +5,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, test, vi } from "vitest";
 import {
 	buildPrimeInferenceModels,
+	getPrimeModelServing,
 	PRIME_INFERENCE_BASE_URL,
 	readCachedPrimeInferenceModels,
 	refreshPrimeInferenceModels,
@@ -77,6 +78,33 @@ afterEach(() => {
 });
 
 describe("Prime Inference model catalog", () => {
+	test("PAPI-42: cached catalog retains only declared serving classes without dropping models", () => {
+		const directory = mkdtempSync(join(tmpdir(), "prime-models-serving-"));
+		directories.push(directory);
+		const cachePath = join(directory, "prime-inference-models-cache.json");
+		writeFileSync(
+			cachePath,
+			JSON.stringify({
+				data: [
+					{ ...payloadEntry("vendor/a"), serving: "hosted" },
+					{ ...payloadEntry("vendor/b"), serving: "gateway" },
+					{ ...payloadEntry("vendor/c"), serving: "future" },
+					{ ...payloadEntry("vendor/d"), serving: { kind: "hosted" } },
+					payloadEntry("vendor/e"),
+				],
+			}),
+		);
+		const models = readCachedPrimeInferenceModels(cachePath, [model("vendor/a")]);
+		expect(JSON.stringify(models)).not.toContain('"serving"');
+		expect(models?.map((model) => [model.id, getPrimeModelServing(model)])).toEqual([
+			["vendor/a", "hosted"],
+			["vendor/b", "gateway"],
+			["vendor/c", undefined],
+			["vendor/d", undefined],
+			["vendor/e", undefined],
+		]);
+	});
+
 	test.each([
 		{ id: "internal/model", provider: "prime-inference", private: true },
 		{ id: "INTERNAL/model", provider: "prime-inference", private: true },

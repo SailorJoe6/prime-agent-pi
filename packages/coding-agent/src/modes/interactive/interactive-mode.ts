@@ -158,6 +158,7 @@ import {
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { PRIME_INFERENCE_PROVIDER_ID, resolvePrimeAgentTracesBaseUrl } from "../../core/prime-inference-auth.js";
+import { setPrimeModelServing } from "../../core/prime-inference-model-catalog.js";
 import { resolvePrimeInferencePostLoginModelAction } from "../../core/prime-inference-model-selection.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
@@ -3121,7 +3122,7 @@ export class InteractiveMode {
 		const [state, commands, modelCatalog, resources] = await Promise.all([
 			this.agentConnection.getState(),
 			this.agentConnection.getCommands().catch(() => []),
-			this.agentConnection.getModelCatalog(),
+			this.agentConnection.getModelCatalog(true),
 			this.agentConnection.getResourceSnapshot(),
 		]);
 		this.applyConnectionStateSnapshot(state);
@@ -8643,6 +8644,7 @@ export class InteractiveMode {
 
 	private applyConnectionModelCatalog(catalog: AgentConnectionModelCatalog): void {
 		this.connectionModelCatalog = [...catalog.models];
+		for (const model of this.connectionModelCatalog) setPrimeModelServing(model, catalog.primeServing?.[model.id]);
 		this.connectionConfiguredProviders = new Set(catalog.configuredProviders);
 	}
 
@@ -8657,7 +8659,7 @@ export class InteractiveMode {
 		}
 
 		const version = this.connectionModelsRefreshVersion;
-		const promise = this.agentConnection.getModelCatalog().then((catalog) => {
+		const promise = this.agentConnection.getModelCatalog(true).then((catalog) => {
 			if (version !== this.connectionModelsRefreshVersion) {
 				return this.getAvailableConnectionModels();
 			}

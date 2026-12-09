@@ -1,5 +1,7 @@
 import type { ThinkingLevel, ThinkingLevelMap } from "./types.js";
 
+export type PrimeInferenceServing = "hosted" | "gateway";
+
 export interface PrimeInferenceCatalogEntry {
 	id: string;
 	name?: string;
@@ -11,6 +13,7 @@ export interface PrimeInferenceCatalogEntry {
 	maxTokens?: number;
 	vision?: boolean;
 	reasoning?: boolean;
+	serving?: PrimeInferenceServing;
 	/** Request parameter names the live route declares; absent when the route reports none. */
 	supportedParameters?: string[];
 	/** Reasoning effort values the live route declares; absent when the route has no effort selector. */
@@ -172,6 +175,7 @@ export function parsePrimeInferenceModelCatalog(
 			...(name ? { name } : {}),
 			input,
 			output,
+			...(item.serving === "hosted" || item.serving === "gateway" ? { serving: item.serving } : {}),
 			...(cacheRead !== undefined ? { cacheRead } : {}),
 			...(cacheWrite !== undefined ? { cacheWrite } : {}),
 			...(supportedParameters ? { supportedParameters } : {}),

@@ -1,5 +1,14 @@
 import type { AgentEvent, AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, ImageContent, Model, ServiceTier, TextContent, Transport, Usage } from "@earendil-works/pi-ai";
+import type {
+	Api,
+	ImageContent,
+	Model,
+	PrimeInferenceServing,
+	ServiceTier,
+	TextContent,
+	Transport,
+	Usage,
+} from "@earendil-works/pi-ai";
 import type { AgentSessionMessageReceipt, AgentSessionMessageSafetyStatus } from "../../core/agent-messages.js";
 import type { AuthSourceToken } from "../../core/auth-storage.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
@@ -58,6 +67,7 @@ export type AgentConnectionModel = Model<Api>;
 export interface AgentConnectionModelCatalog {
 	models: AgentConnectionModel[];
 	configuredProviders: string[];
+	primeServing?: Record<string, PrimeInferenceServing>;
 }
 export type AgentConnectionSavedSessionScope = "current" | "all";
 
@@ -692,7 +702,7 @@ export interface AgentConnection {
 	getSessionHeader(): Promise<AgentConnectionSessionHeader | undefined>;
 	getCommands(): Promise<AgentConnectionSlashCommand[]>;
 	getResourceSnapshot(): Promise<AgentConnectionResourceSnapshot>;
-	getModelCatalog(): Promise<AgentConnectionModelCatalog>;
+	getModelCatalog(includeServing?: boolean): Promise<AgentConnectionModelCatalog>;
 	getAvailableModels(): Promise<AgentConnectionModel[]>;
 	getSessionStats(): Promise<SessionStats>;
 	getContextTree(): Promise<ContextTreeNode>;

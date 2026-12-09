@@ -1,0 +1,1 @@
+- Added optional serving metadata for Prime Inference catalog entries.

@@ -175,9 +175,9 @@ export class InProcessAgentConnection implements AgentConnection {
 		return models;
 	}
 
-	async getModelCatalog(): Promise<AgentConnectionModelCatalog> {
+	async getModelCatalog(includeServing = false): Promise<AgentConnectionModelCatalog> {
 		const session = this.session;
-		const catalog = await session.modelRegistry.refreshModelCatalog();
+		const catalog = await session.modelRegistry.refreshModelCatalog(includeServing);
 		session.refreshModelMetadata();
 		return catalog;
 	}

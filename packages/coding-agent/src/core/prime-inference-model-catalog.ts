@@ -8,12 +8,32 @@ import {
 	type Model,
 	type OpenAICompletionsCompat,
 	type PrimeInferenceCatalogEntry,
+	type PrimeInferenceServing,
 	parsePrimeInferenceModelCatalog,
 } from "@earendil-works/pi-ai";
 
 import { writeFileAtomicSync } from "../utils/atomic-file.js";
 
 export const PRIME_INFERENCE_BASE_URL = "https://api.pinference.ai/api/v1";
+// Keep picker metadata off Model objects (including their JSON and selection payloads).
+const modelServing = new WeakMap<Model<Api>, PrimeInferenceServing>();
+
+export function getPrimeModelServing(model: Model<Api>): PrimeInferenceServing | undefined {
+	return modelServing.get(model);
+}
+
+export function setPrimeModelServing(model: Model<Api>, serving: unknown): void {
+	if (
+		model.provider === "prime-inference" &&
+		model.baseUrl === PRIME_INFERENCE_BASE_URL &&
+		(serving === "hosted" || serving === "gateway")
+	) {
+		modelServing.set(model, serving);
+	} else {
+		modelServing.delete(model);
+	}
+}
+
 const FETCH_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MIN_CATALOG_COVERAGE = 0.5;
@@ -77,7 +97,7 @@ export function buildPrimeInferenceModels(
 		if (entry.id.toLowerCase().startsWith("anthropic/")) {
 			compat.cacheControlFormat = "anthropic";
 		}
-		models.push({
+		const model: Model<"openai-completions"> = {
 			id: entry.id,
 			name: entry.name ?? template?.name ?? entry.id,
 			api: "openai-completions",
@@ -91,7 +111,9 @@ export function buildPrimeInferenceModels(
 			maxTokens,
 			...(template?.featured ? { featured: true } : {}),
 			compat,
-		});
+		};
+		setPrimeModelServing(model, entry.serving);
+		models.push(model);
 	}
 	const minimumModels = options.minimumModels ?? Math.ceil(bundledModels.length * MIN_CATALOG_COVERAGE);
 	const coveredBundledModels = models.filter((model) => bundled.has(model.id.toLowerCase())).length;

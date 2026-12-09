@@ -1,0 +1,1 @@
+- Added searchable `prime-hosted` and `prime-gateway` labels to `/model` for routes labeled by Prime Inference.
