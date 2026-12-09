@@ -1,10 +1,10 @@
 ---
 id: PAPI-315
 title: Report a non-interrupting advisory for slow daemon Python cells
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-09T20:04:00Z'
-updated_date: '2026-12-09T20:23:00Z'
+updated_date: '2026-12-09T20:42:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -33,9 +33,9 @@ Keep daemonless behavior, errors, interrupts, transport deadlines, owner watchdo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A successful daemon-backed public ipython cell over budget returns its normal value and user stderr with appended actionable bash()/smaller-cell guidance; its namespace is available to the next cell without restart or interrupt.
-- [ ] #2 The daemon path uses a 60,000 ms default when unset and honors a positive override and zero disable. At or below budget, no advisory is appended. Timing excludes startup, queue and internal maintenance.
-- [ ] #3 Offline regression evidence distinguishes the restored advisory from the original missing-advisory result, with daemonless, failed and interrupted outcomes unchanged and no change to transport deadlines or owner watchdog behavior.
+- [x] #1 A successful daemon-backed public ipython cell over budget returns its normal value and user stderr with appended actionable bash()/smaller-cell guidance; its namespace is available to the next cell without restart or interrupt.
+- [x] #2 The daemon path uses a 60,000 ms default when unset and honors a positive override and zero disable. At or below budget, no advisory is appended. Timing excludes startup, queue and internal maintenance.
+- [x] #3 Offline regression evidence distinguishes the restored advisory from the original missing-advisory result, with daemonless, failed and interrupted outcomes unchanged and no change to transport deadlines or owner watchdog behavior.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -45,3 +45,13 @@ Keep daemonless behavior, errors, interrupts, transport deadlines, owner watchdo
 2. In `ReplKernelManager`, measure the opted-in user request from dispatch (`writeLine`) to its matching `done` using a monotonic elapsed measurement. Do not use current `durationMs` as-is: its start precedes the busy-kernel reuse wait. Reuse the existing dispatch/settlement path without changing reported timing or scheduling. After final status is known, append one guidance line to existing captured stderr only when the cell succeeded and elapsed strictly exceeds a positive budget. Use the ordinary `ipython` stderr rendering and details; keep the result, status, output/attachments and live namespace intact. Recommend `bash()` for long shell work and smaller cells for long Python work. No threshold timer, abort or restart; leave boot, queue wait, restore/snapshot/repair, failure/abort, transport deadlines and Python owner watchdog untouched.
 3. Prove behavioral RED then GREEN offline using the existing daemon faux-provider `prompt_and_wait` harness and public tool with local Python (PAPI-97 is the baseline, not a passing regression). With a positive override, assert advisory guidance appended after user stderr, the same successful value, and a subsequent sentinel read in the same kernel. Cover unset 60,000 ms separately, zero, at/below budget, a short execution held behind startup/queue, internal work, daemonless and failure/abort. Use existing gated kernel fixtures and test-side time control where appropriate for timing boundaries; if a real over-60-second unset check is needed, keep it a bounded offline check outside routine CI. Never infer default behavior from an override or use a sleep as a readiness signal. Run changed focused suites and repository checks; record the exact exercised paths and limitations without introducing a production test clock, new test framework, or CI matrix. Add one coding-agent change fragment with v0.10.2 #3691 provenance. No change to PAPI-27, no release or broad parity claim.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Merged and verified on `main` at `47eb52aa3229c37cf2559e9c05d15662df478fe1` (tree `eac4d49130109fa9f9a8745270ad6066b1902deb`). Successful daemon-owned public `ipython` cells that exceed `pythonCellTimeoutMs` append actionable stderr advice, preserving existing stderr, result and live namespace without interrupt or reset. The budget is resolved at session creation, not refreshed by `/reload`: 60,000 ms unset, positive override, zero off. Timing is dispatch to matching completion, not boot, queue or internal work. Errors, interrupts, transport deadlines, owner watchdog and PAPI-27 are unchanged.
+
+Offline in-process daemon handler, faux provider and real local Python: the configured over-budget cell lacked only the advisory on baseline `8701e1931a20e71ee2f9c86e3de489efb270054a`; override, disabled and default-short cases passed with the runtime-equivalent fix before final formatting, not a strict final-byte rerun. The original three-case fixture was exported later from retained original bytes and its SHA-256 was verified (`1d6fa73c2409e03b1ee8cd0a546945043e09f9b02e132b8c51b0cba8f175416a`). Separately, the corrected unset-setting fixture ran 61.25000025 s in-cell (61,261 ms reported), appended the 60,000 ms warning after user stderr and returned the same value and next-cell sentinel in the same PID. Its initial `tmpdir` ReferenceError was fixture setup, not behavioral RED. Wrong-comparator sensitivity produced one over-budget failure and six queued-short failures, not seven independent branch checks.
+
+Final restored bytes passed 57 tests with 10 existing skips in each of shuffled seeds 315 and 3691; `npm run check` (938 files, including test policy and typecheck) passed. The coordinator and independent reviewer inspected the candidate and evidence without rerunning them. Candidate evidence manifest SHA-256 `70036983394a1604d982c2dac013a5d78db7f6e5d6392ec224bf3497526c593f`. No socket transport, end-to-end daemonless behavior, packaging, live provider behavior or overall parity claim.
+<!-- SECTION:FINAL_SUMMARY:END -->
