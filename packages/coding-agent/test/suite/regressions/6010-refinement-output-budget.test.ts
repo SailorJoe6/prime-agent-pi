@@ -4,6 +4,7 @@ import {
 	type FauxResponseFactory,
 	fauxAssistantMessage,
 	type SimpleStreamOptions,
+	type Usage,
 } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { type HarnessState, planRefinement, reviewAutoRefine } from "../../../src/core/refinement/refinement.js";
@@ -27,6 +28,7 @@ async function requestRefinement(
 	kind: "plan" | "review",
 	content = "",
 	thinkingLevel: ThinkingLevel = "high",
+	onUsage?: (usage: Usage) => void,
 ) {
 	const state: HarnessState = {
 		schema: 1,
@@ -45,6 +47,8 @@ async function requestRefinement(
 			undefined,
 			undefined,
 			thinkingLevel,
+			undefined,
+			onUsage,
 		);
 		return result.proposal;
 	}
@@ -59,6 +63,8 @@ async function requestRefinement(
 		undefined,
 		thinkingLevel,
 		retry,
+		undefined,
+		onUsage,
 	);
 }
 
@@ -78,6 +84,64 @@ function budgetedResponse(text: string, reasoningTokens: number, requests: Simpl
 		);
 	};
 }
+
+describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap, expected }) => {
+	it.each([
+		{ scenario: "terminal provider rejection", stopReason: "error" },
+		{ scenario: "length despite parseable JSON", stopReason: "length" },
+		{ scenario: "malformed JSON on a normal stop", stopReason: "stop" },
+	] as const)("reports $scenario and accounts for usage once", async ({ stopReason }) => {
+		const harness = await createHarness({ models: [{ id: "diagnostic-model", reasoning: true, maxTokens: 65_536 }] });
+		harnesses.push(harness);
+		const model = harness.getModel();
+		const providerError = "HTTP 400: unsupported response format";
+		const requestedCaps: Array<number | undefined> = [];
+		const usages: Usage[] = [];
+		harness.setResponses([
+			(_context, options) => {
+				requestedCaps.push(options?.maxTokens);
+				const response = fauxAssistantMessage(
+					stopReason === "stop" ? '{"broken": invalid}' : JSON.stringify(expected),
+					{ stopReason, errorMessage: stopReason === "error" ? providerError : undefined },
+				);
+				return stopReason === "error"
+					? {
+							...response,
+							diagnostics: [
+								{
+									type: "provider_stream_failure",
+									timestamp: response.timestamp,
+									details: { kind: "invalid_request", status: 400 },
+								},
+							],
+						}
+					: response;
+			},
+		]);
+
+		const failure = await requestRefinement(harness, kind, "", "off", (usage) => usages.push(usage)).catch(
+			(error: unknown) => error,
+		);
+		expect(harness.faux.state.callCount).toBe(1);
+		expect(requestedCaps).toEqual([formerCap]);
+		expect(usages).toHaveLength(1);
+		expect(usages[0].totalTokens).toBeGreaterThan(0);
+		expect(failure).toBeInstanceOf(Error);
+		const message = (failure as Error).message;
+		if (stopReason === "error") {
+			expect(message).toContain(providerError);
+			expect(message).not.toMatch(/output budget|valid JSON/i);
+		} else if (stopReason === "length") {
+			expect.soft(message).toMatch(/output budget/i);
+			expect.soft(message).toContain(model.provider);
+			expect.soft(message).toContain(model.id);
+			expect.soft(message.replace(/(?<=\d),(?=\d)/gu, "")).toMatch(new RegExp(`\\b${requestedCaps[0]}\\b`));
+		} else {
+			expect(message).toMatch(/valid JSON/i);
+			expect(message).not.toMatch(/output budget/i);
+		}
+	});
+});
 
 describe.each(paths)("$kind shared reasoning and JSON budget", ({ kind, formerCap, expected }) => {
 	it.each(["off", "high"] as const)(
