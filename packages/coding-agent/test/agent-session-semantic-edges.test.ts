@@ -1508,11 +1508,11 @@ describe("AgentSession semantic edges", () => {
 		}
 	});
 
-	async function createCompactionSession() {
+	async function createCompactionSession(summaryUsage?: Usage) {
 		const extensionsResult = await createTestExtensionsResult(
 			[
-				(pi: any) => {
-					pi.on("session_before_compact", async (event: any) => {
+				(pi) => {
+					pi.on("session_before_compact", async (event) => {
 						if (event.customInstructions === "cancel-me") {
 							return { cancel: true };
 						}
@@ -1522,6 +1522,7 @@ describe("AgentSession semantic edges", () => {
 								firstKeptEntryId: event.preparation.firstKeptEntryId,
 								tokensBefore: event.preparation.tokensBefore,
 								details: {},
+								usage: summaryUsage,
 							},
 						};
 					});
@@ -1584,6 +1585,30 @@ describe("AgentSession semantic edges", () => {
 			{ source_request_id: requestIds[0], target_request_id: requestIds[1], type: "continuation" },
 			{ source_request_id: requestIds[1], target_request_id: requestIds[2], type: "continuation" },
 		]);
+	});
+
+	it("PAPI-84 reports extension-supplied compaction usage once without double billing", async () => {
+		const summaryUsage = usage();
+		const { session, sessionManager } = await createCompactionSession(summaryUsage);
+		await session.prompt("one");
+		await session.prompt("two");
+
+		const sessionFile = sessionManager.getSessionFile();
+		if (!sessionFile) throw new Error("Missing persisted session");
+		const expectedUsage = readContextOwnUsage(sessionFile);
+		if (!expectedUsage) throw new Error("Missing baseline session spend");
+		addAssistantUsage(expectedUsage, summaryUsage);
+
+		const received: Usage[] = [];
+		const unsubscribe = session.subscribeModelUsage((usage) => received.push(usage));
+		try {
+			await session.compact();
+		} finally {
+			unsubscribe();
+		}
+
+		expect(readContextOwnUsage(sessionFile)).toEqual(expectedUsage);
+		expect(received).toEqual([summaryUsage]);
 	});
 
 	it("commits the completed-compaction ledger event before the transcript entry", async () => {
