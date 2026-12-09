@@ -64,6 +64,28 @@ function emptyProposalResponse(): AssistantMessage {
 	);
 }
 
+const rawAuthFailure = "UNSAFE_AUTH_PROVIDER_PAYLOAD_SENTINEL";
+
+function authFailureResponse(): AssistantMessage {
+	const response = assistantText("");
+	return {
+		...response,
+		stopReason: "error",
+		errorMessage: rawAuthFailure,
+		diagnostics: [
+			{ type: "provider_stream_failure", timestamp: response.timestamp, details: { kind: "auth", status: 401 } },
+		],
+	};
+}
+
+function expectSafeAuthFailure(failures: string[] | undefined): void {
+	expect(failures).toHaveLength(1);
+	const [failure] = failures ?? [];
+	expect.soft(failure).not.toContain(rawAuthFailure);
+	expect(failure).toMatch(/401/);
+	expect(failure).toMatch(/sign in/i);
+}
+
 describe("AgentSession refinement auxiliary model", () => {
 	const harnesses: Harness[] = [];
 	let agentDir: string;
@@ -433,7 +455,6 @@ describe("AgentSession refinement auxiliary model", () => {
 	] as const)(
 		"PAPI-191: %s compaction review reports terminal failure without applying edits",
 		async (_mode, serializedRefine) => {
-			const sentinel = "PAPI-191: Reauthenticate the auxiliary account";
 			const globalSeed = seedState();
 			const harness = await createAttachedHarness({
 				persistSession: true,
@@ -444,6 +465,7 @@ describe("AgentSession refinement auxiliary model", () => {
 				],
 				settings: {
 					auxiliaryModel: "faux/aux-model",
+					retry: { enabled: false },
 					autoRefine: { enabled: true, turnInterval: 100, cooldownMs: 60_000, compact: true },
 					compaction: { keepRecentTokens: 1 },
 				},
@@ -460,7 +482,7 @@ describe("AgentSession refinement auxiliary model", () => {
 				],
 			});
 			const localSeed = seedState(getLocalHarnessStateDir(harness.sessionManager.getSessionArtifactDir()));
-			completeSimpleMock.mockRejectedValue(new Error(sentinel));
+			completeSimpleMock.mockResolvedValue(authFailureResponse());
 			harness.setResponses([
 				fauxAssistantMessage("First response"),
 				fauxAssistantMessage("Second response"),
@@ -503,9 +525,7 @@ describe("AgentSession refinement auxiliary model", () => {
 				expect(readFileSync(globalSeed.path, "utf8")).toBe(globalSeed.bytes);
 				expect(readFileSync(localSeed.path, "utf8")).toBe(localSeed.bytes);
 				expect(harness.eventsOfType("refine_complete")).toEqual([]);
-				expect(harness.eventsOfType("refine_failed")).toEqual([
-					expect.objectContaining({ error: expect.stringContaining(sentinel) }),
-				]);
+				expectSafeAuthFailure(harness.eventsOfType("refine_failed").map(({ error }) => error));
 			} finally {
 				vi.useRealTimers();
 			}
@@ -513,14 +533,16 @@ describe("AgentSession refinement auxiliary model", () => {
 	);
 
 	it("PAPI-191: serialized speculative interval review reports terminal failure before the next model request", async () => {
-		const sentinel = "PAPI-191: Reauthenticate for serialized interval review";
 		const reviewStarted = createDeferred();
 		const review = createDeferred<AssistantMessage>();
 		const globalSeed = seedState();
 		const harness = await createAttachedHarness({
 			persistSession: true,
 			serializedRefine: true,
-			settings: { autoRefine: { enabled: true, turnInterval: 1, cooldownMs: 60_000, compact: false } },
+			settings: {
+				retry: { enabled: false },
+				autoRefine: { enabled: true, turnInterval: 1, cooldownMs: 60_000, compact: false },
+			},
 			tools: [
 				{
 					name: "finish_after_review_starts",
@@ -530,7 +552,7 @@ describe("AgentSession refinement auxiliary model", () => {
 					execute: async () => {
 						// A direct review can only run after this tool returns, so it cannot release the gate.
 						await reviewStarted.promise;
-						review.reject(new Error(sentinel));
+						review.resolve(authFailureResponse());
 						return { content: [{ type: "text", text: "Tool finished" }], details: {} };
 					},
 				},
@@ -559,7 +581,76 @@ describe("AgentSession refinement auxiliary model", () => {
 		expect(readFileSync(globalSeed.path, "utf8")).toBe(globalSeed.bytes);
 		expect(readFileSync(localSeed.path, "utf8")).toBe(localSeed.bytes);
 		expect(harness.eventsOfType("refine_complete")).toEqual([]);
-		expect(failuresAtNextRequest).toEqual([expect.stringContaining(sentinel)]);
+		expectSafeAuthFailure(failuresAtNextRequest);
+	});
+
+	it("PAPI-191: graceful disposal reports a speculative interval review failure before the tool turn ends", async () => {
+		const reviewStarted = createDeferred<AbortSignal>();
+		const review = createDeferred<AssistantMessage>();
+		const toolStarted = createDeferred();
+		const releaseTool = createDeferred();
+		const rawPayload = "UNSAFE_PROVIDER_PAYLOAD_SENTINEL";
+		const globalSeed = seedState();
+		const harness = await createAttachedHarness({
+			persistSession: true,
+			serializedRefine: true,
+			settings: { autoRefine: { enabled: true, turnInterval: 1, cooldownMs: 60_000, compact: false } },
+			tools: [
+				{
+					name: "hold_turn",
+					label: "Hold turn",
+					description: "Keep the tool turn open during graceful disposal",
+					parameters: Type.Object({}),
+					execute: async () => {
+						toolStarted.resolve();
+						await releaseTool.promise;
+						return { content: [{ type: "text", text: "Tool finished" }], details: {} };
+					},
+				},
+			],
+		});
+		const localSeed = seedState(getLocalHarnessStateDir(harness.sessionManager.getSessionArtifactDir()));
+		completeSimpleMock.mockImplementationOnce((_model, _context, { signal }) => {
+			reviewStarted.resolve(signal);
+			return review.promise;
+		});
+		harness.setResponses([
+			fauxAssistantMessage(fauxToolCall("hold_turn", {}), { stopReason: "toolUse" }),
+			fauxAssistantMessage("Finished"),
+		]);
+		const prompt = harness.session.prompt("Run the tool");
+		const terminalReview: AssistantMessage = { ...assistantText(rawPayload), stopReason: "length" };
+		try {
+			const [signal] = await Promise.race([
+				Promise.all([reviewStarted.promise, toolStarted.promise]),
+				prompt.then(() => {
+					throw new Error("The turn ended before the tool and speculative review both started");
+				}),
+			]);
+			expect(harness.eventsOfType("refine_failed")).toEqual([]);
+			const disposing = harness.session.disposeAsync();
+			review.resolve(terminalReview);
+			await expect(disposing).resolves.toBeUndefined();
+			// The ordinary turn checkpoint cannot run until the held tool returns.
+			expect(signal.aborted).toBe(false);
+			expect(harness.faux.state.callCount).toBe(1);
+			expect(completeSimpleMock).toHaveBeenCalledTimes(1);
+			const [reviewModel, reviewContext, { maxTokens }] = completeSimpleMock.mock.calls[0];
+			expect(getMessageText(reviewContext.messages[0])).toContain("<trigger>\nturn_interval;");
+			expect(readFileSync(globalSeed.path, "utf8")).toBe(globalSeed.bytes);
+			expect(readFileSync(localSeed.path, "utf8")).toBe(localSeed.bytes);
+			expect(harness.eventsOfType("refine_complete")).toEqual([]);
+			const failures = harness.eventsOfType("refine_failed").map(({ error }) => error);
+			expect(failures).toHaveLength(1);
+			expect(failures[0]).toContain(`${reviewModel.provider}/${reviewModel.id}`);
+			expect(failures[0]).toContain(`${maxTokens} tokens`);
+			expect(failures[0]).toMatch(/smaller scope/i);
+			expect(failures[0]).not.toContain(rawPayload);
+		} finally {
+			review.resolve(terminalReview);
+			releaseTool.resolve();
+			await Promise.allSettled([prompt]);
+		}
 	});
 
 	it("routes refinement planning to the configured auxiliary model", async () => {
