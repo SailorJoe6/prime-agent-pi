@@ -4640,8 +4640,9 @@ export class AgentSession {
 	}
 
 	private _handleAgentEvent = (event: AgentEvent, signal: AbortSignal): void => {
-		if (event.type === "agent_start" && !this.isRetrying && !this._startingCompactedTurnContinuation) {
-			this._owesFinalAnswer = false;
+		if (event.type === "agent_start") {
+			if (!this.isRetrying && !this._startingCompactedTurnContinuation) this._owesFinalAnswer = false;
+			this._startingCompactedTurnContinuation = false;
 		} else if (event.type === "message_end" && event.message.role === "user") {
 			this._owesFinalAnswer = true;
 		} else if (event.type === "message_end" && event.message.role === "assistant" && !signal.aborted) {
@@ -9516,13 +9517,11 @@ export class AgentSession {
 					waitForSessionInput = true;
 				} else {
 					this._postCompactionContinuationScheduled = false;
-					// Agent.continue emits agent_start before its first suspension.
+					// Earlier SDK subscribers can delay delivery of agent_start to this session.
 					this._startingCompactedTurnContinuation = settlement.continueAfterSessionInput;
-					try {
-						continuation = this.agent.continue();
-					} finally {
+					continuation = this.agent.continue().finally(() => {
 						this._startingCompactedTurnContinuation = false;
-					}
+					});
 				}
 			} finally {
 				commitFence.release();
