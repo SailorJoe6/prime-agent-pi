@@ -1,10 +1,10 @@
 ---
 id: PAPI-189
 title: Verify shell and gate output preserves split UTF-8
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T14:15:00Z'
+updated_date: '2026-12-09T14:48:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -38,9 +38,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Shell and autonomous-gate output retains multibyte characters split across reads and applies output caps without invalid text or panic.
-- [ ] #2 Feed deterministic split codepoints and cap-boundary chunks through actual output converters, including combined stdout/stderr and truncated output, without timers or live commands beyond benign fixtures.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Shell and autonomous-gate output retains multibyte characters split across reads and applies output caps without invalid text or panic.
+- [x] #2 Feed deterministic split codepoints and cap-boundary chunks through actual output converters, including combined stdout/stderr and truncated output, without timers or live commands beyond benign fixtures.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
