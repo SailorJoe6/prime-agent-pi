@@ -1,10 +1,10 @@
 ---
 id: PAPI-82
 title: Honor reported usage cost on compatible gateways
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T17:55:00Z'
+updated_date: '2026-12-09T17:59:00Z'
 labels: []
 milestone: m-2
 dependencies: []
