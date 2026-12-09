@@ -234,6 +234,15 @@ function isFactoryRunGraph(value: unknown): value is FactoryRunGraph {
 		typeof value.state === "string" &&
 		Array.isArray(value.active_nodes) &&
 		value.active_nodes.every((node) => typeof node === "string") &&
+		(value.state_sessions === undefined ||
+			(isRecord(value.state_sessions) &&
+				Object.values(value.state_sessions).every(
+					(session) =>
+						isRecord(session) &&
+						typeof session.child_id === "string" &&
+						session.child_id.length > 0 &&
+						typeof session.active === "boolean",
+				))) &&
 		isRecord(value.machine) &&
 		Array.isArray(value.machine.order) &&
 		value.machine.order.every((node) => typeof node === "string") &&

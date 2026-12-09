@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 class _Spawn(Protocol):
     async def __call__(
-        self, prompt: str, *, name: str, model: str | None, thinking: str | None,
+        self, prompt: str, *, name: str, model: str | None, thinking: str | None, factory: dict[str, str],
     ) -> RLMSpawnHandle: ...
 
 
@@ -206,6 +206,7 @@ class _Run:
     delete: _DeleteChild
     state: str = "running"
     children: dict[str, str] = field(default_factory=dict)
+    latest_state_children: dict[str, str] = field(default_factory=dict)
     nodes: dict[str, str] = field(default_factory=dict)
     answer_previews: dict[str, str] = field(default_factory=dict)
     last_fired: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=10))
@@ -648,7 +649,10 @@ class FactoryRuns:
 
     def graph(self, run_id: str, *, compact: bool = False) -> dict[str, Any]:
         run = self._require_run(run_id)
+        active_child_ids = {handle.rlm_child_id for _, handle in run.active.values()}
         return {**self.status(run_id, compact=compact), "machine": copy.deepcopy(run.machine),
+                "state_sessions": {node: {"child_id": child_id, "active": child_id in active_child_ids}
+                                   for node, child_id in run.latest_state_children.items()},
                 "active_nodes": list(dict.fromkeys([*(key for key, _ in run.active.values()), *run.python_tasks.values()])),
                 "last_fired": copy.deepcopy(list(run.last_fired)),
                 "elapsed_ms": int(1000 * (monotonic() - run.started_at))}
@@ -961,8 +965,11 @@ class FactoryRuns:
                         break
                     attempt_index += 1
                     try:
-                        handle = await spawn(entry.prompts[item], name=_child_label(subagent.get("name"), run.run_id, attempt_index),
-                                             model=subagent.get("model"), thinking=subagent.get("thinking"))
+                        handle = await spawn(
+                            entry.prompts[item], name=_child_label(subagent.get("name"), run.run_id, attempt_index),
+                            model=subagent.get("model"), thinking=subagent.get("thinking"),
+                            factory={"runId": run.run_id, "specId": run.spec_id, "stateId": current},
+                        )
                     except Exception as exc:
                         pending.popleft()
                         await fail_admission(entry, item, str(exc))
@@ -972,6 +979,7 @@ class FactoryRuns:
                     run.active[attempt_index] = (current, handle)
                     instances[attempt_index] = (entry, item, attempt, monotonic())
                     run.children[current] = handle.rlm_child_id
+                    run.latest_state_children[current] = handle.rlm_child_id
                     run.nodes[current] = "running"
                     run.notify()
                 if run.state != "running" or not (run.active or calls):

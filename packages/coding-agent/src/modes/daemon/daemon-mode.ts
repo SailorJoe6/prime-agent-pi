@@ -1098,6 +1098,7 @@ export class AgentDaemon {
 			rlmParentNodeId?: string;
 			prompt?: string;
 			spawnCode?: string;
+			factory?: RlmLedgerEdge["factory"];
 			model?: { provider: string; modelId: string };
 			status: "running" | "completed";
 			createdAt?: number;
@@ -1117,6 +1118,7 @@ export class AgentDaemon {
 				child: input.sessionFile,
 				depth: input.rlmDepth,
 				name: input.sessionName,
+				factory: input.factory,
 			});
 			// Mark handled so an early rejection cannot surface as an
 			// unhandled-rejection crash before the admission path awaits it.
@@ -2940,6 +2942,7 @@ export class AgentDaemon {
 							rlmParentNodeId: options.rlmParentNodeId,
 							prompt: options.prompt.length <= 4096 ? options.prompt : undefined,
 							spawnCode: options.spawnCode,
+							factory: options.factory,
 							model: {
 								provider: options.model.provider,
 								modelId: options.model.id,
@@ -4811,7 +4814,10 @@ export class AgentDaemon {
 
 			case "cancel_rlm_child": {
 				const state = this.getSessionState(command.activeSessionId);
-				const cancelled = state.runtime.session.cancelRlmChildRun(command.childId);
+				const cancelled =
+					command.directOnly === true
+						? state.runtime.session.cancelDirectRlmChildRun(command.childId)
+						: state.runtime.session.cancelRlmChildRun(command.childId);
 				return success(command.id, "cancel_rlm_child", { cancelled });
 			}
 
@@ -4931,7 +4937,13 @@ export class AgentDaemon {
 
 			case "get_context_tree": {
 				const state = this.getSessionState(command.activeSessionId);
-				return success(command.id, "get_context_tree", state.runtime.session.getContextTree());
+				const snapshot = await this.rlmSpawnLedger()
+					.contextSnapshot()
+					.catch((error: unknown) => {
+						this.log(`Could not read RLM context ledger: ${String(error)}`);
+						return undefined;
+					});
+				return success(command.id, "get_context_tree", state.runtime.session.getContextTree(snapshot));
 			}
 
 			case "get_commands": {
@@ -5058,6 +5070,23 @@ export class AgentDaemon {
 				return success(command.id, command.type);
 			}
 
+			case "read_factory_counts": {
+				// The authenticated supervisor checked that the target is on the public roster.
+				if (!this.supervisorClaims.has(client)) throw new Error("Factory counts require the supervisor");
+				const state = this.sessions.get(command.activeSessionId);
+				if (!state) return success(command.id, command.type);
+				const read = await state.runtime.session.readFactoryRuns();
+				if (read.status === "absent" && read.storedSpecs !== undefined) {
+					return success(command.id, command.type, { running: 0, paused: 0, storedSpecs: read.storedSpecs });
+				}
+				if (read.status !== "ok") return success(command.id, command.type);
+				const paused = read.runs.filter((run) => run.state === "paused").length;
+				return success(command.id, command.type, {
+					running: read.runs.length - paused,
+					paused,
+					storedSpecs: read.storedSpecs,
+				});
+			}
 			case "read_factory_runs":
 			case "act_on_factory_run": {
 				if (!this.sessions.has(command.activeSessionId)) {

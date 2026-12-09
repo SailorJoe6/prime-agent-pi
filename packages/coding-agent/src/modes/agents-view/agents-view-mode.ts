@@ -59,8 +59,14 @@ import {
 	renameDaemonSavedSession,
 } from "../daemon/saved-session-catalog.js";
 import { CustomEditor } from "../interactive/components/custom-editor.js";
+import type { FactoryPageSelection } from "../interactive/components/factory-page.js";
 import { keyText } from "../interactive/components/keybinding-hints.js";
-import { BrandSplashHeader, InteractiveMode } from "../interactive/interactive-mode.js";
+import {
+	BrandSplashHeader,
+	type FactorySessionHandoff,
+	InteractiveMode,
+	type InteractiveModeRunResult,
+} from "../interactive/interactive-mode.js";
 import type { InteractiveModeUiServices } from "../interactive/interactive-mode-services.js";
 import { ClientPromptStashStore } from "../interactive/prompt-stash-state.js";
 import {
@@ -114,6 +120,7 @@ import {
 	type UnifiedSessionIndex,
 	type UnifiedSessionRecord,
 } from "./agents-view-state.js";
+import { FactoryActivity, formatFactoryActivity } from "./factory-activity.js";
 import {
 	createIncidentNoticeState,
 	dismissIncidentNoticeState,
@@ -153,6 +160,7 @@ export interface AgentsViewModeOptions {
 	reconnectTimeoutMs?: number;
 	promptStashStore?: ClientPromptStashStore;
 	initialSession?: SessionSummary;
+	initialFactoryHandoff?: FactorySessionHandoff;
 	/** When set, the first view is rooted at this session's direct children. */
 	initialScopeKey?: AgentsViewScopeKey;
 }
@@ -513,6 +521,32 @@ export function resolveAgentsViewOpenCwd(
 	};
 }
 
+export async function resolveFactoryChildSession(
+	socketPath: string,
+	owner: InteractiveModeRunResult["source"],
+	childId: string,
+): Promise<SessionSummary | undefined> {
+	const client = await connectAgentsViewDaemonClient(socketPath);
+	try {
+		for (const all of [false, true]) {
+			const summaries = expectSessionList(requireDaemonData(await client.request({ type: "list", all })));
+			const matches = summaries.filter(
+				(summary) =>
+					summary.rlmChildId === childId &&
+					(summary.parentSessionId === owner.sessionId ||
+						(owner.activeSessionId !== undefined && summary.parentActiveSessionId === owner.activeSessionId) ||
+						(owner.sessionFile !== undefined &&
+							summary.parentSessionPath !== undefined &&
+							canonicalizePath(summary.parentSessionPath) === canonicalizePath(owner.sessionFile))),
+			);
+			if (matches.length !== 0) return matches.length === 1 ? matches[0] : undefined;
+		}
+		return undefined;
+	} finally {
+		client.close();
+	}
+}
+
 async function openAgentsViewSession(
 	options: AgentsViewModeOptions,
 	summary: SessionSummary,
@@ -633,23 +667,38 @@ async function runAgentsViewLoop(
 	persistentState: AgentsViewPersistentState,
 	promptStashStore: ClientPromptStashStore,
 ): Promise<void> {
+	type OpenResult = Extract<AgentsViewRunResult, { type: "open" }>;
+	const origins: (OpenResult & { factorySelection: FactoryPageSelection })[] = [];
+	const initial = options.initialFactoryHandoff;
+	let pending: (OpenResult & { factorySelection?: FactoryPageSelection }) | undefined;
+	if (initial && options.initialSession) {
+		origins.push({ type: "open", summary: options.initialSession, factorySelection: initial.selection });
+		pending = { type: "open", summary: initial.target };
+	}
 	while (true) {
-		const view = new AgentsViewMode(options, persistentState);
-		const viewResult = await view.run();
-		if (viewResult.type === "exit") return;
-		let result: Extract<AgentsViewRunResult, { type: "open" }>;
-		if (viewResult.type === "scope_back") {
-			persistentState.scopeFrames = transitionAgentsViewScope(persistentState.scopeFrames ?? [], { type: "back" });
-			persistentState.scopeRootSummary = undefined;
-			persistentState.selectedRowIdentity = getSummaryIdentity(viewResult.selection);
-			persistentState.selectedSessionKey = getAgentsViewSelectionKey(viewResult.selection);
-			persistentState.pendingExpandedAncestorSessionIds = viewResult.expandedAncestorSessionIds;
-			persistentState.query = "";
-			const returnChatResult = createScopeBackReturnChatOpenResult(viewResult);
-			if (!returnChatResult) continue;
-			result = returnChatResult;
+		let result: OpenResult & { factorySelection?: FactoryPageSelection };
+		if (pending) {
+			result = pending;
+			pending = undefined;
 		} else {
-			result = viewResult;
+			const view = new AgentsViewMode(options, persistentState);
+			const viewResult = await view.run();
+			if (viewResult.type === "exit") return;
+			if (viewResult.type === "scope_back") {
+				persistentState.scopeFrames = transitionAgentsViewScope(persistentState.scopeFrames ?? [], {
+					type: "back",
+				});
+				persistentState.scopeRootSummary = undefined;
+				persistentState.selectedRowIdentity = getSummaryIdentity(viewResult.selection);
+				persistentState.selectedSessionKey = getAgentsViewSelectionKey(viewResult.selection);
+				persistentState.pendingExpandedAncestorSessionIds = viewResult.expandedAncestorSessionIds;
+				persistentState.query = "";
+				const returnChatResult = createScopeBackReturnChatOpenResult(viewResult);
+				if (!returnChatResult) continue;
+				result = returnChatResult;
+			} else {
+				result = viewResult;
+			}
 		}
 
 		const selection = result.selection ?? result.summary;
@@ -704,6 +753,8 @@ async function runAgentsViewLoop(
 				startupNotice: combineAgentsViewStartupNotices(result.statusMessage, openStartupNotice),
 				verbose: options.verbose,
 				returnToAgentsView: true,
+				initialFactorySelection: result.factorySelection,
+				resolveFactoryChild: (owner, childId) => resolveFactoryChildSession(options.socketPath!, owner, childId),
 				forceFullscreen: true,
 				// The agents view renders the global notices itself, so suppress them in-session.
 				agentsViewOwnsStartupNotices: true,
@@ -718,6 +769,17 @@ async function runAgentsViewLoop(
 					...source,
 					id: source.activeSessionId ?? opened.summary.id,
 				};
+				if (interactiveResult.factoryHandoff) {
+					origins.push({
+						...result,
+						summary: returnedSession,
+						factorySelection: interactiveResult.factoryHandoff.selection,
+					});
+					pending = { type: "open", summary: interactiveResult.factoryHandoff.target };
+					continue;
+				}
+				pending = origins.pop();
+				if (pending) continue;
 				// Preserve an unattachable child's selection while its parent chat was open.
 				if (selection.sessionId === result.summary.sessionId) {
 					persistentState.selectedRowIdentity = getSummaryIdentity(returnedSession);
@@ -752,11 +814,15 @@ async function runAgentsViewLoop(
 				// agents-view UI for the terminal, then drop the daemon connection.
 				await interactiveMode.teardownSessionUi({ preserveAltScreen: true });
 				await opened.connection.dispose().catch(() => undefined);
+				const origin = origins.pop();
+				if (origin) pending = { ...origin, statusMessage: persistentState.statusMessage };
 			}
 		} catch (error) {
 			await opened?.connection.dispose().catch(() => undefined);
 			logClientError("Failed to open agent", error);
 			persistentState.statusMessage = formatError("Failed to open agent", error);
+			const origin = origins.pop();
+			if (origin) pending = { ...origin, statusMessage: persistentState.statusMessage };
 		}
 	}
 }
@@ -928,6 +994,9 @@ export class AgentsViewMode implements Component, Focusable {
 	private statusMessageSticky = false;
 	private statusMessageTimer: ReturnType<typeof setTimeout> | undefined;
 	private stopped = false;
+	private readonly factoryActivity = new FactoryActivity(() => {
+		if (!this.stopped) this.ui.requestRender();
+	});
 	private shellStore = new PersistentShellStore();
 	private unsubscribeShellUpdate: (() => void) | undefined;
 	private shellBrowser: { ownerSessionId?: string } | undefined;
@@ -1128,6 +1197,7 @@ export class AgentsViewMode implements Component, Focusable {
 		this.heartbeatPollTimer = setInterval(() => {
 			void this.refreshHeartbeats();
 			void this.refreshPersistentShells();
+			void this.factoryActivity.refresh();
 		}, HEARTBEAT_POLL_INTERVAL_MS);
 		this.heartbeatPollTimer.unref?.();
 		this.incidentNoticeTimer = setInterval(() => this.refreshIncidentNotices(), INCIDENT_NOTICE_POLL_INTERVAL_MS);
@@ -1429,9 +1499,9 @@ export class AgentsViewMode implements Component, Focusable {
 	}
 
 	private renderContent(width: number, height: number): string[] {
-		if (this.shellBrowser) return this.renderShellBrowser(width, height);
-		if (height <= 0) {
-			return [];
+		if (this.shellBrowser || height <= 0) {
+			this.factoryActivity?.setVisible(undefined, []);
+			return this.shellBrowser ? this.renderShellBrowser(width, height) : [];
 		}
 		const headerLines = this.splash.render(width);
 		const noticeLines = [...this.renderIncidentNotice(width), ...this.renderStartupNotices(width)];
@@ -3143,6 +3213,7 @@ export class AgentsViewMode implements Component, Focusable {
 		this.stopped = true;
 		this.unsubscribeShellUpdate?.();
 		this.unsubscribeShellUpdate = undefined;
+		this.factoryActivity?.setVisible(undefined, []);
 		this.shellStore?.dispose();
 		this.savedCatalogGeneration += 1;
 		this.heartbeatCatalogGeneration += 1;
@@ -3185,6 +3256,7 @@ export class AgentsViewMode implements Component, Focusable {
 		this.unsubscribeClientClose?.();
 		this.unsubscribeClientClose = client.onClose((error) => {
 			if (this.stopped || client !== this.client) return;
+			this.factoryActivity.setVisible(undefined, []);
 			this.shellStore.invalidate();
 			if (!shouldReconnectAgentsViewDaemon(getDaemonSocketCloseReason(error))) {
 				this.handleDaemonShutdown(client, error);
@@ -3287,7 +3359,10 @@ export class AgentsViewMode implements Component, Focusable {
 	}
 
 	private renderSessionRows(width: number, maxRows: number): string[] {
-		if (maxRows <= 0) return [];
+		if (maxRows <= 0) {
+			this.factoryActivity?.setVisible(undefined, []);
+			return [];
+		}
 		const layout = buildCompactAgentsViewLayout(this.rows, width);
 		const displayItems: DisplayItem[] = [];
 		const counts = countRowsBySection(this.rows);
@@ -3300,6 +3375,7 @@ export class AgentsViewMode implements Component, Focusable {
 			}
 		}
 		if (displayItems.length === 0) {
+			this.factoryActivity?.setVisible(undefined, []);
 			const query =
 				this.replyTarget || this.renameTarget ? (this.actionModeSearchQuery ?? "") : this.editor.getText();
 			return [
@@ -3347,8 +3423,20 @@ export class AgentsViewMode implements Component, Focusable {
 		const showTrailingEllipsis = start + visibleRows < displayItems.length && visibleRows > 2;
 		const contentRows = visibleRows - Number(showLeadingEllipsis) - Number(showTrailingEllipsis);
 		const sliceStart = selectedDisplayIndex >= start + contentRows ? selectedDisplayIndex - contentRows + 1 : start;
+		const visible = displayItems.slice(sliceStart, sliceStart + contentRows);
+		const ids = visible.flatMap((item) => {
+			if (item.type !== "row" || (item.row.kind !== "agent" && item.row.kind !== "subagent")) return [];
+			const { activeSessionId } = item.row.summary;
+			return activeSessionId ? [activeSessionId] : [];
+		});
+		this.factoryActivity?.setVisible(
+			this.stopped || this.reconnectPromise || this.daemonShutdownReceived || layout.activityWidth === 0
+				? undefined
+				: this.client,
+			ids,
+		);
 		const lines: string[] = [];
-		for (const item of displayItems.slice(sliceStart, sliceStart + contentRows)) {
+		for (const item of visible) {
 			if (item.type === "spacer") lines.push("");
 			else if (item.type === "heading") {
 				lines.push(
@@ -3403,7 +3491,8 @@ export class AgentsViewMode implements Component, Focusable {
 					? row.statusLabel
 					: undefined;
 		const shellCount = this.shellStore?.snapshot().projection.runningByOwner.get(row.summary.sessionId) ?? 0;
-		const activity = [shellCount > 0 ? `${shellCount} shells` : undefined, status, row.summary.summary]
+		const factory = formatFactoryActivity(this.factoryActivity?.get(row.summary.activeSessionId));
+		const activity = [shellCount > 0 ? `${shellCount} shells` : undefined, factory, status, row.summary.summary]
 			.filter(Boolean)
 			.join(" · ");
 		const cells = [

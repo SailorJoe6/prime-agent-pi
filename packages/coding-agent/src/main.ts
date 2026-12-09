@@ -78,6 +78,7 @@ import { SettingsManager } from "./core/settings-manager.js";
 import { isTelemetryEnabled } from "./core/telemetry.js";
 import { printTimings, resetTimings, time } from "./core/timings.js";
 import { runMigrations, showDeprecationWarnings } from "./migrations.js";
+import { resolveFactoryChildSession } from "./modes/agents-view/agents-view-mode.js";
 import { isDaemonCatalogProcess, runDaemonCatalogProcess } from "./modes/daemon/daemon-catalog-process.js";
 import {
 	DaemonSessionCreateError,
@@ -118,6 +119,7 @@ import {
 	type SessionSummary,
 } from "./modes/index.js";
 import { ExtensionSelectorComponent } from "./modes/interactive/components/extension-selector.js";
+import type { FactorySessionHandoff } from "./modes/interactive/interactive-mode.js";
 import { shouldRunOnboarding } from "./modes/interactive/onboarding.js";
 import { initTheme, preloadCodeHighlighter, stopThemeWatcher } from "./modes/interactive/theme/theme.js";
 import { handleConfigCommand } from "./package-manager-cli.js";
@@ -1496,7 +1498,11 @@ export async function main(args: string[], options?: MainOptions) {
 			services,
 			sessionManager,
 		});
-		const launchAgentsView = async (initialSession?: SessionSummary, initialScopeKey?: AgentsViewScopeKey) => {
+		const launchAgentsView = async (
+			initialSession?: SessionSummary,
+			initialScopeKey?: AgentsViewScopeKey,
+			initialFactoryHandoff?: FactorySessionHandoff,
+		) => {
 			await runAgentsViewMode({
 				socketPath: daemonSocketPath,
 				config: defaultSessionConfig,
@@ -1526,6 +1532,7 @@ export async function main(args: string[], options?: MainOptions) {
 				promptStashStore,
 				initialSession,
 				initialScopeKey,
+				initialFactoryHandoff,
 				verbose: parsed.verbose,
 			});
 		};
@@ -1619,6 +1626,7 @@ export async function main(args: string[], options?: MainOptions) {
 			// view was not rendered here, so we intentionally leave
 			// agentsViewOwnsStartupNotices unset and let the in-session fallback run.
 			returnToAgentsView: !parsed.noSession,
+			resolveFactoryChild: (owner, childId) => resolveFactoryChildSession(daemonSocketPath, owner, childId),
 			sessionDepth: summary.rlmDepth,
 			// Direct launch has only the attached summary; the live+passive+saved
 			// unified catalog index is not built until the agents view opens. Retained
@@ -1644,7 +1652,7 @@ export async function main(args: string[], options?: MainOptions) {
 						activeSessionId: interactiveResult.source.activeSessionId,
 					}
 				: undefined;
-		await launchAgentsView(returnedSummary, initialScopeKey);
+		await launchAgentsView(returnedSummary, initialScopeKey, interactiveResult.factoryHandoff);
 		return;
 	}
 	if (useDaemonClient) {

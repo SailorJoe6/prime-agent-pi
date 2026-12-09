@@ -1,6 +1,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, Model, ServiceTier } from "@earendil-works/pi-ai";
 import type { AgentSession, RlmChildAgentStatus } from "./agent-session.js";
+import { type FactoryContextTag, readFactoryContextTag } from "./context-tree.js";
 import type { ToolDefinition } from "./extensions/index.js";
 import type { HostRequestHandler } from "./kernel/index.js";
 import type { FactoryProgressDetails } from "./messages.js";
@@ -12,6 +13,7 @@ export interface RlmRunRequest {
 	kwargs: Record<string, unknown>;
 	cellSourceCode?: string;
 	factoryChild?: boolean;
+	factory?: FactoryContextTag;
 }
 
 interface RlmCreateSessionRequest {
@@ -326,11 +328,13 @@ export function createRlmRunHostHandler(handler: RlmRunHandler): HostRequestHand
 		}
 		const kwargs = isRecord(payload.kwargs) ? payload.kwargs : {};
 		const cellSourceCode = typeof payload.cellSourceCode === "string" ? payload.cellSourceCode : undefined;
+		const factory = readFactoryContextTag(payload.factory);
 		const result = await handler({
 			prompt: payload.prompt,
 			kwargs,
 			cellSourceCode,
 			...(payload.factory_child === true ? { factoryChild: true } : {}),
+			...(factory ? { factory } : {}),
 		});
 		return result as unknown as Record<string, unknown>;
 	};
@@ -516,6 +520,7 @@ export interface CreateRlmSubagentRuntimeOptions {
 	rlmParentNodeId: string;
 	/** The factory reads this state child's final answer as its output. */
 	factoryChild?: boolean;
+	factory?: FactoryContextTag;
 	/** Request ID of the parent model call whose tool call caused this spawn. */
 	spawnedByRequestId?: string;
 	/** Source of the Python cell that spawned this subagent, for display. */

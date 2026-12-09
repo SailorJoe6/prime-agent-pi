@@ -449,8 +449,10 @@ export class InProcessAgentConnection implements AgentConnection {
 		this.session.abortAndSendQueued();
 	}
 
-	async cancelRlmChild(childId: string): Promise<boolean> {
-		return this.session.cancelRlmChildRun(childId);
+	async cancelRlmChild(childId: string, options?: { directOnly?: true }): Promise<boolean> {
+		return options?.directOnly
+			? this.session.cancelDirectRlmChildRun(childId)
+			: this.session.cancelRlmChildRun(childId);
 	}
 
 	async waitForIdle(): Promise<void> {

@@ -2364,6 +2364,42 @@ export class DaemonSupervisor {
 				const response = await workerClient.request(withoutCommandId(command), WORKER_REQUEST_TIMEOUT_MS);
 				return responseWithId(response, command.id);
 			}
+			case "read_factory_counts": {
+				const unavailable = success(command.id, command.type);
+				if (!client.rosterSubscribed || typeof command.activeSessionId !== "string") return unavailable;
+				const entry = this.roster().byActiveSessionId(command.activeSessionId);
+				const worker = entry?.workerId === undefined ? undefined : this.workers.get(entry.workerId);
+				if (!entry || !worker || !this.isRosterEntryVisibleToClients(entry) || !this.isLiveWorker(worker)) {
+					return unavailable;
+				}
+				// An activity poll must not recover a worker or hydrate a session.
+				const workerClient = worker.descriptor.lifecycle === "ready" ? worker.client : undefined;
+				const hello = workerClient?.hello;
+				if (
+					!workerClient ||
+					!hello ||
+					!getDaemonCommandCompatibilities(command).every((req) => meetsDaemonCommandCompatibility(hello, req))
+				)
+					return unavailable;
+				try {
+					const response = await workerClient.request(withoutCommandId(command), 2000, { recoverable: false });
+					const current = this.roster().byActiveSessionId(command.activeSessionId);
+					if (
+						client.rosterSubscribed &&
+						worker.client === workerClient &&
+						this.isLiveWorker(worker) &&
+						current?.agentId === entry.agentId &&
+						current.workerId === entry.workerId &&
+						this.isRosterEntryVisibleToClients(current) &&
+						response.success
+					) {
+						return responseWithId(response, command.id);
+					}
+				} catch {
+					// A disconnected or slow worker does not affect the rest of the view.
+				}
+				return unavailable;
+			}
 			case "read_factory_runs":
 			case "act_on_factory_run": {
 				if (!client.attachedActiveSessionIds.has(command.activeSessionId)) {

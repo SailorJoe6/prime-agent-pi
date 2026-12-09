@@ -123,11 +123,15 @@ import {
 	shouldCompact,
 } from "./compaction/index.js";
 import {
+	type ContextLedgerEdge,
 	type ContextTreeNode,
 	type ContextWindowResolver,
 	computeOwnAndTotalUsage,
+	type FactoryContextTag,
+	identifyContextTreeNode,
 	loadContextTreeChildFromDisk,
 	loadContextTreeChildrenFromDisk,
+	withContextLedger,
 } from "./context-tree.js";
 import {
 	type AgentCronJob,
@@ -2999,7 +3003,13 @@ export class AgentSession {
 	/** Local host-side read; no kernel provisioning or daemon command. */
 	async readFactoryRuns(): Promise<FactoryRunsRead> {
 		if (this._disposed || this._disposing) return { status: "unavailable" };
-		return this._ipythonKernelProvisioner?.readFactoryRuns() ?? { status: "absent" };
+		const result = (await this._ipythonKernelProvisioner?.readFactoryRuns()) ?? { status: "absent" as const };
+		if (!this.settingsManager.getFactoryEnabled() || (result.status !== "ok" && result.status !== "absent")) {
+			return result;
+		}
+		const dir = this._localHarnessStateDir();
+		const storedSpecs = dir ? Object.keys(loadHarnessState(dir, "local").factoryDefinitions ?? {}).length : 0;
+		return { ...result, storedSpecs };
 	}
 
 	/** Local host-side action; no kernel provisioning or daemon command. */
@@ -11215,9 +11225,9 @@ export class AgentSession {
 
 	private _createKernelHostHandlers(): HostRequestHandlers {
 		const handlers: HostRequestHandlers = {
-			"rlm.run": createRlmRunHostHandler(async ({ prompt, kwargs, cellSourceCode, factoryChild }) => ({
-				...(await (factoryChild
-					? this._startRlmChildRun(prompt, kwargs, cellSourceCode, true)
+			"rlm.run": createRlmRunHostHandler(async ({ prompt, kwargs, cellSourceCode, factoryChild, factory }) => ({
+				...(await (factoryChild || factory
+					? this._startRlmChildRun(prompt, kwargs, cellSourceCode, factoryChild, factory)
 					: this.runRlmChild(prompt, kwargs, cellSourceCode))),
 			})),
 			"rlm.create_session": createRlmCreateSessionHostHandler(async ({ prompt, kwargs }) => ({
@@ -12898,6 +12908,13 @@ export class AgentSession {
 		return undefined;
 	}
 
+	/** Cancel exactly this owner's still-active attempt, never a retained or nested match. */
+	cancelDirectRlmChildRun(childId: string): boolean {
+		const run = this._activeRlmChildRuns.get(childId);
+		if (!run || run.settled || (run.status !== "running" && run.status !== "queued")) return false;
+		return this._cancelRlmChildRun(run, "Cancelled by user", "user_cancel");
+	}
+
 	/**
 	 * Cancel a single RLM child run by id, searching nested child sessions.
 	 *
@@ -13109,6 +13126,7 @@ export class AgentSession {
 		kwargs: Record<string, unknown> = {},
 		spawnCode?: string,
 		factoryChild = false,
+		factory?: FactoryContextTag,
 	): Promise<RlmSpawnHandle> {
 		// Snapshot before any await: the spawning request is the turn whose tool call is
 		// executing now. A spawn arriving outside an active run (a detached kernel task
@@ -13311,6 +13329,7 @@ export class AgentSession {
 		const subagentOptions: CreateRlmSubagentRuntimeOptions = {
 			...(childCwd !== undefined ? { cwd: childCwd } : {}),
 			...(factoryChild ? { factoryChild: true } : {}),
+			...(factory ? { factory } : {}),
 			...this._createRlmSubagentRuntimeOptions({
 				id: childNodeId,
 				prompt,
@@ -15602,7 +15621,7 @@ export class AgentSession {
 	 * finished children come from their live sessions, others from their
 	 * persisted session dirs, so the tree survives child disposal and session resume.
 	 */
-	getContextTree(): ContextTreeNode {
+	getContextTree(edges?: readonly ContextLedgerEdge[]): ContextTreeNode {
 		const resolveContextWindow = this._contextWindowResolver();
 		const branch = this.sessionManager.getBranch();
 		const { ownUsage, totalUsage } = computeOwnAndTotalUsage(branch, this.sessionManager.getEntries());
@@ -15614,16 +15633,22 @@ export class AgentSession {
 			liveIds.add(run.id);
 			const node =
 				run.session?.getContextTree() ?? loadContextTreeChildFromDisk(run.sessionDir, resolveContextWindow);
-			children.push({
-				...(node ?? {
-					ownUsage: emptyUsage(),
-					totalUsage: emptyUsage(),
-					children: [],
-				}),
-				id: run.id,
-				label: run.label,
-				status: run.status,
-			});
+			children.push(
+				identifyContextTreeNode(
+					{
+						...(node ?? {
+							ownUsage: emptyUsage(),
+							totalUsage: emptyUsage(),
+							children: [],
+						}),
+						id: run.id,
+						label: run.label,
+						status: run.status,
+					},
+					run.session?.sessionFile,
+					node,
+				),
+			);
 		}
 		// Resident finished children project from their live sessions: usage
 		// reaches their session file only at settle boundaries, so memory is fresher than a re-parse.
@@ -15643,29 +15668,40 @@ export class AgentSession {
 				continue;
 			}
 			residentIds.add(childId);
-			children.push({
-				...retained.session.getContextTree(),
-				id: childId,
-				label: retained.run ? rlmChildLabel(retained.run.prompt) : (retained.session.sessionName ?? "child agent"),
-				// Without a run, status stays "done", matching _rlmChildSnapshotForSession.
-				status: retained.run?.status ?? "done",
-			});
+			children.push(
+				identifyContextTreeNode(
+					{
+						...retained.session.getContextTree(),
+						id: childId,
+						label: retained.run
+							? rlmChildLabel(retained.run.prompt)
+							: (retained.session.sessionName ?? "child agent"),
+						// Without a run, status stays "done", matching _rlmChildSnapshotForSession.
+						status: retained.run?.status ?? "done",
+					},
+					retained.session.sessionFile,
+				),
+			);
 		}
 		children.push(
 			...loadContextTreeChildrenFromDisk(this._rlmSessionDirForReading(), resolveContextWindow, residentIds),
 		);
 
 		const model = this.model;
-		return {
-			id: "root",
-			label: this.sessionName ?? "main agent",
-			status: "active",
-			model: model ? { provider: model.provider, id: model.id } : undefined,
-			ownUsage,
-			totalUsage,
-			contextUsage: this.getContextUsage(),
-			children,
-		};
+		const root = identifyContextTreeNode(
+			{
+				id: "root",
+				label: this.sessionName ?? "main agent",
+				status: "active",
+				model: model ? { provider: model.provider, id: model.id } : undefined,
+				ownUsage,
+				totalUsage,
+				contextUsage: this.getContextUsage(),
+				children,
+			},
+			this.sessionFile,
+		);
+		return edges ? withContextLedger(root, edges) : root;
 	}
 
 	/**

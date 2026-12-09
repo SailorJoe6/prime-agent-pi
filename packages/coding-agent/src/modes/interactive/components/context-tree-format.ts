@@ -13,6 +13,7 @@ interface ContextTreeRow {
 	node: ContextTreeNode;
 	/** Tree-drawing prefix, e.g. "│  └─ ". */
 	prefix: string;
+	group?: true;
 }
 
 function statusIcon(status: ContextTreeNode["status"]): string {
@@ -37,11 +38,35 @@ function statusIcon(status: ContextTreeNode["status"]): string {
 
 function flattenContextTree(root: ContextTreeNode): ContextTreeRow[] {
 	const rows: ContextTreeRow[] = [{ node: root, prefix: "" }];
-	const walk = (children: readonly ContextTreeNode[], ancestors: string): void => {
-		for (const [index, child] of children.entries()) {
-			const isLast = index === children.length - 1;
-			rows.push({ node: child, prefix: `${ancestors}${isLast ? "└─ " : "├─ "}` });
-			walk(child.children, `${ancestors}${isLast ? "   " : "│  "}`);
+	const walk = (children: readonly ContextTreeNode[], ancestors: string, groupChildren = true): void => {
+		const groups = new Map<string, ContextTreeNode>();
+		const siblings: Array<{ node: ContextTreeNode; group?: true }> = [];
+		for (const child of children) {
+			if (!groupChildren || !child.factory) {
+				siblings.push({ node: child });
+				continue;
+			}
+			const { runId, specId } = child.factory;
+			let group = groups.get(runId);
+			if (!group) {
+				group = {
+					id: `factory:${runId}`,
+					label: `${specId} (${runId.slice(0, 12)})`,
+					status: "done",
+					ownUsage: emptyUsage(),
+					totalUsage: emptyUsage(),
+					children: [],
+				};
+				groups.set(runId, group);
+				siblings.push({ node: group, group: true });
+			}
+			group.children.push(child);
+			addAssistantUsage(group.ownUsage, sumOwnUsage(child));
+		}
+		for (const [index, row] of siblings.entries()) {
+			const isLast = index === siblings.length - 1;
+			rows.push({ ...row, prefix: `${ancestors}${isLast ? "└─ " : "├─ "}` });
+			walk(row.node.children, `${ancestors}${isLast ? "   " : "│  "}`, !row.group);
 		}
 	};
 	walk(root.children, "");
@@ -104,6 +129,10 @@ function sumOwnUsage(root: ContextTreeNode): Usage {
 	return total;
 }
 
+function rowLabel(row: ContextTreeRow): string {
+	return row.node.deleted ? `${row.node.label} (deleted)` : row.node.label;
+}
+
 /**
  * Render the /context overview: a tree with one row per agent showing its own
  * tokens and cost (descendants excluded, so columns add up) plus per-agent
@@ -122,7 +151,7 @@ export function formatContextTree(root: ContextTreeNode, width: number): string 
 	const labelWidth = Math.max(
 		MIN_LABEL_WIDTH,
 		Math.min(
-			Math.max(...rows.map((row) => row.prefix.length + 2 + visibleWidth(row.node.label))),
+			Math.max(...rows.map((row) => row.prefix.length + 2 + visibleWidth(rowLabel(row)))),
 			width - tokenWidth - costWidth - 28,
 		),
 	);
@@ -144,11 +173,13 @@ export function formatContextTree(root: ContextTreeNode, width: number): string 
 
 	for (const [index, row] of rows.entries()) {
 		const labelSpace = Math.max(1, labelWidth - row.prefix.length - 2);
-		const label = truncateToWidth(row.node.label, labelSpace, "...");
-		const labelCell = padEndAnsi(
-			`${theme.fg("dim", row.prefix)}${statusIcon(row.node.status)} ${label}`,
-			labelWidth + 2,
-		);
+		const label = truncateToWidth(rowLabel(row), labelSpace, "...");
+		const icon = row.group
+			? theme.fg("accent", "Σ")
+			: row.node.deleted
+				? theme.fg("dim", "×")
+				: statusIcon(row.node.status);
+		const labelCell = padEndAnsi(`${theme.fg("dim", row.prefix)}${icon} ${label}`, labelWidth + 2);
 		const tokenCell = padStartAnsi(tokenCells[index], tokenWidth);
 		const costCell = padStartAnsi(theme.fg("dim", costCells[index]), costWidth);
 		const contextCell = formatContextColumn(row.node.contextUsage, row.node.id === "root");

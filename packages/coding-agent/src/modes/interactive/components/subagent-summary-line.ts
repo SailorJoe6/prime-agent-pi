@@ -94,8 +94,13 @@ export class SubagentSummaryLine implements Component, Focusable {
 	}
 
 	setFactoryCounts(counts: FactoryRunCounts | undefined): boolean {
-		const next = counts && counts.running + counts.paused > 0 ? counts : undefined;
-		if (this.factoryCounts?.running === next?.running && this.factoryCounts?.paused === next?.paused) return false;
+		const next = counts && counts.running + counts.paused + (counts.storedSpecs ?? 0) > 0 ? counts : undefined;
+		if (
+			this.factoryCounts?.running === next?.running &&
+			this.factoryCounts?.paused === next?.paused &&
+			this.factoryCounts?.storedSpecs === next?.storedSpecs
+		)
+			return false;
 		this.factoryCounts = next;
 		return true;
 	}
@@ -140,8 +145,10 @@ export class SubagentSummaryLine implements Component, Focusable {
 		if (this.getPickerOpen()) return [];
 		const lines = this.renderInfoLine(width);
 		if (this.factoryCounts) {
-			const { running, paused } = this.factoryCounts;
-			const runningText = theme.fg(running ? "success" : "dim", `Factory: ${running} running`);
+			const { running, paused, storedSpecs } = this.factoryCounts;
+			const label =
+				storedSpecs === undefined ? "Factory:" : `${storedSpecs} ${storedSpecs === 1 ? "factory" : "factories"} ·`;
+			const runningText = theme.fg(running ? "success" : "dim", `${label} ${running} running`);
 			const pausedText = paused ? theme.fg("warning", ` · ${paused} paused`) : "";
 			lines.push(truncateToWidth(runningText + pausedText, width));
 		}

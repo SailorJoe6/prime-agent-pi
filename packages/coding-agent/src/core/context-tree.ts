@@ -4,11 +4,26 @@ import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import type { RlmChildAgentStatus } from "./agent-session.js";
 import { calculateContextTokens, estimateContextTokens } from "./compaction/index.js";
 import type { ContextUsage } from "./extensions/index.js";
+import { canonicalSessionPath } from "./session-lease.js";
 import { buildSessionContext, type FileEntry, loadEntriesFromBuffer, type SessionEntry } from "./session-manager.js";
 import { addAssistantUsage, cloneUsage, emptyUsage, subtractAssistantUsage } from "./usage.js";
 
 /** Resolves a model's context window so disk-only nodes can report utilization. */
 export type ContextWindowResolver = (provider: string, modelId: string) => number | undefined;
+
+export interface FactoryContextTag {
+	runId: string;
+	specId: string;
+	stateId: string;
+}
+
+export function readFactoryContextTag(value: unknown): FactoryContextTag | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { runId, specId, stateId } = value as Partial<FactoryContextTag>;
+	const valid = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 256;
+	if (valid(runId) && valid(specId) && valid(stateId)) return { runId, specId, stateId };
+	return undefined;
+}
 
 /**
  * One agent in the context overview: the main session or an RLM (sub-)agent.
@@ -23,7 +38,99 @@ export interface ContextTreeNode {
 	ownUsage: Usage;
 	totalUsage: Usage;
 	contextUsage?: ContextUsage;
+	factory?: FactoryContextTag;
+	deleted?: true;
 	children: ContextTreeNode[];
+}
+
+// File identity is internal; never send transcript paths in context output.
+const contextTreeFiles = new WeakMap<ContextTreeNode, string>();
+
+export function identifyContextTreeNode(
+	node: ContextTreeNode,
+	file: string | undefined,
+	from?: ContextTreeNode,
+): ContextTreeNode {
+	file ??= from && contextTreeFiles.get(from);
+	if (file) contextTreeFiles.set(node, file);
+	return node;
+}
+
+export interface ContextLedgerEdge {
+	parent: string;
+	child: string;
+	name: string;
+	factory?: FactoryContextTag;
+	deleted?: string;
+	deletedUsage?: Usage;
+}
+
+/** Overlay one ledger snapshot without contaminating the disk node cache. */
+export function withContextLedger(root: ContextTreeNode, edges: readonly ContextLedgerEdge[]): ContextTreeNode {
+	const rootFile = contextTreeFiles.get(root);
+	if (!rootFile || edges.length === 0) return root;
+	const byFile = new Map<string, ContextLedgerEdge>();
+	for (const edge of edges) {
+		const path = canonicalSessionPath(edge.child);
+		const previous = byFile.get(path);
+		// A live owner of the exact file wins over older tombstones.
+		if (!previous || previous.deleted || !edge.deleted) byFile.set(path, edge);
+	}
+	const deletedByParent = new Map<string, Array<[string, ContextLedgerEdge]>>();
+	for (const [path, edge] of byFile) {
+		if (!edge.deleted) continue;
+		const parent = canonicalSessionPath(edge.parent);
+		const children = deletedByParent.get(parent) ?? [];
+		children.push([path, edge]);
+		deletedByParent.set(parent, children);
+	}
+	const visited = new Set<string>();
+	const deletedNodes = (parent: string): ContextTreeNode[] => {
+		const nodes: ContextTreeNode[] = [];
+		for (const [path, edge] of deletedByParent.get(parent) ?? []) {
+			if (visited.has(path)) continue;
+			visited.add(path);
+			const children = deletedNodes(path);
+			let ownUsage = edge.deletedUsage;
+			if (!ownUsage) {
+				try {
+					ownUsage = readContextOwnUsage(path);
+				} catch {
+					// A legacy tombstone may not have a readable transcript.
+				}
+			}
+			if (ownUsage && ownUsage.totalTokens === 0 && ownUsage.cost.total === 0) ownUsage = undefined;
+			if (!ownUsage && !children.length) continue;
+			const usage = ownUsage ?? emptyUsage();
+			const totalUsage = cloneUsage(usage);
+			for (const child of children) addAssistantUsage(totalUsage, child.totalUsage);
+			nodes.push({
+				id: `deleted:${visited.size}:${basename(path)}`,
+				label: edge.name,
+				status: "done",
+				deleted: true,
+				factory: edge.factory,
+				ownUsage: usage,
+				totalUsage,
+				children,
+			});
+		}
+		return nodes;
+	};
+	const visit = (node: ContextTreeNode, path?: string): ContextTreeNode => {
+		if (path) visited.add(path);
+		const children: ContextTreeNode[] = [];
+		for (const child of node.children) {
+			const childFile = contextTreeFiles.get(child);
+			const childPath = childFile ? canonicalSessionPath(childFile) : undefined;
+			if (childPath && (visited.has(childPath) || byFile.get(childPath)?.deleted)) continue;
+			children.push(visit(child, childPath));
+		}
+		if (path) children.push(...deletedNodes(path));
+		const factory = path ? byFile.get(path)?.factory : undefined;
+		return { ...node, ...(factory ? { factory } : {}), children };
+	};
+	return visit(root, canonicalSessionPath(rootFile));
 }
 
 function isAssistantEntry(entry: SessionEntry): entry is SessionEntry & {
@@ -166,6 +273,12 @@ function readSessionFile(file: string): { entries: SessionEntry[]; bytes: number
 		(entry: FileEntry): entry is SessionEntry => entry.type !== "session",
 	);
 	return { entries, bytes: buffer.length };
+}
+
+/** Own spend for the exact persisted transcript, not the newest file in its directory. */
+export function readContextOwnUsage(file: string): Usage | undefined {
+	const read = readSessionFile(file);
+	return read ? computeOwnAndTotalUsage(branchEntries(read.entries), read.entries).ownUsage : undefined;
 }
 
 /**
@@ -368,7 +481,7 @@ export function loadContextTreeChildFromDisk(
 			}
 		}
 		if (changed) {
-			cached.node = { ...cached.node, children };
+			cached.node = identifyContextTreeNode({ ...cached.node, children }, file.path);
 		}
 		return cached.node;
 	}
@@ -428,6 +541,7 @@ function buildContextTreeChildFromDisk(
 			node.children.push(childNode);
 		}
 	}
+	identifyContextTreeNode(node, file.path);
 	cacheBuiltChildNode(childSessionDir, file, childFiles, read.bytes, contextWindow, node);
 	return node;
 }

@@ -993,7 +993,28 @@ export class DaemonAgentConnection implements AgentConnection {
 	}
 
 	async readFactoryRuns(): Promise<FactoryRunsRead> {
-		return this.requestFactoryRuns({ type: "read_factory_runs", activeSessionId: this.activeSessionId });
+		const hello = this.getFactoryStateSessionsHello();
+		const result = await this.requestFactoryRuns<FactoryRunsRead>({
+			type: "read_factory_runs",
+			activeSessionId: this.activeSessionId,
+		});
+		if (result.status !== "ok" || (hello && this.getFactoryStateSessionsHello() === hello)) return result;
+		return {
+			...result,
+			runs: result.runs.map(({ state_sessions: _sessions, ...run }) => run),
+		};
+	}
+
+	private getFactoryStateSessionsHello() {
+		const hello = this.client instanceof DaemonRoutedClient ? this.client.attachedSessionHello : this.client.hello;
+		return hello &&
+			meetsDaemonCommandCompatibility(hello, {
+				minProtocol: 7,
+				minSchemaRevision: 43,
+				capability: "factory_state_sessions",
+			})
+			? hello
+			: undefined;
 	}
 
 	async actOnFactoryRun(runId: string, action: FactoryRunAction): Promise<FactoryRunActionResult> {
@@ -1469,7 +1490,18 @@ export class DaemonAgentConnection implements AgentConnection {
 		}
 	}
 
-	async cancelRlmChild(childId: string): Promise<boolean> {
+	async cancelRlmChild(childId: string, options?: { directOnly?: true }): Promise<boolean> {
+		if (options?.directOnly) {
+			const command = {
+				type: "cancel_rlm_child",
+				activeSessionId: this.activeSessionId,
+				childId,
+				directOnly: true,
+			} as const;
+			if (!this.getFactoryStateSessionsHello())
+				throw new Error("The daemon does not support stopping exact Factory state sessions");
+			return (await this.requestData<{ cancelled: boolean }>(command, undefined, { recoverable: false })).cancelled;
+		}
 		try {
 			const result = await this.requestData<{ cancelled: boolean }>({
 				type: "cancel_rlm_child",

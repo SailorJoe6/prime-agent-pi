@@ -249,7 +249,7 @@ import { type FileChangeSummary, formatTotalChangeSummary, mergeTurnFileChanges 
 import { ExtensionEditorComponent } from "./components/extension-editor.js";
 import { ExtensionInputComponent } from "./components/extension-input.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
-import { countFactoryRuns, FactoryPage } from "./components/factory-page.js";
+import { countFactoryRuns, FactoryPage, type FactoryPageSelection } from "./components/factory-page.js";
 import { FooterComponent } from "./components/footer.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
@@ -1153,6 +1153,11 @@ export interface InteractiveModeOptions {
 	 * which also covers direct daemon attaches where the agents view was never shown.
 	 */
 	agentsViewOwnsStartupNotices?: boolean;
+	resolveFactoryChild?: (
+		owner: InteractiveModeRunResult["source"],
+		childId: string,
+	) => Promise<SessionSummary | undefined>;
+	initialFactorySelection?: FactoryPageSelection;
 	/** Persisted RLM depth supplied by the daemon SessionSummary. */
 	sessionDepth?: number;
 	/** Whether the unified daemon/catalog projection had any direct children. */
@@ -1163,8 +1168,14 @@ export interface InteractiveModeOptions {
 	promptStashSessionId?: string;
 }
 
+export interface FactorySessionHandoff {
+	target: SessionSummary;
+	selection: FactoryPageSelection;
+}
+
 export interface InteractiveModeRunResult {
 	type: "agents_view" | "scoped_agents_view";
+	factoryHandoff?: FactorySessionHandoff;
 	source: Pick<AgentConnectionState, "activeSessionId" | "sessionFile" | "sessionId" | "sessionName" | "cwd">;
 }
 
@@ -1368,6 +1379,7 @@ export class InteractiveMode {
 	private heartbeatRefreshPromise: Promise<void> | undefined;
 	private heartbeatRefreshRequested = false;
 	private heartbeatManager: HeartbeatManagerComponent | undefined;
+	private factoryHandoff: FactorySessionHandoff | undefined;
 	private factoryPage: { page: FactoryPage; handle: OverlayHandle } | undefined;
 	private stopFactoryActivity: (() => void) | undefined;
 	private heartbeatManagerHandle: OverlayHandle | undefined;
@@ -1951,6 +1963,9 @@ export class InteractiveMode {
 		await this.initializationPromise;
 		this.restorePromptStashOnOpen();
 		this.startShellActivity();
+		if (this.options.initialFactorySelection && this.settingsManager.getFactoryEnabled()) {
+			this.showFactoryPage(this.options.initialFactorySelection);
+		}
 
 		// Global, environment-scoped notices (app update, extension updates, tmux setup)
 		// belong on the agents view, not in a conversation. When the agents view already
@@ -2147,16 +2162,21 @@ export class InteractiveMode {
 			this.admitPendingStartupPrompts = undefined;
 		}
 
-		const state = this.connectionState;
 		return {
 			type: this.agentsViewRequest ?? "agents_view",
-			source: {
-				activeSessionId: state?.activeSessionId,
-				sessionFile: state?.sessionFile,
-				sessionId: state?.sessionId ?? this.promptStashSessionId ?? "",
-				sessionName: state?.sessionName,
-				cwd: state?.cwd ?? this.getCurrentCwd(),
-			},
+			source: this.getNavigationSource(),
+			...(this.factoryHandoff ? { factoryHandoff: this.factoryHandoff } : {}),
+		};
+	}
+
+	private getNavigationSource(): InteractiveModeRunResult["source"] {
+		const state = this.connectionState;
+		return {
+			activeSessionId: state?.activeSessionId,
+			sessionFile: state?.sessionFile,
+			sessionId: state?.sessionId ?? this.promptStashSessionId ?? "",
+			sessionName: state?.sessionName,
+			cwd: state?.cwd ?? this.getCurrentCwd(),
 		};
 	}
 
@@ -12271,7 +12291,12 @@ export class InteractiveMode {
 			// An out-of-band read only; this never provisions a kernel or delivers milestones.
 			const result = await connection.readFactoryRuns?.().catch(() => undefined);
 			if (!isCurrent()) return;
-			const counts = result?.status === "ok" ? countFactoryRuns(result.runs) : undefined;
+			const counts =
+				result?.status === "ok"
+					? countFactoryRuns(result.runs, result.storedSpecs)
+					: result?.status === "absent" && result.storedSpecs !== undefined
+						? countFactoryRuns([], result.storedSpecs)
+						: undefined;
 			if (this.subagentSummaryLine.setFactoryCounts(counts)) this.ui.requestRender();
 			if (result?.status !== "unsupported") {
 				timer = setTimeout(() => void refresh(), 3_000);
@@ -12281,7 +12306,7 @@ export class InteractiveMode {
 		void refresh();
 	}
 
-	private showFactoryPage(): void {
+	private showFactoryPage(initialSelection?: FactoryPageSelection): void {
 		if (this.factoryPage) {
 			this.factoryPage.handle.focus();
 			return;
@@ -12292,11 +12317,29 @@ export class InteractiveMode {
 			this.showError("No active session for /factory.");
 			return;
 		}
+		const isCurrent = () => this.agentConnection === connection && this.connectionState?.sessionId === sessionId;
 		const page = new FactoryPage({
+			initialSelection,
 			read: () => connection.readFactoryRuns?.() ?? Promise.resolve({ status: "unsupported" }),
 			act: (runId, action) =>
 				connection.actOnFactoryRun?.(runId, action) ?? Promise.resolve({ status: "unsupported" }),
-			isCurrentSession: () => this.agentConnection === connection && this.connectionState?.sessionId === sessionId,
+			stopChild: (childId) => connection.cancelRlmChild(childId, { directOnly: true }),
+			open: async (selection, childId) => {
+				if (!this.options.returnToAgentsView || !this.options.resolveFactoryChild) return false;
+				const target = await this.options.resolveFactoryChild(this.getNavigationSource(), childId);
+				if (
+					!target ||
+					!isCurrent() ||
+					this.factoryPage?.page !== page ||
+					this.isShuttingDown ||
+					this.isReturningToAgentsView
+				)
+					return false;
+				this.factoryHandoff = { target, selection };
+				await this.returnToAgentsView();
+				return true;
+			},
+			isCurrentSession: isCurrent,
 			getRows: () => this.ui.terminal.rows,
 			requestRender: () => this.ui.requestRender(),
 			onClose: () => this.closeFactoryPage(),

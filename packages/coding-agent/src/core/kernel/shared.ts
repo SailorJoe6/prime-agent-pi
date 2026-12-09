@@ -307,11 +307,13 @@ export interface FactoryRunGraph {
 		transitions: { from: string | string[]; to: string }[];
 	};
 	active_nodes: string[];
+	state_sessions?: Record<string, { child_id: string; active: boolean }>;
 }
 
 export type FactoryRunsRead =
-	| { status: "ok"; runs: FactoryRunGraph[] }
-	| { status: "absent" | "unsupported" | "unavailable" };
+	| { status: "ok"; runs: FactoryRunGraph[]; storedSpecs?: number }
+	| { status: "absent"; storedSpecs?: number }
+	| { status: "unsupported" | "unavailable" };
 
 export type FactoryRunAction = "stop" | "resume";
 

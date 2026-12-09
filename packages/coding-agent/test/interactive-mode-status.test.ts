@@ -1368,6 +1368,21 @@ describe("InteractiveMode Fast mode concurrency", () => {
 	});
 });
 
+describe("PAPI-66 factory activity dock", () => {
+	beforeAll(() => initTheme("dark"));
+
+	test("keeps stored specs visible when the last run finishes", () => {
+		const dock = new SubagentSummaryLine();
+		const text = () => dock.render(120).join(" ");
+		dock.setFactoryCounts({ storedSpecs: 2, running: 1, paused: 0 });
+		expect(text()).toMatch(/2 factories.*1 running/);
+		dock.setFactoryCounts({ storedSpecs: 2, running: 0, paused: 0 });
+		expect(text()).toMatch(/2 factories.*0 running/);
+		dock.setFactoryCounts(undefined);
+		expect(text()).not.toContain("factories");
+	});
+});
+
 describe("PAPI-26 durable shell prompt dock", () => {
 	type ShellHarness = {
 		agentConnection: {

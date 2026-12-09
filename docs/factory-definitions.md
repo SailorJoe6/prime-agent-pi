@@ -299,23 +299,29 @@ against the host working directory, not the kernel’s session directory. If the
 supplies a file-backed `SettingsManager` in a different directory, the factory
 reads that settings file. Personal machines still come from `agentDir/machines`.
 
-When enabled, enter `/factory` to open the page. It shows the selected live run,
-its state, and its diagram, with active states marked `*`. An unnamed run
-uses the factory spec ID as its label. The selection follows
-the run ID as runs update. With the default picker bindings, Up/Down changes the
-selection, Page Up/Page Down scrolls the diagram, Enter opens the run actions
-or confirms one, and Esc backs out of actions or returns to chat. Right and
-Left also confirm and go back unless a configured binding already handles the
-key. The page shows the configured keys if you remapped them.
+When enabled, enter `/factory` to open the page. An unnamed run uses its spec ID
+as the label. Up/Down moves between run headers and states that opened a session.
+Enter or Right opens the selected state's latest session. Returning from it
+restores the run and state selection if still available. Navigation never stops
+work. Page Up/Page Down scrolls the diagram; Esc or Left closes the page. The
+page shows the configured keys when you remap them.
 
-Activity reports running and paused Factory runs separately. Agents shows the
-actual Factory child sessions under their owning session. The session that
-launched a run receives a quiet notice when it finishes, fails, or pauses
-(including a run limit or a new pause after Resume). No polling is required.
+The activity dock and supported Agents views show stored session definitions
+separately from live runs. Running and paused runs have separate counts. The
+stored count excludes shared library machines and global definitions.
 
-Choose Stop to stop the selected live run, or Resume to continue the selected
-paused run. If the run changes before confirmation, Pi rechecks the selected
-action instead of applying it to another run. The page uses the current
+In daemon-backed sessions, `/context` groups factory child usage by run, so two
+runs of the same spec stay separate. A deleted child with retained usage still contributes to
+its run and the session total; it is not reopened or restored. The totals use
+the same recorded usage and cost values as ordinary sessions.
+
+Agents shows Factory children under their owning session. The launching session
+receives a quiet notice when the run finishes, fails, or pauses.
+
+Press the stop key (Ctrl+X by default) twice on an eligible run header or
+running state to stop only that run or state session. If the target changes
+before confirmation, Pi does not apply the stop to a replacement. Press `r`
+on a paused run header to resume that run. The page uses the current
 session’s already-running Python kernel and does not start a kernel just to
 inspect it. It distinguishes no live runs from no kernel, an older runtime,
 and an unavailable read. Ordinary session navigation is unchanged.

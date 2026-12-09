@@ -44,12 +44,13 @@ import type { DaemonSavedSessionPage } from "../src/modes/daemon/saved-session-c
 import * as savedSessionCatalog from "../src/modes/daemon/saved-session-catalog.js";
 import { deserializeSavedSessionInfo } from "../src/modes/daemon/saved-session-info.js";
 import { savedSessionPage } from "../src/modes/daemon/saved-session-page.js";
+import type { InteractiveModeOptions, InteractiveModeRunResult } from "../src/modes/interactive/interactive-mode.js";
 import type { InteractiveModeUiServices } from "../src/modes/interactive/interactive-mode-services.js";
 import { initTheme, stopThemeWatcher } from "../src/modes/interactive/theme/theme.js";
 import { WORKING_ICON_INTERVAL_MS } from "../src/modes/interactive/theme/working-icon.js";
 
 const modeMocks = vi.hoisted(() => ({
-	interactiveRun: vi.fn<() => Promise<never>>(),
+	interactiveRun: vi.fn<(options: InteractiveModeOptions) => Promise<InteractiveModeRunResult>>(),
 	teardownSessionUi: vi.fn(async () => undefined),
 	dispose: vi.fn(async () => undefined),
 	connectionPrompt: vi.fn(async () => undefined),
@@ -84,7 +85,8 @@ vi.mock("../src/modes/interactive/interactive-mode.js", async (importOriginal) =
 	return {
 		...actual,
 		InteractiveMode: class {
-			run = modeMocks.interactiveRun;
+			constructor(private readonly options: InteractiveModeOptions) {}
+			run = () => modeMocks.interactiveRun(this.options);
 			teardownSessionUi = modeMocks.teardownSessionUi;
 		},
 	};
@@ -703,6 +705,47 @@ describe("AgentsViewMode", () => {
 		});
 		expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cancel_rlm_child" }));
 		expect(self.setStatusMessage).toHaveBeenCalledWith("Subagent deleted", { render: false });
+	});
+
+	it.each(["direct", "agents view"])("PAPI-66 returns from the state to the Factory origin (%s)", async (from) => {
+		const parent = summary();
+		const child = summary({ id: "child-active", sessionId: "child", activeSessionId: "child-active", rlmDepth: 1 });
+		const selection = { runId: "run-two", nodeId: "review" };
+		const back = (source: SessionSummary): InteractiveModeRunResult => ({ type: "agents_view", source });
+		const factoryHandoff = { target: child, selection };
+		const runView = vi.spyOn(AgentsViewMode.prototype, "run");
+		if (from === "agents view") {
+			runView.mockResolvedValueOnce({ type: "open", summary: parent });
+			modeMocks.interactiveRun.mockResolvedValueOnce({ ...back(parent), factoryHandoff });
+		}
+		runView.mockResolvedValue({ type: "exit" });
+		modeMocks.interactiveRun.mockResolvedValueOnce(back(child)).mockResolvedValueOnce(back(parent));
+		try {
+			await runAgentsViewMode({
+				socketPath: "/tmp/fake-daemon.sock",
+				config: { cwd: "/tmp" } as never,
+				uiServices: createUiServices(),
+				initialSession: parent,
+				...(from === "direct" ? { initialFactoryHandoff: factoryHandoff } : {}),
+			});
+			const attachmentIds = vi.mocked(DaemonAgentConnection.attach).mock.calls.map(([, id]) => id);
+			expect(attachmentIds).toEqual(
+				from === "direct"
+					? [child.activeSessionId, parent.activeSessionId]
+					: [parent.activeSessionId, child.activeSessionId, parent.activeSessionId],
+			);
+			const opened = modeMocks.interactiveRun.mock.calls.slice(-2).map(([options]) => options);
+			expect(opened[0]?.sessionDepth).toBe(1);
+			expect(opened[1]?.initialFactorySelection).toEqual(selection);
+			expect(modeMocks.clientRequest).not.toHaveBeenCalledWith(
+				expect.objectContaining({ type: "cancel_rlm_child" }),
+			);
+			expect(modeMocks.clientRequest).not.toHaveBeenCalledWith(
+				expect.objectContaining({ type: "act_on_factory_run" }),
+			);
+		} finally {
+			runView.mockRestore();
+		}
 	});
 
 	it("uses the opened session as the crash-path back target", async () => {
@@ -3720,6 +3763,35 @@ describe("PAPI-26 agents view persistent shells", () => {
 			}
 		},
 	);
+
+	it("PAPI-66 shows the resident session's stored, running and paused factory counts without inventing saved-only counts", async () => {
+		const h = fixture([]);
+		const fixtureRequest = h.request.getMockImplementation()!;
+		h.client.hello.serverCapabilities.push("factory_counts");
+		h.request.mockImplementation(async (command) => {
+			if (command.type !== "read_factory_counts") return fixtureRequest(command);
+			return {
+				type: "response",
+				command: command.type,
+				success: true,
+				data: { storedSpecs: 2, running: 1, paused: 3 },
+			};
+		});
+		try {
+			invoke("applySessionList", h.view, [summary({ sessionName: "live-factory", isSessionActive: true })], true);
+			h.render(160);
+			await Reflect.get(h.view, "factoryActivity").refresh();
+			const requests = h.request.mock.calls
+				.map(([command]) => command)
+				.filter((command) => command.type === "read_factory_counts");
+			expect(requests).toEqual([{ type: "read_factory_counts", activeSessionId: "scope-active" }]);
+			const rows = h.render(160).split("\n");
+			expect(rows.find((line) => line.includes("live-factory"))).toMatch(/2 factories.*1 running.*3 paused/);
+			expect(rows.find((line) => line.includes("saved-owner"))).not.toMatch(/factor(?:y|ies)/i);
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
 
 	it("counts durable saved and idle owners once, browses exact output, stops only the selected verified shell and follows its owner", async () => {
 		const owned = shell("saved-owner", "one");

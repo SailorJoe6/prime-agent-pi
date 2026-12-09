@@ -435,7 +435,7 @@ describe("InteractiveMode factory page", () => {
 					}
 				: {},
 		);
-		await withPage(async (page, setRead, context, act) => {
+		await withPage(async (page, _setRead, context, act) => {
 			const terminal = new VirtualTerminal(100, 24);
 			const tui = new TUI(terminal);
 			tui.addChild(page);
@@ -446,32 +446,20 @@ describe("InteractiveMode factory page", () => {
 			const left = "\x1b[D";
 			const right = "\x1b[C";
 			try {
+				await vi.advanceTimersByTimeAsync(0);
+				input(right);
 				if (rebound) {
-					input(right);
 					expect(screen()).toContain("Run second [running]");
 					input(left);
 					expect(context.factoryPage).toBeDefined();
-					input("x");
-					expect(screen()).toContain("> Stop");
+					input("x"); // Run headers never open a control menu.
 					input("z");
-					expect(screen()).not.toContain("> Stop");
-					input("z");
-					expect(context.factoryPage).toBeUndefined();
-					expect(act).not.toHaveBeenCalled();
 				} else {
-					input(right);
-					expect(screen()).toContain("> Resume");
+					expect(screen()).toContain("Run first [paused]");
 					input(left);
-					expect(screen()).not.toContain("> Resume");
-					input(right);
-					setRead({ status: "ok", runs: [fixture("running", "second"), fixture("paused")] });
-					await vi.advanceTimersByTimeAsync(1000);
-					input(right);
-					await vi.advanceTimersByTimeAsync(0);
-					expect(act.mock.calls).toEqual([["first", "resume"]]);
-					input(left);
-					expect(context.factoryPage).toBeUndefined();
 				}
+				expect(context.factoryPage).toBeUndefined();
+				expect(act).not.toHaveBeenCalled();
 			} finally {
 				tui.stop();
 			}
@@ -494,7 +482,7 @@ describe("InteractiveMode factory page", () => {
 				.render(80)
 				.map((line) => stripAnsi(line).trimEnd())
 				.join("\n");
-			expect(diagram).toContain("* prepare (py example.tasks.prepare)\n  finish\nprepare → finish");
+			expect(diagram).toContain("* prepare (py example.tasks.prepare)\n   finish\nprepare → finish");
 		});
 	});
 
@@ -509,20 +497,19 @@ describe("InteractiveMode factory page", () => {
 			setRead({ status: "ok", runs: [first, second] });
 			await vi.advanceTimersByTimeAsync(1000);
 			const screen = () => page.render(80).join("\n");
-			expect(screen()).toMatch(/X.*actions/);
+			expect(screen()).toMatch(/R resume/);
 			expect(screen()).toMatch(/Z.*close/);
 			expect(screen()).toContain("Run first [paused]");
 			expect(screen()).toContain("* prepare");
 			expect(screen()).toContain("prepare → finish");
 			expect(screen()).not.toContain("scan → report");
 			page.handleInput?.("\r");
-			expect(screen()).not.toContain("> Resume");
 			page.handleInput?.("x");
-			expect(screen()).toContain("> Resume");
+			expect(act).not.toHaveBeenCalled();
 			// A refresh can reorder the list without changing the selected run.
 			setRead({ status: "ok", runs: [second, first] });
 			await vi.advanceTimersByTimeAsync(1000);
-			page.handleInput?.("x");
+			page.handleInput?.("r");
 			await vi.advanceTimersByTimeAsync(0);
 			expect(act.mock.calls).toEqual([["first", "resume"]]);
 			page.handleInput?.("j");
@@ -530,10 +517,9 @@ describe("InteractiveMode factory page", () => {
 			expect(screen()).toContain("* scan");
 			expect(screen()).toContain("scan → report");
 			expect(screen()).not.toContain("prepare → finish");
-			page.handleInput?.("x");
-			expect(screen()).toContain("> Stop");
-			expect(screen()).not.toContain("Resume");
-			page.handleInput?.("x");
+			page.handleInput?.("\x18");
+			expect(screen()).toMatch(/Stop.*again to confirm/);
+			page.handleInput?.("\x18");
 			await vi.advanceTimersByTimeAsync(0);
 			expect(act.mock.calls).toEqual([
 				["first", "resume"],
@@ -566,10 +552,9 @@ describe("InteractiveMode factory page", () => {
 			await context.defaultEditor.onSubmit?.("/factory status");
 			expect(context.showStatus).toHaveBeenLastCalledWith(expect.stringMatching(/enabled/i));
 
-			page.handleInput?.("x");
-			expect(screen()).toContain("> Stop");
-			expect(screen()).not.toContain("Resume");
-			page.handleInput?.("x");
+			page.handleInput?.("\x18");
+			expect(screen()).toMatch(/Stop.*again to confirm/);
+			page.handleInput?.("\x18");
 			await vi.advanceTimersByTimeAsync(0);
 			expect(act.mock.calls).toEqual([["manuscript", "stop"]]);
 		});
@@ -588,10 +573,9 @@ describe("InteractiveMode factory page", () => {
 			const screen = page.render(80).join("\n");
 			expect(screen).toContain(`${expected} [paused]`);
 			expect(screen).not.toContain("\x1b");
-			page.handleInput?.("x");
 			setRead({ status: "ok", runs: [other, selected] });
 			await vi.advanceTimersByTimeAsync(1000);
-			page.handleInput?.("x");
+			page.handleInput?.("r");
 			await vi.advanceTimersByTimeAsync(0);
 			expect(act.mock.calls).toEqual([["first", "resume"]]);
 		});
@@ -599,13 +583,14 @@ describe("InteractiveMode factory page", () => {
 
 	it("PAPI-14 invalidates a stale action on background refresh", async () => {
 		await withPage(async (page, setRead, _context, act) => {
-			page.handleInput?.("x");
+			await vi.advanceTimersByTimeAsync(0);
+			page.handleInput?.("\x18");
 			setRead({ status: "ok", runs: [fixture("running", "second")] });
 			await vi.advanceTimersByTimeAsync(1000);
 			const screen = page.render(80).join("\n");
 			expect(screen).toContain("Run second [running]");
 			expect(screen).not.toContain("> Resume");
-			page.handleInput?.("x");
+			page.handleInput?.("\x18");
 			await vi.advanceTimersByTimeAsync(0);
 			expect(act).not.toHaveBeenCalled();
 		});
@@ -615,12 +600,12 @@ describe("InteractiveMode factory page", () => {
 		"PAPI-14 refuses a captured Resume on dispatch when %s",
 		async (change) => {
 			await withPage(async (page, setRead, context, act) => {
-				page.handleInput?.("x");
-				expect(page.render(80).join("\n")).toContain("> Resume");
+				await vi.advanceTimersByTimeAsync(0);
+				expect(page.render(80).join("\n")).toContain("R resume");
 				if (change === "session-changed") context.connectionState = { sessionId: "session-2" };
 				else if (change === "unavailable") setRead({ status: "unavailable" });
 				else setRead({ status: "ok", runs: [fixture("running", change === "replaced" ? "second" : "first")] });
-				page.handleInput?.("x");
+				page.handleInput?.("r");
 				await vi.advanceTimersByTimeAsync(0);
 				if (change === "unavailable") expect(page.render(80).join("\n")).toContain("unavailable");
 				expect(act).not.toHaveBeenCalled();

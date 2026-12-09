@@ -20,6 +20,7 @@ import {
 	isDaemonMutatingCommand,
 	isSessionPlaneDaemonCommand,
 	isSessionSummary,
+	meetsDaemonCommandCompatibility,
 	salvageDaemonCommandId,
 	WORKER_DAEMON_COMMAND_TYPES,
 } from "../src/modes/daemon/daemon-protocol.js";
@@ -209,6 +210,44 @@ describe("daemon protocol helpers", () => {
 		],
 	])("gates %s", (_name, command, expected) => {
 		expect(getDaemonCommandCompatibilities(command as DaemonCommand)).toEqual(expected);
+	});
+
+	it("PAPI-66 negotiates new factory commands without changing legacy factory and context reads", () => {
+		const legacy = {
+			protocol: DAEMON_PROTOCOL_INFO,
+			schemaRevision: 42,
+			serverCapabilities: ["factory_runs"] as const,
+		};
+		const current = {
+			protocol: DAEMON_PROTOCOL_INFO,
+			schemaRevision: DAEMON_SCHEMA_REVISION,
+			serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES,
+		};
+		const supported = (hello: typeof legacy | typeof current, command: DaemonCommand) =>
+			getDaemonCommandCompatibilities(command).every((requirement) =>
+				meetsDaemonCommandCompatibility(hello, requirement),
+			);
+		const activeSessionId = "active";
+		const cancel = { type: "cancel_rlm_child", activeSessionId, childId: "state" } as const;
+		for (const command of [
+			cancel,
+			{ type: "read_factory_runs", activeSessionId },
+			{ type: "get_context_tree", activeSessionId },
+		] as const) {
+			expect(supported(legacy, command)).toBe(true);
+			expect(supported(current, command)).toBe(true);
+		}
+		for (const command of [
+			{ ...cancel, directOnly: true },
+			{ type: "read_factory_counts", activeSessionId },
+		] as const) {
+			expect(supported(legacy, command)).toBe(false);
+			expect(supported(current, command)).toBe(true);
+			expect(supported({ ...current, schemaRevision: 42 }, command)).toBe(false);
+			expect(supported({ ...current, serverCapabilities: legacy.serverCapabilities }, command)).toBe(false);
+		}
+		expect(isDaemonMutatingCommand({ type: "read_factory_counts" })).toBe(false);
+		expect(DAEMON_SCHEMA_ID).toBe("protocol-7-schema-34-bf6c13307bb5");
 	});
 
 	it("serializes worker descriptors as identity-only version 2 state", () => {

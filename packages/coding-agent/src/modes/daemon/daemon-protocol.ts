@@ -81,7 +81,8 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 40 adds capability-gated incomplete persistent-shell inventory coverage.
 // Revision 41 adds capability-gated Prime model serving labels.
 // Revision 42 adds capability-gated, attached-session provider auth reload.
-export const DAEMON_SCHEMA_REVISION = 42;
+// Revision 43 adds optional factory state sessions, activity, and grouped context metadata.
+export const DAEMON_SCHEMA_REVISION = 43;
 // Startup fingerprint is unchanged: revisions 35 through 41 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
@@ -132,6 +133,8 @@ export type DaemonServerCapability =
 	| "direct_peer_transport"
 	| "abort_and_send_queued"
 	| "factory_runs"
+	| "factory_counts"
+	| "factory_state_sessions"
 	| "provider_auth_reload"
 	| "scoped_session_create"
 	| "saved_session_pages"
@@ -189,6 +192,8 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"acp_mcp_servers",
 	"abort_and_send_queued",
 	"factory_runs",
+	"factory_counts",
+	"factory_state_sessions",
 	"provider_auth_reload",
 	"scoped_session_create",
 	"saved_session_pages",
@@ -619,6 +624,7 @@ export type DaemonCommand =
 	| { id?: string; type: "abort"; activeSessionId: string }
 	| { id?: string; type: "abort_and_send_queued"; activeSessionId: string }
 	| { id?: string; type: "read_factory_runs"; activeSessionId: string }
+	| { id?: string; type: "read_factory_counts"; activeSessionId: string }
 	| { id?: string; type: "act_on_factory_run"; activeSessionId: string; runId: string; action: FactoryRunAction }
 	| {
 			id?: string;
@@ -639,7 +645,7 @@ export type DaemonCommand =
 			runId?: string;
 	  }
 	| { id?: string; type: "abort_bash"; activeSessionId: string }
-	| { id?: string; type: "cancel_rlm_child"; activeSessionId: string; childId: string }
+	| { id?: string; type: "cancel_rlm_child"; activeSessionId: string; childId: string; directOnly?: true }
 	| { id?: string; type: "delete_rlm_subagent"; activeSessionId: string; childId: string }
 	| { id?: string; type: "wait_for_idle"; activeSessionId: string }
 	| {
@@ -874,6 +880,7 @@ export const DAEMON_COMMAND_COMPATIBILITY = {
 	abort: LEGACY_DAEMON_COMMAND,
 	abort_and_send_queued: { minProtocol: 7, minSchemaRevision: 29, capability: "abort_and_send_queued" },
 	read_factory_runs: { minProtocol: 7, minSchemaRevision: 31, capability: "factory_runs" },
+	read_factory_counts: { minProtocol: 7, minSchemaRevision: 43, capability: "factory_counts" },
 	act_on_factory_run: { minProtocol: 7, minSchemaRevision: 31, capability: "factory_runs" },
 	start_side_question: LEGACY_DAEMON_COMMAND,
 	abort_side_question: LEGACY_DAEMON_COMMAND,
@@ -1021,6 +1028,7 @@ export const DAEMON_COMMAND_PLANE = {
 	abort: "session",
 	abort_and_send_queued: "session",
 	read_factory_runs: "session",
+	read_factory_counts: "control",
 	act_on_factory_run: "session",
 	start_side_question: "session",
 	abort_side_question: "session",
@@ -1141,6 +1149,9 @@ export function getDaemonCommandCompatibilities(command: DaemonCommand): readonl
 	}
 	if (command.type === "create" && command.rosterParentSession !== undefined) {
 		requirements.push({ minProtocol: 7, minSchemaRevision: 32, capability: "scoped_session_create" });
+	}
+	if (command.type === "cancel_rlm_child" && command.directOnly === true) {
+		requirements.push({ minProtocol: 7, minSchemaRevision: 43, capability: "factory_state_sessions" });
 	}
 	return [...requirements, DAEMON_COMMAND_COMPATIBILITY[command.type]];
 }
@@ -1481,6 +1492,7 @@ const READ_ONLY_DAEMON_COMMANDS: ReadonlySet<DaemonCommand["type"]> = new Set([
 	"get_available_models",
 	"get_queue",
 	"read_factory_runs",
+	"read_factory_counts",
 	"cron_list",
 	"heartbeats_list",
 	"heartbeat_get",

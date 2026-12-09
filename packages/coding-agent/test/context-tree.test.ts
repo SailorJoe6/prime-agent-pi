@@ -9,9 +9,14 @@ import { AgentSession } from "../src/core/agent-session.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { type ContextTreeNode, loadContextTreeChildrenFromDisk } from "../src/core/context-tree.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
-import { SessionManager } from "../src/core/session-manager.js";
+import { readSessionInfo, SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { addAssistantUsage, cloneUsage, emptyUsage } from "../src/core/usage.js";
+import {
+	RlmSpawnLedger,
+	tombstoneSavedSessionDelete,
+	withPassiveRlmDescendantInfos,
+} from "../src/modes/daemon/rlm-ledger.js";
 import { formatContextTree } from "../src/modes/interactive/components/context-tree-format.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { getCodingAgentFixtureModel } from "./fixture-models.js";
@@ -414,9 +419,8 @@ describe("child node cache", () => {
 });
 
 describe("AgentSession.getContextTree", () => {
-	function createSession(rlmSessionDir?: string) {
+	function createSession(rlmSessionDir?: string, sessionManager = SessionManager.inMemory()) {
 		const settingsManager = SettingsManager.inMemory();
-		const sessionManager = SessionManager.inMemory();
 		const authStorage = AuthStorage.inMemory();
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 		const session = new AgentSession({
@@ -483,6 +487,100 @@ describe("AgentSession.getContextTree", () => {
 		expect(tree.totalUsage.input).toBe(5200);
 		expect(tree.totalUsage.cost.total).toBeCloseTo(0.52);
 		expect(tree.ownUsage.input).toBe(5200);
+	});
+
+	it("PAPI-66 groups two runs of one spec and bills a removed child exactly once after replay", async () => {
+		const dir = makeTempDir();
+		const owner = writeChildSession(dir, "owner", createUsage(40, 10, 0.04));
+		const parentFile = owner.sessionManager.getSessionFile()!;
+		const childDir = join(dir, "children");
+		const child = (id: string, text: string, usage: Usage) =>
+			writeChildSession(join(childDir, id), text, usage).sessionManager.getSessionFile()!;
+		const retired = createUsage(80, 10, 0.09);
+		retired.cacheRead = 10;
+		retired.totalTokens += 10;
+		const retiredDir = join(childDir, "sub-retired");
+		const retiredSession = writeChildSession(retiredDir, "old prompt", retired);
+		const retiredPath = retiredSession.sessionManager.getSessionFile()!;
+		const nested = createUsage(15, 5, 0.03);
+		const nestedPath = writeChildSession(
+			join(retiredDir, "sub-nested"),
+			"nested work",
+			nested,
+		).sessionManager.getSessionFile()!;
+		const retiredAggregate = cloneUsage(retired);
+		addAssistantUsage(retiredAggregate, nested);
+		retiredSession.sessionManager.appendChildUsageAttribution(
+			retiredSession.assistantEntryId,
+			nested,
+			retiredAggregate,
+		);
+		const aggregate = createUsage(40, 10, 0.04);
+		addAssistantUsage(aggregate, retiredAggregate);
+		owner.sessionManager.appendChildUsageAttribution(owner.assistantEntryId, retiredAggregate, aggregate);
+		const first = child("sub-first", "first work", createUsage(20, 10, 0.03));
+		const second = child("sub-second", "second work", createUsage(30, 10, 0.05));
+		const ordinary = child("sub-ordinary", "ordinary work", createUsage(10, 10, 0.02));
+		const ledger = new RlmSpawnLedger(dir, dir);
+		for (const [childId, path, runId] of [
+			["sub-retired", retiredPath, "first-run"],
+			["sub-first", first, "first-run"],
+			["sub-ordinary", ordinary, undefined],
+			["sub-second", second, "second-run"],
+		] as const) {
+			await ledger.appendSpawn({
+				childId,
+				parent: parentFile,
+				child: path,
+				depth: 1,
+				name: childId,
+				...(runId ? { factory: { runId, specId: "sample", stateId: "review" } } : {}),
+			});
+		}
+		await ledger.appendSpawn({
+			childId: "sub-nested",
+			parent: retiredPath,
+			child: nestedPath,
+			depth: 2,
+			name: "nested worker",
+		});
+		const { session } = createSession(childDir, owner.sessionManager);
+		const before = session.getContextTree(await ledger.contextSnapshot());
+		expect(before.children.find((entry) => entry.id === "sub-retired")?.deleted).toBeUndefined();
+		await ledger.appendDelete({ childId: "sub-nested", child: nestedPath, reason: "parent-teardown" });
+		await tombstoneSavedSessionDelete(ledger, retiredPath, { runtimeKind: "subagent" });
+		const replay = new RlmSpawnLedger(dir, dir);
+		const retained = session.getContextTree(await replay.contextSnapshot());
+		expect(retained.children.filter((entry) => entry.deleted)).toHaveLength(1);
+		expect(retained.children.some((entry) => entry.id === "sub-retired")).toBe(false);
+		rmSync(retiredPath);
+		rmSync(nestedPath);
+		const [savedOwner] = await withPassiveRlmDescendantInfos([(await readSessionInfo(parentFile))!], replay);
+		expect(savedOwner.retainedDeletedChildCost).toBeCloseTo(0.12);
+		const tree = session.getContextTree(await replay.contextSnapshot());
+		const output = stripAnsi(formatContextTree(tree, 110));
+		const lines = output.split("\n");
+		expect(lines.find((line) => line.includes("sample (first-run)"))).toContain("$0.15");
+		expect(lines.find((line) => line.includes("sample (second-run)"))).toContain("$0.05");
+		expect(lines.find((line) => line.includes("ordinary work"))).toContain("$0.02");
+		expect(lines.find((line) => line.includes("sub-retired (deleted)"))).toContain("$0.09");
+		expect(lines.find((line) => line.includes("nested worker (deleted)"))).toContain("$0.03");
+		expect(output).toContain("Total: 260 tokens · $0.26 across 6 agents");
+		expect(output).toContain("Cache Read: 10");
+
+		// A replacement may reuse the short child id, but not the historical file identity.
+		const replacement = child("sub-retired", "replacement work", createUsage(10, 5, 0.01));
+		await ledger.appendSpawn({
+			childId: "sub-retired",
+			parent: parentFile,
+			child: replacement,
+			depth: 1,
+			name: "replacement",
+		});
+		const withReplacement = session.getContextTree(await replay.contextSnapshot());
+		expect(withReplacement.children.find((entry) => entry.id === "sub-retired")?.factory).toBeUndefined();
+		expect(withReplacement.children.filter((entry) => entry.deleted)).toHaveLength(1);
+		expect(stripAnsi(formatContextTree(withReplacement, 110))).toContain("Total: 275 tokens · $0.27 across 7 agents");
 	});
 
 	it("projects retained children from their resident sessions instead of disk", () => {

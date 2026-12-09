@@ -8,9 +8,19 @@ import type {
 } from "../../../core/kernel/shared.js";
 import { formatKeyText, keyText } from "./keybinding-hints.js";
 
+export interface FactoryPageSelection {
+	runId: string;
+	nodeId?: string;
+}
+
+type StopTarget = { runId: string; childId?: string };
+
 interface FactoryPageOptions {
 	read(): Promise<FactoryRunsRead>;
 	act(runId: string, action: FactoryRunAction): Promise<FactoryRunActionResult>;
+	stopChild(childId: string): Promise<boolean>;
+	open(selection: FactoryPageSelection, childId: string): Promise<boolean>;
+	initialSelection?: FactoryPageSelection;
 	isCurrentSession(): boolean;
 	getRows(): number;
 	requestRender(): void;
@@ -23,7 +33,17 @@ const clean = (text: string) =>
 		return code < 32 || (code >= 127 && code <= 159) ? " " : c;
 	}).join("");
 const label = (action: FactoryRunAction) => (action === "stop" ? "Stop" : "Resume");
-const eligible = (run: FactoryRunGraph, action: FactoryRunAction) => action === "stop" || run.state === "paused";
+const canStopRun = (run: FactoryRunGraph) =>
+	run.state === "running" ||
+	run.state === "paused" ||
+	((run.state === "done" || run.state === "error") && run.active_nodes.length > 0);
+const sameSelection = (a?: FactoryPageSelection, b?: FactoryPageSelection) =>
+	a?.runId === b?.runId && a?.nodeId === b?.nodeId;
+const sameStop = (a?: StopTarget, b?: StopTarget) => a?.runId === b?.runId && a?.childId === b?.childId;
+const stateSession = (run: FactoryRunGraph, nodeId: string) => {
+	const sessions = run.state_sessions;
+	return sessions && Object.hasOwn(sessions, nodeId) ? sessions[nodeId] : undefined;
+};
 const statusText = {
 	absent: "No Python kernel in this session.",
 	unsupported: "This session’s runtime does not support factory controls.",
@@ -53,10 +73,11 @@ function factoryHint(action: "confirm" | "cancel"): string {
 export interface FactoryRunCounts {
 	running: number;
 	paused: number;
+	storedSpecs?: number;
 }
 
-export function countFactoryRuns(runs: readonly FactoryRunGraph[]): FactoryRunCounts {
-	const counts = { running: 0, paused: 0 };
+export function countFactoryRuns(runs: readonly FactoryRunGraph[], storedSpecs?: number): FactoryRunCounts {
+	const counts = { running: 0, paused: 0, storedSpecs };
 	for (const run of runs) {
 		if (run.state === "paused") counts.paused++;
 		else counts.running++; // The read supplies only live graphs, including runs with active residents.
@@ -66,8 +87,8 @@ export function countFactoryRuns(runs: readonly FactoryRunGraph[]): FactoryRunCo
 
 export class FactoryPage implements Component {
 	private read: FactoryRunsRead | undefined;
-	private selectedId: string | undefined;
-	private menu: { runId: string; action: FactoryRunAction } | undefined;
+	private selection: FactoryPageSelection | undefined;
+	private armed: StopTarget | undefined;
 	private pendingRead: Promise<void> | undefined;
 	private busy = false;
 	private closed = false;
@@ -75,8 +96,11 @@ export class FactoryPage implements Component {
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private diagramOffset = 0;
 	private diagramPageSize = 1;
+	private followSelection = true;
 
-	constructor(private readonly options: FactoryPageOptions) {}
+	constructor(private readonly options: FactoryPageOptions) {
+		this.selection = options.initialSelection;
+	}
 
 	start(): void {
 		this.timer = setInterval(() => {
@@ -102,7 +126,7 @@ export class FactoryPage implements Component {
 	}
 
 	private get selected(): FactoryRunGraph | undefined {
-		return this.runs.find((run) => run.run_id === this.selectedId);
+		return this.runs.find((run) => run.run_id === this.selection?.runId);
 	}
 
 	private async refresh(): Promise<void> {
@@ -125,59 +149,93 @@ export class FactoryPage implements Component {
 			if (!this.isCurrent()) return;
 			this.read = { status: "unavailable" };
 		}
-		if (this.menu && (!this.selected || !eligible(this.selected, this.menu.action))) {
-			this.notice = `${label(this.menu.action)} is no longer available for that run.`;
-			this.menu = undefined;
+		// A transient read failure does not discard the return position.
+		if (this.read.status === "ok") {
+			const run = this.selected;
+			const nodeId = this.selection?.nodeId;
+			if (!run || (nodeId !== undefined && !stateSession(run, nodeId))) {
+				const runId = run?.run_id ?? this.runs[0]?.run_id;
+				this.select(runId === undefined ? undefined : { runId });
+			}
 		}
-		// Keep the identity across temporary read failures, not across a confirmed disappearance.
-		if (this.read.status === "ok" && !this.selected) {
-			this.selectedId = this.runs[0]?.run_id;
-			this.diagramOffset = 0;
+		if (this.armed && !sameStop(this.armed, this.stopTarget())) {
+			this.notice = "Stop is no longer available for that target.";
+			this.armed = undefined;
 		}
 		this.options.requestRender();
 	}
 
-	private async dispatch(menu: NonNullable<FactoryPage["menu"]>): Promise<void> {
+	private select(selection: FactoryPageSelection | undefined): void {
+		this.selection = selection;
+		this.followSelection = true;
+	}
+
+	private move(delta: number): void {
+		const rows = this.runs.flatMap((run) => [
+			{ runId: run.run_id },
+			...run.machine.order
+				.filter((nodeId) => stateSession(run, nodeId))
+				.map((nodeId) => ({ runId: run.run_id, nodeId })),
+		]);
+		if (rows.length === 0) return;
+		const index = rows.findIndex((row) => sameSelection(row, this.selection));
+		this.select(rows[(index + delta + rows.length) % rows.length]);
+	}
+
+	private stopTarget(): StopTarget | undefined {
+		const run = this.selected;
+		if (!run || !canStopRun(run)) return;
+		const nodeId = this.selection?.nodeId;
+		if (nodeId === undefined) return { runId: run.run_id };
+		const child = stateSession(run, nodeId);
+		if (child?.active) return { runId: run.run_id, childId: child.child_id };
+	}
+
+	private async useSelection(action: FactoryRunAction | "open", stopTarget?: StopTarget): Promise<void> {
+		const selection = this.selection;
+		if (!selection) return;
 		this.busy = true;
 		try {
-			// A read started before the user's confirmation isn't a dispatch check.
+			// A read started before the keystroke cannot authorize dispatch.
 			await this.pendingRead;
 			await this.refresh();
-			if (!this.isCurrent() || this.menu !== menu || this.selected?.run_id !== menu.runId) return;
-			if (!eligible(this.selected, menu.action)) return;
-			this.menu = undefined;
-			this.notice = `${label(menu.action)} requested…`;
+			if (!this.isCurrent() || !sameSelection(selection, this.selection)) return;
+			const run = this.selected;
+			if (!run) return;
+			if (action === "open") {
+				const child = selection.nodeId === undefined ? undefined : stateSession(run, selection.nodeId);
+				if (child && !(await this.options.open(selection, child.child_id))) {
+					this.notice = "That state session is not available.";
+				}
+				return;
+			}
+			if (action === "resume" && (selection.nodeId !== undefined || run.state !== "paused")) return;
+			if (action === "stop" && (!stopTarget || !sameStop(stopTarget, this.stopTarget()))) {
+				this.notice = "Stop target changed. Confirm the new target separately.";
+				return;
+			}
+			this.notice = `${label(action)} requested…`;
 			this.options.requestRender();
-			const result = await this.options.act(menu.runId, menu.action);
+			const result = stopTarget?.childId
+				? (await this.options.stopChild(stopTarget.childId))
+					? { status: "ok" as const }
+					: { status: "error" as const, error: "That state session is not running." }
+				: await this.options.act(run.run_id, action);
 			if (!this.isCurrent()) return;
 			this.notice =
 				result.status === "ok"
-					? `${label(menu.action)} completed.`
+					? stopTarget?.childId
+						? "State stop requested."
+						: `${label(action)} completed.`
 					: result.status === "error"
-						? `${label(menu.action)} rejected: ${clean(result.error)}`
-						: `Could not confirm ${label(menu.action).toLowerCase()}: ${statusText[result.status]}`;
+						? `${label(action)} rejected: ${clean(result.error)}`
+						: `Could not confirm ${label(action).toLowerCase()}: ${statusText[result.status]}`;
 			await this.refresh();
-		} catch {
-			this.notice = `Could not confirm ${label(menu.action).toLowerCase()}.`;
+		} catch (error) {
+			this.notice = `${action === "open" ? "Open" : label(action)} failed: ${clean(error instanceof Error ? error.message : String(error))}`;
 		} finally {
 			this.busy = false;
 			if (this.isCurrent()) this.options.requestRender();
-		}
-	}
-
-	private back(): void {
-		if (this.menu) this.menu = undefined;
-		else this.options.onClose();
-	}
-
-	private confirm(): void {
-		if (this.menu) void this.dispatch(this.menu);
-		else if (this.selected) {
-			this.notice = undefined;
-			this.menu = {
-				runId: this.selected.run_id,
-				action: this.selected.state === "paused" ? "resume" : "stop",
-			};
 		}
 	}
 
@@ -188,28 +246,31 @@ export class FactoryPage implements Component {
 		const pageUp = keys.matches(data, "tui.select.pageUp");
 		const pageDown = keys.matches(data, "tui.select.pageDown");
 		const confirm = keys.matches(data, "tui.select.confirm");
-		// The new aliases are fallbacks after the existing Factory controls.
 		const useAlias = move === 0 && !pageUp && !pageDown && !confirm;
-		if (keys.matches(data, "tui.select.cancel") || (useAlias && keys.matches(data, "app.factory.back"))) {
-			this.back();
+		const back = keys.matches(data, "tui.select.cancel") || (useAlias && keys.matches(data, "app.factory.back"));
+		const armed = this.armed;
+		this.armed = undefined;
+		if (back) {
+			this.options.onClose();
 		} else if (!this.busy) {
-			if (move !== 0) {
+			if (move) {
 				this.notice = undefined;
-				if (this.menu && this.selected?.state === "paused") {
-					this.menu = { ...this.menu, action: this.menu.action === "stop" ? "resume" : "stop" };
-				} else if (!this.menu && this.runs.length > 0) {
-					const i = this.runs.findIndex((run) => run.run_id === this.selectedId);
-					this.selectedId = this.runs[(i + move + this.runs.length) % this.runs.length]?.run_id;
-					this.diagramOffset = 0;
-				}
-			} else if (confirm) {
-				this.confirm();
-			} else if (pageUp) {
-				this.diagramOffset = Math.max(0, this.diagramOffset - this.diagramPageSize);
-			} else if (pageDown) {
-				this.diagramOffset += this.diagramPageSize;
-			} else if (keys.matches(data, "app.factory.confirm")) {
-				this.confirm();
+				this.move(move);
+			} else if (pageUp || pageDown) {
+				this.followSelection = false;
+				this.diagramOffset = Math.max(0, this.diagramOffset + (pageUp ? -1 : 1) * this.diagramPageSize);
+			} else if (confirm || keys.matches(data, "app.factory.confirm")) {
+				if (this.selection?.nodeId !== undefined) void this.useSelection("open");
+			} else if (keys.matches(data, "app.agents.delete")) {
+				const target = this.stopTarget();
+				if (target && sameStop(target, armed)) void this.useSelection("stop", target);
+				else if (target) this.armed = target;
+			} else if (
+				keys.matches(data, "app.factory.resume") &&
+				this.selected?.state === "paused" &&
+				this.selection?.nodeId === undefined
+			) {
+				void this.useSelection("resume");
 			}
 		}
 		if (!this.closed) this.options.requestRender();
@@ -220,30 +281,56 @@ export class FactoryPage implements Component {
 	render(width: number): string[] {
 		const run = this.selected;
 		const lines = ["Factory runs"];
-		const actions =
-			this.menu && run
-				? `${run.state === "paused" ? `${this.menu.action === "resume" ? ">" : " "} Resume    ` : ""}${this.menu.action === "stop" ? ">" : " "} Stop`
-				: undefined;
-		const hint = `${keyText("tui.select.up")}/${keyText("tui.select.down")} move · ${factoryHint("confirm")} ${this.menu ? "choose" : "actions"} · ${factoryHint("cancel")} ${this.menu ? "back" : "close"}`;
+		const stopKey = keyText("app.agents.delete");
+		const hint = this.armed
+			? `Stop ${this.armed.childId ? "this state" : "this run"}? ${stopKey} again to confirm`
+			: [
+					`${keyText("tui.select.up")}/${keyText("tui.select.down")} move`,
+					this.selection?.nodeId !== undefined && `${factoryHint("confirm")} open session`,
+					this.stopTarget() && stopKey && `${stopKey} stop`,
+					this.selection?.nodeId === undefined &&
+						run?.state === "paused" &&
+						`${keyText("app.factory.resume")} resume`,
+					`${factoryHint("cancel")} close`,
+				]
+					.filter(Boolean)
+					.join(" · ");
 		if (run) {
 			const index = this.runs.indexOf(run);
 			const name = clean(run.name ?? "");
 			const displayName = name.trim() ? name : clean(run.spec_id);
-			lines.push(`${index + 1}/${this.runs.length}  ${displayName} [${clean(run.state)}]`);
+			lines.push(
+				`${this.selection?.nodeId === undefined ? ">" : " "} ${index + 1}/${this.runs.length}  ${displayName} [${clean(run.state)}]`,
+			);
 			const active = new Set(run.active_nodes);
 			const pythonByNode = new Map(run.machine.states?.map(({ id, python }) => [id, python]));
+			let selectedLine = 0;
 			const diagram = [
 				"Diagram (* active)",
 				...run.machine.order.map((node) => {
 					const python = pythonByNode.get(node);
 					const suffix = python ? ` (py ${clean(python.import)}.${clean(python.callable)})` : "";
-					return `${active.has(node) ? "*" : " "} ${clean(node)}${suffix}`;
+					const marker = this.selection?.nodeId === node ? ">" : stateSession(run, node) ? "·" : " ";
+					return `${marker}${active.has(node) ? "*" : " "} ${clean(node)}${suffix}`;
 				}),
 				...run.machine.transitions.map(
 					({ from, to }) => `${(Array.isArray(from) ? from : [from]).map(clean).join(" + ")} → ${clean(to)}`,
 				),
-			].flatMap((line) => wrapTextWithAnsi(line, Math.max(width, 1)));
+			].flatMap((line, index, all) => {
+				if (line.startsWith(">")) {
+					selectedLine = all
+						.slice(0, index)
+						.reduce((n, preceding) => n + wrapTextWithAnsi(preceding, Math.max(width, 1)).length, 0);
+				}
+				return wrapTextWithAnsi(line, Math.max(width, 1));
+			});
 			this.diagramPageSize = Math.max(1, this.options.getRows() - lines.length - 4);
+			if (this.followSelection) {
+				if (selectedLine < this.diagramOffset) this.diagramOffset = selectedLine;
+				else if (selectedLine >= this.diagramOffset + this.diagramPageSize) {
+					this.diagramOffset = selectedLine - this.diagramPageSize + 1;
+				}
+			}
 			this.diagramOffset = Math.min(this.diagramOffset, Math.max(0, diagram.length - this.diagramPageSize));
 			lines.push(...diagram.slice(this.diagramOffset, this.diagramOffset + this.diagramPageSize));
 			if (diagram.length > this.diagramPageSize) {
@@ -258,7 +345,6 @@ export class FactoryPage implements Component {
 						: statusText[this.read.status],
 			);
 		}
-		if (actions) lines.push(actions);
 		if (this.notice) lines.push(this.notice);
 		lines.push(hint);
 		return lines.map((line) => truncateToWidth(line, width));

@@ -13,6 +13,8 @@ import {
 } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import type { Usage } from "@earendil-works/pi-ai";
+import { type FactoryContextTag, readContextOwnUsage, readFactoryContextTag } from "../../core/context-tree.js";
 import { EventLog } from "../../core/event-log.js";
 import { canonicalSessionPath } from "../../core/session-lease.js";
 import {
@@ -65,6 +67,7 @@ export interface RlmLedgerSpawnRecord {
 	child: string;
 	depth: number;
 	name: string;
+	factory?: FactoryContextTag;
 }
 
 export interface RlmLedgerRenameRecord {
@@ -83,6 +86,7 @@ export interface RlmLedgerDeleteRecord {
 	childId: string;
 	child: string;
 	reason: RlmLedgerDeleteReason;
+	usage?: Usage;
 }
 
 export type RlmLedgerRecord = RlmLedgerSpawnRecord | RlmLedgerRenameRecord | RlmLedgerDeleteRecord;
@@ -94,7 +98,9 @@ export interface RlmLedgerEdge {
 	child: string;
 	depth: number;
 	name: string;
+	factory?: FactoryContextTag;
 	deleted?: RlmLedgerDeleteReason;
+	deletedUsage?: Usage;
 }
 
 /** Minimal registry-entry shape the seeder consumes (matches the daemon writer). */
@@ -220,6 +226,26 @@ function nowIso(): string {
 
 function isDeleteReason(value: unknown): value is RlmLedgerDeleteReason {
 	return value === "user" || value === "parent-teardown" || value === "revoked" || value === "gc";
+}
+
+function readDeletedUsage(value: unknown): Usage | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const usage = value as Partial<Usage>;
+	if (typeof usage.cost !== "object" || usage.cost === null) return undefined;
+	return [
+		usage.input,
+		usage.output,
+		usage.cacheRead,
+		usage.cacheWrite,
+		usage.totalTokens,
+		usage.cost.input,
+		usage.cost.output,
+		usage.cost.cacheRead,
+		usage.cost.cacheWrite,
+		usage.cost.total,
+	].every((part) => typeof part === "number" && Number.isFinite(part) && part >= 0)
+		? (usage as Usage)
+		: undefined;
 }
 
 /**
@@ -361,7 +387,9 @@ export class RlmSpawnLedger {
 		return this.path;
 	}
 
-	appendSpawn(input: { childId: string; parent: string; child: string; depth: number; name: string }): Promise<void> {
+	appendSpawn(
+		input: Pick<RlmLedgerSpawnRecord, "childId" | "parent" | "child" | "depth" | "name" | "factory">,
+	): Promise<void> {
 		return this.enqueue(() => this.appendSpawnUnlocked(input));
 	}
 
@@ -392,13 +420,21 @@ export class RlmSpawnLedger {
 
 	appendDelete(input: { childId: string; child: string; reason: RlmLedgerDeleteReason }): Promise<void> {
 		return this.enqueue(() => {
+			const child = canonicalSessionPath(input.child);
+			let usage: Usage | undefined;
+			try {
+				usage = readDeletedUsage(readContextOwnUsage(child));
+			} catch (error) {
+				this.log(`RLM ledger: could not capture deleted child usage: ${String(error)}`);
+			}
 			this.appendRecord({
 				v: 1,
 				op: "delete",
 				at: nowIso(),
 				childId: input.childId,
-				child: canonicalSessionPath(input.child),
+				child,
 				reason: input.reason,
+				...(usage && (usage.totalTokens > 0 || usage.cost.total > 0) ? { usage } : {}),
 			});
 		});
 	}
@@ -418,6 +454,11 @@ export class RlmSpawnLedger {
 		return this.enqueue(() =>
 			[...this.replaySyncCached().values()].filter((edge) => includeDeleted || !edge.deleted),
 		);
+	}
+
+	/** One replay contains both active edges and the retained spend tombstones. */
+	contextSnapshot(): Promise<RlmLedgerEdge[]> {
+		return this.edges(true);
 	}
 
 	/**
@@ -507,13 +548,9 @@ export class RlmSpawnLedger {
 		return next;
 	}
 
-	private appendSpawnUnlocked(input: {
-		childId: string;
-		parent: string;
-		child: string;
-		depth: number;
-		name: string;
-	}): void {
+	private appendSpawnUnlocked(
+		input: Pick<RlmLedgerSpawnRecord, "childId" | "parent" | "child" | "depth" | "name" | "factory">,
+	): void {
 		// Enforce the same invariants parseLedgerLine checks: never write a
 		// record this reader would refuse to read back.
 		if (!input.childId || !input.parent || !input.child || !Number.isSafeInteger(input.depth) || input.depth < 1) {
@@ -539,6 +576,7 @@ export class RlmSpawnLedger {
 			child: childPath,
 			depth: input.depth,
 			name: input.name,
+			factory: readFactoryContextTag(input.factory),
 		});
 	}
 
@@ -867,15 +905,18 @@ export class RlmSpawnLedger {
 			if (record.op === "meta") continue;
 			const key = edgeKey(record.childId, record.child);
 			switch (record.op) {
-				case "spawn":
+				case "spawn": {
+					const factory = readFactoryContextTag(record.factory);
 					edges.set(key, {
 						childId: record.childId,
 						parent: record.parent,
 						child: record.child,
 						depth: record.depth,
 						name: record.name,
+						...(factory ? { factory } : {}),
 					});
 					break;
+				}
 				case "rename": {
 					const existing = this.edgeForKey(edges, key, record.childId);
 					if (existing) existing.name = record.name;
@@ -883,7 +924,14 @@ export class RlmSpawnLedger {
 				}
 				case "delete": {
 					const existing = this.edgeForKey(edges, key, record.childId);
-					if (existing) existing.deleted = record.reason;
+					if (existing) {
+						// Capture only at the first exact-file tombstone, never from a later retry.
+						if (!existing.deleted && edges.get(key) === existing) {
+							const usage = readDeletedUsage(record.usage);
+							if (usage) existing.deletedUsage = usage;
+						}
+						existing.deleted = record.reason;
+					}
 					break;
 				}
 			}
@@ -993,7 +1041,7 @@ export async function withPassiveRlmDescendantInfos(
 			options.log?.(`Could not read deleted RLM descendant usage: ${String(error)}`);
 			return null;
 		});
-		const cost = info?.usage?.cost ?? 0;
+		const cost = edge.deletedUsage?.cost.total ?? info?.usage?.cost ?? 0;
 		if (!(cost > 0)) continue;
 		// readSessionInfo already subtracts attributed child usage: each hidden transcript
 		// contributes only its own spend, even when several generations were deleted.

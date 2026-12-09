@@ -1381,6 +1381,7 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
             })
         notices = asyncio.Queue()
         children = {}
+        spawn_tags = {}
 
         async def host(kind, data):
             if kind == "factory.progress":
@@ -1388,6 +1389,7 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                 return {}
             if kind == "rlm.run":
                 self.assertIs(data.get("factory_child"), True)
+                spawn_tags.setdefault(data["prompt"], []).append(data.get("factory"))
                 child = f"child-{len(children)}"
                 children[child] = data["prompt"]
                 return {"rlm_child_id": child, "name": data["kwargs"]["name"],
@@ -1416,6 +1418,10 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(notices.empty())
                 self.assertEqual((await rlm.factory.status(review))["state"], "done")
                 self.assertEqual((await rlm.factory.status(catalog))["state"], "error")
+                self.assertEqual(spawn_tags, {
+                    "review": [{"runId": review, "specId": "review", "stateId": "draft"}] * 3,
+                    "catalog": [{"runId": catalog, "specId": "catalog", "stateId": "draft"}],
+                })
 
     async def test_papi_63_document_failure_policies_scope_resume_and_cancellation(self):
         self.settings.write_text('{"factory":{"enabled":true}}')
@@ -1755,8 +1761,14 @@ class FactoryTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((paused["state"], paused["pause_reason"], paused["error"]),
                                      ("paused", "max_children exceeded", None))
                     self.assertEqual(prompts, ["List chapters", "Index intro", "Index appendix"])
+                    self.assertEqual((await rlm.factory.graph(run))["state_sessions"], {
+                        "list": {"child_id": "chapter-1", "active": False},
+                        "index": {"child_id": "chapter-3", "active": False},
+                    })
                     await rlm.factory.resume(run)
                     result = await rlm.factory.watch(run, timeout=2)
+                    self.assertEqual((await rlm.factory.graph(run))["state_sessions"]["index"],
+                                     {"child_id": "chapter-4", "active": False})
                     expected = ["List chapters", "Index intro", "Index appendix", "Index appendix"]
                     if exhausted:
                         self.assertEqual(result["state"], "paused")

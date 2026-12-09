@@ -1127,6 +1127,54 @@ describe("DaemonAgentConnection", () => {
 		}
 	});
 
+	it("PAPI-66 hides state identities and refuses direct cancellation until the attached worker supports both", async () => {
+		const supervisor = new FakeDaemonClient();
+		supervisor.hello = {
+			...supervisor.hello!,
+			schemaRevision: 43,
+			serverCapabilities: ["factory_runs", "factory_state_sessions"],
+		};
+		const worker = new FakeDaemonClient();
+		worker.hello = { ...worker.hello!, schemaRevision: 42, serverCapabilities: ["factory_runs"] };
+		Object.defineProperty(worker, "isConnected", { get: () => worker.connected });
+		const transport = new DaemonRoutedClient(asDaemonClient(supervisor), worker as unknown as DaemonWorkerClient);
+		const connection = await DaemonAgentConnection.attach(transport, "active-1");
+		try {
+			const request = vi.spyOn(worker, "request");
+			const run = {
+				run_id: "run",
+				spec_id: "spec",
+				name: null,
+				state: "running",
+				active_nodes: ["review"],
+				machine: { order: ["review"], transitions: [] },
+			};
+			const withState = { ...run, state_sessions: { review: { child_id: "exact", active: true } } };
+			const snapshot = { status: "ok", runs: [withState], storedSpecs: 1 };
+			request.mockResolvedValueOnce(success(undefined, "read_factory_runs", snapshot));
+			await expect(connection.readFactoryRuns()).resolves.toEqual({ ...snapshot, runs: [run] });
+			await expect(connection.cancelRlmChild("exact", { directOnly: true })).rejects.toThrow(/does not support/);
+			expect(request.mock.calls.map(([command]) => command.type)).toEqual(["read_factory_runs"]);
+
+			worker.hello = {
+				...worker.hello,
+				schemaRevision: 43,
+				serverCapabilities: ["factory_runs", "factory_state_sessions"],
+			};
+			request.mockResolvedValueOnce(success(undefined, "read_factory_runs", snapshot));
+			await expect(connection.readFactoryRuns()).resolves.toEqual(snapshot);
+			request.mockResolvedValueOnce(success(undefined, "cancel_rlm_child", { cancelled: true }));
+			await expect(connection.cancelRlmChild("exact", { directOnly: true })).resolves.toBe(true);
+			expect(request).toHaveBeenLastCalledWith(
+				{ type: "cancel_rlm_child", activeSessionId: "active-1", childId: "exact", directOnly: true },
+				30000,
+				{ recoverable: false },
+			);
+		} finally {
+			await connection.dispose();
+		}
+	});
+
 	it("PAPI-14: skips factory traffic until supported, then forwards the selected run unchanged", async () => {
 		const client = new FakeDaemonClient();
 		const connection = await DaemonAgentConnection.attach(asDaemonClient(client), "active-1");

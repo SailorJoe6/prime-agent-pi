@@ -1,0 +1,3 @@
+- Added factory state-session navigation with return to the same selection and stop confirmation for the selected target.
+- Grouped factory run costs in daemon-backed `/context` without dropping recorded deleted-child spend.
+- Added separate counts for stored factory definitions and live runs in supported activity views.

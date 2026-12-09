@@ -43,6 +43,7 @@ export interface AppKeybindings {
 	"app.modal.back": true;
 	"app.factory.back": true;
 	"app.factory.confirm": true;
+	"app.factory.resume": true;
 	"app.agents.reply": true;
 	"app.agents.new": true;
 	"app.agents.delete": true;
@@ -151,7 +152,8 @@ export const KEYBINDINGS = {
 	"app.agents.open": { defaultKeys: "right", description: "Drill into selected agent" },
 	"app.modal.back": { defaultKeys: "left", description: "Go back / close the current dialog" },
 	"app.factory.back": { defaultKeys: "left", description: "Go back / close the Factory page" },
-	"app.factory.confirm": { defaultKeys: "right", description: "Confirm a Factory selection" },
+	"app.factory.confirm": { defaultKeys: "right", description: "Open the selected Factory state session" },
+	"app.factory.resume": { defaultKeys: "r", description: "Resume the selected paused Factory run" },
 	"app.agents.reply": { defaultKeys: "space", description: "Reply to selected agent" },
 	"app.agents.new": { defaultKeys: "ctrl+n", description: "Start a new session from the agents view" },
 	"app.agents.delete": { defaultKeys: "ctrl+x", description: "Stop or delete selected agent" },

@@ -201,7 +201,7 @@ async def spawn(
 
 async def _spawn_child(
     prompt: str, *, name: str, model: str | None, thinking: str | None, cwd: str | None = None,
-    factory_child: bool = False,
+    factory_child: bool = False, factory: dict[str, str] | None = None,
 ) -> RLMSpawnHandle:
     if not isinstance(prompt, str):
         raise TypeError(f"prompt must be str, got {type(prompt).__name__}")
@@ -216,6 +216,8 @@ async def _spawn_child(
     request: dict[str, Any] = {"prompt": prompt, "kwargs": kwargs}
     if factory_child:
         request["factory_child"] = True
+    if factory is not None:
+        request["factory"] = factory
     payload = await host_request("rlm.run", request)
     return _spawn_handle_from_payload(payload)
 
