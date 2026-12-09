@@ -3,7 +3,7 @@ id: doc-1
 title: Daily upstream parity intake — Backlog-only mission
 type: guide
 created_date: '2026-12-06T17:56:00Z'
-updated_date: '2026-12-06T17:57:00Z'
+updated_date: '2026-12-09T01:54:00Z'
 ---
 # Daily upstream parity intake: Backlog-only mission
 
@@ -26,3 +26,11 @@ Use the native Backlog CLI and the existing `.backlog` task-store branch. Dedupl
 No product source/test/config changes, coding, implementation agents/Episodes, merging, version bumps, tags, GitHub issues/PRs/comments, product releases, Rust mirroring, installation, activation, restart, migration or resource cleanup are authorized. Read-only code/source inspection is allowed to assess applicability. Product policy and all separate holds remain in force.
 
 Orca automation `3fad9b2d-3a91-42f2-8550-ac6971935b2a` runs daily at 09:00 America/Los_Angeles in `/Users/jlanders/code/prime-agent`, using a fresh Prime Agent session. Never invoke the retired `maintain-downstream-cwd-fix` workflow. The older TypeScript cwd monitor remains disabled. No immediate audit is dispatched by this setup.
+
+## Completed daily-worker cleanup
+
+The supervising Conversation owns cleanup after every daily worker has delivered its results and those results have been accepted and preserved. This is a standing duty, not something Joe must request per run. Before reporting the run fully closed, verify the exact worker saved/active IDs and all owned descendants have no active tools, Bash jobs, queued/unfinished actions or outstanding scheduled work. If busy, wait for natural completion rather than interrupting it.
+
+Use supported native lifecycle commands to stop only the exact completed worker tree, and close only that run's Orca terminal identified by the automation run's exact tab/pane/PTY record. Re-list after Orca restarts; never choose by title or close all terminals in the shared workspace. Verify the worker/descendants are no longer live and the exact terminal is gone. Preserve saved transcripts, published Backlog evidence and Orca run history. If identity or termination is uncertain, report cleanup pending instead of claiming success. Never delete the shared worktree, Backlog data, unrelated sessions, Episode resources or the automation itself. This narrow completed-worker cleanup is authorized lifecycle housekeeping, not product implementation authority.
+
+Before its final check-in, the daily worker must settle its own research children/jobs, complete its goal, remove only its own monitoring heartbeats, and include cleanup-ready identity and descendant/job status in the completion receipt. It must then end its turn without further work or waiting for a routine reply; the supervisor performs final stop/terminal retirement after quiescence. No extra cleanup automation or duplicate schedule is needed.
