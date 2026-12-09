@@ -1,9 +1,10 @@
 ---
 id: PAPI-84
 title: Account for auxiliary model calls in session spend
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
+updated_date: '2026-12-09T11:15:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -44,3 +45,12 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #3 Applicable branch totals, stats, goal and captured telemetry agree on the synthetic charges across compaction/reattach; unbilled cancellation is not assumed charged.
 - [ ] #4 Focused offline boundary regressions demonstrate failure when the corresponding production accounting is absent.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Compare the released v0.10.3 accounting behavior (#3776/#3777) against Pi's current call and session paths. In the existing offline suites, drive actual side-question, refinement proposal, and refinement review entry points through the faux provider with distinct fixed usage. Assert the owning session sees each charge once and that side-thread prompts and answers do not enter either the main transcript or model context. Capture the failures on unchanged production code.
+2. Trace summary completion through the decision to append a compaction or branch summary. Exercise a completed, billed result that does not commit, alongside a committed summary and a cancellation with no billed usage. Repair only an independently demonstrated loss; keep the committed summary on its existing accounting path and do not synthesize cancellation usage.
+3. Carry observed usage through the narrowest session-owned accounting path that survives reopening. Prefer existing usage arithmetic and session metadata; keep accounting records out of conversation replay. Reconcile applicable branch totals, stats, goal budget and locally captured telemetry before/after compaction and reattach. Keep context-window utilization separate from spend and preserve factory grouping, retained deleted-child spend, and SDK/Python behavior. No new billing framework, provider traffic, or ordinary reply recovery changes (PAPI-193).
+4. Run all changed test files directly, applicable existing accounting/compaction/goal regressions, and npm run check. Use focused negative controls where unchanged source did not already prove the failure. Record exact released and Pi evidence, add the user-facing changelog fragment for the demonstrated fix, and request independent review of the exact pushed source candidate before integration.
+<!-- SECTION:PLAN:END -->
