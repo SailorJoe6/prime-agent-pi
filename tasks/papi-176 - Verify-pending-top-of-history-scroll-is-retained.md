@@ -1,10 +1,10 @@
 ---
 id: PAPI-176
 title: Verify pending top-of-history scroll is retained
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
-updated_date: '2026-12-09T22:04:00Z'
+updated_date: '2026-12-09T22:09:00Z'
 labels: []
 milestone: m-2
 dependencies: []
