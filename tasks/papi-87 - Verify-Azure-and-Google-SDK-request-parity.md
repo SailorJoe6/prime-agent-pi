@@ -1,10 +1,10 @@
 ---
 id: PAPI-87
 title: Verify Azure and Google SDK request parity
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T18:25:00Z'
+updated_date: '2026-12-09T18:31:00Z'
 labels: []
 milestone: m-2
 dependencies: []
