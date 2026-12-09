@@ -4,7 +4,7 @@ title: Verify file completion stays responsive during indexing
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
-updated_date: '2026-12-09T22:52:00Z'
+updated_date: '2026-12-09T23:09:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -52,3 +52,13 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 4. Retain exact source/fixture hashes, commands, event order, cwd/argv, editor observations and ordered result lists. Assess each criterion separately: already safe where the actual route is proven, architecture-specific N/A only for a source-backed absent race/boundary, an open evidence gap if the requested outcome is unproven, or a demonstrated defect with a finite separately reviewable repair proposal. A missing eager index alone proves neither a UI stall nor whole-outcome N/A. No production changes, new seams, live accounts/sessions, or repair in this verification plan.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Offline verification on Pi `47eb52aa3229c37cf2559e9c05d15662df478fe1` against v0.10.2 #3725: the editor handled input during a pending child-backed `@` lookup, canceled an obsolete query, and accepted the current suggestions. Real `fd` 10.4.2 confirmed ordered results and cwd scope in disposable roots. In the supplement, cursor input was handled between two batches moving 128 files each while the lookup wrapper was gated. Real `fd` began after the input and both batches; it returned the updated ordered suggestions. The fixtures show editor state and selection, not physical paint or live session rebinding.
+
+AC1 remains partial/open. Pi launches `fd` on demand, not from an eager index with watcher publication. Scoped `@` lookup does synchronous `statSync` before child launch; ordinary path completion uses synchronous `readdirSync` and can stat matching symlinks. The tested input occurred after the scoped stat and before traversal. Large-change and synchronous filesystem responsiveness remain unverified; these source facts are not evidence of a stall. The absent eager-index event is a scoped distinction, not a blanket N/A. No production defect observed or repair made. External process/native-filesystem tracing is an unapproved option, not a requirement.
+
+Reviewed evidence SHA-256: original `92a2ac28b5e842e111a2280528e75de888d9c9c063f3723efbb2195dcfd6753d` (200/200, test policy and restored repository check passed; fixture-only omitted-input negative); supplement `86ee3e82a5044728a75f3c0bba4b5d198117eb924a7efd5ff0a3558ecf98ddd2` (199/199 and policy passed, two serial test-file orders, not randomized cases). Exact executed fixtures and logs retained; worktree restored.
+<!-- SECTION:NOTES:END -->
