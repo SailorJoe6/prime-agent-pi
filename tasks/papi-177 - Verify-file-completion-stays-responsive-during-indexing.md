@@ -1,10 +1,10 @@
 ---
 id: PAPI-177
 title: Verify file completion stays responsive during indexing
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
-updated_date: '2026-12-09T22:48:00Z'
+updated_date: '2026-12-09T22:52:00Z'
 labels: []
 milestone: m-2
 dependencies: []
