@@ -2,11 +2,11 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symli
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AssistantMessage, fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { registerOAuthProvider } from "@earendil-works/pi-ai/oauth";
+import { registerOAuthProvider, unregisterOAuthProvider } from "@earendil-works/pi-ai/oauth";
 import lockfile from "proper-lockfile";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
-import { AuthStorage, FileAuthStorageBackend } from "../src/core/auth-storage.js";
+import { AuthStorage, FileAuthStorageBackend, InMemoryAuthStorageBackend } from "../src/core/auth-storage.js";
 import { InProcessAgentConnection } from "../src/modes/agent-connection/in-process-agent-connection.js";
 import { createHarness, type Harness, type HarnessOptions } from "./suite/harness.js";
 
@@ -479,6 +479,83 @@ describe("AuthStorage", () => {
 				}
 			});
 		});
+	});
+
+	test("PAPI-56 uses same-account OAuth renewals from shared memory on the next request", async () => {
+		const providerId = "papi-56-shared-memory-oauth";
+		const backend = new InMemoryAuthStorageBackend();
+		const writer = AuthStorage.fromStorage(backend);
+		const initial = {
+			type: "oauth" as const,
+			accountId: "synthetic-account",
+			access: "synthetic-original-access",
+			refresh: "synthetic-original-refresh",
+			expires: Date.now() + 60 * 60 * 1000,
+		};
+		const renewed = { ...initial, access: "synthetic-renewed-access", refresh: "synthetic-renewed-refresh" };
+		writer.set(providerId, initial);
+		const requestAuth = AuthStorage.fromStorage(backend);
+		const refreshToken = vi.fn(async () => {
+			throw new Error("Unexpired fixture credentials must not trigger a refresh");
+		});
+		registerOAuthProvider({
+			id: providerId,
+			name: "PAPI-56 shared memory fixture",
+			async login() {
+				throw new Error("Unexpected fixture login");
+			},
+			refreshToken,
+			getApiKey: (credentials) => credentials.access,
+		});
+		try {
+			const resolve = () => requestAuth.getApiKeyWithSourceToken(providerId, { liveOAuth: true });
+			expect(await resolve()).toMatchObject({ apiKey: initial.access, credentialType: "oauth" });
+			writer.set(providerId, renewed);
+			expect(await resolve()).toMatchObject({ apiKey: renewed.access, credentialType: "oauth" });
+			expect(refreshToken).not.toHaveBeenCalled();
+		} finally {
+			unregisterOAuthProvider(providerId);
+		}
+	});
+
+	test("PAPI-56 shares one token rotation for an expired OAuth grant without an account ID", async () => {
+		const providerId = "papi-56-oauth-without-account-id";
+		let now = Date.now();
+		const initial = {
+			access: "synthetic-original-access",
+			refresh: "synthetic-original-refresh",
+			expires: now + 1_000,
+		};
+		const renewed = {
+			access: "synthetic-rotated-access",
+			refresh: "synthetic-rotated-refresh",
+			expires: now + 60_000,
+		};
+		const refreshToken = vi.fn(async () => renewed);
+		const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+		registerOAuthProvider({
+			id: providerId,
+			name: "PAPI-56 token rotation fixture",
+			login: async () => initial,
+			refreshToken,
+			getApiKey: (credentials) => credentials.access,
+		});
+		try {
+			const first = AuthStorage.create(authJsonPath);
+			await first.login(providerId, { onAuth: () => {}, onPrompt: async () => "" });
+			const second = AuthStorage.create(authJsonPath);
+			const resolve = (reader: AuthStorage) => reader.getApiKeyWithSourceToken(providerId, { liveOAuth: true });
+			expect(await resolve(second)).toMatchObject({ apiKey: initial.access, credentialType: "oauth" });
+
+			now = initial.expires + 1;
+			expect(await resolve(first)).toMatchObject({ apiKey: renewed.access, credentialType: "oauth" });
+			expect(await resolve(second)).toMatchObject({ apiKey: renewed.access, credentialType: "oauth" });
+			expect(refreshToken).toHaveBeenCalledTimes(1);
+			expect(JSON.parse(readFileSync(authJsonPath, "utf8"))[providerId]).toMatchObject(renewed);
+		} finally {
+			unregisterOAuthProvider(providerId);
+			clock.mockRestore();
+		}
 	});
 
 	describe("oauth lock compromise handling", () => {
