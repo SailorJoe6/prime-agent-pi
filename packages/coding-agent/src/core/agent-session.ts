@@ -1664,6 +1664,9 @@ export class AgentSession {
 
 	private _retryAbortController: AbortController | undefined = undefined;
 	private _retryAttempt = 0;
+	private _owesFinalAnswer = false;
+	private _retriedIncompleteFinalAnswer = false;
+	private readonly _incompleteFinalAnswers = new WeakSet<AssistantMessage>();
 	/** Bumped by every retry resolution; stale scheduled-continue callbacks check it before touching retry state. */
 	private _retryGeneration = 0;
 	private _retryPromise: Promise<void> | undefined = undefined;
@@ -4632,7 +4635,14 @@ export class AgentSession {
 			);
 	}
 
-	private _handleAgentEvent = (event: AgentEvent): void => {
+	private _handleAgentEvent = (event: AgentEvent, signal: AbortSignal): void => {
+		if (event.type === "agent_start" && !this.isRetrying) {
+			this._owesFinalAnswer = false;
+		} else if (event.type === "message_end" && event.message.role === "user") {
+			this._owesFinalAnswer = true;
+		} else if (event.type === "message_end" && event.message.role === "assistant" && !signal.aborted) {
+			this._settleFinalAnswer(event.message);
+		}
 		this._createRetryPromiseForAgentEnd(event);
 		if (event.type === "message_start" || event.type === "message_end") {
 			for (const action of this._actionStore.ownedActions()) {
@@ -4696,6 +4706,27 @@ export class AgentSession {
 		this._agentEventQueue.catch(() => {});
 	};
 
+	private _settleFinalAnswer(message: AssistantMessage): void {
+		if (message.stopReason !== "stop" && message.stopReason !== "length") return;
+		if (message.content.some((block) => block.type === "toolCall")) return;
+		if (isContextOverflow(message, this._runModel()?.contextWindow)) return;
+		const visible = message.content.some((block) => block.type === "text" && block.text.trim().length > 0);
+		const reason =
+			message.stopReason === "length"
+				? "The model's reply was cut off at its output limit before it finished."
+				: this._owesFinalAnswer && !visible
+					? "The model ended its reply with no visible answer."
+					: undefined;
+		if (!reason) {
+			this._owesFinalAnswer = false;
+			return;
+		}
+		// The loop and session share this finalized message. Classify it before turn_end and persistence.
+		message.stopReason = "error";
+		message.errorMessage = reason;
+		this._incompleteFinalAnswers.add(message);
+	}
+
 	private _createRetryPromiseForAgentEnd(event: AgentEvent): void {
 		if (event.type !== "agent_end" || this._retryPromise) {
 			return;
@@ -4708,7 +4739,12 @@ export class AgentSession {
 
 		const lastAssistant = this._findLastAssistantInMessages(event.messages);
 		const concreteAuthFailure = lastAssistant ? this._isConcreteProviderAuthFailure(lastAssistant) : false;
-		if (!lastAssistant || (!this._isRetryableError(lastAssistant) && !concreteAuthFailure)) {
+		if (
+			!lastAssistant ||
+			(!this._incompleteFinalAnswers.has(lastAssistant) &&
+				!this._isRetryableError(lastAssistant) &&
+				!concreteAuthFailure)
+		) {
 			return;
 		}
 		if (concreteAuthFailure) {
@@ -4887,6 +4923,25 @@ export class AgentSession {
 				return;
 			}
 
+			const incompleteAnswerError = this._incompleteFinalAnswers.has(msg) ? msg.errorMessage : undefined;
+			if (incompleteAnswerError && !this._retriedIncompleteFinalAnswer && this.isRetrying) {
+				this._retriedIncompleteFinalAnswer = true;
+				this._retryAttempt ||= 1;
+				const didRetry = await this._retryAfterDelay(
+					msg,
+					undefined,
+					{
+						type: "auto_retry_start",
+						attempt: 1,
+						maxAttempts: 1,
+						delayMs: 0,
+						errorMessage: incompleteAnswerError,
+					},
+					0,
+				);
+				if (didRetry) return;
+			}
+
 			const concreteAuthFailure = this._isConcreteProviderAuthFailure(msg);
 			const retryConcreteAuthFailure =
 				concreteAuthFailure && !this._isStructuredPermanentProviderRetryExhausted(msg);
@@ -4923,6 +4978,7 @@ export class AgentSession {
 	}
 
 	private _resolveRetry(): void {
+		this._retriedIncompleteFinalAnswer = false;
 		this._retryGeneration += 1;
 		this._semanticEdges.clearTurnRetry();
 		if (this._retryResolve) {
@@ -13853,7 +13909,8 @@ export class AgentSession {
 	}
 
 	private _isRetryableError(message: AssistantMessage): boolean {
-		if (message.stopReason !== "error" || !message.errorMessage) return false;
+		if (message.stopReason !== "error" || !message.errorMessage || this._incompleteFinalAnswers.has(message))
+			return false;
 
 		const contextWindow = this._runModel()?.contextWindow ?? 0;
 		if (isContextOverflow(message, contextWindow)) return false;
@@ -14140,9 +14197,9 @@ export class AgentSession {
 		emitStart: Extract<AgentSessionEvent, { type: "auto_retry_start" }>,
 		delayMs: number,
 	): Promise<boolean> {
-		// Park now: the retry re-issues the failed call and must reuse its Idempotency-Key.
-		// Payload hooks mutate the wire body after the hash point, so reuse is forfeited.
-		if (!this._extensionRunner.hasHandlers("before_provider_request")) {
+		// Reuse the key for a failed request, not for an incomplete answer that already returned.
+		// Payload hooks also forfeit reuse by mutating the wire body after the hash point.
+		if (!this._incompleteFinalAnswers.has(message) && !this._extensionRunner.hasHandlers("before_provider_request")) {
 			this._semanticEdges.prepareTurnRetry();
 		}
 

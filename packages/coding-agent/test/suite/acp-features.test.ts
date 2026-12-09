@@ -155,12 +155,13 @@ function rematerialize(messages: AgentMessage[]): AgentMessage[] {
 }
 
 describe("ACP mode preserves prime-agent features", () => {
-	it("PAPI-71 #3363/#3367: reports final truncation without leaking into later commands", async () => {
+	it("PAPI-193 #3968: reports exhausted final-answer truncation without leaking into later commands", async () => {
 		const harness = await createHarness();
 		let fixture: AcpFixture | undefined;
 		try {
 			harness.setResponses([
 				fauxAssistantMessage("partial answer", { stopReason: "length" }),
+				fauxAssistantMessage("another partial answer", { stopReason: "length" }),
 				fauxAssistantMessage("complete answer"),
 			]);
 			fixture = await connectAcp(harness);
@@ -170,12 +171,16 @@ describe("ACP mode preserves prime-agent features", () => {
 					sessionId,
 					prompt: [{ type: "text", text }],
 				});
-			const truncated = await prompt("answer");
+			await expect(prompt("answer")).rejects.toMatchObject({
+				code: -32603,
+				data: { details: expect.stringMatching(/output limit/i) },
+			});
+			expect(harness.getPendingResponseCount()).toBe(1);
 			const following = await prompt("/compact");
 			const normal = await prompt("answer again");
 			expect(following.stopReason).toBe("end_turn");
 			expect(normal.stopReason).toBe("end_turn");
-			expect(truncated.stopReason).toBe("max_tokens");
+			expect(harness.getPendingResponseCount()).toBe(0);
 		} finally {
 			await fixture?.close();
 			harness.cleanup();
