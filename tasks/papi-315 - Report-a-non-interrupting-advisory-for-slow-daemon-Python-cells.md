@@ -1,10 +1,10 @@
 ---
 id: PAPI-315
 title: Report a non-interrupting advisory for slow daemon Python cells
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-09T20:04:00Z'
-updated_date: '2026-12-09T20:18:00Z'
+updated_date: '2026-12-09T20:23:00Z'
 labels: []
 milestone: m-2
 dependencies: []
