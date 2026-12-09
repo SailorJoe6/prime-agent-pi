@@ -1,1 +1,1 @@
-- Fixed split UTF-8 characters in local shell output and kept autonomous gate output valid at truncation boundaries.
+- Fixed split UTF-8 characters in decoded local shell output and kept autonomous gate output valid at truncation boundaries.

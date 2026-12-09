@@ -482,6 +482,27 @@ describe("Coding Agent Tools", () => {
 			expect(getTextOutput(result)).toBe(expected);
 		});
 
+		it.each(["model tool", "shell executor"])(
+			"PAPI-189 preserves unary extension callbacks in the %s",
+			async (path) => {
+				const chunks = [Buffer.from([0xe2]), Buffer.from([0x82, 0xac])];
+				const operations: BashOperations = {
+					exec: async (_command, _cwd, { onData }) => {
+						chunks.forEach(onData);
+						return { exitCode: 0 };
+					},
+				};
+				if (path === "model tool") {
+					const bash = createBashTool(testDir, { operations });
+					const result = await bash.execute("test-extension-utf8", { command: "printf fixture" });
+					expect(getTextOutput(result)).toBe("€");
+				} else {
+					const result = await executeBashWithOperations("printf fixture", testDir, operations);
+					expect(result.output).toBe("€");
+				}
+			},
+		);
+
 		it("should expose local bash operations for extension reuse", async () => {
 			const ops = createLocalBashOperations();
 			const chunks: Buffer[] = [];

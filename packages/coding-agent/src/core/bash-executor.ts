@@ -10,7 +10,7 @@ import stripAnsi from "strip-ansi";
 import { sanitizeBinaryOutput } from "../utils/shell.js";
 import type { BashOperations } from "./tools/bash.js";
 import { OutputSpill } from "./tools/output-accumulator.js";
-import { type OutputPipe, OutputUtf8Decoder } from "./tools/output-utf8.js";
+import { type OutputPipe, OutputUtf8Decoder, withOutputPipes } from "./tools/output-utf8.js";
 import { DEFAULT_MAX_BYTES, truncateTail } from "./tools/truncate.js";
 export interface BashExecutorOptions {
 	/** Callback for streaming output chunks (already sanitized) */
@@ -80,8 +80,7 @@ export async function executeBashWithOperations(
 
 	try {
 		const result = await operations.exec(command, cwd, {
-			onData,
-			identifyPipes: true,
+			onData: withOutputPipes(onData),
 			signal: options?.signal,
 		});
 		flushOutput();
