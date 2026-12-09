@@ -1,10 +1,10 @@
 ---
 id: PAPI-46
 title: Choose Eco for web search
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-09T05:33:00Z'
+updated_date: '2026-12-09T05:34:00Z'
 labels: []
 milestone: m-3
 dependencies: []
