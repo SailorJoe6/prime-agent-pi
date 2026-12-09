@@ -1,10 +1,10 @@
 ---
 id: PAPI-193
 title: Verify empty or truncated final answers cannot silently succeed
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T12:50:00Z'
+updated_date: '2026-12-09T13:25:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -38,9 +38,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An ordinary turn with no visible final answer or output-limit truncation retries once and then fails visibly, while sanctioned notice/message acknowledgements may remain silent.
-- [ ] #2 Faux final-answer fixtures cover empty, truncated, second failure, successful recovery and silent sanctioned acknowledgement; ACP reports failure rather than end_turn after exhausted invalid final answers.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 An ordinary turn with no visible final answer or output-limit truncation retries once and then fails visibly, while sanctioned notice/message acknowledgements may remain silent.
+- [x] #2 Faux final-answer fixtures cover empty, truncated, second failure, successful recovery and silent sanctioned acknowledgement; ACP reports failure rather than end_turn after exhausted invalid final answers.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
