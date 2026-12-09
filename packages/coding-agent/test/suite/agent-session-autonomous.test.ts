@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	addAutonomousUsage,
 	createAutonomousRuntimeState,
@@ -710,27 +710,42 @@ describe("AgentSession autonomous continuations vs subagents", () => {
 		expect(parent.session.hasRunningRlmChildren()).toBe(true);
 	});
 
-	it("fires one keep-alive continuation while a subagent stays active past the window", async () => {
-		const parent = await createGatedChildParent({ keepAliveMs: 25, maxContinuations: 2 });
+	it("fires one keep-alive continuation in the first window while a subagent stays active", async () => {
+		const keepAliveMs = 25;
+		const parent = await createGatedChildParent({ keepAliveMs, maxContinuations: 2 });
 		parent.setResponses([
 			fauxAssistantMessage("delegated to the child; waiting"),
 			fauxAssistantMessage("checked on the still-running child"),
 		]);
 
-		await parent.session.runRlmChild("child task", { name: "worker" });
-		await expect.poll(() => parent.session.hasRunningRlmChildren()).toBe(true);
+		const childRunning = createGate();
+		const unsubscribe = parent.session.subscribe((event) => {
+			if (event.type === "rlm_child_update" && event.child.status === "running") childRunning.resolve();
+		});
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			await parent.session.runRlmChild("child task", { name: "worker" });
+			await childRunning.promise;
+			await parent.session.prompt("kick off");
+			expect(getUserTexts(parent)).toEqual(["kick off"]);
+			expect(parent.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 0 });
 
-		await parent.session.prompt("kick off");
-		expect(getUserTexts(parent)).toEqual(["kick off"]);
-		expect(parent.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 0 });
+			await vi.advanceTimersByTimeAsync(keepAliveMs);
+			await parent.session.waitForIdle();
 
-		await expect
-			.poll(() => getAssistantTexts(parent), { timeout: 5_000 })
-			.toEqual(["delegated to the child; waiting", "checked on the still-running child"]);
-
-		const userTexts = getUserTexts(parent);
-		expect(userTexts[1]).toContain("[autonomous-continuation: subagent-keep-alive]");
-		expect(parent.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 1 });
-		expect(parent.session.hasRunningRlmChildren()).toBe(true);
+			expect(getAssistantTexts(parent)).toEqual([
+				"delegated to the child; waiting",
+				"checked on the still-running child",
+			]);
+			expect(getUserTexts(parent)).toEqual([
+				"kick off",
+				expect.stringContaining("[autonomous-continuation: subagent-keep-alive]"),
+			]);
+			expect(parent.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 1 });
+			expect(parent.session.hasRunningRlmChildren()).toBe(true);
+		} finally {
+			unsubscribe();
+			vi.useRealTimers();
+		}
 	});
 });
