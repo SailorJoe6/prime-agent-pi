@@ -1,0 +1,1 @@
+- Fixed Codex WebSocket cancellation just before send so the next turn can continue from the last acknowledged response without resending the full context.

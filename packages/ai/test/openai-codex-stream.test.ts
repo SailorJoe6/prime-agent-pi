@@ -5,6 +5,7 @@ import type { ResponseStreamEvent } from "openai/resources/responses/responses.j
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clampServiceTier, supportsFastMode } from "../src/models.js";
 import {
+	closeOpenAICodexWebSocketSessions,
 	getOpenAICodexWebSocketDebugStats,
 	resetOpenAICodexWebSocketDebugStats,
 	streamOpenAICodexResponses,
@@ -962,6 +963,59 @@ describe("openai-codex streaming", () => {
 		});
 	});
 
+	it.each([true, false])("PAPI-196 preserves the cached response chain (pre-send abort: %s)", async (abort) => {
+		const sessionId = `papi-196-${abort}`;
+		const controller = new AbortController();
+		let onAdmission: (() => void) | undefined;
+		const reply = (n: number) => (socket: ScriptedWebSocketHandle) =>
+			socket.emit(codexResponseEvents({ responseId: `resp_${n}`, messageId: `msg_${n}`, text: "Acknowledged" }));
+		const sent = installScriptedCodexWebSocket([reply(1), reply(2), reply(3)], () => {
+			if (!onAdmission) return;
+			queueMicrotask(onAdmission);
+			onAdmission = undefined;
+		});
+		const model = codexTestModel();
+		const options = { apiKey: mockToken(), sessionId, transport: "websocket-cached" } as const;
+		try {
+			const initial: Context = { messages: [{ role: "user", content: "First turn", timestamp: 1 }] };
+			const first = await streamOpenAICodexResponses(model, initial, options).result();
+			expect(first.responseId).toBe("resp_1");
+			expect(first.stopReason).toBe("stop");
+			const attempted: Context = {
+				messages: [...initial.messages, first, { role: "user", content: "Second turn", timestamp: 2 }],
+			};
+			// The readiness check queues this before the adapter resumes from acquisition,
+			// but the callback runs after the current stack reserves the socket.
+			const atAdmission = vi.fn(() => {
+				if (abort) controller.abort();
+			});
+			onAdmission = atAdmission;
+			const second = await streamOpenAICodexResponses(model, attempted, {
+				...options,
+				signal: controller.signal,
+			}).result();
+			expect(atAdmission).toHaveBeenCalledTimes(1);
+			expect(second.stopReason).toBe(abort ? "aborted" : "stop");
+			expect.soft(sent).toHaveLength(abort ? 1 : 2);
+			const acknowledged = abort ? [...initial.messages, first] : [...attempted.messages, second];
+			const later = await streamOpenAICodexResponses(
+				model,
+				{
+					messages: [...acknowledged, { role: "user", content: "Follow-on turn", timestamp: 3 }],
+				},
+				options,
+			).result();
+			expect(later.stopReason).toBe("stop");
+			expect(sent.at(-1)).toMatchObject({
+				previous_response_id: abort ? "resp_1" : "resp_2",
+				input: [{ role: "user", content: [{ type: "input_text", text: "Follow-on turn" }] }],
+			});
+			expect(global.fetch).not.toHaveBeenCalled();
+		} finally {
+			closeOpenAICodexWebSocketSessions(sessionId);
+		}
+	});
+
 	it("sends full context without a stale previous_response_id after a reconnect and re-anchors", async () => {
 		const token = mockToken();
 		let firstSocket: ScriptedWebSocketHandle | undefined;
@@ -1321,12 +1375,17 @@ describe("openai-codex streaming", () => {
 	 */
 	function installScriptedCodexWebSocket(
 		scripts: Array<(socket: ScriptedWebSocketHandle) => void>,
+		onReadyState?: () => void,
 	): Record<string, unknown>[] {
 		const sentBodies: Record<string, unknown>[] = [];
 
 		class MockWebSocket {
 			static OPEN = 1;
-			readyState = MockWebSocket.OPEN;
+			private state = MockWebSocket.OPEN;
+			get readyState(): number {
+				onReadyState?.();
+				return this.state;
+			}
 			private listeners = new Map<string, Set<(event: unknown) => void>>();
 
 			constructor(_url: string, _protocols?: string | string[] | { headers?: Record<string, string> }) {
@@ -1354,14 +1413,14 @@ describe("openai-codex streaming", () => {
 					script({
 						emit: (events: unknown[]) => this.emit(events),
 						drop: () => {
-							this.readyState = 3;
+							this.state = 3;
 						},
 					}),
 				);
 			}
 
 			close(): void {
-				this.readyState = 3;
+				this.state = 3;
 			}
 
 			emit(events: unknown[]): void {
