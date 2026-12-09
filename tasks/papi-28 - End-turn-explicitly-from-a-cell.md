@@ -1,10 +1,10 @@
 ---
 id: PAPI-28
 title: End turn explicitly from a cell
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-09T04:32:00Z'
+updated_date: '2026-12-09T04:49:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -28,9 +28,9 @@ v0.10.3 end-turn from a cell, kernel tool and agent-loop batches. Public extensi
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Marked cell confirms end with no extra model reply.
-- [ ] #2 Sibling work in same batch completes, then turn stops.
-- [ ] #3 Ordinary/extension results do not accidentally end the turn.
+- [x] #1 Marked cell confirms end with no extra model reply.
+- [x] #2 Sibling work in same batch completes, then turn stops.
+- [x] #3 Ordinary/extension results do not accidentally end the turn.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,4 +58,8 @@ Review of candidate `89ec491f50268853c647e18357c83ab5add4a6f1` (base `fe5c8d6a9d
 3. Remove the marker from the public agent and extension namespace. Keep the internal built-in path and public mixed/all-true terminate semantics.
 
 The same direct-work branch will receive scoped repairs and offline regression evidence. No merge or status promotion is authorized by this review.
+
+Source closeout: merged to verified canonical `main` at `f19ed62394185a9a9d457491b7d6cb92c4d4f430` from `fe5c8d6a9d07e5f2a330c0162bb85c09ccfa9ae8`. Exact tree `635160410b8f34990d880872f5ce7ac4dca21b45` equals independently accepted candidate `0d1d0fb67243bceed01933e9ee0a90586a9d8392`; the final empty commit carries `Legacy-Publication: skip`. No release, installation, restart or cleanup.
+
+All three criteria were verified offline: the built-in Python mark stops without an extra reply; siblings finish before the turn ends and result IDs survive replay; ordinary extension mixed/all-true behavior is unchanged and the private marker is absent from the public namespace. Headless output, origin mismatch and threshold compaction with and without an active goal were tested. The controls caught the expected failures before the fixes. Owner validation: 40 agent-loop, 120 session and 3 tagged real-kernel tests each direct and seeds 17/41 for the previous repair; final compaction delta 56 ordinary and 2 tagged real-kernel tests each direct and seeds 17/41; print-mode 27 on the preceding tree; final `npm run check` passed. No post-merge rerun or release qualification claim. No exact-head GitHub Actions run was visible at the closeout lookup.
 <!-- SECTION:NOTES:END -->
