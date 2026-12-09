@@ -352,7 +352,7 @@ import {
 } from "./session-manager.js";
 import type { SessionStats } from "./session-stats.js";
 import { parseSessionMessagesInput, readSessionTranscript, type SessionMessagesResult } from "./session-transcript.js";
-import type { SettingsManager } from "./settings-manager.js";
+import type { SettingsManager, WebSearchProvider } from "./settings-manager.js";
 import { getPythonSkillRuntimeInfo, type Skill } from "./skills.js";
 import {
 	BUILTIN_SLASH_COMMANDS,
@@ -381,7 +381,12 @@ import {
 	sessionUsageSummaryFrom,
 	subtractAssistantUsage,
 } from "./usage.js";
-import { resolveWebsearchApiKey, SERPER_ENV_VAR, WEBSEARCH_SKILL_NAME } from "./websearch-credential.js";
+import {
+	getWebsearchKeyEnvVar,
+	resolveWebsearchApiKey,
+	WEBSEARCH_PROVIDER_ENV_VAR,
+	WEBSEARCH_SKILL_NAME,
+} from "./websearch-credential.js";
 
 export type { GoalState, GoalStatus } from "./goals.js";
 export type { SessionStats } from "./session-stats.js";
@@ -1578,6 +1583,7 @@ export class AgentSession {
 	readonly agent: Agent;
 	readonly sessionManager: SessionManager;
 	readonly settingsManager: SettingsManager;
+	private readonly _webSearchProvider: WebSearchProvider;
 	private _serviceTierPreference: ServiceTier;
 
 	private _scopedModels: Array<{
@@ -1852,6 +1858,7 @@ export class AgentSession {
 		this.agent = config.agent;
 		this.sessionManager = config.sessionManager;
 		this.settingsManager = config.settingsManager;
+		this._webSearchProvider = this.settingsManager.getWebSearchProvider();
 		this._refinementContextPolicy = {
 			harnessRefinementsEnabled: () => this.settingsManager.getHarnessRefinementsEnabled(),
 		};
@@ -11434,18 +11441,16 @@ export class AgentSession {
 	}
 
 	private _addWebsearchKeyEnv(env: Record<string, string>): void {
-		if (process.env[SERPER_ENV_VAR]?.trim()) {
-			return;
-		}
-		// Inject only when a websearch skill (bundled or custom) is actually loaded,
-		// so the key isn't exposed to kernels that can't use it.
-		if (!this._resourceLoader.getSkills().skills.some((skill) => skill.name === WEBSEARCH_SKILL_NAME)) {
-			return;
-		}
-		const resolved = resolveWebsearchApiKey(this._modelRegistry.authStorage);
-		if (resolved) {
-			env[SERPER_ENV_VAR] = resolved;
-		}
+		const skill = this._resourceLoader.getSkills().skills.find((skill) => skill.name === WEBSEARCH_SKILL_NAME);
+		if (!skill) return;
+		// Custom skills named websearch keep their existing Serper credential wiring.
+		const bundled = skill.sourceInfo.source === "builtin";
+		const provider = bundled ? this._webSearchProvider : "serper";
+		if (bundled) env[WEBSEARCH_PROVIDER_ENV_VAR] = provider;
+		const envVar = getWebsearchKeyEnvVar(provider);
+		if (process.env[envVar]?.trim()) return;
+		const resolved = resolveWebsearchApiKey(this._modelRegistry.authStorage, provider);
+		if (resolved) env[envVar] = resolved;
 	}
 
 	// Undefined when there's no persistent artifact dir (e.g. the viewer client):

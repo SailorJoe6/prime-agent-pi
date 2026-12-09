@@ -198,7 +198,10 @@ export type McpServerConfig =
 			callTimeoutMs?: number;
 	  };
 
+export type WebSearchProvider = "serper" | "eco";
+
 export interface Settings {
+	webSearchProvider?: WebSearchProvider;
 	onboardingShown?: boolean;
 	onboardingCompleted?: boolean;
 	defaultProvider?: string;
@@ -1388,6 +1391,16 @@ export class SettingsManager {
 	setEnableSkillCommands(enabled: boolean): void {
 		this.globalSettings.enableSkillCommands = enabled;
 		this.markModified("enableSkillCommands");
+		this.save();
+	}
+
+	getWebSearchProvider(): WebSearchProvider {
+		return this.globalSettings.webSearchProvider === "eco" ? "eco" : "serper";
+	}
+
+	setWebSearchProvider(provider: WebSearchProvider): void {
+		this.globalSettings.webSearchProvider = provider;
+		this.markModified("webSearchProvider");
 		this.save();
 	}
 

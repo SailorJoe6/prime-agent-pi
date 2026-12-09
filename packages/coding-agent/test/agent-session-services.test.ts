@@ -56,6 +56,25 @@ describe("createAgentSessionFromServices", () => {
 		};
 	}
 
+	it.each([
+		{ serper: "offline-serper", eco: "", loaded: false },
+		{ serper: "", eco: "offline-eco", loaded: true },
+	])(
+		"PAPI-46 discovers bundled search from the selected Eco key (loaded=$loaded)",
+		async ({ serper, eco, loaded }) => {
+			const fixture = websearchFixture();
+			vi.stubEnv("SERPER_API_KEY", serper);
+			vi.stubEnv("YOU_API_KEY", eco);
+			writeFileSync(join(fixture.agentDir, "settings.json"), JSON.stringify({ webSearchProvider: "eco" }));
+			const services = await createAgentSessionServices(fixture);
+			try {
+				expect(services.resourceLoader.getSkills().skills.some((skill) => skill.name === "websearch")).toBe(loaded);
+			} finally {
+				services.mcpManager.dispose();
+			}
+		},
+	);
+
 	const credentialCases = [
 		{ name: "absent credentials", ambient: undefined, stored: undefined, available: false },
 		{ name: "blank credentials", ambient: " \t ", stored: " \n ", available: false },

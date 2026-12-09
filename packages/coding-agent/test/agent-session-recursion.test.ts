@@ -3247,12 +3247,14 @@ describe("AgentSession RLM session dir", () => {
 		serperKey?: string,
 		loadWebsearchSkill = false,
 		rlmSessionDir?: string,
+		eco?: { key: string; bundled: boolean },
 	): AgentSession {
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
 		if (serperKey !== undefined) {
 			authStorage.set("serper", { type: "api_key", key: serperKey });
 		}
+		if (eco) authStorage.set("eco", { type: "api_key", key: eco.key });
 		const agent = new Agent({
 			convertToLlm,
 			getApiKey: () => "test-key",
@@ -3267,7 +3269,9 @@ describe("AgentSession RLM session dir", () => {
 						description: "",
 						filePath: "/x/websearch/SKILL.md",
 						baseDir: "/x/websearch",
-						sourceInfo: createSyntheticSourceInfo("/x/websearch/SKILL.md", { source: "package" }),
+						sourceInfo: createSyntheticSourceInfo("/x/websearch/SKILL.md", {
+							source: eco?.bundled ? "builtin" : "package",
+						}),
 						disableModelInvocation: false,
 					},
 				]
@@ -3275,7 +3279,9 @@ describe("AgentSession RLM session dir", () => {
 		session = new AgentSession({
 			agent,
 			sessionManager,
-			settingsManager: SettingsManager.create(tempDir, tempDir),
+			settingsManager: eco
+				? SettingsManager.inMemory({ webSearchProvider: "eco" })
+				: SettingsManager.create(tempDir, tempDir),
 			cwd: tempDir,
 			agentDir,
 			modelRegistry: ModelRegistry.create(authStorage, join(tempDir, "models.json")),
@@ -3495,6 +3501,25 @@ describe("AgentSession RLM session dir", () => {
 			else process.env.SERPER_API_KEY = previousKey;
 			if (previousRef === undefined) delete process.env.MY_SERPER_REF;
 			else process.env.MY_SERPER_REF = previousRef;
+		}
+	});
+	it.each([
+		{ bundled: true, route: "eco", ecoKey: "stored-eco", serperKey: undefined },
+		{ bundled: false, route: undefined, ecoKey: undefined, serperKey: "stored-serper" },
+	])("PAPI-46 passes only the appropriate key (bundled=$bundled)", ({ bundled, route, ecoKey, serperKey }) => {
+		vi.stubEnv("SERPER_API_KEY", "");
+		vi.stubEnv("YOU_API_KEY", "");
+		try {
+			const root = createSession(SessionManager.inMemory(tempDir), tempDir, "stored-serper", true, undefined, {
+				key: "stored-eco",
+				bundled,
+			});
+			const env = (root as unknown as InspectableRlmDirSession)._rlmKernelEnv();
+			expect(env.PRIME_AGENT_WEBSEARCH_PROVIDER).toBe(route);
+			expect(env.YOU_API_KEY).toBe(ecoKey);
+			expect(env.SERPER_API_KEY).toBe(serperKey);
+		} finally {
+			vi.unstubAllEnvs();
 		}
 	});
 });

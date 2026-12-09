@@ -20,7 +20,7 @@ import { SettingsManager } from "./settings-manager.js";
 import type { Skill } from "./skills.js";
 import { loadSkills } from "./skills.js";
 import { createSourceInfo, type SourceInfo } from "./source-info.js";
-import { resolveWebsearchApiKey, SERPER_ENV_VAR } from "./websearch-credential.js";
+import { getWebsearchKeyEnvVar, resolveWebsearchApiKey } from "./websearch-credential.js";
 
 export interface ResourceExtensionPaths {
 	skillPaths?: Array<{ path: string; metadata: PathMetadata }>;
@@ -230,9 +230,13 @@ export class DefaultResourceLoader implements ResourceLoader {
 			bundledWebsearchAvailable: options.noSkills
 				? undefined
 				: (options.bundledWebsearchAvailable ??
-					(() =>
-						Boolean(process.env[SERPER_ENV_VAR]?.trim()) ||
-						Boolean(resolveWebsearchApiKey(AuthStorage.create(join(this.agentDir, "auth.json")))))),
+					(() => {
+						const provider = this.settingsManager.getWebSearchProvider();
+						return (
+							Boolean(process.env[getWebsearchKeyEnvVar(provider)]?.trim()) ||
+							Boolean(resolveWebsearchApiKey(AuthStorage.create(join(this.agentDir, "auth.json")), provider))
+						);
+					})),
 		});
 		this.additionalExtensionPaths = options.additionalExtensionPaths ?? [];
 		this.additionalSkillPaths = options.additionalSkillPaths ?? [];

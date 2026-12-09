@@ -436,11 +436,14 @@ Paths in `~/.prime/agent/settings.json` resolve relative to `~/.prime/agent`. Pa
 | `themes` | string[] | `[]` | Local theme file paths or directories |
 | `enableSkillCommands` | boolean | `true` | Register skills as `/skill:name` commands |
 | `enableBuiltinSkills` | boolean | `true` | Load built-in skills shipped with prime-agent |
-| `bundledSkills.websearch` | boolean | automatic | Load the built-in `websearch` skill when a selected Serper key is available; `true`/`false` overrides automatic availability |
+| `webSearchProvider` | `"serper"` or `"eco"` | `"serper"` | Global provider choice for bundled web search |
+| `bundledSkills.websearch` | boolean | automatic | Load the built-in `websearch` skill when the selected provider has a key; `true`/`false` overrides automatic availability |
 
 Arrays support glob patterns and exclusions. Use `!pattern` to exclude. Use `+path` to force-include an exact path and `-path` to force-exclude an exact path.
 
-When `bundledSkills.websearch` is unset, a fresh session includes the bundled skill only if a nonblank `SERPER_API_KEY` or resolved stored Serper API key is available. The environment key takes precedence. Set `true` to include it even without a key, or `false` to omit it even with a key. Project settings override global settings. This gate applies only to the bundled skill, not user or project skills with the same name. Start a new session after changing credential availability; the gate does not add or remove skills in a running session. `enableBuiltinSkills: false` and `--no-skills` still disable built-in discovery.
+Use **Web search provider** in `/settings` to opt into You.com Eco. Store its key in `/login` → **MCP Connections** → **You.com Eco (web search)**. For Serper, use the existing **Serper (web search)** entry. A nonblank `YOU_API_KEY` (Eco) or `SERPER_API_KEY` (Serper) overrides the corresponding stored key. Search uses only the selected provider and does not fall back on errors.
+
+When `bundledSkills.websearch` is unset, a fresh session includes the bundled skill only if the selected provider has a key. Set `true` to include it even without a key and get setup guidance when called, or `false` to omit it even with a key. Project settings override the global `bundledSkills.websearch` flag, but the provider choice is global. This gate applies only to the bundled skill, not user or project skills with the same name. Open a fresh session after changing the provider or credential availability. `enableBuiltinSkills: false` and `--no-skills` still disable built-in discovery.
 
 Disable the built-in `websearch` skill while keeping normal skill discovery enabled:
 

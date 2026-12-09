@@ -179,7 +179,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			agentDir,
 			settingsManager,
 			extraBuiltinSkillOverrides: () => mcpManager.getDisabledBuiltinSkillOverrides(),
-			bundledWebsearchAvailable: () => Boolean(resolveWebsearchApiKey(modelRegistry.authStorage)),
+			bundledWebsearchAvailable: () =>
+				Boolean(resolveWebsearchApiKey(modelRegistry.authStorage, settingsManager.getWebSearchProvider())),
 		});
 		await resourceLoader.reload();
 		time("resourceLoader.reload");

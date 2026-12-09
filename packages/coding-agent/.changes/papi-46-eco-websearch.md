@@ -1,0 +1,1 @@
+- Added You.com Eco as an opt-in provider for bundled web search, with a separate credential and Serper still the default.
