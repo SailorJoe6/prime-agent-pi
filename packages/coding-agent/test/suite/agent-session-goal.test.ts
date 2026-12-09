@@ -157,6 +157,34 @@ function createWaitingTool(): {
 	};
 }
 
+async function accountThreeTokenTurn(harness: Harness, waiting: ReturnType<typeof createWaitingTool>): Promise<void> {
+	const stream = harness.session.agent.streamFn;
+	harness.session.agent.streamFn = (model, context, options) => {
+		const outer = createAssistantMessageEventStream();
+		void (async () => {
+			for await (const event of await stream(model, context, options)) {
+				if (event.type === "done") {
+					event.message.usage = assistantWithUsage(event.message, {
+						input: 2,
+						output: 1,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 3,
+					}).usage;
+				}
+				outer.push(event);
+			}
+		})();
+		return outer;
+	};
+	harness.setResponses([fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" })]);
+	const waitForStart = waiting.waitForStart(harness);
+	const prompt = harness.session.prompt("Continue with one turn.");
+	await waitForStart;
+	await harness.session.abort();
+	await prompt;
+}
+
 describe("AgentSession goals", () => {
 	const harnesses: Harness[] = [];
 
@@ -283,17 +311,20 @@ describe("AgentSession goals", () => {
 		{ scenario: "unbilled cancelled side question", action: "cancel", sideTokens: 0 },
 		{ scenario: "billed side question before reopening", action: "reopen", sideTokens: 17 },
 		{ scenario: "checkpointed side question before a resumed turn", action: "checkpoint", sideTokens: 17 },
-		{ scenario: "billed side question before summary navigation", action: "summarize", sideTokens: 17 },
+		{ scenario: "pending side question before summary navigation", action: "summarize", sideTokens: 17 },
+		{ scenario: "accounted side question before summary navigation", action: "summarize-accounted", sideTokens: 17 },
 		{ scenario: "billed side question before plain rewind", action: "rewind", sideTokens: 0 },
 	])("accounts goal usage after a $scenario (PAPI-84)", async ({ action, sideTokens }) => {
 		const cancel = action === "cancel";
-		const persistSession = ["reopen", "checkpoint", "summarize", "rewind"].includes(action);
-		const harness = await createGoalHarness([], {
+		const summarize = action === "summarize" || action === "summarize-accounted";
+		const persistSession = summarize || ["reopen", "checkpoint", "rewind"].includes(action);
+		const waiting = createWaitingTool();
+		const accountedTokens = action === "summarize-accounted" ? 20 : 0;
+		const harness = await createGoalHarness(accountedTokens ? [waiting.tool] : [], {
 			persistSession,
-			extensionFactories:
-				action === "summarize"
-					? [(pi) => pi.on("session_before_tree", () => ({ summary: { summary: "Preserved context." } }))]
-					: undefined,
+			extensionFactories: summarize
+				? [(pi) => pi.on("session_before_tree", () => ({ summary: { summary: "Preserved context." } }))]
+				: undefined,
 		});
 		const connection = new InProcessAgentConnection({
 			session: harness.session,
@@ -336,7 +367,7 @@ describe("AgentSession goals", () => {
 			};
 			registerApiProvider({ ...provider, streamSimple }, providerSource);
 			if (persistSession) {
-				// Start from a saved conversation; no main turn runs while the goal is active.
+				// Start from a saved conversation before creating the goal.
 				harness.setResponses([fauxAssistantMessage("Ready.")]);
 				await harness.session.prompt("Set up the conversation.");
 			}
@@ -369,9 +400,13 @@ describe("AgentSession goals", () => {
 					pendingAuxiliaryTokens: sideTokens,
 				});
 			}
-			if (action === "summarize" || action === "rewind") {
+			if (accountedTokens) {
+				await accountThreeTokenTurn(harness, waiting);
+				expect(harness.session.goalState).toMatchObject({ status: "active", tokensUsed: accountedTokens });
+			}
+			if (summarize || action === "rewind") {
 				if (!goalStart) throw new Error("expected an earlier entry for the same goal");
-				const navigation = await harness.session.navigateTree(goalStart, { summarize: action === "summarize" });
+				const navigation = await harness.session.navigateTree(goalStart, { summarize });
 				expect(navigation.cancelled).toBe(false);
 				expect(harness.session.handleGoalHostRequest("goal.get").goal?.goal_id).toBe(original.goal?.goal_id);
 				if (action === "rewind") {
@@ -380,42 +415,18 @@ describe("AgentSession goals", () => {
 					return;
 				}
 				expect(navigation.summaryEntry?.summary).toBe("Preserved context.");
+				expect(harness.session.goalState).toMatchObject({ status: "active", tokensUsed: accountedTokens });
 			}
 			if (persistSession) {
 				const sessionFile = harness.sessionManager.getSessionFile();
 				if (!sessionFile) throw new Error("expected a persistent session file");
 				harness.session.dispose();
 
-				const waiting = createWaitingTool();
 				const reopened = await createHarness({ existingSessionFile: sessionFile, tools: [waiting.tool] });
 				harnesses.push(reopened);
-				expect(reopened.session.goalState).toMatchObject({ status: "active", tokensUsed: 0 });
+				expect(reopened.session.goalState).toMatchObject({ status: "active", tokensUsed: accountedTokens });
 				if (action === "checkpoint") {
-					const stream = reopened.session.agent.streamFn;
-					reopened.session.agent.streamFn = (model, context, options) => {
-						const outer = createAssistantMessageEventStream();
-						void (async () => {
-							for await (const event of await stream(model, context, options)) {
-								if (event.type === "done") {
-									event.message.usage = assistantWithUsage(event.message, {
-										input: 2,
-										output: 1,
-										cacheRead: 0,
-										cacheWrite: 0,
-										totalTokens: 3,
-									}).usage;
-								}
-								outer.push(event);
-							}
-						})();
-						return outer;
-					};
-					reopened.setResponses([fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" })]);
-					const waitForStart = waiting.waitForStart(reopened);
-					const prompt = reopened.session.prompt("Continue with one turn.");
-					await waitForStart;
-					await reopened.session.abort();
-					await prompt;
+					await accountThreeTokenTurn(reopened, waiting);
 					expect(reopened.session.goalState).toMatchObject({ status: "active", tokensUsed: 20 });
 					reopened.session.dispose();
 
@@ -425,13 +436,14 @@ describe("AgentSession goals", () => {
 					expect(reopenedAgain.session.goalState).toMatchObject({ status: "paused", tokensUsed: 20 });
 					return;
 				}
+				const pausedTokens = accountedTokens || sideTokens;
 				await reopened.session.prompt("/goal pause");
-				expect(reopened.session.goalState).toMatchObject({ status: "paused", tokensUsed: sideTokens });
+				expect(reopened.session.goalState).toMatchObject({ status: "paused", tokensUsed: pausedTokens });
 				reopened.session.dispose();
 
 				const reopenedAgain = await createHarness({ existingSessionFile: sessionFile });
 				harnesses.push(reopenedAgain);
-				expect(reopenedAgain.session.goalState).toMatchObject({ status: "paused", tokensUsed: sideTokens });
+				expect(reopenedAgain.session.goalState).toMatchObject({ status: "paused", tokensUsed: pausedTokens });
 				return;
 			}
 			if (action === "replace") {
