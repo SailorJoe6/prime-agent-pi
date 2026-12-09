@@ -1,10 +1,10 @@
 ---
 id: PAPI-189
 title: Verify shell and gate output preserves split UTF-8
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T14:14:00Z'
+updated_date: '2026-12-09T14:15:00Z'
 labels: []
 milestone: m-3
 dependencies: []
