@@ -29,6 +29,7 @@ async function requestRefinement(
 	content = "",
 	thinkingLevel: ThinkingLevel = "high",
 	onUsage?: (usage: Usage) => void,
+	retryPolicy = retry,
 ) {
 	const state: HarnessState = {
 		schema: 1,
@@ -43,7 +44,7 @@ async function requestRefinement(
 			[],
 			harness.getModel(),
 			"faux-key",
-			{ retry },
+			{ retry: retryPolicy },
 			undefined,
 			undefined,
 			thinkingLevel,
@@ -62,7 +63,7 @@ async function requestRefinement(
 		undefined,
 		undefined,
 		thinkingLevel,
-		retry,
+		retryPolicy,
 		undefined,
 		onUsage,
 	);
@@ -87,10 +88,16 @@ function budgetedResponse(text: string, reasoningTokens: number, requests: Simpl
 
 describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap, expected }) => {
 	it.each([
-		{ scenario: "terminal provider rejection", stopReason: "error" },
-		{ scenario: "length despite parseable JSON", stopReason: "length" },
-		{ scenario: "malformed JSON on a normal stop", stopReason: "stop" },
-	] as const)("reports $scenario and accounts for usage once", async ({ stopReason }) => {
+		{
+			scenario: "terminal provider rejection",
+			stopReason: "error",
+			failure: { kind: "invalid_request", status: 400 },
+		},
+		{ scenario: "stream rate limit without HTTP status", stopReason: "error", failure: { kind: "rate_limit" } },
+		{ scenario: "usage limit with HTTP 403", stopReason: "error", failure: { kind: "rate_limit", status: 403 } },
+		{ scenario: "length despite parseable JSON", stopReason: "length", failure: undefined },
+		{ scenario: "malformed JSON on a normal stop", stopReason: "stop", failure: undefined },
+	] as const)("reports $scenario and accounts for usage once", async ({ stopReason, failure: providerFailure }) => {
 		const harness = await createHarness({ models: [{ id: "diagnostic-model", reasoning: true, maxTokens: 65_536 }] });
 		harnesses.push(harness);
 		const model = harness.getModel();
@@ -101,7 +108,7 @@ describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap
 			(_context, options) => {
 				requestedCaps.push(options?.maxTokens);
 				const response = fauxAssistantMessage(
-					stopReason === "stop" ? '{"broken": invalid}' : JSON.stringify(expected),
+					stopReason === "stop" ? '{"broken": PRIVATE_FIXTURE}' : JSON.stringify(expected),
 					{ stopReason, errorMessage: stopReason === "error" ? providerBodyMarker : undefined },
 				);
 				return stopReason === "error"
@@ -111,7 +118,7 @@ describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap
 								{
 									type: "provider_stream_failure",
 									timestamp: response.timestamp,
-									details: { kind: "invalid_request", status: 400 },
+									details: providerFailure,
 								},
 							],
 						}
@@ -119,9 +126,14 @@ describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap
 			},
 		]);
 
-		const failure = await requestRefinement(harness, kind, "", "off", (usage) => usages.push(usage)).catch(
-			(error: unknown) => error,
-		);
+		const failure = await requestRefinement(
+			harness,
+			kind,
+			"",
+			"off",
+			(usage) => usages.push(usage),
+			providerFailure?.kind === "rate_limit" ? { ...retry, enabled: false } : retry,
+		).catch((error: unknown) => error);
 		expect(harness.faux.state.callCount).toBe(1);
 		expect(requestedCaps).toEqual([formerCap]);
 		expect(usages).toHaveLength(1);
@@ -130,6 +142,10 @@ describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap
 		const message = (failure as Error).message;
 		if (stopReason === "error") {
 			expect.soft(message).not.toContain(providerBodyMarker);
+			if (providerFailure?.kind === "rate_limit") {
+				expect(message).toMatch(/rate or quota limit.*check usage limits/i);
+				return;
+			}
 			expect.soft(message).toMatch(/invalid[ _-]request/i);
 			expect.soft(message).toMatch(/\b400\b/);
 			expect
@@ -145,7 +161,7 @@ describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap
 				.toMatch(new RegExp(`requested[^.;]*\\b${requestedCaps[0]}\\b`, "i"));
 		} else {
 			expect(message).toMatch(/valid JSON/i);
-			expect(message).not.toMatch(/output budget/i);
+			expect(message).not.toMatch(/PRIVATE_FI|output budget/i);
 		}
 	});
 });

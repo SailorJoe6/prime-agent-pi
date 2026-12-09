@@ -25,11 +25,12 @@ function refinementProviderFailure(response: AssistantMessage): string {
 	// Provider error text can include raw bodies and request data. Only use known kinds and numeric status here.
 	if (kind === "auth" || status === 401)
 		return `provider authentication failed${httpStatus}. Sign in again or check the provider credentials.`;
+	if (kind === "rate_limit" || status === 429)
+		return `provider rate or quota limit${httpStatus}. Check usage limits or try again later.`;
 	if (kind === "permission" || status === 403)
 		return `provider denied access${httpStatus}. Check account and model permissions.`;
 	if (kind === "safety" || kind === "refusal")
 		return `provider declined the request${httpStatus}. Check the provider's usage policy.`;
-	if (status === 429) return `provider rate or quota limit${httpStatus}. Check usage limits or try again later.`;
 	if (kind === "invalid_request")
 		return `provider rejected an invalid request${httpStatus}. Check model and provider settings.`;
 	return `provider request failed${httpStatus}. Check provider availability and settings.`;
@@ -951,13 +952,12 @@ function isIncompleteJson(candidate: string): boolean {
 function parseJsonCandidate(candidate: string): unknown {
 	try {
 		return JSON.parse(candidate);
-	} catch (error) {
-		// A truncated reply and a malformed one both fail here, and JSON.parse
-		// describes the fragment rather than the cause. Name the cause instead.
+	} catch {
+		// JSON.parse errors can include excerpts from the model's output.
 		if (isIncompleteJson(candidate)) {
 			throw new Error(TRUNCATED_JSON_ERROR);
 		}
-		throw new Error(`the model did not return valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+		throw new Error("the model did not return valid JSON");
 	}
 }
 
