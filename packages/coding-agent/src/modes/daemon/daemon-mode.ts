@@ -5745,6 +5745,7 @@ export class AgentDaemon {
 
 	private createConnectionState(state: ActiveSessionState): ReturnType<typeof createAgentConnectionState> {
 		const connectionState = createAgentConnectionState(state.runtime, state.activeSessionId);
+		connectionState.pendingNextTurnMessageCount = state.runtime.session.getPendingNextTurnMessageSnapshots().length;
 		connectionState.heartbeat = this.cronStore.getLatestHeartbeat(state.activeSessionId) ?? null;
 		if (state.summaryState?.summary) {
 			connectionState.recap = state.summaryState.summary;

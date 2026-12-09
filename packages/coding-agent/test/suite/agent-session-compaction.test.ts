@@ -608,12 +608,33 @@ describe("AgentSession compaction", () => {
 	});
 
 	it.each([
-		{ thresholdPercent: 50, inputTokens: 6_000, reserveTokens: 1_000, compacted: true },
-		{ thresholdPercent: 95, inputTokens: 6_000, reserveTokens: 1_000, compacted: false },
-		{ thresholdPercent: 100, inputTokens: 11_000, reserveTokens: 5_000, compacted: true },
+		{
+			thresholdPercent: 50,
+			inputTokens: 12_000,
+			reserveTokens: 1_000,
+			lower: 10_000,
+			upper: 19_000,
+			compacted: true,
+		},
+		{
+			thresholdPercent: 95,
+			inputTokens: 12_000,
+			reserveTokens: 1_000,
+			lower: 10_000,
+			upper: 19_000,
+			compacted: false,
+		},
+		{
+			thresholdPercent: 100,
+			inputTokens: 14_000,
+			reserveTokens: 5_000,
+			lower: 15_000,
+			upper: 20_000,
+			compacted: true,
+		},
 	])(
 		"PAPI-15: applies $thresholdPercent percent with $reserveTokens output headroom after a response",
-		async ({ thresholdPercent, inputTokens, reserveTokens, compacted }) => {
+		async ({ thresholdPercent, inputTokens, reserveTokens, lower, upper, compacted }) => {
 			const harness = await createHarness({
 				models: [{ id: "faux-1", contextWindow: 20_000 }],
 				settings: { compaction: { thresholdPercent, reserveTokens, keepRecentTokens: 1 } },
@@ -628,6 +649,14 @@ describe("AgentSession compaction", () => {
 
 			await harness.session.prompt("first");
 			await harness.session.prompt("x".repeat(inputTokens * 4));
+
+			const response = harness
+				.eventsOfType("message_end")
+				.map((event) => event.message)
+				.find((message) => message.role === "assistant" && getMessageText(message) === "second response");
+			if (response?.role !== "assistant") throw new Error("Expected the second assistant response");
+			expect(response.usage.totalTokens).toBeGreaterThan(lower);
+			expect(response.usage.totalTokens).toBeLessThan(upper);
 
 			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(
 				compacted ? ["threshold"] : [],
@@ -1173,24 +1202,41 @@ describe("AgentSession compaction", () => {
 	});
 
 	it("waits for threshold-compaction autonomous continuations before finishing prompt", async () => {
-		vi.useFakeTimers();
+		const continuationStarted = createDeferred();
+		const releaseContinuation = createDeferred();
 		const harness = await createHarness({
 			...thresholdOptions,
+			models: [{ id: "faux-1", contextWindow: 80_000 }],
 			autonomous: { ...autonomousGateConfig, maxContinuations: 1 },
-			settings: { compaction: { enabled: true, reserveTokens: 1000, keepRecentTokens: 1 } },
+			settings: { compaction: { enabled: true, thresholdPercent: 20, reserveTokens: 1000, keepRecentTokens: 1 } },
+			extensionFactories: [extensionCompaction()],
 		});
 		harnesses.push(harness);
 		harness.setResponses([
-			{ ...fauxAssistantMessage("done"), usage: createUsage(10_000) },
-			fauxAssistantMessage("retry"),
+			fauxAssistantMessage("done"),
+			async () => {
+				continuationStarted.resolve();
+				await releaseContinuation.promise;
+				return fauxAssistantMessage("retry");
+			},
 		]);
-		const promptPromise = harness.session.prompt("make the change");
+		let promptFinished = false;
+		const promptPromise = harness.session.prompt(`make the change ${"x".repeat(80_000)}`).finally(() => {
+			promptFinished = true;
+		});
 
-		await vi.waitFor(() => expect(harness.session.getAutonomousStatus().continuationsUsed).toBe(1));
-		await vi.advanceTimersByTimeAsync(100);
-		await promptPromise;
+		try {
+			await continuationStarted.promise;
+			expect(harness.eventsOfType("compaction_start").map((event) => event.reason)).toEqual(["threshold"]);
+			expect(promptFinished).toBe(false);
+			releaseContinuation.resolve();
+			await promptPromise;
 
-		expect(harness.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 1, turnsUsed: 2 });
+			expect(harness.session.getAutonomousStatus()).toMatchObject({ continuationsUsed: 1, turnsUsed: 2 });
+		} finally {
+			releaseContinuation.resolve();
+			await promptPromise;
+		}
 	});
 
 	it("does not retry overflow recovery more than once", async () => {

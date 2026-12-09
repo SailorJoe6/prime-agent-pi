@@ -141,15 +141,15 @@ jobs:
             install_uv: false
           - name: coding-agent 1/3
             package: packages/coding-agent
-            command: npm run test:ci -- --shard=1/3
+            command: npm run test:ci -- --exclude test/suite/regressions/4685-daemon-client-modes.test.ts --shard=1/3
             install_uv: true
           - name: coding-agent 2/3
             package: packages/coding-agent
-            command: npm run test:ci -- --shard=2/3
+            command: npm run test:ci -- --exclude test/suite/regressions/4685-daemon-client-modes.test.ts --shard=2/3
             install_uv: true
           - name: coding-agent 3/3
             package: packages/coding-agent
-            command: npm run test:ci -- --shard=3/3
+            command: npm run test:ci -- --exclude test/suite/regressions/4685-daemon-client-modes.test.ts --shard=3/3
             install_uv: true
           - name: coding-agent process smoke
             package: packages/coding-agent
@@ -227,6 +227,82 @@ jobs:
           uv run --locked --project scripts/benchmarks ruff format --config scripts/benchmarks/pyproject.toml --check scripts/evals/short_swe
           uv run --locked --project scripts/benchmarks pytest -q scripts/evals/short_swe/tests
 
+  test-coding-agent:
+    name: Test (coding-agent native client modes)
+    needs: trust
+    if: needs.trust.outputs.allowed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: ubuntu:24.04
+      options: --init
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOME: /var/lib/prime-agent-test-home
+      TMPDIR: /var/tmp/prime-agent-tests
+    steps:
+      - name: Prepare private container and system dependencies
+        run: |
+          export HOME=/var/lib/prime-agent-test-home TMPDIR=/var/tmp/prime-agent-tests
+          test "$(id -u)" = 0
+          install -d -m 700 "$HOME" "$TMPDIR"
+          test "$(readlink -f "$HOME")" = "$HOME"
+          test "$(readlink -f "$TMPDIR")" = "$TMPDIR"
+          test "$(stat -c '%u:%a:%d' "$HOME")" = "0:700:$(stat -c %d /)"
+          test "$(stat -c '%u:%a:%d' "$TMPDIR")" = "0:700:$(stat -c %d /)"
+          test -f /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          apt-get "${apt_sources[@]}" update
+          apt-get "${apt_sources[@]}" install -y build-essential pkg-config ca-certificates git libstdc++6 python3 python3-venv libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
+          ln -s "$(command -v fdfind)" /usr/local/bin/fd
+          python3 -c 'import json, os, pathlib; p = pathlib.Path("/run/prime-agent-test-boundary.json"); data = dict(version=1, kind="disposable-container", containerHostname=pathlib.Path("/etc/hostname").read_text().strip(), pidNamespace=os.readlink("/proc/1/ns/pid"), home=os.path.realpath(os.environ["HOME"]), tmpRoot=os.path.realpath(os.environ["TMPDIR"]), deletionPolicy="after-owner-proves-namespace-termination-and-resource-settlement"); f = p.open("x"); f.write(json.dumps(data) + "\n"); f.close(); p.chmod(0o444)'
+
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Checkout catalog assets
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: PrimeIntellect-ai/prime-agent-catalog
+          ref: ${{ needs.trust.outputs.artifact_validation == 'true' && inputs.catalog_sha || 'main' }}
+          token: ${{ needs.trust.outputs.artifact_validation != 'true' && secrets.PRIME_CATALOG_REPO_TOKEN || github.token }}
+          path: prime-agent-catalog
+          persist-credentials: false
+
+      - name: Generate catalog assets
+        run: npm run catalog:assets -- --catalog-dir prime-agent-catalog
+
+      - name: Build
+        run: npm run build
+
+      - name: Install uv
+        run: |
+          export HOME=/var/lib/prime-agent-test-home TMPDIR=/var/tmp/prime-agent-tests
+          python3 -m venv "$HOME/uv-tool"
+          "$HOME/uv-tool/bin/pip" install uv
+          echo "$HOME/uv-tool/bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        working-directory: packages/coding-agent
+        run: |
+          export HOME=/var/lib/prime-agent-test-home TMPDIR=/var/tmp/prime-agent-tests
+          test "$(stat -c '%u:%a:%d' "$HOME")" = "0:700:$(stat -c %d /)"
+          test "$(stat -c '%u:%a:%d' "$TMPDIR")" = "0:700:$(stat -c %d /)"
+          npm run test:ci -- test/suite/regressions/4685-daemon-client-modes.test.ts
+
   standalone:
     needs: trust
     if: needs.trust.outputs.allowed == 'true'
@@ -248,19 +324,21 @@ jobs:
   build-check-test:
     name: build-check-test
     if: always() && needs.trust.outputs.allowed == 'true'
-    needs: [trust, build-check, test, standalone, pi-native]
+    needs: [trust, build-check, test, test-coding-agent, standalone, pi-native]
     runs-on: ubuntu-latest
     steps:
       - name: Verify CI results
         env:
           BUILD_CHECK_RESULT: ${{ needs.build-check.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          CODING_AGENT_TEST_RESULT: ${{ needs.test-coding-agent.result }}
           STANDALONE_RESULT: ${{ needs.standalone.result }}
           PI_NATIVE_RESULT: ${{ needs.pi-native.result }}
           ARTIFACT_VALIDATION: ${{ needs.trust.outputs.artifact_validation }}
         run: |
           test "$BUILD_CHECK_RESULT" = success
           test "$TEST_RESULT" = success
+          test "$CODING_AGENT_TEST_RESULT" = success
           test "$STANDALONE_RESULT" = success
           if [[ "$ARTIFACT_VALIDATION" == true ]]; then
             test "$PI_NATIVE_RESULT" = success

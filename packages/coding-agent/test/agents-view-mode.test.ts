@@ -2865,6 +2865,7 @@ describe("agents view reply delivery on inactive sessions", () => {
 			const self: Record<string, unknown> = {
 				creatingNewSession: false,
 				stopped: false,
+				persistentState: createInitialAgentsViewPersistentState({}),
 				options: { config: {} },
 				connectDedicatedClient: vi.fn(async () => ({
 					close,
@@ -2889,7 +2890,16 @@ describe("agents view reply delivery on inactive sessions", () => {
 			} else {
 				expect(result).toBe(true);
 				expect(self.selectSummary).toHaveBeenCalledWith(created);
-				expect(self.finish).toHaveBeenCalledWith({ type: "open", summary: created });
+				expect(self.finish).toHaveBeenCalledWith({
+					type: "open",
+					summary: created,
+					ordinaryRootReturn: {
+						selectedRowIdentity: undefined,
+						selectedSessionKey: undefined,
+						backSession: undefined,
+						pendingExpandedAncestorSessionIds: undefined,
+					},
+				});
 				expect(close).toHaveBeenCalledOnce();
 				expect(self.creatingNewSession).toBe(false);
 			}

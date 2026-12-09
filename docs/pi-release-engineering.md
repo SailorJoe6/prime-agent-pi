@@ -4,6 +4,13 @@ See the [product contract](product-contract.md#3-versions-channels-and-support)
 for public version policy. The examples below are fixtures, not version bumps
 or parity claims.
 
+The [Pi-only product-fix ledger](pi-only-fixes.md) records verified downstream
+fixes, first publication, carry-forward status and revision-counter lineage.
+Release notes must separate upstream parity from Pi-only fixes and distinguish
+new fixes from carried-forward behavior. The fourth component is a carried Pi
+revision counter, not a fixed suffix; see the ledger for unresolved historical
+mappings rather than inferring a fix inventory from its numeric value.
+
 ## Release identity
 
 Use the public version and, for a preview only, a positive preview sequence.
@@ -44,7 +51,7 @@ npx tsx ../../node_modules/vitest/dist/cli.js --run test/pi-release-version.test
 
 The Builder advances `piRelease.publicVersion` in
 `packages/coding-agent/package.json` when the approved Pi product version
-changes. Source currently identifies itself as `0.10.0.3`. This is separate
+changes. Source currently identifies itself as `0.10.2.5`. This is separate
 from the inherited lockstep workspace npm versions, which remain `0.9.8`.
 Do not put a raw four-component public version into npm workspace metadata or
 use npm precedence to compare repair revisions.

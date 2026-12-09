@@ -75,8 +75,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 34 adds optional interruption timing to tool results in session events and snapshots.
 // Revision 35 adds a capability-gated progressNote to running RLM child summaries.
 // Revision 36 combines retained deleted-child spend with the newer optional features.
-export const DAEMON_SCHEMA_REVISION = 36;
-// Startup fingerprint is unchanged: revisions 35 and 36 add optional metadata only.
+// Revision 37 adds capability-gated pending-next-turn state metadata.
+export const DAEMON_SCHEMA_REVISION = 37;
+// Startup fingerprint is unchanged: revisions 35–37 add optional metadata only.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -129,7 +130,8 @@ export type DaemonServerCapability =
 	| "saved_session_pages"
 	| "tool_result_interruption"
 	| "roster_child_progress_notes"
-	| "saved_deleted_child_cost";
+	| "saved_deleted_child_cost"
+	| "pending_next_turn_state";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -181,6 +183,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"tool_result_interruption",
 	"roster_child_progress_notes",
 	"saved_deleted_child_cost",
+	"pending_next_turn_state",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -1270,13 +1273,18 @@ export type DaemonOutbound =
 			meta?: DaemonEventMeta;
 	  };
 
-// Compile-time only: forces every DaemonOutbound type to declare its compatibility.
-// The enclosing events and attach responses are unchanged; only reliance on this field is gated.
+// The enclosing events and responses are unchanged; only reliance on these optional fields is gated.
 export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
+	"connectionState.pendingNextTurnMessageCount": {
+		minProtocol: 7,
+		minSchemaRevision: 37,
+		capability: "pending_next_turn_state",
+	},
 	"toolResult.interrupted": { minProtocol: 7, minSchemaRevision: 34, capability: "tool_result_interruption" },
 	"sessionSummary.progressNote": { minProtocol: 7, minSchemaRevision: 35, capability: "roster_child_progress_notes" },
 } as const satisfies Record<string, DaemonCommandCompatibility>;
 
+// Compile-time only: forces every DaemonOutbound type to declare its compatibility.
 const _DAEMON_OUTBOUND_COMPATIBILITY = {
 	response: LEGACY_DAEMON_COMMAND,
 	session_list_progress: LEGACY_DAEMON_COMMAND,

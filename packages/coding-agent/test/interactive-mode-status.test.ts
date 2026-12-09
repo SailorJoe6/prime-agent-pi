@@ -321,6 +321,7 @@ describe("InteractiveMode connection events", () => {
 			refreshHeartbeatCatalog: vi.fn(async () => {
 				throw new Error("heartbeat unavailable");
 			}),
+			startFactoryActivity: vi.fn(),
 			updateAvailableProviderCount: vi.fn(async () => {}),
 			updateEditorBorderColor: vi.fn(),
 			updateTerminalTitle: vi.fn(),
