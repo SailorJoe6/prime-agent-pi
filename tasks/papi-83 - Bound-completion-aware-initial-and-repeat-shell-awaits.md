@@ -1,10 +1,10 @@
 ---
 id: PAPI-83
 title: Bound completion-aware initial and repeat shell awaits
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T10:11:00Z'
+updated_date: '2026-12-09T10:13:00Z'
 labels: []
 milestone: m-3
 dependencies:
