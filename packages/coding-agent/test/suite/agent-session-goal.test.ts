@@ -168,7 +168,7 @@ describe("AgentSession goals", () => {
 
 	async function createGoalHarness(
 		extraTools: AgentTool[] = [],
-		options?: Pick<HarnessOptions, "settings" | "persistSession">,
+		options?: Pick<HarnessOptions, "settings" | "persistSession" | "extensionFactories">,
 	): Promise<Harness> {
 		const sessionRef: { current?: AgentSession } = {};
 		const harness = await createHarness({ tools: [createFauxIpythonTool(sessionRef), ...extraTools], ...options });
@@ -282,9 +282,19 @@ describe("AgentSession goals", () => {
 		{ scenario: "billed side question before goal replacement", action: "replace", sideTokens: 0 },
 		{ scenario: "unbilled cancelled side question", action: "cancel", sideTokens: 0 },
 		{ scenario: "billed side question before reopening", action: "reopen", sideTokens: 17 },
+		{ scenario: "checkpointed side question before a resumed turn", action: "checkpoint", sideTokens: 17 },
+		{ scenario: "billed side question before summary navigation", action: "summarize", sideTokens: 17 },
+		{ scenario: "billed side question before plain rewind", action: "rewind", sideTokens: 0 },
 	])("accounts goal usage after a $scenario (PAPI-84)", async ({ action, sideTokens }) => {
 		const cancel = action === "cancel";
-		const harness = await createGoalHarness([], { persistSession: action === "reopen" });
+		const persistSession = ["reopen", "checkpoint", "summarize", "rewind"].includes(action);
+		const harness = await createGoalHarness([], {
+			persistSession,
+			extensionFactories:
+				action === "summarize"
+					? [(pi) => pi.on("session_before_tree", () => ({ summary: { summary: "Preserved context." } }))]
+					: undefined,
+		});
 		const connection = new InProcessAgentConnection({
 			session: harness.session,
 			setRebindSession() {},
@@ -325,7 +335,7 @@ describe("AgentSession goals", () => {
 				return outer;
 			};
 			registerApiProvider({ ...provider, streamSimple }, providerSource);
-			if (action === "reopen") {
+			if (persistSession) {
 				// Start from a saved conversation; no main turn runs while the goal is active.
 				harness.setResponses([fauxAssistantMessage("Ready.")]);
 				await harness.session.prompt("Set up the conversation.");
@@ -344,6 +354,7 @@ describe("AgentSession goals", () => {
 				...completeGoalResponses(),
 			]);
 			const original = harness.session.handleGoalHostRequest("goal.create", { objective: "Finish the task" });
+			const goalStart = harness.sessionManager.getLeafId();
 			await connection.startSideQuestion("goal-side", question);
 			if (cancel) {
 				await sideStarted.promise;
@@ -351,14 +362,69 @@ describe("AgentSession goals", () => {
 			}
 			expect(await sideDone.promise).toMatchObject({ status: cancel ? "cancelled" : "complete" });
 			expect(harness.session.goalState).toMatchObject({ status: "active", tokensUsed: 0 });
-			if (action === "reopen") {
+			if (action === "checkpoint") {
+				// Model a saved goal checkpoint created while the side bill was still pending.
+				harness.sessionManager.appendCustomEntry(GOAL_STATE_CUSTOM_TYPE, {
+					...harness.session.goalState,
+					pendingAuxiliaryTokens: sideTokens,
+				});
+			}
+			if (action === "summarize" || action === "rewind") {
+				if (!goalStart) throw new Error("expected an earlier entry for the same goal");
+				const navigation = await harness.session.navigateTree(goalStart, { summarize: action === "summarize" });
+				expect(navigation.cancelled).toBe(false);
+				expect(harness.session.handleGoalHostRequest("goal.get").goal?.goal_id).toBe(original.goal?.goal_id);
+				if (action === "rewind") {
+					await harness.session.prompt("/goal pause");
+					expect(harness.session.goalState).toMatchObject({ status: "paused", tokensUsed: 0 });
+					return;
+				}
+				expect(navigation.summaryEntry?.summary).toBe("Preserved context.");
+			}
+			if (persistSession) {
 				const sessionFile = harness.sessionManager.getSessionFile();
 				if (!sessionFile) throw new Error("expected a persistent session file");
 				harness.session.dispose();
 
-				const reopened = await createHarness({ existingSessionFile: sessionFile });
+				const waiting = createWaitingTool();
+				const reopened = await createHarness({ existingSessionFile: sessionFile, tools: [waiting.tool] });
 				harnesses.push(reopened);
 				expect(reopened.session.goalState).toMatchObject({ status: "active", tokensUsed: 0 });
+				if (action === "checkpoint") {
+					const stream = reopened.session.agent.streamFn;
+					reopened.session.agent.streamFn = (model, context, options) => {
+						const outer = createAssistantMessageEventStream();
+						void (async () => {
+							for await (const event of await stream(model, context, options)) {
+								if (event.type === "done") {
+									event.message.usage = assistantWithUsage(event.message, {
+										input: 2,
+										output: 1,
+										cacheRead: 0,
+										cacheWrite: 0,
+										totalTokens: 3,
+									}).usage;
+								}
+								outer.push(event);
+							}
+						})();
+						return outer;
+					};
+					reopened.setResponses([fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" })]);
+					const waitForStart = waiting.waitForStart(reopened);
+					const prompt = reopened.session.prompt("Continue with one turn.");
+					await waitForStart;
+					await reopened.session.abort();
+					await prompt;
+					expect(reopened.session.goalState).toMatchObject({ status: "active", tokensUsed: 20 });
+					reopened.session.dispose();
+
+					const reopenedAgain = await createHarness({ existingSessionFile: sessionFile });
+					harnesses.push(reopenedAgain);
+					await reopenedAgain.session.prompt("/goal pause");
+					expect(reopenedAgain.session.goalState).toMatchObject({ status: "paused", tokensUsed: 20 });
+					return;
+				}
 				await reopened.session.prompt("/goal pause");
 				expect(reopened.session.goalState).toMatchObject({ status: "paused", tokensUsed: sideTokens });
 				reopened.session.dispose();
