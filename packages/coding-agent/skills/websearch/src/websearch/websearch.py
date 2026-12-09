@@ -28,12 +28,12 @@ def _agent_dir() -> Path:
 
 
 _PROVIDERS = {
-    "serper": ("SERPER_API_KEY", "Serper", "https://serper.dev"),
-    "eco": ("YOU_API_KEY", "You.com Eco", "https://you.com/platform"),
+    "serper": ("serper", "SERPER_API_KEY", "Serper", "https://serper.dev"),
+    "eco": ("service:websearch:eco", "YOU_API_KEY", "You.com Eco", "https://you.com/platform"),
 }
 
 
-def _resolve_api_key(provider: str, key_env: str) -> str:
+def _resolve_api_key(credential_id: str, key_env: str) -> str:
     # Read auth.json on each call (not just the injected env var) so a key added
     # via /login after the kernel started is still picked up. Env var wins.
     env_key = os.environ.get(key_env, "").strip()
@@ -42,7 +42,7 @@ def _resolve_api_key(provider: str, key_env: str) -> str:
 
     try:
         auth = json.loads((_agent_dir() / "auth.json").read_text())
-        cred = auth.get(provider) if isinstance(auth, dict) else None
+        cred = auth.get(credential_id) if isinstance(auth, dict) else None
         if isinstance(cred, dict) and cred.get("type") == "api_key":
             return _resolve_config_value(str(cred.get("key") or ""))
     except (OSError, ValueError):
@@ -56,7 +56,7 @@ def _resolve_config_value(value: str) -> str:
     value = value.strip()
     if not value or value.startswith("!"):
         return ""
-    return (os.environ.get(value) or value).strip()
+    return os.environ.get(value, value).strip()
 
 
 def _format_serper_results(data: dict, query: str, num_results: int = 5) -> str:
@@ -144,6 +144,8 @@ async def _fetch_eco(query: str, api_key: str, timeout: int, num_results: int) -
             )
             resp.raise_for_status()
             data = resp.json()
+    except httpx.TimeoutException as e:
+        raise RuntimeError(f"You.com Eco search timeout ({type(e).__name__})") from e
     except httpx.HTTPStatusError as e:
         raise RuntimeError(f"Eco search error ({e.response.status_code})") from e
 
@@ -175,8 +177,8 @@ async def run(
     provider = os.environ.get("PRIME_AGENT_WEBSEARCH_PROVIDER") or "serper"
     if provider not in _PROVIDERS:
         return "Web search provider is not supported. Choose Serper or You.com Eco in /settings."
-    key_env, name, signup_url = _PROVIDERS[provider]
-    api_key = _resolve_api_key(provider, key_env)
+    credential_id, key_env, name, signup_url = _PROVIDERS[provider]
+    api_key = _resolve_api_key(credential_id, key_env)
     if not api_key:
         return (
             f"Web search is not set up yet: no {name} API key is configured.\n"

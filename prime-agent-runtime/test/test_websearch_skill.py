@@ -14,6 +14,7 @@ import httpx2 as httpx
 
 
 SKILL = Path(__file__).parents[2] / "packages/coding-agent/skills/websearch/src/websearch/__init__.py"
+ECO_CREDENTIAL = "service:websearch:eco"
 ECO_ENDPOINT = "https://ydc-index.io/v1/eco_search"
 SERPER_ENDPOINT = "https://google.serper.dev/search"
 REDIRECT_URL = "https://www.google.com/goto?url=fixture-token"
@@ -44,6 +45,7 @@ class WebsearchSkillTest(unittest.IsolatedAsyncioTestCase):
         )
         self.requests: list[httpx.Request] = []
         self.status = 200
+        self.eco_timeout = False
         self.eco_response = ECO_RESPONSE
         transport = httpx.MockTransport(self.respond)
 
@@ -54,6 +56,7 @@ class WebsearchSkillTest(unittest.IsolatedAsyncioTestCase):
         offline_httpx = ModuleType("httpx")
         offline_httpx.AsyncClient = offline_client
         offline_httpx.HTTPStatusError = httpx.HTTPStatusError
+        offline_httpx.TimeoutException = httpx.TimeoutException
         spec = importlib.util.spec_from_file_location("websearch_skill_test", SKILL)
         assert spec and spec.loader
         self.skill = importlib.util.module_from_spec(spec)
@@ -66,6 +69,8 @@ class WebsearchSkillTest(unittest.IsolatedAsyncioTestCase):
         if endpoint == SERPER_ENDPOINT:
             return httpx.Response(200, json=SERPER_RESPONSE)
         if endpoint == ECO_ENDPOINT:
+            if self.eco_timeout:
+                raise httpx.ReadTimeout("", request=request)
             return httpx.Response(self.status, json=self.eco_response)
         self.fail(f"Unexpected HTTP request: {request.method} {request.url}")
 
@@ -76,7 +81,7 @@ class WebsearchSkillTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_default_serper_keeps_request_and_output_contract(self) -> None:
-        self.write_auth(serper="stored-serper", eco="stored-eco")
+        self.write_auth(serper="stored-serper", **{ECO_CREDENTIAL: "stored-eco"})
         os.environ.update(SERPER_API_KEY=" ambient-serper ", YOU_API_KEY="ambient-eco")
         result = await self.skill.run("prime agent")
         self.assertEqual(len(self.requests), 1)
@@ -92,7 +97,7 @@ class WebsearchSkillTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_papi_46_eco_uses_only_its_endpoint_and_preserves_result_urls(self) -> None:
-        self.write_auth(serper="stored-serper", eco="stored-eco")
+        self.write_auth(serper="stored-serper", **{ECO_CREDENTIAL: "stored-eco"})
         os.environ.update(
             PRIME_AGENT_WEBSEARCH_PROVIDER="eco",
             YOU_API_KEY=" ambient-eco ",
@@ -122,9 +127,9 @@ class WebsearchSkillTest(unittest.IsolatedAsyncioTestCase):
             PRIME_AGENT_WEBSEARCH_TIMEOUT="99",
             PRIME_AGENT_WEBSEARCH_NUM_RESULTS="0",
         )
-        self.write_auth(serper="stored-serper", eco="MY_ECO_KEY")
+        self.write_auth(serper="stored-serper", eco="model-eco", **{ECO_CREDENTIAL: "MY_ECO_KEY"})
         unlimited = await self.skill.run("eco", timeout=3, num_results=2)
-        self.write_auth(eco="updated-eco")
+        self.write_auth(eco="model-eco", **{ECO_CREDENTIAL: "updated-eco"})
         truncated = await self.skill.run("eco", timeout=3, num_results=2, max_output=100)
         self.assertEqual(len(self.requests), 2)
         self.assertEqual(
@@ -136,14 +141,34 @@ class WebsearchSkillTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"[output truncated, {len(unlimited)} chars total]", truncated)
         self.assertTrue(truncated.endswith("Result 1: Second result"))
 
-    async def test_papi_46_eco_missing_key_gives_pi_login_guidance_without_fallback(self) -> None:
-        self.write_auth(serper="stored-serper")
+    async def test_papi_46_eco_never_uses_model_key_and_gives_pi_login_guidance(self) -> None:
+        self.write_auth(serper="stored-serper", eco="model-eco")
         os.environ.update(PRIME_AGENT_WEBSEARCH_PROVIDER="eco", SERPER_API_KEY="ambient-serper")
         result = await self.skill.run("eco")
         self.assertEqual(self.requests, [])
         self.assertIn("no You.com Eco API key", result)
         self.assertIn("https://you.com/platform", result)
         self.assertIn('/login, switch to MCP Connections, choose "You.com Eco (web search)"', result)
+
+    async def test_papi_46_blank_credential_env_reference_is_missing(self) -> None:
+        self.write_auth(eco="MY_ECO_KEY", **{ECO_CREDENTIAL: "MY_ECO_KEY"})
+        os.environ.update(PRIME_AGENT_WEBSEARCH_PROVIDER="eco", MY_ECO_KEY="")
+        for value in ("", "  "):
+            with self.subTest(value=value):
+                os.environ["MY_ECO_KEY"] = value
+                request_count = len(self.requests)
+                result = await self.skill.run("eco")
+                self.assertEqual(self.requests[request_count:], [])
+                self.assertIn("no You.com Eco API key", result)
+
+    async def test_papi_46_eco_timeout_with_no_message_reports_provider_and_kind(self) -> None:
+        os.environ.update(PRIME_AGENT_WEBSEARCH_PROVIDER="eco", YOU_API_KEY="dummy-eco", SERPER_API_KEY="dummy-serper")
+        self.eco_timeout = True
+        result = await self.skill.run("example query")
+        self.assertEqual([str(request.url.copy_with(query=None)) for request in self.requests], [ECO_ENDPOINT])
+        self.assertIn("Eco", result)
+        self.assertIn("timeout", result.lower())
+        self.assertIn("ReadTimeout", result)
 
     async def test_papi_46_eco_empty_and_http_error_do_not_fallback(self) -> None:
         os.environ.update(PRIME_AGENT_WEBSEARCH_PROVIDER="eco", YOU_API_KEY="dummy-eco", SERPER_API_KEY="dummy-serper")

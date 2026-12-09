@@ -5,7 +5,7 @@ description: Search the web via Serper or You.com Eco. Configure access via /log
 
 # Web Search
 
-Select a provider in `/settings` → **Agents** → **Web search provider**:
+Select a provider in `/settings` → **Web search provider**:
 **Serper** (Google results, the default) or **You.com Eco**.
 
 ## Setup
@@ -14,7 +14,8 @@ Get an API key for the selected provider ([Serper](https://serper.dev) or
 [You.com Eco](https://you.com/platform)). Run `/login` in Prime Agent, switch to
 **MCP Connections**, then choose **Serper (web search)** or **You.com Eco (web search)**
 and paste the corresponding key. Prime Agent stores the key and makes it available
-to this skill. The skill does not fall back to the other provider.
+to this skill. The Eco web search key is separate from any Eco model key.
+The skill does not fall back to the other provider.
 
 If web search reports a missing key, walk the user through those two steps;
 don't ask them to set environment variables.
