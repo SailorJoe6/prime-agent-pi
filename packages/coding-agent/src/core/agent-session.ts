@@ -2370,8 +2370,10 @@ export class AgentSession {
 				continuationsUsed: Math.max(previous.continuationsUsed, reloaded.continuationsUsed),
 				timeUsedSeconds: Math.max(previous.timeUsedSeconds, reloaded.timeUsedSeconds),
 			};
-			// A summary can move the bill off the active branch while preserving the goal.
-			if (this._pendingAuxiliaryGoalTokens !== pendingTokens) this._persistGoalState(this._goalState);
+			// Summary navigation can move both pending and already-accounted bills off the active branch.
+			if (this._pendingAuxiliaryGoalTokens !== pendingTokens || this._goalState.tokensUsed !== reloaded.tokensUsed) {
+				this._persistGoalState(this._goalState);
+			}
 		} else {
 			this._goalState = reloaded;
 			this._pendingAuxiliaryGoalTokens = pendingTokens;
