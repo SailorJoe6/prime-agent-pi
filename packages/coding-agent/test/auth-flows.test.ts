@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetOAuthProviders } from "@earendil-works/pi-ai/oauth";
-import type { Component, OverlayHandle, TUI } from "@earendil-works/pi-tui";
+import { type Component, Container, type OverlayHandle, Text, type TUI } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
@@ -13,12 +13,16 @@ import { ModelRegistry } from "../src/core/model-registry.js";
 import { PRIME_INFERENCE_PROVIDER_ID } from "../src/core/prime-inference-auth.js";
 import { createAgentSession } from "../src/core/sdk.js";
 import { SessionManager } from "../src/core/session-manager.js";
+import { SettingsManager } from "../src/core/settings-manager.js";
 import type { AuthenticationResult } from "../src/modes/interactive/auth-flows.js";
 import { ProviderAuthFlows, type ProviderAuthFlowsHost } from "../src/modes/interactive/auth-flows.js";
+import { ConfigurationMenuComponent } from "../src/modes/interactive/components/configuration-menu.js";
 import { ExtensionSelectorComponent } from "../src/modes/interactive/components/extension-selector.js";
 import { LoginDialogComponent } from "../src/modes/interactive/components/login-dialog.js";
 import { OAuthSelectorComponent } from "../src/modes/interactive/components/oauth-selector.js";
+import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { createDeferred } from "./suite/scheduling.js";
 
 function jsonResponse(body: unknown, status: number = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -495,41 +499,106 @@ describe("ProviderAuthFlows", () => {
 		expect(panels).toHaveLength(0);
 	});
 
-	it("PAPI-46 saves and removes Eco through service auth without changing Serper", async () => {
+	it("PAPI-46 /login and /logout keep Eco search credentials separate from the registered eco model and Serper", async () => {
 		const authStorage = AuthStorage.create(authJsonPath, { usePrimeCliConfig: false });
 		const serper = { type: "api_key", key: "dummy-serper-key" } as const;
+		const modelKey = "dummy-eco-model-key";
+		const serviceId = "service:websearch:eco";
 		authStorage.set("serper", serper);
+		authStorage.set("eco", { type: "api_key", key: modelKey });
+		const modelRegistry = ModelRegistry.inMemory(authStorage);
+		modelRegistry.registerProvider("eco", {
+			name: "Custom Eco Models",
+			baseUrl: "https://eco-models.invalid/v1",
+			api: "openai-completions",
+			apiKey: "dummy-eco-config-key",
+			models: [
+				{
+					id: "test-model",
+					name: "Test Model",
+					reasoning: false,
+					input: ["text"],
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					contextWindow: 4096,
+					maxTokens: 1024,
+				},
+			],
+		});
 		const { host, panels, errorMessages } = createHost(authStorage);
-		const flows = new ProviderAuthFlows(host);
+		const authChanged = createDeferred();
+		const flows = new ProviderAuthFlows({ ...host, modelRegistry, onAuthChanged: () => authChanged.resolve() });
+		const editor = Object.assign(new Text(""), { getText: () => "", setText: () => {} });
+		const editorContainer = new Container();
+		editorContainer.addChild(editor);
+		const defaultEditor: { onSubmit?: (text: string) => Promise<void> } = {};
+		const mode = Object.assign(Object.create(InteractiveMode.prototype) as object, {
+			editor,
+			defaultEditor,
+			editorContainer,
+			ui: { ...host.ui, setFocus: vi.fn() },
+			uiServices: { modelRegistry, settingsManager: SettingsManager.inMemory() },
+			getCurrentModel: () => undefined,
+			getScopedModelState: () => [],
+			getCachedModelCandidates: () => [],
+			getModelSelectorRefreshPromise: () => undefined,
+			connectionConfiguredProviders: new Set<string>(),
+			inputSubmissionGeneration: 0,
+			inputSubmissionsPending: 0,
+			pendingPromptStashReleases: [],
+			promptStashState: {},
+			clearShortcutGuide: () => {},
+			createAuthFlows: () => flows,
+			showError: host.showError,
+		});
+		const prototype = InteractiveMode.prototype as unknown as { setupEditorSubmitHandler(this: typeof mode): void };
+		prototype.setupEditorSubmitHandler.call(mode);
 
-		const loginResult = flows.runLogin();
-		const selector = panels[0] as OAuthSelectorComponent;
-		expect(stripAnsi(selector.render(100).join("\n"))).not.toContain("You.com Eco (web search)");
-		selector.handleInput("\x1b[C");
-		expect(stripAnsi(selector.render(100).join("\n"))).toContain("You.com Eco (web search)");
-		selector.handleInput("Eco");
-		selector.handleInput("\r");
+		const loginDone = defaultEditor.onSubmit!("/login");
+		const menu = editorContainer.children[0] as ConfigurationMenuComponent;
+		expect(menu).toBeInstanceOf(ConfigurationMenuComponent);
+		expect(menu.getActiveTab()).toBe("providers");
+		menu.handleInput("Custom Eco Models");
+		const providers = stripAnsi(menu.render(100).join("\n"));
+		expect(providers).toContain("Custom Eco Models");
+		expect(providers).not.toContain("You.com Eco (web search)");
+		menu.setActiveTab("mcp-connections");
+		const connections = stripAnsi(menu.render(100).join("\n"));
+		expect(connections).toContain("You.com Eco (web search)");
+		expect(connections).toContain("Serper (web search)");
+		expect(connections).not.toContain("Custom Eco Models");
+		menu.handleInput("You.com Eco");
+		menu.handleInput("\r");
 
 		const dialog = panels[0] as LoginDialogComponent;
 		expect(dialog).toBeInstanceOf(LoginDialogComponent);
 		const dialogOutput = stripAnsi(dialog.render(100).join("\n"));
 		expect(dialogOutput).toMatch(/You\.com developer dashboard/);
 		expect(dialogOutput).toContain("/settings");
-		dialog.handleInput("dummy-eco-key");
+		dialog.handleInput("dummy-eco-search-key");
 		dialog.handleInput("\r");
+		await authChanged.promise;
+		menu.handleInput("\x1b");
+		await loginDone;
 
-		await expect(loginResult).resolves.toMatchObject({ status: "success", providerId: "eco", kind: "service" });
 		const readSaved = () => AuthStorage.create(authJsonPath, { usePrimeCliConfig: false });
-		expect(readSaved().get("eco")).toEqual({ type: "api_key", key: "dummy-eco-key" });
+		await expect(modelRegistry.getApiKeyForProvider("eco")).resolves.toBe(modelKey);
+		expect(readSaved().get(serviceId)).toEqual({ type: "api_key", key: "dummy-eco-search-key" });
 		expect(readSaved().get("serper")).toEqual(serper);
 
-		const logoutResult = flows.runLogout();
+		const logoutDone = defaultEditor.onSubmit!("/logout");
 		const savedSelector = panels[0] as OAuthSelectorComponent;
-		expect(stripAnsi(savedSelector.render(100).join("\n"))).toContain("You.com Eco (web search)");
-		savedSelector.handleInput("Eco");
+		const savedProviders = stripAnsi(savedSelector.render(100).join("\n"));
+		expect(savedProviders).toContain("Custom Eco Models");
+		expect(savedProviders).not.toContain("You.com Eco (web search)");
+		savedSelector.handleInput("\x1b[C");
+		const savedServices = stripAnsi(savedSelector.render(100).join("\n"));
+		expect(savedServices).toContain("You.com Eco (web search)");
+		expect(savedServices).not.toContain("Custom Eco Models");
+		savedSelector.handleInput("You.com Eco");
 		savedSelector.handleInput("\r");
-		await expect(logoutResult).resolves.toBe("eco");
-		expect(readSaved().get("eco")).toBeUndefined();
+		await logoutDone;
+		expect(readSaved().get(serviceId)).toBeUndefined();
+		expect(readSaved().get("eco")).toEqual({ type: "api_key", key: modelKey });
 		expect(readSaved().get("serper")).toEqual(serper);
 		expect(errorMessages).toEqual([]);
 	});
