@@ -1,10 +1,10 @@
 ---
 id: PAPI-88
 title: Verify native reasoning survives provider turn replay
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T16:14:00Z'
+updated_date: '2026-12-09T16:19:00Z'
 labels: []
 milestone: m-3
 dependencies: []
