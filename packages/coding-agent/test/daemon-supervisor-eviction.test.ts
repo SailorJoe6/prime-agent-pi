@@ -7,7 +7,13 @@ import { getSessionsDir } from "../src/config.js";
 import { type AgentCronJob, AgentCronJobStore, SESSION_SCHEDULED_JOBS_FILENAME } from "../src/core/cron-jobs.js";
 import { getSessionArtifactPathForFile, type SessionInfo } from "../src/core/session-manager.js";
 import { workerRosterEntryFromSummary } from "../src/modes/daemon/agent-roster.js";
-import { success } from "../src/modes/daemon/daemon-protocol.js";
+import type { DaemonHello } from "../src/modes/daemon/daemon-client.js";
+import {
+	DAEMON_PROTOCOL_INFO,
+	DAEMON_SCHEMA_REVISION,
+	type DaemonServerCapability,
+	success,
+} from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor, idleEvictionSweepIntervalMs } from "../src/modes/daemon/daemon-supervisor.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
@@ -37,6 +43,8 @@ interface WorkerFixture {
 	snapshotCache?: Map<string, unknown>;
 	stopRevision?: number;
 	client?: {
+		hello?: DaemonHello;
+		supportsServerCapability(capability: DaemonServerCapability): boolean;
 		request: ReturnType<typeof vi.fn>;
 		requestWorker: ReturnType<typeof vi.fn>;
 		close: ReturnType<typeof vi.fn>;
@@ -111,7 +119,10 @@ function makeSummary(id: string, now: number, overrides: Partial<SessionSummary>
 }
 
 function makeWorker(id: string, summaries: SessionSummary[]): WorkerFixture {
-	const client = {
+	const client: NonNullable<WorkerFixture["client"]> = {
+		supportsServerCapability(capability) {
+			return this.hello?.serverCapabilities.includes(capability) === true;
+		},
 		request: vi.fn(async () => success(undefined, "list", { sessions: summaries })),
 		requestWorker: vi.fn(),
 		close: vi.fn(),
@@ -513,6 +524,74 @@ describe("daemon supervisor whole-tree eviction", () => {
 			}),
 		).rejects.toThrow('Ambiguous session selector "target"');
 		expect(supervisor.createOrReuseWorker).not.toHaveBeenCalled();
+	});
+});
+
+describe.each([
+	{ route: "ordinary", fromActiveSessionId: undefined, workerCommand: "send_message" },
+	{ route: "--from", fromActiveSessionId: "source-active", workerCommand: "worker_deliver_message" },
+] as const)("PAPI-190 supervisor send via $route", ({ fromActiveSessionId, workerCommand }) => {
+	it.each([
+		{ scenario: "preserves follow-up", deliveryMode: "follow_up", capable: true },
+		{ scenario: "refuses follow-up before dispatch", deliveryMode: "follow_up", capable: false },
+		{ scenario: "dispatches legacy sends without a mode", deliveryMode: undefined, capable: false },
+	] as const)("$scenario", async ({ deliveryMode, capable }) => {
+		const now = Date.parse("2026-08-01T12:00:00.000Z");
+		const supervisor = makeSupervisor();
+		const target = makeWorker("target", [makeSummary("target-active", now, { sessionName: "Recipient" })]);
+		const targetClient = target.client!;
+		const hello: DaemonHello = {
+			type: "daemon_hello",
+			socketPath: supervisor.socketPath,
+			protocol: DAEMON_PROTOCOL_INFO,
+			schemaRevision: DAEMON_SCHEMA_REVISION,
+			clientId: "supervisor",
+			serverCapabilities: ["send_follow_up"],
+		};
+		targetClient.hello = { ...hello, serverCapabilities: capable ? hello.serverCapabilities : [] };
+		const source = makeWorker("source", [makeSummary("source-active", now)]);
+		source.client!.hello = hello;
+		supervisor.workers.set("source", source);
+		supervisor.workers.set("target", target);
+		seedSupervisorRoster(supervisor, source, target);
+		const dispatch = fromActiveSessionId ? targetClient.requestWorker : targetClient.request;
+		const other = fromActiveSessionId ? targetClient.request : targetClient.requestWorker;
+		dispatch.mockResolvedValue({
+			type: "response",
+			command: workerCommand,
+			success: true,
+			data: { deliveryStatus: "delivered" },
+		});
+
+		const response = supervisor.handleCommand(
+			{ id: "sender", attachedActiveSessionIds: new Set<string>() },
+			{
+				id: "send-1",
+				type: "send_message",
+				targetActiveSessionId: "Recipient",
+				message: "continue",
+				...(fromActiveSessionId ? { fromActiveSessionId } : {}),
+				...(deliveryMode ? { deliveryMode } : {}),
+			},
+		);
+
+		if (deliveryMode && !capable) {
+			await expect(response).rejects.toThrow(/follow-up/i);
+			expect(dispatch).not.toHaveBeenCalled();
+		} else {
+			await expect(response).resolves.toMatchObject({ id: "send-1", success: true, command: "send_message" });
+			expect(dispatch).toHaveBeenCalledOnce();
+			const [command] = dispatch.mock.calls[0]!;
+			expect(command).toMatchObject({
+				type: workerCommand,
+				targetActiveSessionId: "target-active",
+				message: "continue",
+				...(fromActiveSessionId ? { sender: { activeSessionId: fromActiveSessionId } } : {}),
+			});
+			if (deliveryMode) expect(command).toHaveProperty("deliveryMode", deliveryMode);
+			else expect(command).not.toHaveProperty("deliveryMode");
+		}
+		expect(other).not.toHaveBeenCalled();
 	});
 });
 
