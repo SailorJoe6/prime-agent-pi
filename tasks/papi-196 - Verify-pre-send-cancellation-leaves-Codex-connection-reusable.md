@@ -1,10 +1,10 @@
 ---
 id: PAPI-196
 title: Verify pre-send cancellation leaves Codex connection reusable
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T14:56:00Z'
+updated_date: '2026-12-09T14:57:00Z'
 labels: []
 milestone: m-3
 dependencies: []
