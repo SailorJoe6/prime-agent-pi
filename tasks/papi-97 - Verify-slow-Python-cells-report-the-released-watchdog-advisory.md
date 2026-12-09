@@ -1,10 +1,10 @@
 ---
 id: PAPI-97
 title: Verify slow Python cells report the released watchdog advisory
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:11:00Z'
-updated_date: '2026-12-09T19:37:00Z'
+updated_date: '2026-12-09T19:42:00Z'
 labels: []
 milestone: m-2
 dependencies: []
