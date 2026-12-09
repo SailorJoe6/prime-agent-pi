@@ -1808,14 +1808,11 @@ export class ModelRegistry {
 					this.models = config.oauth.modifyModels(this.models, cred);
 				}
 			}
-		} else if (config.baseUrl || config.headers) {
-			this.models = this.models.map((m) => {
-				if (m.provider !== providerName) return m;
-				return {
-					...m,
-					baseUrl: config.baseUrl ?? m.baseUrl,
-				};
-			});
+		} else if (config.baseUrl) {
+			const baseUrl = config.baseUrl;
+			this.models = this.models.map((model) =>
+				model.provider === providerName && model.baseUrl !== baseUrl ? { ...model, baseUrl } : model,
+			);
 		}
 	}
 }

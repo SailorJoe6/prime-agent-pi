@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { getBundledModels } from "../src/core/bundled-model-catalog.js";
 import { ModelRegistry, type ProviderConfigInput } from "../src/core/model-registry.js";
+import { PRIME_INFERENCE_BASE_URL } from "../src/core/prime-inference-model-catalog.js";
 import { PROVIDER_MODEL_CATALOG_URL } from "../src/core/provider-model-catalog.js";
 
 describe("ModelRegistry", () => {
@@ -450,6 +451,38 @@ describe("ModelRegistry", () => {
 	});
 
 	describe("live Prime Inference models", () => {
+		test.each([
+			{ name: "headers only", baseUrl: undefined, serving: "hosted" },
+			{ name: "same endpoint", baseUrl: PRIME_INFERENCE_BASE_URL, serving: "hosted" },
+			{ name: "different endpoint", baseUrl: "https://custom.example/v1", serving: undefined },
+		])(
+			"PAPI-42: keeps the serving label tied to the actual route after $name registration",
+			async ({ baseUrl, serving }) => {
+				vi.stubEnv("PI_OFFLINE", "1");
+				const entries = getBundledModels()
+					.filter((model) => model.provider === "prime-inference")
+					.map((model) => ({
+						id: model.id,
+						serving: "hosted",
+						pricing: { input_usd_per_mtok: 1, output_usd_per_mtok: 2 },
+					}));
+				const id = entries[0]!.id;
+				mkdirSync(join(tempDir, "models"), { recursive: true });
+				writeFileSync(
+					join(tempDir, "models", "prime-inference-models-cache.json"),
+					JSON.stringify({ data: entries }),
+				);
+				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+				expect((await registry.refreshModelCatalog(true)).primeServing?.[id]).toBe("hosted");
+				registry.registerProvider("prime-inference", { baseUrl, headers: { "X-Request-Source": "offline-test" } });
+				const catalog = await registry.refreshModelCatalog(true);
+				expect(
+					catalog.models.find((model) => model.provider === "prime-inference" && model.id === id)?.baseUrl,
+				).toBe(baseUrl ?? PRIME_INFERENCE_BASE_URL);
+				expect(catalog.primeServing?.[id]).toBe(serving);
+			},
+		);
+
 		test("loads the cache without replacing external providers and applies local overrides", () => {
 			const bundled = getModels("prime-inference") as Model<"openai-completions">[];
 			const catalogEntries = bundled.map((model) => ({
@@ -1370,6 +1403,7 @@ describe("subagent Prime Inference discovery", () => {
 						: new Response("not found", { status: 404 }),
 				),
 			);
+			vi.stubEnv("PI_OFFLINE", "0"); // The fetch above is fully mocked.
 			expect(
 				(await registry.getExecutableModels()).some(
 					(model) => model.provider === "prime-inference" && model.id === "test/new-public-model",
@@ -1377,6 +1411,7 @@ describe("subagent Prime Inference discovery", () => {
 			).toBe(true);
 		} finally {
 			vi.unstubAllGlobals();
+			vi.unstubAllEnvs();
 			rmSync(directory, { recursive: true, force: true });
 		}
 	});
