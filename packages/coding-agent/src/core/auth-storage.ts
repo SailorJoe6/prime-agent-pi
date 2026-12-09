@@ -695,10 +695,11 @@ export class AuthStorage {
 		return data as AuthStorageData;
 	}
 
-	private updatePassiveAuthData(data: Readonly<AuthStorageData>): void {
+	private updatePassiveAuthData(data: Readonly<AuthStorageData>, reselectProviders?: readonly string[]): void {
 		// Keep the session's view separate from the locked document used for writes.
 		const sessionData = { ...data };
 		for (const provider of this.requestOAuthProviders) {
+			if (reselectProviders?.includes(provider)) continue;
 			const selected = this.data[provider];
 			if (selected?.type !== "oauth") continue;
 			const current = data[provider];
@@ -708,7 +709,7 @@ export class AuthStorage {
 	}
 
 	/** Reload credentials from storage. Catalog reads do not reselect request accounts. */
-	reload(options?: { passive?: boolean }): void {
+	reload(options?: { passive?: boolean; reselectProviders?: readonly string[] }): void {
 		let content: string | undefined;
 		try {
 			this.storage.withLock((current) => {
@@ -716,7 +717,7 @@ export class AuthStorage {
 				return { result: undefined };
 			});
 			const data = this.parseStorageData(content);
-			if (options?.passive) this.updatePassiveAuthData(data);
+			if (options?.passive) this.updatePassiveAuthData(data, options.reselectProviders);
 			else this.data = data;
 			this.loadError = null;
 		} catch (error) {
@@ -842,7 +843,7 @@ export class AuthStorage {
 		// Post-success only: refresh the cache from disk under the same lock
 		// discipline so no stale entry survives the move.
 		if (outcome.status === "moved") {
-			this.reload();
+			this.reload({ passive: true, reselectProviders: [stagedProvider, provider] });
 		}
 		return outcome;
 	}
@@ -951,7 +952,7 @@ export class AuthStorage {
 		});
 		// Post-success only: refresh the cache under the same lock discipline.
 		if (outcome.status === "replaced") {
-			this.reload();
+			this.reload({ passive: true, reselectProviders: [stagedProvider, provider] });
 		}
 		return outcome;
 	}
