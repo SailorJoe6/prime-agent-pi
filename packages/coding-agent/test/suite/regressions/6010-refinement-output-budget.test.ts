@@ -94,7 +94,7 @@ describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap
 		const harness = await createHarness({ models: [{ id: "diagnostic-model", reasoning: true, maxTokens: 65_536 }] });
 		harnesses.push(harness);
 		const model = harness.getModel();
-		const providerError = "HTTP 400: unsupported response format";
+		const providerBodyMarker = "PAPI191_INERT_PROVIDER_BODY_MARKER";
 		const requestedCaps: Array<number | undefined> = [];
 		const usages: Usage[] = [];
 		harness.setResponses([
@@ -102,7 +102,7 @@ describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap
 				requestedCaps.push(options?.maxTokens);
 				const response = fauxAssistantMessage(
 					stopReason === "stop" ? '{"broken": invalid}' : JSON.stringify(expected),
-					{ stopReason, errorMessage: stopReason === "error" ? providerError : undefined },
+					{ stopReason, errorMessage: stopReason === "error" ? providerBodyMarker : undefined },
 				);
 				return stopReason === "error"
 					? {
@@ -129,13 +129,20 @@ describe.each(paths)("PAPI-191 $kind completion diagnostics", ({ kind, formerCap
 		expect(failure).toBeInstanceOf(Error);
 		const message = (failure as Error).message;
 		if (stopReason === "error") {
-			expect(message).toContain(providerError);
+			expect.soft(message).not.toContain(providerBodyMarker);
+			expect.soft(message).toMatch(/invalid[ _-]request/i);
+			expect.soft(message).toMatch(/\b400\b/);
+			expect
+				.soft(message)
+				.toMatch(/\b(?:check|choose|select|switch|try|verify)\b.*\b(?:model|provider|settings|configuration)\b/i);
 			expect(message).not.toMatch(/output budget|valid JSON/i);
 		} else if (stopReason === "length") {
-			expect.soft(message).toMatch(/output budget/i);
+			expect.soft(message).toMatch(/length|output (?:budget|limit)/i);
 			expect.soft(message).toContain(model.provider);
 			expect.soft(message).toContain(model.id);
-			expect.soft(message.replace(/(?<=\d),(?=\d)/gu, "")).toMatch(new RegExp(`\\b${requestedCaps[0]}\\b`));
+			expect
+				.soft(message.replace(/(?<=\d),(?=\d)/gu, ""))
+				.toMatch(new RegExp(`requested[^.;]*\\b${requestedCaps[0]}\\b`, "i"));
 		} else {
 			expect(message).toMatch(/valid JSON/i);
 			expect(message).not.toMatch(/output budget/i);
@@ -311,7 +318,7 @@ describe.each(paths)("$kind shared reasoning and JSON budget", ({ kind, formerCa
 	});
 
 	it.each([0, 8])(
-		"reports exhaustion at the model limit with %i JSON tokens without retrying",
+		"reports a length stop at the model limit with %i JSON tokens without retrying",
 		async (visibleTokens) => {
 			const harness = await createHarness({
 				models: [{ id: "exhausted-budget", reasoning: true, maxTokens: 2_048 }],
@@ -320,7 +327,7 @@ describe.each(paths)("$kind shared reasoning and JSON budget", ({ kind, formerCa
 			const requests: SimpleStreamOptions[] = [];
 			harness.setResponses([budgetedResponse(JSON.stringify(expected), 2_048 - visibleTokens, requests)]);
 
-			await expect(requestRefinement(harness, kind)).rejects.toThrow("output budget was exhausted");
+			await expect(requestRefinement(harness, kind)).rejects.toThrow(/length|output (?:budget|limit)/i);
 			expect(requests[0].maxTokens).toBe(2_048);
 			expect(harness.faux.state.callCount).toBe(1);
 		},
