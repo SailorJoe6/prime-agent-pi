@@ -150,6 +150,32 @@ describe("AgentSession autonomous mode", () => {
 		expect(harness.session.getAutonomousStatus()).toMatchObject({ turnsUsed, continuationsUsed: 0 });
 	});
 
+	it("counts both billed final-answer attempts in autonomous totals (PAPI-193)", async () => {
+		const harness = await createHarness({ autonomous: { enabled: true, maxTurns: 1 } });
+		harnesses.push(harness);
+		harness.setResponses([
+			fauxAssistantMessage("An unfinished answer", { stopReason: "length" }),
+			fauxAssistantMessage("Forty-two."),
+		]);
+
+		await harness.session.prompt("Give a final answer.");
+
+		const attempts = harness.eventsOfType("message_end").flatMap(({ message }) => {
+			if (message.role !== "assistant") return [];
+			const { input, output, cacheWrite } = message.usage;
+			return [input + output + cacheWrite];
+		});
+		expect(attempts).toEqual([expect.any(Number), expect.any(Number)]);
+		expect(attempts[0]).toBeGreaterThan(0);
+		expect(attempts[1]).toBeGreaterThan(0);
+		expect(getAssistantTexts(harness).at(-1)).toBe("Forty-two.");
+		expect(harness.session.getAutonomousStatus()).toMatchObject({
+			turnsUsed: 2,
+			continuationsUsed: 0,
+			tokensUsed: attempts.reduce((total, bill) => total + bill, 0),
+		});
+	});
+
 	it("does not count cache-read tokens against the autonomous token budget", async () => {
 		const state = createAutonomousRuntimeState({ enabled: true, maxTokens: 10 });
 

@@ -205,6 +205,44 @@ describe("AgentSession goals", () => {
 		return harness;
 	}
 
+	it("counts both billed final-answer attempts against the goal budget (PAPI-193)", async () => {
+		const harness = await createGoalHarness();
+		const stream = harness.session.agent.streamFn;
+		const bills = [8, 12, 4];
+		let calls = 0;
+		harness.session.agent.streamFn = (model, context, options) => {
+			const bill = bills[calls++];
+			const outer = createAssistantMessageEventStream();
+			void (async () => {
+				for await (const event of await stream(model, context, options)) {
+					if (event.type === "done" && bill !== undefined) {
+						event.message.usage = assistantWithUsage(event.message, {
+							input: 1,
+							output: bill - 1,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: bill,
+						}).usage;
+					}
+					outer.push(event);
+				}
+			})();
+			return outer;
+		};
+		harness.setResponses([
+			fauxAssistantMessage("An unfinished answer", { stopReason: "length" }),
+			fauxAssistantMessage("Forty-two."),
+			fauxAssistantMessage("Budget noted."),
+		]);
+
+		await harness.session.prompt("/goal --budget 10 give a final answer");
+		await harness.session.waitForIdle();
+
+		expect(getAssistantTexts(harness)).toContain("Forty-two.");
+		// The retry crosses the goal budget; any subsequent budget acknowledgement is not goal spend.
+		expect(harness.session.goalState).toMatchObject({ status: "budget_limited", tokensUsed: 20 });
+	});
+
 	it("keeps continuing until the model completes the goal through ipython", async () => {
 		const harness = await createGoalHarness();
 		harness.setResponses([
