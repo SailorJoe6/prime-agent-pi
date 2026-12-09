@@ -1,10 +1,10 @@
 ---
 id: PAPI-56
 title: Use updated credentials on the next request to the same route
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-22T22:19:00Z'
-updated_date: '2026-12-09T06:37:00Z'
+updated_date: '2026-12-09T07:30:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -28,8 +28,8 @@ v0.10.3 live renewal is distinct from v0.10.4 retry after rejection. Observe new
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Replace a synthetic unexpired credential for the selected account between two captured requests. Only the second request uses the new fixture revision.
-- [ ] #2 Updating an unrelated account leaves the session’s requests unchanged. No live login, cross-account fallback or rejection retry is required.
+- [x] #1 Replace a synthetic unexpired credential for the selected account between two captured requests. Only the second request uses the new fixture revision.
+- [x] #2 Updating an unrelated account leaves the session’s requests unchanged. No live login, cross-account fallback or rejection retry is required.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -39,3 +39,11 @@ v0.10.3 live renewal is distinct from v0.10.4 retry after rejection. Observe new
 2. Refresh the relevant persisted credential view at the existing request-auth boundary (`createAgentSession` stream → `ModelRegistry.getApiKeyAndHeaders` → `AuthStorage`). Released v0.10.3 resolves live auth once per provider call before dispatch; Pi already resolves per call but can read cached `AuthStorage.data` for unexpired credentials. Prefer a small backend-aware read before resolving the key and related headers; do not rebuild the session or catalog, add synchronous lock waits to streaming, or change provider/source precedence. Preserve last-good read behavior and the existing lock/recheck/write path for expired OAuth credentials. Do not add rejection retry or implicit fallback.
 3. Run the modified regression and auth/registry suites offline, checking expiry coordination with mocks and explicit ordering where needed. Run `npm run check` and add a coding-agent changelog fragment. Do not use a live login, real credentials, or network provider calls.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Source-only integration verified on remote main `c2b5580dbcd9809ca454ff1764968416f44e7121`. The publication-skip marker preserves reviewed tree `3723bd7a19146918ae2f48f3203f935772039b7a` from `65c0bf196a16b40cb4be7a34679e43615426c998`. Independent Astra review found no remaining material issue. Mocked requests demonstrated same-account renewal on the same route, with unrelated updates leaving the selected account unchanged. Unknown grants are not silently adopted. The optional schema-42 daemon capability carries only an explicit provider reload request, not credentials; protocol 7 and startup requirements are unchanged.
+
+Final auth/MCP delta: 91/91 affected offline tests and npm run check passed. Prior passive-state repair: 214/214 affected offline tests and check passed. At the earlier wire checkpoint, matched offline daemon runs passed 133/133 on base and 134/134 on candidate; an earlier candidate run passed 132/134, and the cause of its two failures was not isolated. The reviewer inspected source without rerunning tests. No live OAuth, end-to-end MCP login, release, activation, or cleanup was performed.
+<!-- SECTION:NOTES:END -->
