@@ -1,10 +1,10 @@
 ---
 id: PAPI-88
 title: Verify native reasoning survives provider turn replay
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T17:17:00Z'
+updated_date: '2026-12-09T17:38:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -38,9 +38,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Offline stream→stored assistant→next-request fixtures cover Responses encrypted reasoning and signed/redacted/reasoning-only blocks on the analogous supported adapters.
-- [ ] #2 Distinct Bedrock signatures under one content index remain separate and replayable in the emitted next-request representation.
-- [ ] #3 Record safe or faulty dispositions by concrete fixture; specify only observed independent repairs without a provider rewrite or changing provider selection.
+- [x] #1 Offline stream→stored assistant→next-request fixtures cover Responses encrypted reasoning and signed/redacted/reasoning-only blocks on the analogous supported adapters.
+- [x] #2 Distinct Bedrock signatures under one content index remain separate and replayable in the emitted next-request representation.
+- [x] #3 Record safe or faulty dispositions by concrete fixture; specify only observed independent repairs without a provider rewrite or changing provider selection.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -69,3 +69,9 @@ Superseding clarification: normal Responses item-done encryption (#3976) replaye
 
 Root review of 5949f39f0 found no material Anthropic or Bedrock defect. Gemini and Vertex merged a signed empty thought with an unsigned SDK sibling in the same event and transferred the signature to the sibling. Root authorized a bounded revision of the three Google source files and both adapters’ stored-JSON and next-request regressions. The Chat fixture now enables thinking with the existing high reasoning option and asserts that on the first request; no new Chat production defect or change. Provisional local candidate b6f1922cfd7232f8a2202e767d9eba684f0c4115: both Google regressions failed before the revision; 284 offline tests passed on each of seeds 88 and 4012 after it, and full checks passed. Candidate awaits Root review; no integration or completion authorized.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Merged reviewed source b6f1922cfd7232f8a2202e767d9eba684f0c4115 (tree 1a2d7089f70b5bfb877f30624fc7fb440519bd75). Offline fixtures exercised real adapter stream → persisted and reopened assistant JSONL → same-route next request at the SDK or serialized HTTP boundary. Covered signed-empty Anthropic/Bedrock, same-index ordered Bedrock blocks and opaque redacted bytes, Google/Vertex signed parts and unsigned continuations, configured DeepSeek reasoning-only replay, and the unchanged Responses item-done encryption control. 284 tests passed on each of shuffle seeds 88 and 4012; full check and test policy passed; preserved red controls and independent reviews. This proves offline adapter behavior, not live service acceptance or release parity. No release or activation. Owned direct-worktree cleanup follows verified task publication.
+<!-- SECTION:FINAL_SUMMARY:END -->
