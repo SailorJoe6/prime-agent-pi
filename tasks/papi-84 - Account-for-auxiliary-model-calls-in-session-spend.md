@@ -1,10 +1,10 @@
 ---
 id: PAPI-84
 title: Account for auxiliary model calls in session spend
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T11:15:00Z'
+updated_date: '2026-12-09T11:16:00Z'
 labels: []
 milestone: m-3
 dependencies: []
