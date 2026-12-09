@@ -31,9 +31,11 @@ import {
 	HARNESS_DIGEST_CUSTOM_TYPE,
 } from "./messages.js";
 import {
+	AUXILIARY_USAGE_CUSTOM_TYPE,
 	addAssistantUsage,
 	cloneUsage,
 	emptyUsage,
+	readAuxiliaryUsage,
 	type SessionUsageSummary,
 	sessionUsageSummaryFrom,
 	subtractAssistantUsage,
@@ -1597,6 +1599,9 @@ function foldSessionScanLine(acc: SessionScanAccumulator, lineBuffer: Buffer): v
 	if (entry.type === "compaction" || entry.type === "branch_summary") {
 		const summarizationUsage = (entry as CompactionEntry | BranchSummaryEntry).usage;
 		if (summarizationUsage) addAssistantUsage(acc.summarizationUsage, summarizationUsage);
+	} else if (entry.type === "custom" && (entry as CustomEntry).customType === AUXILIARY_USAGE_CUSTOM_TYPE) {
+		const usage = readAuxiliaryUsage((entry as CustomEntry).data);
+		if (usage) addAssistantUsage(acc.summarizationUsage, usage);
 	}
 	if (!acc.header) {
 		if (entry.type !== "session" || !isSafeSessionId(entry.id)) {
@@ -2025,7 +2030,10 @@ export class SessionManager {
 	_persist(entry: SessionEntry): void {
 		if (!this.persist || !this.sessionFile) return;
 
-		const shouldPersistWithoutAssistant = entry.type === "session_state" || entry.type === "session_info";
+		const shouldPersistWithoutAssistant =
+			entry.type === "session_state" ||
+			entry.type === "session_info" ||
+			(entry.type === "custom" && entry.customType === AUXILIARY_USAGE_CUSTOM_TYPE);
 		if (!this.hasAssistantEntry && !shouldPersistWithoutAssistant) {
 			this.flushed = false;
 			return;

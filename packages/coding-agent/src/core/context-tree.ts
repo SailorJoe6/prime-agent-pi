@@ -6,7 +6,14 @@ import { calculateContextTokens, estimateContextTokens } from "./compaction/inde
 import type { ContextUsage } from "./extensions/index.js";
 import { canonicalSessionPath } from "./session-lease.js";
 import { buildSessionContext, type FileEntry, loadEntriesFromBuffer, type SessionEntry } from "./session-manager.js";
-import { addAssistantUsage, cloneUsage, emptyUsage, subtractAssistantUsage } from "./usage.js";
+import {
+	AUXILIARY_USAGE_CUSTOM_TYPE,
+	addAssistantUsage,
+	cloneUsage,
+	emptyUsage,
+	readAuxiliaryUsage,
+	subtractAssistantUsage,
+} from "./usage.js";
 
 /** Resolves a model's context window so disk-only nodes can report utilization. */
 export type ContextWindowResolver = (provider: string, modelId: string) => number | undefined;
@@ -185,6 +192,9 @@ export function computeOwnAndTotalUsage(
 			addAssistantUsage(totalUsage, entry.message.usage);
 		} else if ((entry.type === "compaction" || entry.type === "branch_summary") && entry.usage) {
 			addAssistantUsage(totalUsage, entry.usage);
+		} else if (entry.type === "custom" && entry.customType === AUXILIARY_USAGE_CUSTOM_TYPE) {
+			const usage = readAuxiliaryUsage(entry.data);
+			if (usage) addAssistantUsage(totalUsage, usage);
 		}
 	}
 	const ownUsage = cloneUsage(totalUsage);

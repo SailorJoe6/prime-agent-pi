@@ -119,6 +119,7 @@ import {
 	generateBranchSummary,
 	hasCompactionProgress,
 	prepareCompaction,
+	type SummarySlice,
 	serializeConversation,
 	shouldCompact,
 } from "./compaction/index.js";
@@ -380,6 +381,8 @@ import { createAllToolDefinitions } from "./tools/index.js";
 import { buildRlmBootstrapCode, IpythonKernelProvisioner, type UnavailablePythonSkills } from "./tools/ipython.js";
 import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.js";
 import {
+	AUXILIARY_USAGE_CUSTOM_TYPE,
+	type AuxiliaryUsageSource,
 	addAssistantUsage,
 	cloneUsage,
 	emptyUsage,
@@ -1623,6 +1626,7 @@ export class AgentSession {
 	private _pendingNextTurnMessages: CustomMessage[] = [];
 
 	private _goalState: GoalState = emptyGoalState();
+	private _pendingAuxiliaryGoalTokens = 0;
 	private _goalAccountingStartedAt: number | undefined = undefined;
 	private _goalContinuationAwaitsRlmWork = false;
 	private _goalAccountedAssistantMessages = new WeakSet<AssistantMessage>();
@@ -2354,6 +2358,7 @@ export class AgentSession {
 			};
 		} else {
 			this._goalState = reloaded;
+			this._pendingAuxiliaryGoalTokens = 0;
 		}
 		this._goalAccountingStartedAt = this._goalState.status === "active" ? Date.now() : undefined;
 		this._emitGoalUpdate();
@@ -2383,6 +2388,9 @@ export class AgentSession {
 			...next,
 			updatedAt: Date.now(),
 		});
+		if (normalized.goalId !== this._goalState.goalId || normalized.status !== "active") {
+			this._pendingAuxiliaryGoalTokens = 0;
+		}
 		this._goalState = normalized;
 		if (normalized.status === "active") {
 			this._goalAccountingStartedAt ??= Date.now();
@@ -2547,6 +2555,7 @@ export class AgentSession {
 		const goal = this._goalWithAccountedWallClock();
 		this._setGoalState({
 			...goal,
+			tokensUsed: goal.tokensUsed + this._pendingAuxiliaryGoalTokens,
 			active: false,
 			status: "paused",
 			lastReason: reason,
@@ -3313,7 +3322,8 @@ export class AgentSession {
 			return false;
 		}
 		this._goalAccountedAssistantMessages.add(message);
-		const tokenDelta = goalTokenDeltaForUsage(message.usage);
+		const tokenDelta = goalTokenDeltaForUsage(message.usage) + this._pendingAuxiliaryGoalTokens;
+		this._pendingAuxiliaryGoalTokens = 0;
 		const goal = this._goalWithAccountedWallClock();
 		const nextGoal: GoalState = {
 			...goal,
@@ -9034,6 +9044,7 @@ export class AgentSession {
 		let compactionRecorded = false;
 		const uncommittedSlices: string[] = [];
 		let compactionSettled = false;
+		const uncommittedUsage: Usage[] = [];
 		let summary: string;
 		let firstKeptEntryId: string;
 		let tokensBefore: number;
@@ -9090,15 +9101,21 @@ export class AgentSession {
 				// that succeeds on the wire stays uncommitted until the compaction itself
 				// commits: a racing sibling's failure (or an abort) must leave no committed
 				// summary request for the next turn's continuation edge to attach to.
-				const summaryCall = async <T>(
+				const summaryCall = async <T extends SummarySlice>(
 					call: (callHeaders: Record<string, string> | undefined) => Promise<T>,
 				): Promise<T> => {
 					const requestId = this._semanticEdges.startCompactionRequest(semanticCompaction.compactionId);
-					if (requestId === undefined) {
-						return call(summarization.headers);
-					}
 					try {
-						const result = await call({ ...summarization.headers, ...modelRequestHeaders(requestId) });
+						const result = await call(
+							requestId === undefined
+								? summarization.headers
+								: { ...summarization.headers, ...modelRequestHeaders(requestId) },
+						);
+						if (result.usage) {
+							if (compactionSettled) this.recordAuxiliaryUsage("discarded_compaction", result.usage);
+							else uncommittedUsage.push(result.usage);
+						}
+						if (requestId === undefined) return result;
 						// A slice resolving after a sibling's rejection already settled the
 						// compaction would push into a drained list and stay in-flight forever.
 						if (compactionSettled) {
@@ -9108,7 +9125,7 @@ export class AgentSession {
 						}
 						return result;
 					} catch (error) {
-						this._semanticEdges.failRequest(requestId);
+						if (requestId !== undefined) this._semanticEdges.failRequest(requestId);
 						throw error;
 					}
 				};
@@ -9170,8 +9187,10 @@ export class AgentSession {
 					error instanceof Error && (error.name === "AbortError" || error.message === "Compaction cancelled");
 				this._semanticEdges.finishCompaction(semanticCompaction.compactionId, cancelled ? "cancelled" : "failed");
 			}
+			for (const slice of uncommittedUsage) this.recordAuxiliaryUsage("discarded_compaction", slice);
 			throw error;
 		}
+		for (const slice of uncommittedUsage) this._reportAuxiliaryUsage(slice);
 		const newEntries = this.sessionManager.getEntries();
 		this.agent.state.messages = this.sessionManager.buildSessionContext().messages;
 		this._mergeUnpersistedOutcomes(this.agent.state.messages);
@@ -9745,6 +9764,7 @@ export class AgentSession {
 			this.thinkingLevel,
 			providerRetryPolicy(this.settingsManager),
 			this.sessionId,
+			(usage) => this.recordAuxiliaryUsage("refinement_review", usage),
 		);
 	}
 
@@ -10173,6 +10193,7 @@ export class AgentSession {
 			signal,
 			this.thinkingLevel,
 			this.sessionId,
+			(usage) => this.recordAuxiliaryUsage("refinement", usage),
 		);
 		if (this._disposed || signal.aborted) {
 			throw new Error("Refinement cancelled because the session was disposed.");
@@ -15417,6 +15438,7 @@ export class AgentSession {
 					summaryUsage,
 				);
 				summaryEntry = this.sessionManager.getEntry(summaryId) as BranchSummaryEntry;
+				if (summaryUsage && !fromExtension) this._reportAuxiliaryUsage(summaryUsage);
 
 				if (label) {
 					this.sessionManager.appendLabelChange(summaryId, label);
@@ -15498,24 +15520,12 @@ export class AgentSession {
 		const assistantMessages = state.messages.filter((m) => m.role === "assistant").length;
 		const toolResults = state.messages.filter((m) => m.role === "toolResult").length;
 
-		let toolCalls = 0;
-		let totalInput = 0;
-		let totalOutput = 0;
-		let totalCacheRead = 0;
-		let totalCacheWrite = 0;
-		let totalCost = 0;
-
-		for (const message of state.messages) {
-			if (message.role === "assistant") {
-				const assistantMsg = message as AssistantMessage;
-				toolCalls += assistantMsg.content.filter((c) => c.type === "toolCall").length;
-				totalInput += assistantMsg.usage.input;
-				totalOutput += assistantMsg.usage.output;
-				totalCacheRead += assistantMsg.usage.cacheRead;
-				totalCacheWrite += assistantMsg.usage.cacheWrite;
-				totalCost += assistantMsg.usage.cost.total;
-			}
-		}
+		const toolCalls = state.messages.reduce(
+			(total, message) =>
+				total + (message.role === "assistant" ? message.content.filter((c) => c.type === "toolCall").length : 0),
+			0,
+		);
+		const { totalUsage } = computeOwnAndTotalUsage(this.sessionManager.getBranch(), []);
 
 		return {
 			sessionFile: this.sessionFile,
@@ -15526,13 +15536,13 @@ export class AgentSession {
 			toolResults,
 			totalMessages: state.messages.length,
 			tokens: {
-				input: totalInput,
-				output: totalOutput,
-				cacheRead: totalCacheRead,
-				cacheWrite: totalCacheWrite,
-				total: totalInput + totalOutput + totalCacheRead + totalCacheWrite,
+				input: totalUsage.input,
+				output: totalUsage.output,
+				cacheRead: totalUsage.cacheRead,
+				cacheWrite: totalUsage.cacheWrite,
+				total: totalUsage.input + totalUsage.output + totalUsage.cacheRead + totalUsage.cacheWrite,
 			},
-			cost: totalCost,
+			cost: totalUsage.cost.total,
 			contextUsage: this.getContextUsage(),
 		};
 	}
@@ -15597,6 +15607,33 @@ export class AgentSession {
 			const unindexedUsage = this._rlmUnindexedChildUsage.get(entry.message);
 			if (unindexedUsage) subtractAssistantUsage(ownUsage, unindexedUsage);
 		}
+	}
+
+	private readonly _modelUsageListeners = new Set<(usage: Usage) => void>();
+
+	subscribeModelUsage(listener: (usage: Usage) => void): () => void {
+		this._modelUsageListeners.add(listener);
+		return () => {
+			this._modelUsageListeners.delete(listener);
+		};
+	}
+
+	private _reportAuxiliaryUsage(usage: Usage): void {
+		if (!sessionUsageSummaryFrom(usage)) return;
+		if (this._goalState.status === "active") {
+			this._pendingAuxiliaryGoalTokens += goalTokenDeltaForUsage(usage);
+		}
+		for (const listener of this._modelUsageListeners) listener(usage);
+	}
+
+	/** Record model spend that has no corresponding conversation message. */
+	recordAuxiliaryUsage(source: AuxiliaryUsageSource, usage: Usage): void {
+		if (!sessionUsageSummaryFrom(usage)) return;
+		this.sessionManager.appendCustomEntryWithRollback(AUXILIARY_USAGE_CUSTOM_TYPE, {
+			source,
+			usage: cloneUsage(usage),
+		});
+		this._reportAuxiliaryUsage(usage);
 	}
 
 	private _ownUsageMemo?: { count: number; tailId: string | undefined; usage: SessionUsageSummary | undefined };

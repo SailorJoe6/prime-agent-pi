@@ -840,7 +840,7 @@ function buildTurnPrefixSummaryPrompt(conversationText: string): string {
  * @param customInstructions - Optional custom focus for the summary
  */
 /** Runs one summary wire call; hosts decorate each call with its own request identity. */
-export type SummaryCallRunner = <T>(
+export type SummaryCallRunner = <T extends SummarySlice>(
 	call: (callHeaders: Record<string, string> | undefined) => Promise<T>,
 ) => Promise<T>;
 

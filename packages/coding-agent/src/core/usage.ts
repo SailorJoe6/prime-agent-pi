@@ -1,5 +1,27 @@
 import type { Usage } from "@earendil-works/pi-ai";
 
+export const AUXILIARY_USAGE_CUSTOM_TYPE = "prime-agent.auxiliary-usage";
+export type AuxiliaryUsageSource = "side_question" | "refinement" | "refinement_review" | "discarded_compaction";
+
+export function readAuxiliaryUsage(value: unknown): Usage | undefined {
+	if (!value || typeof value !== "object" || !("usage" in value)) return undefined;
+	const usage = value.usage;
+	if (!usage || typeof usage !== "object" || !("cost" in usage)) return undefined;
+	const fields = ["input", "output", "cacheRead", "cacheWrite"] as const;
+	const cost = usage.cost;
+	const valid = (record: object, keys: readonly string[]) =>
+		keys.every((key) => {
+			const field = (record as Record<string, unknown>)[key];
+			return typeof field === "number" && Number.isFinite(field) && field >= 0;
+		});
+	return cost &&
+		typeof cost === "object" &&
+		valid(cost, [...fields, "total"]) &&
+		valid(usage, [...fields, "totalTokens"])
+		? (usage as Usage)
+		: undefined;
+}
+
 export interface SessionUsageSummary {
 	inputTokens: number;
 	outputTokens: number;
