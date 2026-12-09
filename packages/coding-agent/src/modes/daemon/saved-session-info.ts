@@ -36,6 +36,11 @@ export function deserializeSavedSessionInfo(session: DaemonSavedSessionInfo): Ag
 		parentSessionPath: session.parentSessionPath,
 		rosterParentSessionPath: session.rosterParentSessionPath,
 		rlmDepth: session.rlmDepth,
+		...(typeof session.storedFactorySpecs === "number" &&
+		Number.isSafeInteger(session.storedFactorySpecs) &&
+		session.storedFactorySpecs >= 0
+			? { storedFactorySpecs: session.storedFactorySpecs }
+			: {}),
 		created: new Date(session.created),
 		modified: new Date(session.modified),
 		messageCount: session.messageCount,

@@ -1191,9 +1191,11 @@ async def _handle_list_names(req: dict[str, Any], ns: dict[str, Any]) -> None:
     _send({"event": "done", "id": req["id"], "status": "ok", "names": _list_names(ns)})
 
 
-def _inspect_factory_runs(rid: str) -> None:
+def _inspect_factory_runs(rid: str, include_recent: bool) -> None:
     try:
-        reply = {"event": "done", "id": rid, "status": "ok", "runs": rlm.factory._runs.live_graphs()}
+        factory = rlm.factory._runs
+        runs = factory.graphs(compact=True)["runs"] if include_recent else factory.live_graphs()
+        reply = {"event": "done", "id": rid, "status": "ok", "runs": runs}
         _check_payload("factory_runs", reply)
     except Exception as exc:
         _send(_error_event(rid, exc))
@@ -1326,7 +1328,7 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
         return
     if rtype == "factory_runs":
         # Inspect on the owning loop, without waiting behind a cell watching a run.
-        _loop.call_soon_threadsafe(_inspect_factory_runs, req["id"])
+        _loop.call_soon_threadsafe(_inspect_factory_runs, req["id"], req.get("include_recent") is True)
         return
     if rtype == "factory_action":
         # A cell may be watching this run; an action must not queue behind it.
@@ -1476,7 +1478,7 @@ def main() -> None:
     sys.modules["__main__"] = user_module
 
     _send({"event": "ready", "protocol": PROTOCOL_VERSION, "python": platform.python_version(),
-           "capabilities": ["factory_runs", "factory_action"]})
+           "capabilities": ["factory_runs", "factory_action", "factory_recent_runs"]})
 
     # The event-loop stack (asyncio plus its ssl, concurrent.futures, and
     # logging imports) is the heaviest part of this module's boot chain; load

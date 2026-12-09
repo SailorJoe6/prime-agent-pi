@@ -105,6 +105,7 @@ import {
 	type DaemonResponse,
 	type DaemonServerCapability,
 	type DaemonUpdateRestartManifest,
+	FACTORY_RECENT_RUNS_COMMAND,
 	failure,
 	getDaemonCommandCompatibilities,
 	isDaemonCommandEnvelope,
@@ -184,7 +185,7 @@ import {
 	withPassiveRlmDescendantInfos,
 } from "./rlm-ledger.js";
 import { serializeSavedSessionInfo } from "./saved-session-info.js";
-import { savedSessionPage } from "./saved-session-page.js";
+import { projectSavedFactorySpecs, savedSessionPage } from "./saved-session-page.js";
 import { resolveRosterCreateScope } from "./scoped-session-create.js";
 import { SNAPSHOT_TARGET_CHUNK_BYTES, SnapshotTranscriptCache } from "./snapshot-transcript-cache.js";
 import { WorkerRecoveryJournal } from "./worker-recovery-journal.js";
@@ -2413,13 +2414,20 @@ export class DaemonSupervisor {
 				// Use the resident worker only. The general forwarding path may recover or start a worker.
 				const workerClient = this.requireAvailableWorkerClient(worker);
 				const hello = workerClient.hello;
+				const request =
+					command.type === "read_factory_runs" &&
+					command.includeRecent &&
+					hello &&
+					!meetsDaemonCommandCompatibility(hello, FACTORY_RECENT_RUNS_COMMAND)
+						? ({ id: command.id, type: command.type, activeSessionId: command.activeSessionId } as const)
+						: command;
 				if (
 					!hello ||
-					!getDaemonCommandCompatibilities(command).every((req) => meetsDaemonCommandCompatibility(hello, req))
+					!getDaemonCommandCompatibilities(request).every((req) => meetsDaemonCommandCompatibility(hello, req))
 				) {
 					return success(command.id, command.type, { status: "unsupported" });
 				}
-				const response = await workerClient.request(withoutCommandId(command), WORKER_REQUEST_TIMEOUT_MS);
+				const response = await workerClient.request(withoutCommandId(request), WORKER_REQUEST_TIMEOUT_MS);
 				return responseWithId(response, command.id);
 			}
 			case "list_saved_sessions":
@@ -3320,8 +3328,14 @@ export class DaemonSupervisor {
 			log: (message) => this.log(message),
 		});
 		const shellCatalogId = this.approveShellCatalog(client, sessionDir);
-		if (command.type === "list_saved_sessions_page")
-			return success(command.id, command.type, { ...savedSessionPage(sessions, command), shellCatalogId });
+		if (command.type === "list_saved_sessions_page") {
+			const page = savedSessionPage(sessions, command);
+			const enriched = await projectSavedFactorySpecs(
+				page,
+				command.includeFactorySpecs === true && this.settingsManager.getFactoryEnabled(),
+			);
+			return success(command.id, command.type, { ...enriched, shellCatalogId });
+		}
 		return success(command.id, "list_saved_sessions", {
 			sessions: sessions.map(serializeSavedSessionInfo),
 			shellCatalogId,

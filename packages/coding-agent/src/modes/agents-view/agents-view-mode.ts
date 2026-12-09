@@ -2960,6 +2960,7 @@ export class AgentsViewMode implements Component, Focusable {
 					"all",
 					{
 						offset,
+						includeFactorySpecs: true,
 						limit: SAVED_SESSION_PAGE_SIZE,
 						query,
 						anchors,
@@ -3054,6 +3055,7 @@ export class AgentsViewMode implements Component, Focusable {
 					limit: SAVED_SESSION_PAGE_SIZE,
 					scopeSessionId: sessionId,
 					anchors: [sessionId],
+					includeFactorySpecs: true,
 				},
 			);
 			if (generation !== this.savedCatalogGeneration || this.stopped) return;
@@ -3491,7 +3493,12 @@ export class AgentsViewMode implements Component, Focusable {
 					? row.statusLabel
 					: undefined;
 		const shellCount = this.shellStore?.snapshot().projection.runningByOwner.get(row.summary.sessionId) ?? 0;
-		const factory = formatFactoryActivity(this.factoryActivity?.get(row.summary.activeSessionId));
+		const storedSpecs = row.record?.saved?.storedFactorySpecs;
+		const factory = row.summary.activeSessionId
+			? formatFactoryActivity(this.factoryActivity?.get(row.summary.activeSessionId))
+			: storedSpecs
+				? `${storedSpecs} ${storedSpecs === 1 ? "factory" : "factories"}`
+				: undefined;
 		const activity = [shellCount > 0 ? `${shellCount} shells` : undefined, factory, status, row.summary.summary]
 			.filter(Boolean)
 			.join(" · ");

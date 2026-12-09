@@ -134,7 +134,9 @@ export type DaemonServerCapability =
 	| "abort_and_send_queued"
 	| "factory_runs"
 	| "factory_counts"
+	| "saved_factory_specs"
 	| "factory_state_sessions"
+	| "factory_recent_runs"
 	| "provider_auth_reload"
 	| "scoped_session_create"
 	| "saved_session_pages"
@@ -193,7 +195,9 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"abort_and_send_queued",
 	"factory_runs",
 	"factory_counts",
+	"saved_factory_specs",
 	"factory_state_sessions",
+	"factory_recent_runs",
 	"provider_auth_reload",
 	"scoped_session_create",
 	"saved_session_pages",
@@ -421,6 +425,7 @@ export type DaemonSavedSessionListCommand =
 	  };
 
 export interface DaemonSavedSessionPageOptions {
+	includeFactorySpecs?: true;
 	offset?: number;
 	limit?: number;
 	query?: string;
@@ -623,7 +628,7 @@ export type DaemonCommand =
 	| { id?: string; type: "agent_messages_clear"; activeSessionId: string }
 	| { id?: string; type: "abort"; activeSessionId: string }
 	| { id?: string; type: "abort_and_send_queued"; activeSessionId: string }
-	| { id?: string; type: "read_factory_runs"; activeSessionId: string }
+	| { id?: string; type: "read_factory_runs"; activeSessionId: string; includeRecent?: true }
 	| { id?: string; type: "read_factory_counts"; activeSessionId: string }
 	| { id?: string; type: "act_on_factory_run"; activeSessionId: string; runId: string; action: FactoryRunAction }
 	| {
@@ -1115,8 +1120,17 @@ export function isSessionPlaneDaemonCommand(type: string): boolean {
 	return (DAEMON_COMMAND_PLANE as Record<string, "session" | "control" | undefined>)[type] === "session";
 }
 
+export const FACTORY_RECENT_RUNS_COMMAND = {
+	minProtocol: 7,
+	minSchemaRevision: 43,
+	capability: "factory_recent_runs",
+} satisfies DaemonCommandCompatibility;
+
 export function getDaemonCommandCompatibilities(command: DaemonCommand): readonly DaemonCommandCompatibility[] {
 	const requirements: DaemonCommandCompatibility[] = [];
+	if (command.type === "list_saved_sessions_page" && command.includeFactorySpecs === true) {
+		requirements.push(DAEMON_MESSAGE_FIELD_COMPATIBILITY["savedSessionInfo.storedFactorySpecs"]);
+	}
 	if (command.type === "get_model_catalog" && command.includeServing === true) {
 		requirements.push(DAEMON_MESSAGE_FIELD_COMPATIBILITY["modelCatalog.primeServing"]);
 	}
@@ -1149,6 +1163,9 @@ export function getDaemonCommandCompatibilities(command: DaemonCommand): readonl
 	}
 	if (command.type === "create" && command.rosterParentSession !== undefined) {
 		requirements.push({ minProtocol: 7, minSchemaRevision: 32, capability: "scoped_session_create" });
+	}
+	if (command.type === "read_factory_runs" && command.includeRecent === true) {
+		requirements.push(FACTORY_RECENT_RUNS_COMMAND);
 	}
 	if (command.type === "cancel_rlm_child" && command.directOnly === true) {
 		requirements.push({ minProtocol: 7, minSchemaRevision: 43, capability: "factory_state_sessions" });
@@ -1243,6 +1260,7 @@ export interface DaemonSavedSessionInfo {
 	usage?: SessionUsageSummary;
 	/** Deleted descendant spend retained separately from this session's own usage. */
 	retainedDeletedChildCost?: number;
+	storedFactorySpecs?: number;
 	/** Last recorded provider/model selector; absent for sessions that never ran a model. */
 	model?: { provider: string; modelId: string };
 }
@@ -1356,6 +1374,7 @@ export type DaemonOutbound =
 // Compile-time only: forces every DaemonOutbound type to declare its compatibility.
 // The enclosing events and attach responses are unchanged; only reliance on this field is gated.
 export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
+	"savedSessionInfo.storedFactorySpecs": { minProtocol: 7, minSchemaRevision: 43, capability: "saved_factory_specs" },
 	"toolResult.interrupted": { minProtocol: 7, minSchemaRevision: 34, capability: "tool_result_interruption" },
 	"sessionSummary.progressNote": { minProtocol: 7, minSchemaRevision: 35, capability: "roster_child_progress_notes" },
 	"modelCatalog.primeServing": { minProtocol: 7, minSchemaRevision: 41, capability: "model_catalog_serving" },

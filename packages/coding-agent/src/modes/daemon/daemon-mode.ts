@@ -252,7 +252,7 @@ import {
 	writeRlmSubagentDisplayEntry,
 } from "./rlm-subagent-display.js";
 import { serializeSavedSessionInfo } from "./saved-session-info.js";
-import { savedSessionPage } from "./saved-session-page.js";
+import { projectSavedFactorySpecs, savedSessionPage } from "./saved-session-page.js";
 import { resolveRosterCreateScope } from "./scoped-session-create.js";
 import {
 	createSnapshotTranscriptChunks,
@@ -4270,8 +4270,16 @@ export class AgentDaemon {
 					...(callbacks ? { onSession: callbacks.onSession } : {}),
 					log: (message) => this.log(message),
 				});
-				if (command.type === "list_saved_sessions_page")
-					return success(command.id, command.type, savedSessionPage(sessions, command));
+				if (command.type === "list_saved_sessions_page") {
+					const page = savedSessionPage(sessions, command);
+					const enabled =
+						command.includeFactorySpecs === true &&
+						SettingsManager.create(
+							cwd,
+							this.options.defaultSessionConfig.agentDir ?? this.agentDir,
+						).getFactoryEnabled();
+					return success(command.id, command.type, await projectSavedFactorySpecs(page, enabled));
+				}
 				return success(command.id, "list_saved_sessions", {
 					sessions: sessions.map(serializeSavedSessionInfo),
 				});
@@ -5099,7 +5107,11 @@ export class AgentDaemon {
 				}
 				const { session } = state.runtime;
 				if (command.type === "read_factory_runs") {
-					return success(command.id, command.type, await session.readFactoryRuns());
+					return success(
+						command.id,
+						command.type,
+						await session.readFactoryRuns(command.includeRecent ? { includeRecent: true } : undefined),
+					);
 				}
 				if (
 					typeof command.runId !== "string" ||

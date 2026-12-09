@@ -239,6 +239,7 @@ describe("daemon protocol helpers", () => {
 		}
 		for (const command of [
 			{ ...cancel, directOnly: true },
+			{ type: "read_factory_runs", activeSessionId, includeRecent: true },
 			{ type: "read_factory_counts", activeSessionId },
 		] as const) {
 			expect(supported(legacy, command)).toBe(false);

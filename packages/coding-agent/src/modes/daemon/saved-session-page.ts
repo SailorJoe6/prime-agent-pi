@@ -1,4 +1,8 @@
-import type { SessionInfo } from "../../core/session-manager.js";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { getHarnessStatePath, getLocalHarnessStateDir } from "../../core/refinement/refinement.js";
+import { getSessionArtifactPathForFile, type SessionInfo } from "../../core/session-manager.js";
 import {
 	buildUnifiedSessionIndex,
 	computeRecursiveRollups,
@@ -11,6 +15,65 @@ import {
 import { matchesSearchText } from "../agents-view/session-view-search.js";
 import type { DaemonSavedSessionPage, DaemonSavedSessionPageOptions } from "./daemon-protocol.js";
 import { serializeSavedSessionInfo } from "./saved-session-info.js";
+
+const MAX_HARNESS_BYTES = 8 * 1024 * 1024;
+const SAVED_FACTORY_READ_CONCURRENCY = 4;
+
+/** Enrich only rows selected by the authorized page, never a requested artifact path. */
+export async function projectSavedFactorySpecs(
+	page: DaemonSavedSessionPage,
+	enabled: boolean,
+): Promise<DaemonSavedSessionPage> {
+	if (!enabled) return page;
+	const sessions: DaemonSavedSessionPage["sessions"] = [];
+	for (let i = 0; i < page.sessions.length; i += SAVED_FACTORY_READ_CONCURRENCY) {
+		const batch = page.sessions.slice(i, i + SAVED_FACTORY_READ_CONCURRENCY);
+		sessions.push(
+			...(await Promise.all(
+				batch.map(async (row) => {
+					const storedFactorySpecs = await readStoredFactorySpecs(row.path, row.id);
+					return storedFactorySpecs === undefined ? row : { ...row, storedFactorySpecs };
+				}),
+			)),
+		);
+	}
+	return { ...page, sessions };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function readStoredFactorySpecs(sessionFile: string, sessionId: string): Promise<number | undefined> {
+	try {
+		const sessionDir = await realpath(dirname(sessionFile));
+		const artifactDir = getSessionArtifactPathForFile(join(sessionDir, basename(sessionFile)), sessionId);
+		const path = getHarnessStatePath(getLocalHarnessStateDir(artifactDir)!);
+		// Do not follow redirects out of the catalog row's derived artifact location.
+		if ((await realpath(path)) !== path) return undefined;
+		const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		try {
+			const info = await file.stat();
+			if (!info.isFile() || info.size > MAX_HARNESS_BYTES) return undefined;
+			const bytes = Buffer.alloc(info.size + 1);
+			let offset = 0;
+			while (offset < bytes.length) {
+				const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+				if (bytesRead === 0) break;
+				offset += bytesRead;
+			}
+			if (offset !== info.size) return undefined;
+			const state: unknown = JSON.parse(bytes.toString("utf8", 0, offset));
+			if (!isRecord(state)) return undefined;
+			const defs = state.factoryDefinitions;
+			return isRecord(defs) ? Object.values(defs).filter((value) => typeof value === "string").length : 0;
+		} finally {
+			await file.close();
+		}
+	} catch {
+		return undefined;
+	}
+}
 
 export function savedSessionPage(
 	sessions: SessionInfo[],

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,6 +67,36 @@ describe("ReplKernelManager startup", () => {
 				await manager.shutdown();
 				vi.unstubAllEnvs();
 			}
+		},
+	);
+
+	it.each([false, true])(
+		"PAPI-66 requests recent Factory runs once only when the kernel supports them (%s)",
+		async (recent) => {
+			const requests = join(tempDir, "factory-requests.jsonl");
+			const capabilities = recent ? ["factory_runs", "factory_recent_runs"] : ["factory_runs"];
+			const python = fakeRuntime(
+				"#!/bin/sh",
+				`echo '${JSON.stringify({ event: "ready", protocol: 3, python: "3.13.0", capabilities })}'`,
+				"while IFS= read -r line; do",
+				`  printf '%s\\n' "$line" >> '${requests}'`,
+				`  id=$(printf '%s' "$line" | sed -n 's/.*"id":"\\([^"]*\\)".*/\\1/p')`,
+				`  case "$line" in *factory_runs*) printf '{"event":"done","id":"%s","status":"ok","runs":[]}\\n' "$id";; *shutdown*) exit 0;; esac`,
+				"done",
+			);
+			await withManager(python, async (manager) => {
+				await manager.start();
+				await expect(manager.readFactoryRuns({ includeRecent: true })).resolves.toEqual({ status: "ok", runs: [] });
+				await expect(manager.readFactoryRuns()).resolves.toEqual({ status: "ok", runs: [] });
+				const lines = readFileSync(requests, "utf8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line));
+				expect(lines).toEqual([
+					{ type: "factory_runs", id: expect.any(String), ...(recent ? { include_recent: true } : {}) },
+					{ type: "factory_runs", id: expect.any(String) },
+				]);
+			});
 		},
 	);
 

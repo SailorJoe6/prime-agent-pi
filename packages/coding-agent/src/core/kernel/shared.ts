@@ -310,6 +310,10 @@ export interface FactoryRunGraph {
 	state_sessions?: Record<string, { child_id: string; active: boolean }>;
 }
 
+export interface FactoryRunsReadOptions {
+	includeRecent?: true;
+}
+
 export type FactoryRunsRead =
 	| { status: "ok"; runs: FactoryRunGraph[]; storedSpecs?: number }
 	| { status: "absent"; storedSpecs?: number }
@@ -337,7 +341,7 @@ export interface KernelClient {
 	pruneOversizedVariables(): Promise<SnapshotResult | null>;
 	restoreState(): Promise<RestoreResult | null>;
 	listNamespaceNames(signal?: AbortSignal): Promise<string[] | null>;
-	readFactoryRuns?(): Promise<FactoryRunsRead>;
+	readFactoryRuns?(options?: FactoryRunsReadOptions): Promise<FactoryRunsRead>;
 	actOnFactoryRun?(runId: string, action: FactoryRunAction): Promise<FactoryRunActionResult>;
 }
 

@@ -14,6 +14,7 @@ import {
 	type FactoryRunAction,
 	type FactoryRunActionResult,
 	type FactoryRunsRead,
+	type FactoryRunsReadOptions,
 	type HostRequestHandlers,
 	type KernelAttachment,
 	type KernelBashCommands,
@@ -411,12 +412,12 @@ export class IpythonKernelProvisioner {
 	}
 
 	/** Inspect the existing kernel only; in-flight startup is not known absence. */
-	async readFactoryRuns(): Promise<FactoryRunsRead> {
+	async readFactoryRuns(options?: FactoryRunsReadOptions): Promise<FactoryRunsRead> {
 		const manager = this.startedManager;
 		if (!manager) return { status: this.managerPromise ? "unavailable" : "absent" };
 		if (manager.isDefunct) return { status: "unavailable" };
 		if (!manager.readFactoryRuns) return { status: "unsupported" };
-		const result = await manager.readFactoryRuns();
+		const result = await manager.readFactoryRuns(options);
 		return manager === this.startedManager ? result : { status: "unavailable" };
 	}
 

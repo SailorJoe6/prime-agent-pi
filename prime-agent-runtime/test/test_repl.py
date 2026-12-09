@@ -1829,6 +1829,12 @@ assert (await rlm.factory.status(run_id))['state'] == 'done'
                 final = json.loads(stream_text(finished, "stdout"))
                 self.assertEqual((final["run_id"], final["state"], final["error"]), (run_id, "done", None))
                 self.assertEqual(final["children"], {"first": "color-child"})
+                repl.send({"type": "factory_runs", "id": "recent", "include_recent": True})
+                terminal, = repl.until_done("recent")[-1]["runs"]
+                self.assertEqual((terminal["run_id"], terminal["state"]), (run_id, "done"))
+                self.assertEqual(terminal["state_sessions"]["first"], {"child_id": "color-child", "active": False})
+                repl.send({"type": "factory_runs", "id": "live-only"})
+                self.assertEqual(repl.until_done("live-only")[-1]["runs"], [])
                 self.assertEqual(repl.shutdown(), 0)
             finally:
                 repl.close()

@@ -193,6 +193,7 @@ import type {
 	FactoryRunAction,
 	FactoryRunActionResult,
 	FactoryRunsRead,
+	FactoryRunsReadOptions,
 	HostRequestHandlers,
 	KernelSentAgentMessage,
 } from "./kernel/index.js";
@@ -3001,9 +3002,9 @@ export class AgentSession {
 	}
 
 	/** Local host-side read; no kernel provisioning or daemon command. */
-	async readFactoryRuns(): Promise<FactoryRunsRead> {
+	async readFactoryRuns(options?: FactoryRunsReadOptions): Promise<FactoryRunsRead> {
 		if (this._disposed || this._disposing) return { status: "unavailable" };
-		const result = (await this._ipythonKernelProvisioner?.readFactoryRuns()) ?? { status: "absent" as const };
+		const result = (await this._ipythonKernelProvisioner?.readFactoryRuns(options)) ?? { status: "absent" as const };
 		if (!this.settingsManager.getFactoryEnabled() || (result.status !== "ok" && result.status !== "absent")) {
 			return result;
 		}
@@ -15623,9 +15624,9 @@ export class AgentSession {
 	 */
 	getContextTree(edges?: readonly ContextLedgerEdge[]): ContextTreeNode {
 		const resolveContextWindow = this._contextWindowResolver();
-		const branch = this.sessionManager.getBranch();
-		const { ownUsage, totalUsage } = computeOwnAndTotalUsage(branch, this.sessionManager.getEntries());
-		this._subtractUnindexedChildUsage(ownUsage, branch);
+		const entries = this.sessionManager.getEntries();
+		const { ownUsage, totalUsage } = computeOwnAndTotalUsage(entries, entries);
+		this._subtractUnindexedChildUsage(ownUsage, entries);
 
 		const children: ContextTreeNode[] = [];
 		const liveIds = new Set<string>();

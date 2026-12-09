@@ -14,7 +14,12 @@ import type {
 	AgentHeartbeatUpdateAction,
 } from "../../core/cron-jobs.js";
 import type { ExtensionUIContext } from "../../core/extensions/types.js";
-import type { FactoryRunAction, FactoryRunActionResult, FactoryRunsRead } from "../../core/kernel/shared.js";
+import type {
+	FactoryRunAction,
+	FactoryRunActionResult,
+	FactoryRunsRead,
+	FactoryRunsReadOptions,
+} from "../../core/kernel/shared.js";
 import type { AcpMcpServerConfig } from "../../core/mcp/acp-mcp-types.js";
 import type { CustomMessage } from "../../core/messages.js";
 import { providerRetryPolicy } from "../../core/provider-retry.js";
@@ -221,8 +226,8 @@ export class InProcessAgentConnection implements AgentConnection {
 		};
 	}
 
-	async readFactoryRuns(): Promise<FactoryRunsRead> {
-		return this.session.readFactoryRuns();
+	async readFactoryRuns(options?: FactoryRunsReadOptions): Promise<FactoryRunsRead> {
+		return this.session.readFactoryRuns(options);
 	}
 
 	async actOnFactoryRun(runId: string, action: FactoryRunAction): Promise<FactoryRunActionResult> {

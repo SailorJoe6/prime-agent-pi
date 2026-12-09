@@ -168,27 +168,20 @@ function compactLabel(text: string, maxLength = 80): string {
 }
 
 /**
- * Usage totals for one agent: `totalUsage` sums the branch's assistant usage
- * (attributed aggregates, so descendants are included), `ownUsage` removes the
- * attributions targeting those assistants. Attribution entries are matched by
- * target across ALL entries, not just the branch: attributions rewrite the
- * target assistant's usage no matter which branch they were appended on, so a
- * fork that keeps the assistant but drops the attribution entry must still
- * subtract it.
- *
- * Totals are deliberately cumulative across compactions: compaction shrinks
- * the model-facing context, not what the session has spent, so assistants
- * dropped from the resolved context still count here.
+ * Usage totals include the whole transcript, like the Agents catalog. Assistant
+ * usage carries the attributed aggregate; subtract each matching child attribution
+ * from own usage, even if its target is no longer on the active branch. Forks and
+ * compactions change the model-facing context, not what the session has spent.
  */
 export function computeOwnAndTotalUsage(
-	branch: SessionEntry[],
+	entries: SessionEntry[],
 	allEntries: SessionEntry[],
 ): { ownUsage: Usage; totalUsage: Usage } {
 	const totalUsage = emptyUsage();
-	const branchAssistantIds = new Set<string>();
-	for (const entry of branch) {
+	const assistantIds = new Set<string>();
+	for (const entry of entries) {
 		if (isAssistantEntry(entry)) {
-			branchAssistantIds.add(entry.id);
+			assistantIds.add(entry.id);
 			addAssistantUsage(totalUsage, entry.message.usage);
 		} else if ((entry.type === "compaction" || entry.type === "branch_summary") && entry.usage) {
 			addAssistantUsage(totalUsage, entry.usage);
@@ -196,7 +189,7 @@ export function computeOwnAndTotalUsage(
 	}
 	const ownUsage = cloneUsage(totalUsage);
 	for (const entry of allEntries) {
-		if (entry.type === "child_usage_attributed" && branchAssistantIds.has(entry.targetId)) {
+		if (entry.type === "child_usage_attributed" && assistantIds.has(entry.targetId)) {
 			subtractAssistantUsage(ownUsage, entry.childUsage);
 		}
 	}
@@ -278,14 +271,13 @@ function readSessionFile(file: string): { entries: SessionEntry[]; bytes: number
 /** Own spend for the exact persisted transcript, not the newest file in its directory. */
 export function readContextOwnUsage(file: string): Usage | undefined {
 	const read = readSessionFile(file);
-	return read ? computeOwnAndTotalUsage(branchEntries(read.entries), read.entries).ownUsage : undefined;
+	return read ? computeOwnAndTotalUsage(read.entries, read.entries).ownUsage : undefined;
 }
 
 /**
  * Entries on the current branch, root to leaf, mirroring
  * SessionManager.getBranch(): the leaf is the last appended entry and the
- * branch is its parentId chain. Keeps forked/abandoned paths out of usage
- * sums so disk nodes match what a live session would report.
+ * branch is its parentId chain. Used for context utilization, not spend.
  */
 function branchEntries(entries: SessionEntry[]): SessionEntry[] {
 	if (entries.length === 0) {
@@ -504,7 +496,7 @@ function buildContextTreeChildFromDisk(
 		return undefined;
 	}
 
-	const { ownUsage, totalUsage } = computeOwnAndTotalUsage(branch, allEntries);
+	const { ownUsage, totalUsage } = computeOwnAndTotalUsage(allEntries, allEntries);
 
 	let model: { provider: string; id: string } | undefined;
 	for (const entry of branch) {

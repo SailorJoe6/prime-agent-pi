@@ -17,7 +17,12 @@ import type {
 	AgentHeartbeatManagementAction,
 	AgentHeartbeatUpdateAction,
 } from "../../core/cron-jobs.js";
-import type { FactoryRunAction, FactoryRunActionResult, FactoryRunsRead } from "../../core/kernel/shared.js";
+import type {
+	FactoryRunAction,
+	FactoryRunActionResult,
+	FactoryRunsRead,
+	FactoryRunsReadOptions,
+} from "../../core/kernel/shared.js";
 import type { AcpMcpServerConfig } from "../../core/mcp/acp-mcp-types.js";
 import type { CustomMessage } from "../../core/messages.js";
 import type { RefinementResult } from "../../core/refinement/index.js";
@@ -48,6 +53,7 @@ import {
 	type DaemonReplayInfo,
 	type DaemonSessionClosedReason,
 	type DaemonSessionSnapshot,
+	FACTORY_RECENT_RUNS_COMMAND,
 	getDaemonCommandCompatibilities,
 	isDaemonDialogExtensionUiRequest,
 	isUnknownDaemonCommandError,
@@ -992,11 +998,15 @@ export class DaemonAgentConnection implements AgentConnection {
 		return true;
 	}
 
-	async readFactoryRuns(): Promise<FactoryRunsRead> {
+	async readFactoryRuns(options?: FactoryRunsReadOptions): Promise<FactoryRunsRead> {
 		const hello = this.getFactoryStateSessionsHello();
+		const endpoint = this.client instanceof DaemonRoutedClient ? this.client.attachedSessionHello : this.client.hello;
+		const includeRecent =
+			options?.includeRecent && endpoint && meetsDaemonCommandCompatibility(endpoint, FACTORY_RECENT_RUNS_COMMAND);
 		const result = await this.requestFactoryRuns<FactoryRunsRead>({
 			type: "read_factory_runs",
 			activeSessionId: this.activeSessionId,
+			...(includeRecent ? { includeRecent: true } : {}),
 		});
 		if (result.status !== "ok" || (hello && this.getFactoryStateSessionsHello() === hello)) return result;
 		return {

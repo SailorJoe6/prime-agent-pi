@@ -466,6 +466,66 @@ describe("InteractiveMode factory page", () => {
 		}, keys);
 	});
 
+	it("PAPI-66 returns to a completed run and state without treating it as live", async () => {
+		await withPage(async (page, setRead, context, act, setFactoryEnabled) => {
+			const live: FactoryRunGraph = {
+				...fixture("running"),
+				state_sessions: { prepare: { child_id: "state-child", active: true } },
+			};
+			setRead({ status: "ok", runs: [fixture("running", "second"), live] });
+			const resolveFactoryChild = vi.fn(async () => ({ sessionId: "state-child-session" }));
+			Object.assign(context, {
+				connectionState: { sessionId: "session-1", cwd: "/tmp" },
+				options: { returnToAgentsView: true, resolveFactoryChild },
+				returnToAgentsView: vi.fn(async () => {}),
+			});
+			await vi.advanceTimersByTimeAsync(1000);
+			page.handleInput?.("j");
+			page.handleInput?.("x");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(resolveFactoryChild).toHaveBeenCalledWith(
+				expect.objectContaining({ sessionId: "session-1" }),
+				"state-child",
+			);
+			const handoff = context.factoryHandoff as { selection: { runId: string; nodeId?: string } };
+			expect(handoff.selection).toEqual({ runId: "first", nodeId: "prepare" });
+			page.handleInput?.("z");
+
+			const completed = {
+				...live,
+				state: "done",
+				active_nodes: [],
+				state_sessions: { prepare: { child_id: "state-child", active: false } },
+			};
+			const read = vi.fn(async (options?: { includeRecent?: true }) => ({
+				status: "ok" as const,
+				runs: options?.includeRecent ? [completed] : [],
+				storedSpecs: 1,
+			}));
+			const stopChild = vi.fn();
+			Object.assign(context.agentConnection as object, { readFactoryRuns: read, cancelRlmChild: stopChild });
+			const controls = context as unknown as {
+				showFactoryPage(selection: typeof handoff.selection): void;
+				factoryPage?: { page: Component };
+			};
+			controls.showFactoryPage(handoff.selection);
+			await vi.advanceTimersByTimeAsync(0);
+			const returned = controls.factoryPage?.page;
+			expect(returned?.render(80).join("\n")).toMatch(/Run first \[done\][\s\S]*> +prepare/);
+			returned?.handleInput?.("\x18");
+			returned?.handleInput?.("\x18");
+			returned?.handleInput?.("\x1b[A"); // Completed run header cannot stop either.
+			returned?.handleInput?.("\x18");
+			returned?.handleInput?.("\x18");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(act).not.toHaveBeenCalled();
+			expect(stopChild).not.toHaveBeenCalled();
+			await context.defaultEditor.onSubmit?.("/factory off");
+			expect(read.mock.calls).toEqual([[{ includeRecent: true }], []]);
+			expect(setFactoryEnabled).toHaveBeenCalledWith(false);
+		});
+	});
+
 	it("PAPI-65 labels only Python nodes in the factory diagram", async () => {
 		await withPage(async (page, setRead) => {
 			const run = fixture("running");

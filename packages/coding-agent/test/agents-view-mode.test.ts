@@ -3764,6 +3764,25 @@ describe("PAPI-26 agents view persistent shells", () => {
 		},
 	);
 
+	it("PAPI-66 shows saved-only factory definitions without inventing live or paused runs", () => {
+		const h = fixture(
+			[],
+			[{ ...savedSession("saved-defined"), storedFactorySpecs: 2 }, savedSession("saved-missing")],
+		);
+		try {
+			const rows = h.render(160).split("\n");
+			const defined = rows.find((line) => line.includes("saved-defined"));
+			const missing = rows.find((line) => line.includes("saved-missing"));
+			expect(defined).toMatch(/2 factories/);
+			expect(defined).not.toMatch(/\d+ (?:running|paused)/);
+			expect(missing).toBeDefined();
+			expect(missing).not.toMatch(/factor(?:y|ies)/i);
+			expect(h.request).not.toHaveBeenCalled();
+		} finally {
+			invoke("finish", h.view, { type: "exit" });
+		}
+	});
+
 	it("PAPI-66 shows the resident session's stored, running and paused factory counts without inventing saved-only counts", async () => {
 		const h = fixture([]);
 		const fixtureRequest = h.request.getMockImplementation()!;

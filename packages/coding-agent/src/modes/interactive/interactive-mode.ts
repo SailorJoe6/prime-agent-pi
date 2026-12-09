@@ -12320,7 +12320,8 @@ export class InteractiveMode {
 		const isCurrent = () => this.agentConnection === connection && this.connectionState?.sessionId === sessionId;
 		const page = new FactoryPage({
 			initialSelection,
-			read: () => connection.readFactoryRuns?.() ?? Promise.resolve({ status: "unsupported" }),
+			read: () =>
+				connection.readFactoryRuns?.({ includeRecent: true }) ?? Promise.resolve({ status: "unsupported" }),
 			act: (runId, action) =>
 				connection.actOnFactoryRun?.(runId, action) ?? Promise.resolve({ status: "unsupported" }),
 			stopChild: (childId) => connection.cancelRlmChild(childId, { directOnly: true }),

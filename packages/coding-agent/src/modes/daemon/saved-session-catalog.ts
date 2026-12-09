@@ -14,6 +14,7 @@ import type {
 	DaemonSavedSessionPageOptions,
 	DaemonSavedSessionPage as DaemonSavedSessionWirePage,
 } from "./daemon-protocol.js";
+import { DAEMON_MESSAGE_FIELD_COMPATIBILITY, meetsDaemonCommandCompatibility } from "./daemon-protocol.js";
 import { deserializeSavedSessionInfo } from "./saved-session-info.js";
 
 export { deserializeSavedSessionInfo } from "./saved-session-info.js";
@@ -33,6 +34,7 @@ export async function listDaemonSavedSessions(
 	const deserialize = (session: DaemonSavedSessionInfo): AgentConnectionSavedSessionInfo =>
 		deserializeSavedSessionInfo({
 			...session,
+			storedFactorySpecs: undefined,
 			retainedDeletedChildCost: client.supportsServerCapability?.("saved_deleted_child_cost")
 				? session.retainedDeletedChildCost
 				: undefined,
@@ -72,11 +74,18 @@ export async function listDaemonSavedSessionsPage(
 	if (!client.supportsServerCapability("saved_session_pages")) {
 		throw new Error("The daemon does not support saved-session pages.");
 	}
+	const { includeFactorySpecs, ...pageOptions } = options;
+	const hello = client.hello;
+	const readFactorySpecs =
+		includeFactorySpecs === true &&
+		hello !== undefined &&
+		meetsDaemonCommandCompatibility(hello, DAEMON_MESSAGE_FIELD_COMPATIBILITY["savedSessionInfo.storedFactorySpecs"]);
 	const command: Extract<DaemonCommand, { type: "list_saved_sessions_page" }> = {
 		type: "list_saved_sessions_page",
 		...context,
 		scope,
-		...options,
+		...pageOptions,
+		...(readFactorySpecs ? { includeFactorySpecs: true } : {}),
 	};
 	const response = await client.request(command, 30000);
 	if (!response.success) throw deserializeDaemonError(response);
@@ -86,6 +95,7 @@ export async function listDaemonSavedSessionsPage(
 		sessions: data.sessions.map((session) =>
 			deserializeSavedSessionInfo({
 				...session,
+				storedFactorySpecs: readFactorySpecs ? session.storedFactorySpecs : undefined,
 				retainedDeletedChildCost: client.supportsServerCapability?.("saved_deleted_child_cost")
 					? session.retainedDeletedChildCost
 					: undefined,

@@ -638,13 +638,13 @@ class FactoryRuns:
     def live_graphs(self) -> list[dict[str, Any]]:
         return [self.graph(run.run_id, compact=True) for run in self._runs.values() if self._is_live(run)]
 
-    def graphs(self) -> dict[str, Any]:
+    def graphs(self, *, compact: bool = False) -> dict[str, Any]:
         terminal = deque(maxlen=GRAPH_RUNS_WINDOW)
         for run in self._runs.values():
             if not self._is_live(run):
                 terminal.append(run.run_id)
         recent = set(terminal)
-        return {"runs": [self.graph(run.run_id) for run in self._runs.values()
+        return {"runs": [self.graph(run.run_id, compact=compact) for run in self._runs.values()
                          if self._is_live(run) or run.run_id in recent]}
 
     def graph(self, run_id: str, *, compact: bool = False) -> dict[str, Any]:

@@ -341,7 +341,7 @@ export class FactoryPage implements Component {
 				!this.read
 					? "Reading factory runs…"
 					: this.read.status === "ok"
-						? "No live factory runs."
+						? "No Factory runs to display."
 						: statusText[this.read.status],
 			);
 		}

@@ -37,6 +37,7 @@ import {
 	type FactoryRunActionResult,
 	type FactoryRunGraph,
 	type FactoryRunsRead,
+	type FactoryRunsReadOptions,
 	HOST_REQUEST_SHUTDOWN_TIMEOUT_MS,
 	installSignalHandlersOnce,
 	isRecord,
@@ -295,6 +296,7 @@ export class ReplKernelManager {
 	private readonly handledHostRequestIds = new Set<string>();
 	private child?: ChildProcess;
 	private supportsFactoryRuns = false;
+	private supportsFactoryRecentRuns = false;
 	private readonly pendingFactoryReads = new Map<string, (event?: Record<string, unknown>) => void>();
 	private supportsFactoryAction = false;
 	private readonly pendingFactoryActions = new Map<string, (event?: Record<string, unknown>) => void>();
@@ -945,7 +947,7 @@ export class ReplKernelManager {
 	}
 
 	/** Read the current child out of band: never enter the execute queue or start/repair a kernel. */
-	async readFactoryRuns(): Promise<FactoryRunsRead> {
+	async readFactoryRuns(options?: FactoryRunsReadOptions): Promise<FactoryRunsRead> {
 		if (!this.isRunning || this.teardownInFlight || this.protocolRepairPromise) return { status: "unavailable" };
 		if (!this.supportsFactoryRuns) return { status: "unsupported" };
 		const id = uuid();
@@ -953,7 +955,11 @@ export class ReplKernelManager {
 		this.pendingFactoryReads.set(id, reply.resolve);
 		const timer = setTimeout(() => reply.resolve(undefined), FACTORY_READ_TIMEOUT_MS);
 		try {
-			void this.writeLine({ type: "factory_runs", id }).catch(() => reply.resolve(undefined));
+			void this.writeLine({
+				type: "factory_runs",
+				id,
+				...(options?.includeRecent && this.supportsFactoryRecentRuns ? { include_recent: true } : {}),
+			}).catch(() => reply.resolve(undefined));
 			const event = await reply.promise;
 			return event?.status === "ok" && Array.isArray(event.runs) && event.runs.every(isFactoryRunGraph)
 				? { status: "ok", runs: event.runs }
@@ -1030,6 +1036,7 @@ export class ReplKernelManager {
 		if (type === "ready") {
 			const capabilities = asStringArray(event.capabilities);
 			this.supportsFactoryRuns = capabilities.includes("factory_runs");
+			this.supportsFactoryRecentRuns = capabilities.includes("factory_recent_runs");
 			this.supportsFactoryAction = capabilities.includes("factory_action");
 			this.readyDeferred?.resolve(typeof event.protocol === "number" ? event.protocol : -1);
 			return;
@@ -1588,6 +1595,7 @@ export class ReplKernelManager {
 		this.lateSentAgentMessageHandlers.clear();
 		this.pendingDoneWaiters.clear();
 		this.supportsFactoryRuns = false;
+		this.supportsFactoryRecentRuns = false;
 		for (const read of this.pendingFactoryReads.values()) read();
 		this.pendingFactoryReads.clear();
 		this.supportsFactoryAction = false;

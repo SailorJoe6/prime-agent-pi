@@ -1175,6 +1175,44 @@ describe("DaemonAgentConnection", () => {
 		}
 	});
 
+	it.each([false, true])(
+		"PAPI-66 uses the attached worker's recent Factory read support (%s) with no fallback request",
+		async (recent) => {
+			const supervisor = new FakeDaemonClient();
+			supervisor.hello = {
+				...supervisor.hello!,
+				schemaRevision: 43,
+				serverCapabilities: ["factory_runs", "factory_recent_runs"],
+			};
+			const worker = new FakeDaemonClient();
+			worker.hello = {
+				...worker.hello!,
+				schemaRevision: 43,
+				serverCapabilities: recent ? ["factory_runs", "factory_recent_runs"] : ["factory_runs"],
+			};
+			Object.defineProperty(worker, "isConnected", { get: () => worker.connected });
+			const connection = await DaemonAgentConnection.attach(
+				new DaemonRoutedClient(asDaemonClient(supervisor), worker as unknown as DaemonWorkerClient),
+				"active-1",
+			);
+			try {
+				const request = vi.spyOn(worker, "request");
+				const fallback = vi.spyOn(supervisor, "request");
+				const result = success(undefined, "read_factory_runs", { status: "ok", runs: [], storedSpecs: 2 });
+				request.mockResolvedValueOnce(result).mockResolvedValueOnce(result);
+				await connection.readFactoryRuns({ includeRecent: true });
+				await connection.readFactoryRuns();
+				expect(request.mock.calls.map(([command]) => command)).toEqual([
+					{ type: "read_factory_runs", activeSessionId: "active-1", ...(recent ? { includeRecent: true } : {}) },
+					{ type: "read_factory_runs", activeSessionId: "active-1" },
+				]);
+				expect(fallback).not.toHaveBeenCalled();
+			} finally {
+				await connection.dispose();
+			}
+		},
+	);
+
 	it("PAPI-14: skips factory traffic until supported, then forwards the selected run unchanged", async () => {
 		const client = new FakeDaemonClient();
 		const connection = await DaemonAgentConnection.attach(asDaemonClient(client), "active-1");

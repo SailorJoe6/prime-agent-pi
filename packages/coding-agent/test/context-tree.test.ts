@@ -196,7 +196,7 @@ describe("loadContextTreeChildrenFromDisk", () => {
 		expect(byId.get("sub-abr00001")?.status).toBe("cancelled");
 	});
 
-	it("sums only the current branch, excluding abandoned forked paths", () => {
+	it("keeps sibling-branch spend while measuring only the current context", () => {
 		const rlmDir = makeTempDir();
 		const childDir = join(rlmDir, "sub-fork0001");
 		mkdirSync(childDir, { recursive: true });
@@ -234,9 +234,9 @@ describe("loadContextTreeChildrenFromDisk", () => {
 
 		const nodes = loadContextTreeChildrenFromDisk(rlmDir, resolveContextWindow);
 		expect(nodes).toHaveLength(1);
-		// Only the leaf branch (u1 -> a2) counts; the abandoned a1 path does not.
-		expect(nodes[0].ownUsage.input).toBe(1000);
-		expect(nodes[0].totalUsage.input).toBe(1000);
+		// Both assistant messages cost tokens; only the active leaf (a2) informs context usage.
+		expect(nodes[0].ownUsage.input).toBe(10000);
+		expect(nodes[0].totalUsage.input).toBe(10000);
 		expect(nodes[0].contextUsage?.tokens).toBe(1100);
 	});
 
@@ -489,7 +489,7 @@ describe("AgentSession.getContextTree", () => {
 		expect(tree.ownUsage.input).toBe(5200);
 	});
 
-	it("PAPI-66 groups two runs of one spec and bills a removed child exactly once after replay", async () => {
+	it("PAPI-66 keeps all branches of a factory child billed exactly once before and after deletion", async () => {
 		const dir = makeTempDir();
 		const owner = writeChildSession(dir, "owner", createUsage(40, 10, 0.04));
 		const parentFile = owner.sessionManager.getSessionFile()!;
@@ -515,9 +515,20 @@ describe("AgentSession.getContextTree", () => {
 			nested,
 			retiredAggregate,
 		);
+		const forkPoint = retiredSession.sessionManager
+			.getBranch()
+			.find((entry) => entry.type === "message" && entry.message.role === "user")!;
+		const activeUsage = createUsage(20, 5, 0.02);
+		retiredSession.sessionManager.branch(forkPoint.id);
+		retiredSession.sessionManager.appendMessage(createAssistantMessage("current branch", activeUsage));
+		const catalogUsage = (await readSessionInfo(retiredPath))!.usage;
+		expect(catalogUsage).toMatchObject({ inputTokens: 110, outputTokens: 15 });
+		expect(catalogUsage?.cost).toBeCloseTo(0.11);
 		const aggregate = createUsage(40, 10, 0.04);
-		addAssistantUsage(aggregate, retiredAggregate);
-		owner.sessionManager.appendChildUsageAttribution(owner.assistantEntryId, retiredAggregate, aggregate);
+		const retiredWhole = cloneUsage(retiredAggregate);
+		addAssistantUsage(retiredWhole, activeUsage);
+		addAssistantUsage(aggregate, retiredWhole);
+		owner.sessionManager.appendChildUsageAttribution(owner.assistantEntryId, retiredWhole, aggregate);
 		const first = child("sub-first", "first work", createUsage(20, 10, 0.03));
 		const second = child("sub-second", "second work", createUsage(30, 10, 0.05));
 		const ordinary = child("sub-ordinary", "ordinary work", createUsage(10, 10, 0.02));
@@ -545,27 +556,42 @@ describe("AgentSession.getContextTree", () => {
 			name: "nested worker",
 		});
 		const { session } = createSession(childDir, owner.sessionManager);
-		const before = session.getContextTree(await ledger.contextSnapshot());
-		expect(before.children.find((entry) => entry.id === "sub-retired")?.deleted).toBeUndefined();
+		const assertBefore = (before: ContextTreeNode) => {
+			const node = before.children.find((entry) => entry.id === "sub-retired");
+			expect(node?.deleted).toBeUndefined();
+			expect(node?.contextUsage?.tokens).toBe(25);
+			expect.soft(node?.ownUsage.cost.total).toBeCloseTo(0.11);
+			expect.soft(node?.ownUsage.totalTokens).toBe(125);
+			expect.soft(stripAnsi(formatContextTree(before, 110))).toContain("Total: 285 tokens · $0.28 across 6 agents");
+		};
+		const beforeEdges = await ledger.contextSnapshot();
+		assertBefore(session.getContextTree(beforeEdges));
+		const { session: resident } = createSession(retiredDir, retiredSession.sessionManager);
+		syncAgentMessages(resident, retiredSession.sessionManager);
+		expect(session.registerRlmChildSession("sub-retired", resident)).toBe(true);
+		assertBefore(session.getContextTree(beforeEdges));
 		await ledger.appendDelete({ childId: "sub-nested", child: nestedPath, reason: "parent-teardown" });
 		await tombstoneSavedSessionDelete(ledger, retiredPath, { runtimeKind: "subagent" });
 		const replay = new RlmSpawnLedger(dir, dir);
-		const retained = session.getContextTree(await replay.contextSnapshot());
-		expect(retained.children.filter((entry) => entry.deleted)).toHaveLength(1);
+		const retained = session.getContextTree(await ledger.contextSnapshot());
+		const deleted = retained.children.filter((entry) => entry.deleted);
+		expect(deleted).toHaveLength(1);
+		expect.soft(deleted[0]?.ownUsage.cost.total).toBeCloseTo(0.11);
+		expect.soft(stripAnsi(formatContextTree(retained, 110))).toContain("Total: 285 tokens · $0.28 across 6 agents");
 		expect(retained.children.some((entry) => entry.id === "sub-retired")).toBe(false);
 		rmSync(retiredPath);
 		rmSync(nestedPath);
 		const [savedOwner] = await withPassiveRlmDescendantInfos([(await readSessionInfo(parentFile))!], replay);
-		expect(savedOwner.retainedDeletedChildCost).toBeCloseTo(0.12);
+		expect(savedOwner.retainedDeletedChildCost).toBeCloseTo(0.14);
 		const tree = session.getContextTree(await replay.contextSnapshot());
 		const output = stripAnsi(formatContextTree(tree, 110));
 		const lines = output.split("\n");
-		expect(lines.find((line) => line.includes("sample (first-run)"))).toContain("$0.15");
+		expect(lines.find((line) => line.includes("sample (first-run)"))).toContain("$0.17");
 		expect(lines.find((line) => line.includes("sample (second-run)"))).toContain("$0.05");
 		expect(lines.find((line) => line.includes("ordinary work"))).toContain("$0.02");
-		expect(lines.find((line) => line.includes("sub-retired (deleted)"))).toContain("$0.09");
+		expect(lines.find((line) => line.includes("sub-retired (deleted)"))).toContain("$0.11");
 		expect(lines.find((line) => line.includes("nested worker (deleted)"))).toContain("$0.03");
-		expect(output).toContain("Total: 260 tokens · $0.26 across 6 agents");
+		expect(output).toContain("Total: 285 tokens · $0.28 across 6 agents");
 		expect(output).toContain("Cache Read: 10");
 
 		// A replacement may reuse the short child id, but not the historical file identity.
@@ -577,10 +603,11 @@ describe("AgentSession.getContextTree", () => {
 			depth: 1,
 			name: "replacement",
 		});
-		const withReplacement = session.getContextTree(await replay.contextSnapshot());
+		const { session: reopened } = createSession(childDir, owner.sessionManager);
+		const withReplacement = reopened.getContextTree(await replay.contextSnapshot());
 		expect(withReplacement.children.find((entry) => entry.id === "sub-retired")?.factory).toBeUndefined();
 		expect(withReplacement.children.filter((entry) => entry.deleted)).toHaveLength(1);
-		expect(stripAnsi(formatContextTree(withReplacement, 110))).toContain("Total: 275 tokens · $0.27 across 7 agents");
+		expect(stripAnsi(formatContextTree(withReplacement, 110))).toContain("Total: 300 tokens · $0.29 across 7 agents");
 	});
 
 	it("projects retained children from their resident sessions instead of disk", () => {

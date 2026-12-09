@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AgentConnectionSavedSessionInfo } from "../src/modes/agent-connection/types.js";
 import type { DaemonClient, DaemonClientRequestOptions } from "../src/modes/daemon/daemon-client.js";
-import type { DaemonCommand, DaemonResponse, DaemonServerCapability } from "../src/modes/daemon/daemon-protocol.js";
+import {
+	DAEMON_PROTOCOL_INFO,
+	type DaemonCommand,
+	type DaemonResponse,
+	type DaemonServerCapability,
+} from "../src/modes/daemon/daemon-protocol.js";
 import {
 	deleteDaemonSavedSession,
 	listDaemonSavedSessions,
@@ -101,6 +106,56 @@ function asDaemonClient(client: FakeDaemonClient): DaemonClient {
 }
 
 describe("saved session catalog", () => {
+	it.each([
+		[42, true, true, false],
+		[43, false, true, false],
+		[43, true, false, false],
+		[43, true, true, true],
+	] as const)(
+		"PAPI-66 negotiates saved factory specs only when requested and supported (schema %s, capability %s, opted in %s)",
+		async (schemaRevision, capability, optIn, expectMetadata) => {
+			const client = new FakeDaemonClient();
+			client.supportsServerCapability = (name) => name === "saved_session_pages";
+			Object.defineProperty(client, "hello", {
+				value: {
+					protocol: DAEMON_PROTOCOL_INFO,
+					schemaRevision,
+					serverCapabilities: capability ? ["saved_factory_specs"] : [],
+				},
+			});
+			client.request = async (command) => {
+				client.commands.push(command);
+				return {
+					type: "response",
+					command: command.type,
+					success: true,
+					data: {
+						total: 2,
+						sessions: [
+							{ id: "stored", created: "2026-01-01", modified: "2026-01-01", storedFactorySpecs: 2 },
+							{ id: "missing", created: "2026-01-01", modified: "2026-01-01" },
+						],
+					},
+				};
+			};
+			const page = await listDaemonSavedSessionsPage(
+				asDaemonClient(client),
+				{ cwd: "/tmp/project" },
+				"all",
+				optIn ? { includeFactorySpecs: true } : {},
+			);
+			expect(client.commands[0]).toEqual({
+				type: "list_saved_sessions_page",
+				cwd: "/tmp/project",
+				scope: "all",
+				...(expectMetadata ? { includeFactorySpecs: true } : {}),
+			});
+			expect(page.sessions.map((row) => row.storedFactorySpecs)).toEqual([
+				expectMetadata ? 2 : undefined,
+				undefined,
+			]);
+		},
+	);
 	it.each([
 		[true, 4.5, 4.5],
 		[true, 0, 0],

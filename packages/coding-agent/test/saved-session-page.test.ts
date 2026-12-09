@@ -1,7 +1,10 @@
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { SessionInfo } from "../src/core/session-manager.js";
-import { savedSessionPage } from "../src/modes/daemon/saved-session-page.js";
+import { getHarnessStatePath, getLocalHarnessStateDir } from "../src/core/refinement/refinement.js";
+import { getSessionArtifactPathForFile, type SessionInfo } from "../src/core/session-manager.js";
+import { projectSavedFactorySpecs, savedSessionPage } from "../src/modes/daemon/saved-session-page.js";
 
 function session(id: string, modified: number, overrides: Partial<SessionInfo> = {}): SessionInfo {
 	return {
@@ -19,6 +22,45 @@ function session(id: string, modified: number, overrides: Partial<SessionInfo> =
 }
 
 describe("saved-session page selection", () => {
+	it("PAPI-66 projects only stored counts for selected rows, omitting disabled, missing and redirected stores", async () => {
+		const root = await realpath(await mkdtemp(resolve(tmpdir(), "saved-factory-page-")));
+		const rows = ["defined", "missing", "empty", "redirected", "off-page"].map((id, i) =>
+			session(id, 5 - i, { path: resolve(root, "sessions", `${id}.jsonl`) }),
+		);
+		const statePath = (row: SessionInfo) =>
+			getHarnessStatePath(getLocalHarnessStateDir(getSessionArtifactPathForFile(row.path, row.id))!);
+		const writeState = async (row: SessionInfo, state: unknown) => {
+			const path = statePath(row);
+			await mkdir(dirname(path), { recursive: true });
+			await writeFile(path, JSON.stringify(state));
+		};
+		try {
+			await mkdir(resolve(root, "sessions"));
+			await writeState(rows[0]!, {
+				factoryDefinitions: { one: "definition", two: "other definition", damaged: 42 },
+			});
+			await writeState(rows[2]!, {});
+			await writeState(rows[4]!, { factoryDefinitions: { other: "should never appear on this page" } });
+			await mkdir(dirname(statePath(rows[3]!)), { recursive: true });
+			await symlink(statePath(rows[4]!), statePath(rows[3]!));
+			const page = savedSessionPage(rows, { limit: 4 });
+			expect((await projectSavedFactorySpecs(page, false)).sessions).toEqual(page.sessions);
+			const enriched = await projectSavedFactorySpecs(page, true);
+			expect(enriched.sessions).toEqual(
+				page.sessions.map((row) =>
+					row.id === "defined"
+						? { ...row, storedFactorySpecs: 2 }
+						: row.id === "empty"
+							? { ...row, storedFactorySpecs: 0 }
+							: row,
+				),
+			);
+			expect(enriched.nextOffset).toBe(4);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
 	it("PAPI-31 counts anchor ancestors inside the hard page budget and traverses without duplicates", () => {
 		const root = session("root", 0);
 		const child = session("child", 1, { rosterParentSessionPath: root.path });

@@ -25,7 +25,12 @@ import type { ReplayBuiltInToolName } from "../../core/extensions/index.js";
 import type { InputSource } from "../../core/extensions/types.js";
 import type { GoalState } from "../../core/goals.js";
 import type { KernelSentAgentMessage } from "../../core/kernel/index.js";
-import type { FactoryRunAction, FactoryRunActionResult, FactoryRunsRead } from "../../core/kernel/shared.js";
+import type {
+	FactoryRunAction,
+	FactoryRunActionResult,
+	FactoryRunsRead,
+	FactoryRunsReadOptions,
+} from "../../core/kernel/shared.js";
 import type { AcpMcpServerConfig } from "../../core/mcp/acp-mcp-types.js";
 import type { CustomMessage } from "../../core/messages.js";
 import type { RefinementResult } from "../../core/refinement/index.js";
@@ -151,6 +156,7 @@ export interface AgentConnectionSavedSessionInfo {
 	agentStatus?: AgentConnectionAgentStatus;
 	usage?: SessionUsageSummary;
 	/** Deleted descendant spend retained separately from this session's own usage. */
+	storedFactorySpecs?: number;
 	retainedDeletedChildCost?: number;
 	/** Last recorded provider/model selector; absent for sessions that never ran a model. */
 	model?: { provider: string; modelId: string };
@@ -716,7 +722,7 @@ export interface AgentConnection {
 	): Promise<AgentConnectionSavedSessionInfo[]>;
 	getQueue(): Promise<AgentConnectionQueueState>;
 	/** Inspect factory runs without starting a kernel. */
-	readFactoryRuns?(): Promise<FactoryRunsRead>;
+	readFactoryRuns?(options?: FactoryRunsReadOptions): Promise<FactoryRunsRead>;
 	actOnFactoryRun?(runId: string, action: FactoryRunAction): Promise<FactoryRunActionResult>;
 	mutateQueuedMessage(
 		lane: AgentConnectionQueuedMessageLane,
