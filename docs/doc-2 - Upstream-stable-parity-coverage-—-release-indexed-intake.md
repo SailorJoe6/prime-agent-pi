@@ -3,13 +3,24 @@ id: doc-2
 title: Upstream stable parity coverage — release-indexed intake
 type: other
 created_date: '2026-12-07T17:06:00Z'
-updated_date: '2026-12-08T17:05:00Z'
+updated_date: '2026-12-09T17:21:00Z'
 ---
 # Upstream stable parity coverage
 
 Initial intake cutoff: 2026-12-07T17:29:55.018970+00:00. Initial Pi source inspected: `e5c4410a5555fec75e1410d86511af48abe0cbdc`. This is an intake record, not parity or release qualification. Product publication remains held. No tests, upstream code, installer or runtime action is authorized by this record.
 
-## Latest daily recheck — 2026-12-08
+## Latest daily recheck — 2026-12-09
+
+Observation cutoff: 2026-12-09T17:18:16.999172+00:00. Pi source reviewed: `a39e91e9449c357695646aae9fc9bd85005cc96d`. Earlier dated dispositions remain bounded to their recorded evidence; this pin does not silently renew every behavioral verdict.
+
+- Enumerated every published GitHub Release page: 69 records on one terminal `per_page=100` page; nine stable versions v0.10.0–v0.10.8, sorted numerically. Re-peeled all nine tags. The previous eight release IDs/publication/update times/empty bodies and source commits are unchanged. Reuse their exact immutable tagged-note/adjacent-source mappings here and in doc-3/doc-4; no duplicate old screening audit.
+- New stable [v0.10.8](https://github.com/PrimeIntellect-ai/prime-agent/releases/tag/v0.10.8): ID `474510316`, published/updated `2026-12-09T00:25:06Z`, annotated tag object `646fb0a6004a19de94c35bbbd615e6c2039a35fe`, peeled `821925f705ce9f20ac8a9d5a0ff1ec834d89d01c`; preceding stable v0.10.7 `e955fba0803be8450ade01644e3d8082052ae763`. Empty release body; 70 actual tagged CHANGELOG bullets and 76 adjacent commits supply scope. Created exact release milestone **m-9 — Upstream parity: v0.10.8** and **84 concrete records PAPI-231–314** (27 features, 30 source-supported fixes, 26 applicability investigations, 1 frontend integration document). All In Design, unassigned. **doc-5** maps each exact note and commit to same-release tickets or bounded already-present/N/A evidence, plus Pi source pointers. The compare response truncates at 300 files; per-commit inspection covers 456 changed/intermediate paths instead. No implementation plan or source change.
+- Deduplication covered all 230 pre-run tasks across all statuses and empty archived-task history. All 220 prior coverage-referenced IDs resolve. The original 149 PAPI-81–229 first-stable assignments remain unchanged. Since yesterday PAPI-83/84/189/190/191/193/196 are Done and ancestral source changes are included in the current Pi pin; this records native status/source inclusion, not rerun acceptance or release qualification. Other merged existing work includes PAPI-28/42/46/49/56/65/66. PAPI-88 is protected In Progress; no daily edits to its scope, plan or checks. PAPI-230's existing release history remains untouched and is not this maintainer's publication authority.
+- Strict later-version differences remain separate: PAPI-241 changes .7 small-roster gate, PAPI-274 changes .3 length-retry policy, PAPI-300 changes only normal-stop empty-answer retry count/heavy-context recovery, and PAPI-278 changes .3 shell wait policy. None is an earlier-version requirement or permission to remove public APIs. Do not put length stops into PAPI-300's ladder. PAPI-24's historical .1 outcome/m-3 mismatch remains reported, not moved or rewritten. No new wrong-release assignment found in the 149-record routing readback or 84 new records.
+- Open applicability: **109** of the original 114 investigations are still nonterminal (108 In Design, PAPI-88 In Progress); five are Done. The **26 new .8 investigations** remain explicit. Feature/fix tickets are unimplemented unless their own native evidence later says otherwise. Some large .8 source patches were loaded completely but relevant ranges, not every line, were emitted/reviewed; doc-5 names the source-review limits and domain routes. These are not unknown N/A, universal applicability signoff, or a parity claim. PAPI-89/PAPI-157 compatibility questions remain with Joe/supervisor; preserve current Pi behavior.
+- Exact supervisor start receipt delivered. Clean aligned native store at `006d4cc3375a77f66a3ca89879208ec2b28e5541` before authoring; all owned CLI writes settled before a requested PAPI-88 exclusive writer window. Daily maintainer paused all mutation/commit/push; explicit overseer/supervisor release arrived after selected PAPI-88 notes/plan publication at `53216ce059cf8fe65c5f67b346a523f94cb27675`. Rechecked clean index, aligned remote and byte-identical owned drafts/doc-2 before resuming; only its own new paths and this doc are eligible for publication. Other writers' PAPI-88 path is excluded. GitHub read identity is SailorJoe6 without switching. Three inherited-openai-codex read-only research children settled all reads; no implementation/test/build/provider request, installation, restart, resource cleanup or product publication. Final task-store commit/push status is reported by completion receipt, not assumed by this text.
+
+## Previous daily recheck — 2026-12-08
 
 Observation cutoff: 2026-12-08T17:05:03.771059+00:00. Current Pi source reviewed: `fe5c8d6a9d07e5f2a330c0162bb85c09ccfa9ae8`. The original tables below and doc-3/doc-4 retain their dated source/evidence boundaries; the new pin does not silently renew every behavioral verdict.
 
@@ -173,4 +184,3 @@ No separate persistence fix is inferred from #4359’s title. PAPI-95 retains th
 - `backlog doc view doc-3 --plain`: v0.10.2–v0.10.5 exact notes and adjacent commits.
 - `backlog doc view doc-4 --plain`: v0.10.6 notes, adjacent commits and folded fragments.
 - Each new task links doc-2 and the standing product contract; its immutable upstream and Pi references provide the bounded next investigation. Future daily runs update these records rather than create daily ticket copies.
-
