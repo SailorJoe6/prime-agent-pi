@@ -1,10 +1,10 @@
 ---
 id: PAPI-87
 title: Verify Azure and Google SDK request parity
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-08T17:05:00Z'
+updated_date: '2026-12-09T18:25:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -44,6 +44,16 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Offline Google and Vertex requests establish valid system-instruction content shape through actual SDK serialization.
 - [ ] #3 Record exact Pi source/SDK inputs and either safe evidence or a narrowly scoped repair proposal for each observed invalid request; do not infer a bug from SDK input differences alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Establish the offline baseline for the current Pi revision. Record commit/tree, exact adapter and fixture inputs, package-lock identity, and the resolved installed SDK versions (orientation: openai 6.47.0, @google/genai 1.52.0). Use the real Pi stream entrypoints and untouched SDK request serialization. Reuse the existing module suites and fixture models where practical; capture method, final URL, and serialized request body at fetch, without forwarding, and return a minimal deterministic stream response. Use synthetic inputs and keys, isolate and restore env and globals, and block real egress and credential discovery. For Vertex project/location, stub only the auth-header boundary if needed; keep the real Vertex request path and body converter. Constructor/create mocks and onPayload are not evidence.
+
+2. Capture the supported request cases. For Azure Responses, cover resource-name default, documented resource roots and /openai/v1 normalization, a custom path with and without trailing slash, default and explicit API versions, and model-id fallback, map, and explicit deployment precedence. Assert final POST path, api-version and deployment in JSON body.model (not a legacy deployment path). Include query/fragment-bearing custom bases only where support is documented; constructor-only fixtures do not establish that contract. For Gemini Developer API and Vertex, send the same synthetic prompt with a lone surrogate and a valid Unicode pair, then a separate empty prompt. Assert actual top-level systemInstruction Content with the sanitized text in parts (not a string or nested in generationConfig), ordinary user contents kept separate, and no systemInstruction for empty. Cover Vertex project/location with isolated auth, and the supported key route if needed to distinguish serializer behavior; do not infer auth or other endpoint parity.
+
+3. Run the focused offline captures from packages/ai under the locked environment and record the command/results and a case table: exact inputs, redacted URL/JSON evidence, source/SDK versions, expected contract, and safe or invalid disposition per supported case. Distinguish fixture failure or uncaptured scope from an invalid request. Existing notes are source reasoning only. Propose only a narrow, reviewable repair for a demonstrated mismatch; do not change production, dependencies, provider selection or fallback as part of this spike. No live service acceptance, full parity, release or packaging claim.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
