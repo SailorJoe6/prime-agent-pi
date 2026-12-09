@@ -29,6 +29,7 @@ import {
 	type AgentFamilyRelationship,
 	type AgentSessionMessageAgentSummary,
 	type AgentSessionMessageController,
+	type AgentSessionMessageDeliveryMode,
 	type AgentSessionMessageDeliveryStatus,
 	type AgentSessionMessageEndpoint,
 	type AgentSessionMessageListResult,
@@ -4101,6 +4102,7 @@ export class AgentDaemon {
 						targetSelector: command.targetActiveSessionId,
 						message: command.message,
 						sender: command.sender,
+						deliveryMode: command.deliveryMode,
 						senderKey: command.sender.activeSessionId ?? `client:${command.sender.clientId}`,
 						origin: "agent",
 					});
@@ -4695,6 +4697,7 @@ export class AgentDaemon {
 					fromState,
 					clientId: client.id,
 					senderKey: this.createCliAgentMessageSenderKey(),
+					deliveryMode: command.deliveryMode,
 					origin: command.agentOrigin === true ? "agent" : "cli",
 				});
 				return success(command.id, "send_message", receipt);
@@ -6436,6 +6439,7 @@ export class AgentDaemon {
 		sender?: AgentSessionMessageSender;
 		clientId?: string;
 		senderKey?: string;
+		deliveryMode?: AgentSessionMessageDeliveryMode;
 		origin: "agent" | "cli";
 	}): Promise<AgentSessionMessageReceipt> {
 		if (this.agentMessagesPaused) {
@@ -6510,7 +6514,7 @@ export class AgentDaemon {
 			target: this.createAgentSessionMessageEndpoint(targetState),
 		};
 		try {
-			const { status } = await this.acceptAgentSessionMessage(targetState, payload);
+			const { status } = await this.acceptAgentSessionMessage(targetState, payload, options.deliveryMode);
 			return createAgentSessionMessageReceipt(payload, status);
 		} catch (error) {
 			this.agentMessageRateLimiter.refund(rateLimitKey);
@@ -6567,13 +6571,14 @@ export class AgentDaemon {
 	private async acceptAgentSessionMessage(
 		targetState: ActiveSessionState,
 		payload: AgentSessionMessagePayload,
+		deliveryMode?: AgentSessionMessageDeliveryMode,
 	): Promise<{ status: AgentSessionMessageDeliveryStatus }> {
 		const message = createAgentSessionMessage(payload);
 		let preflightFailed = false;
 		let preflightQueued = false;
 		await targetState.runtime.session.acceptAgentMessagePrompt(message.content, {
 			expandPromptTemplates: false,
-			streamingBehavior: "steer",
+			streamingBehavior: deliveryMode === "follow_up" ? "followUp" : "steer",
 			queueIfBusy: true,
 			customMessage: message,
 			admissionCommitted: () => {

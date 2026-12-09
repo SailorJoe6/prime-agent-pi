@@ -942,11 +942,20 @@ function requireNoExtraArgs(args: string[], usage: string): void {
 
 async function runSend(client: DaemonClient, args: string[], json: boolean): Promise<void> {
 	const parsed = parseSendArgs(args);
+	let deliveryMode = parsed.deliveryMode;
+	if (deliveryMode !== undefined) {
+		await client.waitForHello();
+		if (!client.supportsServerCapability("send_follow_up")) {
+			if (deliveryMode === "follow_up") throw new Error("Connected daemon does not support send --follow-up");
+			deliveryMode = undefined;
+		}
+	}
 	const response = await client.request({
 		type: "send_message",
 		targetActiveSessionId: parsed.targetActiveSessionId,
 		fromActiveSessionId: parsed.fromActiveSessionId,
 		message: parsed.message,
+		...(deliveryMode ? { deliveryMode } : {}),
 	});
 	const data = requireSuccess(response);
 	if (json) {
@@ -962,12 +971,14 @@ async function runSend(client: DaemonClient, args: string[], json: boolean): Pro
 }
 
 interface ParsedSendArgs {
+	deliveryMode?: "steer" | "follow_up";
 	targetActiveSessionId: string;
 	fromActiveSessionId?: string;
 	message: string;
 }
 
 function parseSendArgs(args: string[]): ParsedSendArgs {
+	let deliveryMode: ParsedSendArgs["deliveryMode"];
 	let fromActiveSessionId: string | undefined;
 	let targetActiveSessionId: string | undefined;
 	let explicitMessage: string | undefined;
@@ -987,6 +998,10 @@ function parseSendArgs(args: string[]): ParsedSendArgs {
 			}
 			fromActiveSessionId = value;
 			index++;
+			continue;
+		}
+		if (parseOptions && (arg === "--steer" || arg === "--follow-up")) {
+			deliveryMode = arg === "--steer" ? "steer" : "follow_up";
 			continue;
 		}
 		if (parseOptions && arg === "--message") {
@@ -1023,6 +1038,7 @@ function parseSendArgs(args: string[]): ParsedSendArgs {
 		targetActiveSessionId,
 		fromActiveSessionId,
 		message,
+		deliveryMode,
 	};
 }
 

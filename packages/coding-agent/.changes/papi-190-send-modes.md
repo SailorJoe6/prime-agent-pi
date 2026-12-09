@@ -1,0 +1,1 @@
+- Fixed `prime-agent send --steer` and `--follow-up` so they choose the intended queue; unflagged sends still steer, and daemons without follow-up support reject that flag without sending the message.

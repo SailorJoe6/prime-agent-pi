@@ -3058,11 +3058,15 @@ export class DaemonSupervisor {
 					throw new Error("Agent messaging cannot target the sending session");
 				}
 				const targetClient = this.requireAvailableWorkerClient(target.worker);
+				if (command.deliveryMode === "follow_up" && !targetClient.supportsServerCapability("send_follow_up")) {
+					throw new Error("Target worker does not support send --follow-up");
+				}
 				const response = await targetClient.requestWorker(
 					{
 						type: "worker_deliver_message",
 						targetActiveSessionId,
 						message: command.message,
+						...(command.deliveryMode ? { deliveryMode: command.deliveryMode } : {}),
 						sender: {
 							activeSessionId: source.summary.activeSessionId ?? source.summary.id,
 							sessionId: source.summary.sessionId,
@@ -5558,6 +5562,13 @@ export class DaemonSupervisor {
 			await worker.recovery;
 		}
 		const client = this.requireAvailableWorkerClient(worker, command.type === "kill");
+		if (
+			command.type === "send_message" &&
+			command.deliveryMode === "follow_up" &&
+			!client.supportsServerCapability("send_follow_up")
+		) {
+			throw new Error("Target worker does not support send --follow-up");
+		}
 		let workerCommand = withoutCommandId(command);
 		// The public hello describes the supervisor, not the worker serving this request.
 		if (

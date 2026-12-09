@@ -82,7 +82,8 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 41 adds capability-gated Prime model serving labels.
 // Revision 42 adds capability-gated, attached-session provider auth reload.
 // Revision 43 adds optional factory state sessions, activity, and grouped context metadata.
-export const DAEMON_SCHEMA_REVISION = 43;
+// Revision 44 honors explicit send delivery modes behind a negotiated capability.
+export const DAEMON_SCHEMA_REVISION = 44;
 // Startup fingerprint is unchanged: revisions 35 through 41 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
@@ -134,6 +135,7 @@ export type DaemonServerCapability =
 	| "abort_and_send_queued"
 	| "factory_runs"
 	| "factory_counts"
+	| "send_follow_up"
 	| "saved_factory_specs"
 	| "factory_state_sessions"
 	| "factory_recent_runs"
@@ -195,6 +197,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"abort_and_send_queued",
 	"factory_runs",
 	"factory_counts",
+	"send_follow_up",
 	"saved_factory_specs",
 	"factory_state_sessions",
 	"factory_recent_runs",
@@ -1128,6 +1131,9 @@ export const FACTORY_RECENT_RUNS_COMMAND = {
 
 export function getDaemonCommandCompatibilities(command: DaemonCommand): readonly DaemonCommandCompatibility[] {
 	const requirements: DaemonCommandCompatibility[] = [];
+	if (command.type === "send_message" && command.deliveryMode === "follow_up") {
+		requirements.push({ minProtocol: 7, minSchemaRevision: 44, capability: "send_follow_up" });
+	}
 	if (command.type === "list_saved_sessions_page" && command.includeFactorySpecs === true) {
 		requirements.push(DAEMON_MESSAGE_FIELD_COMPATIBILITY["savedSessionInfo.storedFactorySpecs"]);
 	}

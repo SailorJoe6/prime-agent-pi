@@ -644,6 +644,29 @@ describe("DaemonClient", () => {
 		await expect(request).rejects.toThrow("closed before the operation completed");
 	});
 
+	it("PAPI-190 refuses to send a follow-up to an older daemon without writing the request", async () => {
+		const client = new DaemonClient("/tmp/prime-agent.sock");
+		try {
+			const connect = client.connect();
+			const socket = netMock.sockets[0]!;
+			socket.emit("connect");
+			await connect;
+			emitHello(socket, DAEMON_PROTOCOL_VERSION, [], DAEMON_SCHEMA_REVISION - 1);
+
+			await expect(
+				client.request({
+					type: "send_message",
+					targetActiveSessionId: "busy",
+					message: "later",
+					deliveryMode: "follow_up",
+				}),
+			).rejects.toThrow("does not support send_follow_up");
+			expect(socket.writes).toEqual([]);
+		} finally {
+			client.close();
+		}
+	});
+
 	it("does not send direct transport discovery to a daemon without the capability", async () => {
 		const client = new DaemonClient("/tmp/prime-agent.sock");
 		const connect = client.connect();
