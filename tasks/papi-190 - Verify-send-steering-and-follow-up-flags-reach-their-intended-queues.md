@@ -1,10 +1,10 @@
 ---
 id: PAPI-190
 title: Verify send steering and follow-up flags reach their intended queues
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T10:35:00Z'
+updated_date: '2026-12-09T11:07:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -36,9 +36,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The advertised send flags select busy-turn steering versus after-turn follow-up, preserving the documented default.
-- [ ] #2 Drive offline CLI admission to a busy faux session and observe exact delivery ordering for default, --steer and --follow-up, including invalid/conflicting flag handling.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 The advertised send flags select busy-turn steering versus after-turn follow-up, preserving the documented default.
+- [x] #2 Drive offline CLI admission to a busy faux session and observe exact delivery ordering for default, --steer and --follow-up, including invalid/conflicting flag handling.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
