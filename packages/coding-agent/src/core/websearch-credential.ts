@@ -8,7 +8,7 @@ export const SERPER_CREDENTIAL_ID = "serper";
 export const SERPER_CREDENTIAL_NAME = "Serper (web search)";
 export const SERPER_ENV_VAR = "SERPER_API_KEY";
 
-export const ECO_CREDENTIAL_ID = "eco";
+export const ECO_CREDENTIAL_ID = "service:websearch:eco";
 export const ECO_CREDENTIAL_NAME = "You.com Eco (web search)";
 export const ECO_ENV_VAR = "YOU_API_KEY";
 export const WEBSEARCH_PROVIDER_ENV_VAR = "PRIME_AGENT_WEBSEARCH_PROVIDER";

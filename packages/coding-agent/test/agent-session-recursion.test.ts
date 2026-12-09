@@ -15,6 +15,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getBundledSkillsDir } from "../src/config.js";
 import {
 	type AgentSessionMessageController,
 	createAgentSessionMessage,
@@ -3254,22 +3255,23 @@ describe("AgentSession RLM session dir", () => {
 		if (serperKey !== undefined) {
 			authStorage.set("serper", { type: "api_key", key: serperKey });
 		}
-		if (eco) authStorage.set("eco", { type: "api_key", key: eco.key });
+		if (eco) authStorage.set("service:websearch:eco", { type: "api_key", key: eco.key });
 		const agent = new Agent({
 			convertToLlm,
 			getApiKey: () => "test-key",
 			initialState: { model, systemPrompt: "", tools: [], thinkingLevel: "off" },
 			streamFn: () => streamAnswer("ignored"),
 		});
+		const skillPath = eco?.bundled ? join(getBundledSkillsDir(), "websearch", "SKILL.md") : "/x/websearch/SKILL.md";
 		const skills: Skill[] = loadWebsearchSkill
 			? [
 					{
 						kind: "markdown",
 						name: "websearch",
 						description: "",
-						filePath: "/x/websearch/SKILL.md",
-						baseDir: "/x/websearch",
-						sourceInfo: createSyntheticSourceInfo("/x/websearch/SKILL.md", {
+						filePath: skillPath,
+						baseDir: dirname(skillPath),
+						sourceInfo: createSyntheticSourceInfo(skillPath, {
 							source: eco?.bundled ? "builtin" : "package",
 						}),
 						disableModelInvocation: false,

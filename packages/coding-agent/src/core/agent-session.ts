@@ -37,9 +37,10 @@ import {
 	resetApiProviders,
 	supportsServiceTier,
 } from "@earendil-works/pi-ai";
-import { getAgentDir } from "../config.js";
+import { getAgentDir, getBundledSkillsDir } from "../config.js";
 import { theme } from "../modes/interactive/theme/theme.js";
 import { stripFrontmatter } from "../utils/frontmatter.js";
+import { canonicalizePath } from "../utils/paths.js";
 import { sleep } from "../utils/sleep.js";
 import {
 	AGENT_MESSAGE_CUSTOM_TYPE,
@@ -11444,7 +11445,9 @@ export class AgentSession {
 		const skill = this._resourceLoader.getSkills().skills.find((skill) => skill.name === WEBSEARCH_SKILL_NAME);
 		if (!skill) return;
 		// Custom skills named websearch keep their existing Serper credential wiring.
-		const bundled = skill.sourceInfo.source === "builtin";
+		const bundled =
+			canonicalizePath(skill.filePath) ===
+			canonicalizePath(join(getBundledSkillsDir(), WEBSEARCH_SKILL_NAME, "SKILL.md"));
 		const provider = bundled ? this._webSearchProvider : "serper";
 		if (bundled) env[WEBSEARCH_PROVIDER_ENV_VAR] = provider;
 		const envVar = getWebsearchKeyEnvVar(provider);

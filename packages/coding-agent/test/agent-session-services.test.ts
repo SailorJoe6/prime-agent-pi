@@ -75,6 +75,57 @@ describe("createAgentSessionFromServices", () => {
 		},
 	);
 
+	it.each([
+		{ slot: "eco", loaded: false },
+		{ slot: "service:websearch:eco", loaded: true },
+	])(
+		"PAPI-46 Eco discovery reads the search slot, not $slot as a model credential (loaded=$loaded)",
+		async ({ slot, loaded }) => {
+			const fixture = websearchFixture();
+			vi.stubEnv("YOU_API_KEY", "");
+			writeFileSync(
+				join(fixture.agentDir, "auth.json"),
+				JSON.stringify({ [slot]: { type: "api_key", key: "offline-key" } }),
+			);
+			writeFileSync(join(fixture.agentDir, "settings.json"), JSON.stringify({ webSearchProvider: "eco" }));
+			const services = await createAgentSessionServices(fixture);
+			try {
+				expect(services.resourceLoader.getSkills().skills.some((skill) => skill.name === "websearch")).toBe(loaded);
+			} finally {
+				services.mcpManager.dispose();
+			}
+		},
+	);
+
+	it("PAPI-46 keeps Eco when --skill loads the shipped file with built-ins disabled", async () => {
+		const fixture = websearchFixture();
+		vi.stubEnv("SERPER_API_KEY", "offline-serper");
+		vi.stubEnv("YOU_API_KEY", "offline-eco");
+		const shipped = join(getBundledSkillsDir(), "websearch", "SKILL.md");
+		writeFileSync(
+			join(fixture.agentDir, "settings.json"),
+			JSON.stringify({ webSearchProvider: "eco", enableBuiltinSkills: false }),
+		);
+		const services = await createAgentSessionServices({
+			...fixture,
+			resourceLoaderOptions: { ...fixture.resourceLoaderOptions, additionalSkillPaths: [shipped] },
+		});
+		const { session } = await createAgentSessionFromServices({
+			services,
+			sessionManager: SessionManager.inMemory(fixture.cwd),
+		});
+		try {
+			const skill = services.resourceLoader.getSkills().skills.find((entry) => entry.name === "websearch");
+			expect(skill?.filePath).toBe(shipped);
+			expect(skill?.sourceInfo.source).toBe("local");
+			const kernel = session as unknown as { _rlmKernelEnv(): Record<string, string> };
+			expect(kernel._rlmKernelEnv().PRIME_AGENT_WEBSEARCH_PROVIDER).toBe("eco");
+		} finally {
+			session.dispose();
+			services.mcpManager.dispose();
+		}
+	});
+
 	const credentialCases = [
 		{ name: "absent credentials", ambient: undefined, stored: undefined, available: false },
 		{ name: "blank credentials", ambient: " \t ", stored: " \n ", available: false },
