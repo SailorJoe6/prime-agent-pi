@@ -210,6 +210,73 @@ describe("AgentSession semantic edges", () => {
 		return join(sessionDir, SEMANTIC_EDGES_LEDGER_FILENAME);
 	}
 
+	it.each([
+		["empty", fauxAssistantMessage([])],
+		["whitespace-only", fauxAssistantMessage(" \n\t")],
+		["thinking-only", fauxAssistantMessage({ type: "thinking", thinking: "internal reasoning" })],
+		["length-limited with partial text", fauxAssistantMessage("unfinished answer", { stopReason: "length" })],
+	])("PAPI-193 recovers from an incomplete terminal response (%s)", async (_kind, incomplete) => {
+		const harness = await createHarness();
+		harnesses.push(harness);
+		const answer = "The requested result is forty-two.";
+		harness.setResponses([incomplete, fauxAssistantMessage(answer)]);
+
+		await harness.session.prompt("What is the result?");
+
+		expect(harness.getPendingResponseCount()).toBe(0);
+		expect(harness.session.messages.filter((message) => message.role === "assistant").at(-1)).toMatchObject({
+			stopReason: "stop",
+			content: [{ type: "text", text: answer }],
+		});
+	});
+
+	it("PAPI-193 exposes a failure after exactly two incomplete attempts", async () => {
+		const harness = await createHarness();
+		harnesses.push(harness);
+		let requests = 0;
+		const incomplete = () => {
+			requests++;
+			return fauxAssistantMessage([]);
+		};
+		harness.setResponses([incomplete, incomplete, incomplete]);
+
+		await harness.session.prompt("Give a final answer.");
+
+		expect.soft(requests).toBe(2);
+		expect(harness.session.messages.filter((message) => message.role === "assistant").at(-1)).toMatchObject({
+			stopReason: "error",
+			errorMessage: expect.stringMatching(/\S/),
+		});
+	});
+
+	it("PAPI-193 permits a clean empty response to a child terminal notice", async () => {
+		const harness = await createHarness({ persistSession: true });
+		harnesses.push(harness);
+		const { session } = harness;
+		const requests: string[] = [];
+		const childAnswer = (context: Context) => {
+			requests.push(lastUserText(context));
+			return fauxAssistantMessage("Child work is done.");
+		};
+		const noAnswer = (context: Context) => {
+			requests.push(lastUserText(context));
+			return fauxAssistantMessage([]);
+		};
+		harness.setResponses([childAnswer, noAnswer, noAnswer]);
+
+		await session.runRlmChild("Do the child work.");
+		await session.waitForRlmQuiescence();
+		await session.waitForIdle();
+
+		expect(requests).toEqual([
+			expect.stringContaining("Do the child work."),
+			expect.stringContaining("[child-exited: no-reply child:"),
+		]);
+		expect(session.messages.filter((message) => message.role === "assistant")).toEqual([
+			expect.objectContaining({ stopReason: "stop", content: [] }),
+		]);
+	});
+
 	it("sends one ledger-backed request ID per turn on both wire headers", async () => {
 		const { session, capturedHeaders } = createSession();
 
