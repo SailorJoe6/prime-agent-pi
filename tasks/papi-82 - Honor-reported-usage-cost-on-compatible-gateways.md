@@ -1,10 +1,10 @@
 ---
 id: PAPI-82
 title: Honor reported usage cost on compatible gateways
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:10:00Z'
-updated_date: '2026-12-09T17:59:00Z'
+updated_date: '2026-12-09T18:12:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -34,9 +34,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A synthetic non-OpenRouter compatible stream with positive reported usage.cost records that total and a consistent component sum.
-- [ ] #2 Missing or zero reported cost retains existing estimate behavior; preserve current BYOK upstream-plus-fee semantics and OpenRouter controls.
-- [ ] #3 An offline stream-boundary regression fails with the original provider gate.
+- [x] #1 A synthetic non-OpenRouter compatible stream with positive reported usage.cost records that total and a consistent component sum.
+- [x] #2 Missing or zero reported cost retains existing estimate behavior; preserve current BYOK upstream-plus-fee semantics and OpenRouter controls.
+- [x] #3 An offline stream-boundary regression fails with the original provider gate.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,3 +46,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 2. In `packages/ai/src/providers/openai-completions.ts`, honor positive reported cost on compatible streams and reuse the existing component apportionment. Keep OpenRouter's BYOK interpretation specific to OpenRouter. Missing or zero reported cost retains the current estimate behavior. Do not change routing, auth, schemas, or other adapters. Add a short `packages/ai/.changes/` fragment for the user-visible fix.
 3. Prove the positive case fails at the settled usage assertion with the original provider gate and passes when the fix is restored; keep the controls green. Run the changed stream suite offline from `packages/ai`, then `npm run check` and `npm run check:test-policy`. Record the source revision and red/green outcomes. No live billing or release-parity claim.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Merged ff4067c3b47c2d0adaa3764a13de6f6218e36656 (tree 91623e0c4864465135261bb58db2b27f04c449e6). The offline OpenAI Completions stream suite verifies compatible-gateway usage.cost and the component sum, missing/zero estimate fallback, unchanged OpenRouter BYOK upstream cost plus fee, and OpenAI served-tier pricing on estimates only. The original provider gate failed the positive-cost regression; the first candidate failed the overridden OpenAI priority-tier regression by doubling the reported cost. The corrected candidate passed all 58 cases, full npm run check, test policy, and pre-commit checks. Independent review covered the exact candidate and evidence. No live billing or service acceptance was tested, and no release, activation, or full parity is claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
