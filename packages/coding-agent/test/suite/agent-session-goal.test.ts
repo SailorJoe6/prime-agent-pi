@@ -168,10 +168,10 @@ describe("AgentSession goals", () => {
 
 	async function createGoalHarness(
 		extraTools: AgentTool[] = [],
-		settings?: HarnessOptions["settings"],
+		options?: Pick<HarnessOptions, "settings" | "persistSession">,
 	): Promise<Harness> {
 		const sessionRef: { current?: AgentSession } = {};
-		const harness = await createHarness({ tools: [createFauxIpythonTool(sessionRef), ...extraTools], settings });
+		const harness = await createHarness({ tools: [createFauxIpythonTool(sessionRef), ...extraTools], ...options });
 		sessionRef.current = harness.session;
 		harnesses.push(harness);
 		return harness;
@@ -278,11 +278,13 @@ describe("AgentSession goals", () => {
 	});
 
 	it.each([
-		{ scenario: "billed side question", replace: false, cancel: false, sideTokens: 17 },
-		{ scenario: "billed side question before goal replacement", replace: true, cancel: false, sideTokens: 0 },
-		{ scenario: "unbilled cancelled side question", replace: false, cancel: true, sideTokens: 0 },
-	])("accounts the next goal turn after a $scenario (PAPI-84)", async ({ replace, cancel, sideTokens }) => {
-		const harness = await createGoalHarness();
+		{ scenario: "billed side question", action: "continue", sideTokens: 17 },
+		{ scenario: "billed side question before goal replacement", action: "replace", sideTokens: 0 },
+		{ scenario: "unbilled cancelled side question", action: "cancel", sideTokens: 0 },
+		{ scenario: "billed side question before reopening", action: "reopen", sideTokens: 17 },
+	])("accounts goal usage after a $scenario (PAPI-84)", async ({ action, sideTokens }) => {
+		const cancel = action === "cancel";
+		const harness = await createGoalHarness([], { persistSession: action === "reopen" });
 		const connection = new InProcessAgentConnection({
 			session: harness.session,
 			setRebindSession() {},
@@ -323,6 +325,11 @@ describe("AgentSession goals", () => {
 				return outer;
 			};
 			registerApiProvider({ ...provider, streamSimple }, providerSource);
+			if (action === "reopen") {
+				// Start from a saved conversation; no main turn runs while the goal is active.
+				harness.setResponses([fauxAssistantMessage("Ready.")]);
+				await harness.session.prompt("Set up the conversation.");
+			}
 			harness.setResponses([
 				async (_context, options) => {
 					if (cancel) {
@@ -344,7 +351,24 @@ describe("AgentSession goals", () => {
 			}
 			expect(await sideDone.promise).toMatchObject({ status: cancel ? "cancelled" : "complete" });
 			expect(harness.session.goalState).toMatchObject({ status: "active", tokensUsed: 0 });
-			if (replace) {
+			if (action === "reopen") {
+				const sessionFile = harness.sessionManager.getSessionFile();
+				if (!sessionFile) throw new Error("expected a persistent session file");
+				harness.session.dispose();
+
+				const reopened = await createHarness({ existingSessionFile: sessionFile });
+				harnesses.push(reopened);
+				expect(reopened.session.goalState).toMatchObject({ status: "active", tokensUsed: 0 });
+				await reopened.session.prompt("/goal pause");
+				expect(reopened.session.goalState).toMatchObject({ status: "paused", tokensUsed: sideTokens });
+				reopened.session.dispose();
+
+				const reopenedAgain = await createHarness({ existingSessionFile: sessionFile });
+				harnesses.push(reopenedAgain);
+				expect(reopenedAgain.session.goalState).toMatchObject({ status: "paused", tokensUsed: sideTokens });
+				return;
+			}
+			if (action === "replace") {
 				await harness.session.prompt("/goal clear");
 				const replacement = harness.session.handleGoalHostRequest("goal.create", { objective: "Replacement task" });
 				expect(replacement.goal?.goal_id).not.toBe(original.goal?.goal_id);
@@ -509,7 +533,7 @@ describe("AgentSession goals", () => {
 			expected: { lastError: "invalid_api_key\n\nRun /login to update credentials." },
 		},
 	])("does not resume a $name goal", async ({ status, start, expected }) => {
-		const harness = await createGoalHarness([], { retry: { enabled: false } });
+		const harness = await createGoalHarness([], { settings: { retry: { enabled: false } } });
 		await start(harness);
 
 		await harness.session.prompt("/goal resume");
