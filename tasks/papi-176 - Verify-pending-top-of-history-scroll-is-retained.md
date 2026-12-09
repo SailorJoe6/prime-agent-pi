@@ -1,10 +1,10 @@
 ---
 id: PAPI-176
 title: Verify pending top-of-history scroll is retained
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
-updated_date: '2026-12-09T22:09:00Z'
+updated_date: '2026-12-09T22:20:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -34,9 +34,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 PageUp/wheel input that reaches loaded history top while an older page is pending takes effect when that page arrives.
-- [ ] #2 Gate the older-page response with a deferred event; check viewport anchoring and no duplicate/oversized scroll after prepend.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 PageUp/wheel input that reaches loaded history top while an older page is pending takes effect when that page arrives.
+- [x] #2 Gate the older-page response with a deferred event; check viewport anchoring and no duplicate/oversized scroll after prepend.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -48,3 +48,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 3. Run only the focused existing package suites and relevant policy checks in a separately authorized disposable offline checkout; use fake terminal/synthetic sessions, and faux only if a runtime is needed. Retain exact source and executed fixture hashes, commands, gate/paint order, row IDs and distances, and passing controls or exact failures. Where a real deferred path is exercised, check that the observable assertions detect lost or doubled movement with a fixture-only negative control if feasible. Report already safe only at verified boundaries, architecture-specific N/A only with a source-backed explanation of why this race cannot arise while explicitly accounting for older-history access, or a demonstrated gap with finite separately reviewable repair scope. If the boundary cannot be established, report the remaining evidence gap; no presumed defect, production change, protocol/schema change, real user transcript, live provider call, or broad parity claim.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Architecture-specific N/A for the v0.10.2 #3724 deferred viewport-prepend race on Pi `47eb52aa3229c37cf2559e9c05d15662df478fe1` (tree `eac4d49130109fa9f9a8745270ad6066b1902deb`). The built-in fullscreen viewport clamps PageUp and wheel to loaded rows; it does not request an older page at the top. Initial, resync and context rebuilds replace the rendered tail rather than prepend an older page. AC1 and AC2 are resolved as inapplicable, not as behavioral passes: no deferred-page gate ran and no prepend anchoring or exactly-once movement was verified. Omitted rows do not become accessible by scrolling to the top. Tree/fork navigation, branch JSONL export and agent-observe paging are separate source-backed access paths, not equivalent scrolling or end-to-end verification.
+
+Evidence manifest SHA-256 `9957942cce5efec92b455ccd77c296355de2383705a58b02ff5119a12a6d6518` retains exact source and executed fixture hashes, commands and logs. The fullscreen suite passed 14/14 and transcript/interactive controls passed 57/57. Observed samples showed 7-row PageUp and 3-row wheel movement, clamping at row 0. `VirtualTerminal.waitForRender` waits a tick and a fixed 20 ms before flushing terminal writes; the samples do not prove per-frame completion, and repeated row 0 does not prove a repaint occurred. Fixture-only dropped inputs triggered two expected row assertions, not a production mutation or a prepend-race sensitivity test. Test policy and restored `npm run check` passed. No production defect was demonstrated; no production change, repair or broader parity claim.
+<!-- SECTION:FINAL_SUMMARY:END -->
