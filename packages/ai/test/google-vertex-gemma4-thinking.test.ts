@@ -190,6 +190,14 @@ describe.each(["google-generative-ai", "google-vertex"] as const)("PAPI-88 %s st
 			],
 		},
 		{
+			name: "signed empty thought and unsigned sibling in one event",
+			incoming: [
+				{ thought: true, text: "", thoughtSignature: "c2lnRA==" },
+				{ thought: true, text: "Next thought" },
+			],
+			oneEvent: true,
+		},
+		{
 			name: "unsigned thought continuation",
 			incoming: [
 				{ text: "First ", thought: true },
@@ -197,11 +205,11 @@ describe.each(["google-generative-ai", "google-vertex"] as const)("PAPI-88 %s st
 			],
 			replayed: [{ text: "First thought", thought: true, thoughtSignature: "Zmlyc3Q=" }],
 		},
-	])("preserves $name", async ({ incoming, replayed = incoming }) => {
+	])("preserves $name", async ({ incoming, replayed = incoming, oneEvent }) => {
 		const chunk = (parts: Array<Record<string, unknown>>, finishReason?: string) =>
 			`data: ${JSON.stringify({ candidates: [{ content: { parts }, finishReason }] })}\n\n`;
 		const responses = [
-			incoming.map((part) => chunk([part])).join("") + chunk([], "STOP"),
+			(oneEvent ? chunk(incoming) : incoming.map((part) => chunk([part])).join("")) + chunk([], "STOP"),
 			chunk([{ text: "ok" }], "STOP"),
 		];
 		const requests: Array<{ contents: Array<{ role: string; parts: unknown[] }> }> = [];

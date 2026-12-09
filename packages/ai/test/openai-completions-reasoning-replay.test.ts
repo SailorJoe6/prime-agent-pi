@@ -476,7 +476,7 @@ it("PAPI-88 retains configured Prime Inference reasoning after a length-limited 
 		`${packet({ [field]: thought })}${packet({}, "length")}data: [DONE]\n\n`,
 		`${packet({ content: "ok" }, "stop")}data: [DONE]\n\n`,
 	];
-	const requests: Array<{ messages: Array<Record<string, unknown>> }> = [];
+	const requests: Array<{ messages: Array<Record<string, unknown>>; thinking?: { type: string } }> = [];
 	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
 		const body = responses.shift();
 		if (!body || typeof init?.body !== "string") throw new Error("Unexpected Chat Completions fixture request");
@@ -484,12 +484,13 @@ it("PAPI-88 retains configured Prime Inference reasoning after a length-limited 
 		return new Response(body, { headers: { "content-type": "text/event-stream" } });
 	});
 	try {
-		const options = { apiKey: "offline-test-key" };
+		const options = { apiKey: "offline-test-key", reasoningEffort: "high" } as const;
 		const first = await streamOpenAICompletions(model, { messages: [firstPrompt] }, options).result();
 		expect(first.stopReason).toBe("length");
 		const { stored, messages } = reloadAssistantTurn(first);
 		expect((await streamOpenAICompletions(model, { messages }, options).result()).stopReason).toBe("stop");
 		expect(requests).toHaveLength(2);
+		expect(requests[0].thinking).toEqual({ type: "enabled" });
 		expect.soft(stored.content).toEqual([{ type: "thinking", thinking: thought, thinkingSignature: field }]);
 		const replayed = requests[1].messages.find((message) => message.role === "assistant");
 		expect(replayed).toMatchObject({ reasoning_content: thought });

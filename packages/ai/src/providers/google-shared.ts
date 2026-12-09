@@ -129,8 +129,11 @@ export function retainThoughtSignature(existing: string | undefined, incoming: s
 export function startsSignedPart(
 	block: TextContent | ThinkingContent,
 	part: Pick<Part, "thoughtSignature" | "text">,
+	isSiblingPart: boolean,
 ): boolean {
 	if (block.type === "text") return Boolean(block.textSignature || part.thoughtSignature);
+	// Separate parts in one SDK event are not successive fragments of the signed thought.
+	if (isSiblingPart && (block.thinkingSignature || part.thoughtSignature)) return true;
 	return Boolean(
 		part.thoughtSignature &&
 			(!part.text || (block.thinkingSignature && block.thinkingSignature !== part.thoughtSignature)),

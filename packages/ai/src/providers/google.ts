@@ -99,14 +99,14 @@ export const streamGoogle: StreamFunction<"google-generative-ai", GoogleOptions>
 				output.responseId ||= chunk.responseId;
 				const candidate = chunk.candidates?.[0];
 				if (candidate?.content?.parts) {
-					for (const part of candidate.content.parts) {
+					for (const [partIndex, part] of candidate.content.parts.entries()) {
 						if (part.text !== undefined) {
 							const isThinking = isThinkingPart(part);
 							if (
 								!currentBlock ||
 								(isThinking && currentBlock.type !== "thinking") ||
 								(!isThinking && currentBlock.type !== "text") ||
-								startsSignedPart(currentBlock, part)
+								startsSignedPart(currentBlock, part, partIndex > 0)
 							) {
 								if (currentBlock) {
 									if (currentBlock.type === "text") {
