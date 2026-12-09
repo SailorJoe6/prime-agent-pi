@@ -1,10 +1,10 @@
 ---
 id: PAPI-230
 title: Qualify and release Prime Agent Pi 0.10.2.5
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-09T04:06:00Z'
-updated_date: '2026-12-09T04:30:00Z'
+updated_date: '2026-12-09T05:49:00Z'
 labels: []
 dependencies: []
 references:
@@ -13,6 +13,8 @@ references:
     https://github.com/SailorJoe6/prime-agent-pi/commit/05dde4284efe809ce6f90f1853debd0cc13d67d2
   - >-
     https://github.com/PrimeIntellect-ai/prime-agent/commit/ea9d9602ec0938d9e454e8963107cd85af1565c6
+  - https://github.com/SailorJoe6/prime-agent-pi/releases/tag/pi-v0.10.2.5
+  - https://github.com/SailorJoe6/prime-agent-pi/actions/runs/48230124250
 documentation:
   - docs/product-contract.md
   - docs/pi-release-engineering.md
@@ -39,9 +41,9 @@ Within this finite release, author docs/pi-only-fixes.md as the central downstre
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The release source contains accepted 0.10.2 parity and published 0.10.1 repairs, excludes later-main features, and records exact released-upstream/source/catalog provenance.
-- [ ] #2 All five agreed bounded stable checks pass for the actual candidate and its eight native packages, with unchanged-evidence mappings, failures and coverage limits preserved.
-- [ ] #3 Immutable pi-v0.10.2.5 is published with exact qualified archives, installer, manifest, checksums and truthful notes separating upstream parity from Pi-only product fixes and linking the central provenance/carry-forward ledger; public tag/source/digests/stable discovery are verified without local activation.
+- [x] #1 The release source contains accepted 0.10.2 parity and published 0.10.1 repairs, excludes later-main features, and records exact released-upstream/source/catalog provenance.
+- [x] #2 All five agreed bounded stable checks pass for the actual candidate and its eight native packages, with unchanged-evidence mappings, failures and coverage limits preserved.
+- [x] #3 Immutable pi-v0.10.2.5 is published with exact qualified archives, installer, manifest, checksums and truthful notes separating upstream parity from Pi-only product fixes and linking the central provenance/carry-forward ledger; public tag/source/digests/stable discovery are verified without local activation.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,4 +63,29 @@ Published 0.10.1 remains immutable at exact e64c50608, GitHub release 474661104.
 Latest Joe correction supersedes the earlier fixed-.3 interpretation: target public0.10.2.5/tagpi-v0.10.2.5/internal0.10.2+pi.5, workspace0.9.8. The two Pi-only product categories drive counter3→5; fixture repairs are not additional product increments. Published0.10.1/tag/assets remain immutable. Earlier.3 receipt labels remain historical, never relabelled.
 
 Failure-driven compaction fixtures now pass whole56 (75454). Both meaningful production negative controls executed with exact source restoration (85044): removing reserve ceiling fails only100% case on missing threshold event while50/95 pass and usage bounds hold; removing real prompt waitForSessionInputIdle fails promptFinished false assertion after actual threshold event. Root independently reviewed/accepted actual logs/restoration. Restored combined compaction56+semantic51 ordering seeds17/83 both107PASS (95472/12090); all12196/24887/45492/59749 failures retained. Required current check95469 passed, with one style info subsequently fixed and targeted Biome clean; normal final hooks remain required. Source readers are settled, owned identity/docs/branch corrected to.5 before any candidate freeze/CI. Ledger and concrete release notes are now finite PAPI230 scope. No new candidate commit/CI or release qualification exists yet.
+
+Completion supersedes earlier pending/draft statements, without rewriting their failure history.
+
+Published immutable Prime Agent Pi 0.10.2.5 / pi-v0.10.2.5 at 2026-12-09T05:47:11Z: GitHub release 474735473, exact source 8c05c7f93ec2fbee207ab069ba97eff64b726ebb, package 0.10.2+pi.5, workspace 0.9.8, catalog 39386892056a676feb7cff071807abb72cbb4e96. Accepted 05dde4284 parity and published e64 repairs are both ancestors; no later-main code included. Only docs/pi-only-fixes.md differs from ordinary merge 9085945b6.
+
+All five agreed bounded stable checks passed and Root independently accepted the actual handoff. Exact-source CI 48230124250 passed all29 jobs/all8 native targets. Verified actual archive/executable/clean source/version/catalog identities and source installer. Current offline Docker Linux ARM64 musl CLI upgrade from published0.10.1, offline rollback, reinstall and same-tagrepair passed; actual TUI replacement restored same session/public command; real customtool invoked on BOTH versions with saved-session records and four protected state files retained across forward/rollback. Actual ARM64 glibc native Python exposed ONLYipython, cells returned323/423 with same kernelPID104 and savedvariable; executable and all29 packaged runtime-tree files remained byte-exact. Original process exits, actualwaitpid, outsidewait, stopped/PID0/noOOM/closedIO receipts retained. Continuity clients were force-stopped/reaped -9; no graceful exit or native header-render claim.
+
+Current automated extension/RPC/daemon/native48/recursion112/compaction56/semantic51/session37/factory/kernel/runtime behavior is mapped explicitly; six public extension/RPC/config files unchanged vs published e64. Accepted PrimeClaw12-tool/native-skill/plugin and officialOrca terminal/durable-session receipts remain PRIOR-source evidence, not new live deployment proof. Offline warm dependency cache/privatevenv and Linux ARM64-only runtime coverage are explicit; no cold online bootstrap, platform fleet, exhaustive corpus or paid-provider claim. Prior failed attempts remain preserved as failures.
+
+Central docs/pi-only-fixes.md separates six bounded product families, distribution repairs, first-publication/carry-forward history and unresolved classifications. Concrete public notes distinguish upstream parity from retained Pi-only fixes and link exact-source ledger/CI. Operator counter3→5 retained; categories first shipped in immutable0.10.1 are not counted again. Root reviewed concrete notes and independently rehashed all11 actual assets and both subjects. Raw runtime subject4d517a0e0af915c2affeda14afdd96ad0ef9649dce90af9dad5c41a5bd3f2fd0 still binds original DRAFT; explicit NOTES-ONLY mapping to final820f97e440d71786a79329c3ad4ece7f208136a80f92be7f4b72c5bf4b6ba78f changes no payload/source/checksum or runtime receipt.
+
+One draft68948, one11asset upload72754 and one stable/latest PATCH87606 succeeded. Public tag resolves exact8c05, stable/latest/body/all11 authenticated serverdigests match actual qualified bytes. Actual public installer/manifest/checksums fetched and byte-matched (91856); production discoverPiRelease + discoverPiReleaseByTag both select0.10.2.5/source8c05 (91859). Published0.10.1/release474661104 remains unchanged rollback target. No main merge, force/history rewrite, ordinary HOME install/activation/restart, foreign cleanup, old-container restart, new worker/framework or extra capsule.
+
+Evidence: release-8c05c7f93/BUILDER-revision5-five-check-qualification-handoff.json; ROOT-revision5-five-check-qualification.json; BUILDER-revision5-check2-behavior-mapping.json; notes-only-subject-binding.json; lifecycle-0.10.1-to-0.10.2.5/owned-{cli,tty,continuity}-01-PASS.json; packaged-python-01/PASS.json; publication/PUBLICATION-COMPLETE.json. Evidence root: /Users/jlanders/.prime/agent/session-artifacts/01a1a8ec-0e89-71b6-881f-3f64f527cca8/papi80-papi41-proof/final-fan-in/fresh-release-first-fixture-a4c08c595f/release-8c05c7f93.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Published and publicly verified [Prime Agent Pi 0.10.2.5](https://github.com/SailorJoe6/prime-agent-pi/releases/tag/pi-v0.10.2.5), release 474735473, source 8c05c7f93ec2fbee207ab069ba97eff64b726ebb.
+
+- All five agreed bounded checks passed; Root independently verified the actual artifacts, receipts and final notes-only binding.
+- Exact-source CI48230124250/all29 jobs/eight native packages passed. New-package Docker upgrade, offline rollback, repair, TUI/session/customtool continuity and persistent Python passed with stated platform/integration limits.
+- All eleven public assets/digests, exact tag/source, stable/latest, public metadata bytes and production updater discovery verified.
+- Central Pi-only fixes ledger and concrete upstream-vs-Pi/carry-forward release notes published. Historical0.10.1 remains immutable. No local runtime activation.
+<!-- SECTION:FINAL_SUMMARY:END -->
