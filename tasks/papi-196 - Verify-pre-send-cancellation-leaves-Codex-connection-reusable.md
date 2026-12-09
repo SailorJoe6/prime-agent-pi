@@ -1,10 +1,10 @@
 ---
 id: PAPI-196
 title: Verify pre-send cancellation leaves Codex connection reusable
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-09T14:57:00Z'
+updated_date: '2026-12-09T15:08:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -34,9 +34,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Cancellation just before request send releases the session WebSocket reservation so a later request can reuse the connection and response chain.
-- [ ] #2 Gate socket admission/send and cancel at that point; next request proceeds on the intended session chain with no stuck-busy state or unnecessary full-context resend.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Cancellation just before request send releases the session WebSocket reservation so a later request can reuse the connection and response chain.
+- [x] #2 Gate socket admission/send and cancel at that point; next request proceeds on the intended session chain with no stuck-busy state or unnecessary full-context resend.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
