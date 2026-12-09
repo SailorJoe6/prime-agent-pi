@@ -27,16 +27,22 @@ def _agent_dir() -> Path:
     return Path(raw).expanduser()
 
 
-def _resolve_api_key() -> str:
+_PROVIDERS = {
+    "serper": ("SERPER_API_KEY", "Serper", "https://serper.dev"),
+    "eco": ("YOU_API_KEY", "You.com Eco", "https://you.com/platform"),
+}
+
+
+def _resolve_api_key(provider: str, key_env: str) -> str:
     # Read auth.json on each call (not just the injected env var) so a key added
     # via /login after the kernel started is still picked up. Env var wins.
-    env_key = os.environ.get("SERPER_API_KEY", "").strip()
+    env_key = os.environ.get(key_env, "").strip()
     if env_key:
         return env_key
 
     try:
         auth = json.loads((_agent_dir() / "auth.json").read_text())
-        cred = auth.get("serper") if isinstance(auth, dict) else None
+        cred = auth.get(provider) if isinstance(auth, dict) else None
         if isinstance(cred, dict) and cred.get("type") == "api_key":
             return _resolve_config_value(str(cred.get("key") or ""))
     except (OSError, ValueError):
@@ -127,6 +133,27 @@ async def _fetch_serper(query: str, api_key: str, timeout: int = 45, num_results
     return _format_serper_results(data, query, num_results=num_results)
 
 
+async def _fetch_eco(query: str, api_key: str, timeout: int, num_results: int) -> str:
+    """Execute a single You.com Eco Search without fetching any result links."""
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.get(
+                "https://ydc-index.io/v1/eco_search",
+                params={"query": query},
+                headers={"X-API-Key": api_key},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except httpx.HTTPStatusError as e:
+        raise RuntimeError(f"Eco search error ({e.response.status_code})") from e
+
+    organic = [
+        {"title": item.get("title"), "link": item.get("url"), "snippet": item.get("description")}
+        for item in (data.get("results") or {}).get("web") or []
+    ]
+    return _format_serper_results({"organic": organic}, query, num_results=num_results)
+
+
 async def run(
     query: str,
     *,
@@ -134,10 +161,10 @@ async def run(
     timeout: int | None = None,
     num_results: int | None = None,
 ) -> str:
-    """Run a Google search via Serper and return formatted results.
+    """Search with the configured provider and return formatted results.
 
     Args:
-        query: Google search query.
+        query: Web search query.
         max_output: Truncate output to this many chars.
         timeout: HTTP timeout in seconds.
         num_results: Organic results to return.
@@ -145,13 +172,17 @@ async def run(
     Returns:
         Formatted search results.
     """
-    api_key = _resolve_api_key()
+    provider = os.environ.get("PRIME_AGENT_WEBSEARCH_PROVIDER") or "serper"
+    if provider not in _PROVIDERS:
+        return "Web search provider is not supported. Choose Serper or You.com Eco in /settings."
+    key_env, name, signup_url = _PROVIDERS[provider]
+    api_key = _resolve_api_key(provider, key_env)
     if not api_key:
         return (
-            "Web search is not set up yet: no Serper API key is configured.\n"
+            f"Web search is not set up yet: no {name} API key is configured.\n"
             "Tell the user how to enable it:\n"
-            "  1. Get a free API key at https://serper.dev (sign up, copy the key).\n"
-            "  2. In Prime Agent, run /login, switch to MCP Connections, choose \"Serper (web search)\", and paste the key.\n"
+            f"  1. Get a free API key at {signup_url} (sign up, copy the key).\n"
+            f'  2. In Prime Agent, run /login, switch to MCP Connections, choose "{name} (web search)", and paste the key.\n'
             "Do not ask the user to set environment variables. Once the key is saved, web search works automatically."
         )
 
@@ -160,8 +191,9 @@ async def run(
     if num_results is None:
         num_results = _env_int("PRIME_AGENT_WEBSEARCH_NUM_RESULTS", 5)
 
+    fetch = _fetch_eco if provider == "eco" else _fetch_serper
     try:
-        result = await _fetch_serper(query, api_key, timeout=timeout, num_results=num_results)
+        result = await fetch(query, api_key, timeout=timeout, num_results=num_results)
     except Exception as e:
         result = f"Error searching for '{query}': {e}"
     output = f'Results for query "{query}":\n\n{result}'
