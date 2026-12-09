@@ -70,6 +70,8 @@ export interface KernelStartOptions {
 }
 
 export interface ExecuteOptions {
+	/** @internal Opt-in advisory budget, not an execution timeout. */
+	cellAdvisoryMs?: number;
 	/** Opt in for the built-in Python tool; internal and raw cells do not end turns. */
 	allowEndTurn?: true;
 	/** Aborting interrupts the kernel out-of-band. */

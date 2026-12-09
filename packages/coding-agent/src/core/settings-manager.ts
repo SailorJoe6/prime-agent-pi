@@ -247,6 +247,7 @@ export interface Settings {
 	imageModel?: string;
 	autonomous?: AutonomousSettings;
 	factory?: { enabled?: boolean }; // Global opt-in, default: false
+	pythonCellTimeoutMs?: number;
 	shellPath?: string; // Custom shell path (e.g., for Cygwin users on Windows)
 	quietStartup?: boolean;
 	shellCommandPrefix?: string; // Prefix prepended to every bash command (e.g., "shopt -s expand_aliases" for alias support)
@@ -1257,6 +1258,11 @@ export class SettingsManager {
 		const reference = this.settings.imageModel;
 		if (typeof reference !== "string") return undefined;
 		return reference.trim() ? reference.trim() : undefined;
+	}
+
+	getPythonCellTimeoutMs(): number {
+		const value = this.settings.pythonCellTimeoutMs;
+		return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 60_000;
 	}
 
 	getShellPath(): string | undefined {

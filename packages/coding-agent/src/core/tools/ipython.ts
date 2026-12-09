@@ -335,6 +335,8 @@ export interface IpythonToolDetails {
 }
 
 export interface IpythonToolOptions {
+	/** @internal Success-only advisory budget for daemon-owned tools. */
+	cellAdvisoryMs?: number;
 	/** Python override. Must have prime-agent-runtime installed. */
 	python?: string;
 	env?: Record<string, string>;
@@ -675,6 +677,7 @@ async function executeWithBusyKernelChoice(
 	onWorkingMessage: (message?: string) => void,
 	onLateSentAgentMessage: ((toolCallId: string, message: KernelSentAgentMessage) => void) | undefined,
 	ctx: ExtensionContext | undefined,
+	cellAdvisoryMs: number | undefined,
 ): Promise<{ result: ExecuteResult; kernelRestarted: boolean }> {
 	let kernelRestarted = false;
 	while (true) {
@@ -683,6 +686,7 @@ async function executeWithBusyKernelChoice(
 			return {
 				result: await m.execute(code, {
 					allowEndTurn: true,
+					cellAdvisoryMs,
 					signal,
 					onStream,
 					onLateSentAgentMessage: onLateSentAgentMessage
@@ -764,6 +768,7 @@ export function createIpythonToolDefinition(
 					setToolWorkingMessage,
 					options?.onLateSentAgentMessage,
 					ctx,
+					options?.cellAdvisoryMs,
 				);
 
 				let text = r.stdout;

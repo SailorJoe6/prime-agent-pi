@@ -1,0 +1,1 @@
+- Added guidance after slow daemon-backed Python cells finish successfully, without interrupting the cell or resetting its state (upstream v0.10.2 [#3691](https://github.com/PrimeIntellect-ai/prime-agent/pull/3691)).

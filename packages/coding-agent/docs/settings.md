@@ -339,6 +339,7 @@ wait and park behavior is unchanged.
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `shellPath` | string | - | Custom shell path (e.g., for Cygwin on Windows) |
+| `pythonCellTimeoutMs` | number | `60000` | Daemon only: append an advisory after a successful Python cell exceeds this budget in milliseconds. `0` disables the advisory; it does not interrupt cells. |
 | `shellCommandPrefix` | string | - | Prefix for every bash command (e.g., `"shopt -s expand_aliases"`) |
 | `npmCommand` | string[] | - | Command argv used for npm package lookup/install operations (e.g., `["mise", "exec", "node@20", "--", "npm"]`) |
 

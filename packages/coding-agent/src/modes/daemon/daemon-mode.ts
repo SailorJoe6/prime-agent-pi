@@ -532,7 +532,11 @@ export class AgentDaemon {
 	private readonly createPolicyBoundRuntime: CreateAgentSessionRuntimeFactory = (options) =>
 		this.options.createRuntime({
 			...options,
-			sessionOptions: { ...options.sessionOptions, validateBuiltInModel: assertAllowedDaemonModel },
+			sessionOptions: {
+				...options.sessionOptions,
+				validateBuiltInModel: assertAllowedDaemonModel,
+				daemonPythonCellAdvisory: true,
+			},
 		});
 	private readonly recoveryJournal?: WorkerRecoveryJournal;
 	private readonly rosterReporter: WorkerRosterReporterState = {

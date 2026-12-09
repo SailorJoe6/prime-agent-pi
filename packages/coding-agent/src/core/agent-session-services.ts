@@ -54,6 +54,8 @@ export interface CreateAgentSessionServicesOptions {
 }
 
 export interface AgentSessionCreationOptions {
+	/** @internal Enable the Python cell completion advisory for daemon-owned sessions. */
+	daemonPythonCellAdvisory?: true;
 	/** @internal Host policy for built-in model selections. */
 	validateBuiltInModel?: (settings: SettingsManager, model: Pick<Model<Api>, "provider" | "id">) => void;
 	model?: Model<any>;
@@ -274,6 +276,7 @@ export async function createAgentSessionFromServices(
 		sessionManager: options.sessionManager,
 		model: options.model,
 		validateBuiltInModel: options.validateBuiltInModel,
+		daemonPythonCellAdvisory: options.daemonPythonCellAdvisory,
 		thinkingLevel: options.thinkingLevel,
 		serviceTier: options.serviceTier,
 		scopedModels: options.scopedModels,

@@ -164,6 +164,8 @@ interface InternalExecuteResult extends ExecuteResult {
 }
 
 interface ActiveExecution {
+	advisoryDispatchedAt?: number;
+	advisoryElapsedMs?: number;
 	requestId: string;
 	/** Source of the cell currently executing; surfaced to rlm.run spawns. */
 	code: string;
@@ -1130,6 +1132,9 @@ export class ReplKernelManager {
 			};
 			execution.status = "error";
 		} else if (type === "done") {
+			if (execution.advisoryDispatchedAt !== undefined) {
+				execution.advisoryElapsedMs = performance.now() - execution.advisoryDispatchedAt;
+			}
 			execution.doneFields = event;
 			if (event.status !== "ok" && execution.status === "ok") {
 				execution.status = "error";
@@ -1304,6 +1309,9 @@ export class ReplKernelManager {
 				this.lastCellCode = code;
 			}
 			try {
+				if (requestFields.type === "execute" && !opts.internal && (opts.cellAdvisoryMs ?? 0) > 0) {
+					execution.advisoryDispatchedAt = performance.now();
+				}
 				const sendPromise = this.writeLine({ ...requestFields, id: requestId });
 				sendPromise.catch(() => undefined);
 				await Promise.race([sendPromise, result.promise.then(() => undefined)]);
@@ -1383,6 +1391,13 @@ export class ReplKernelManager {
 			}
 
 			if (execution.opts.signal?.aborted) status = "aborted";
+
+			const budget = execution.opts.cellAdvisoryMs;
+			const elapsed = execution.advisoryElapsedMs;
+			if (status === "ok" && budget !== undefined && elapsed !== undefined && elapsed > budget) {
+				if (stderr && !stderr.endsWith("\n")) stderr += "\n";
+				stderr += `[watchdog] Python cell exceeded the ${budget} ms budget. Move long shell work to bash() and split long Python work into smaller cells.`;
+			}
 
 			let backgroundOutput = execution.backgroundOutput;
 			if (execution.backgroundOutputTruncated) {

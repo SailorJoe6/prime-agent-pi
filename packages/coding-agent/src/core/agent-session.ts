@@ -540,6 +540,8 @@ export interface AgentSessionConfig {
 	settingsManager: SettingsManager;
 	/** @internal Host policy for built-in model selections. */
 	validateBuiltInModel?: (model: Pick<Model<Api>, "provider" | "id">) => void;
+	/** @internal Advisory budget for the built-in daemon Python tool. */
+	pythonCellAdvisoryMs?: number;
 	serviceTierPreference?: ServiceTier;
 	cwd: string;
 	agentDir?: string;
@@ -1862,6 +1864,7 @@ export class AgentSession {
 		global?: boolean;
 	};
 
+	private readonly _pythonCellAdvisoryMs?: number;
 	private readonly _validateBuiltInModel?: AgentSessionConfig["validateBuiltInModel"];
 
 	constructor(config: AgentSessionConfig) {
@@ -1876,6 +1879,7 @@ export class AgentSession {
 		this.agent.convertToLlm = (messages) =>
 			originalConvertToLlm.call(this.agent, filterRefinementContext(messages, this._refinementContextPolicy));
 		this._validateBuiltInModel = config.validateBuiltInModel;
+		this._pythonCellAdvisoryMs = config.pythonCellAdvisoryMs;
 		this._serviceTierPreference = config.serviceTierPreference ?? config.agent.state.serviceTier;
 		this._scopedModels = config.scopedModels ?? [];
 		this._resourceLoader = config.resourceLoader;
@@ -11203,6 +11207,7 @@ export class AgentSession {
 			});
 			configuredBaseToolDefinitions = createAllToolDefinitions(this._cwd, {
 				ipython: {
+					cellAdvisoryMs: this._pythonCellAdvisoryMs,
 					provisioner: this._ipythonKernelProvisioner,
 					commandPrefix: this.settingsManager.getShellCommandPrefix(),
 					shellPath: this.settingsManager.getShellPath(),

@@ -126,6 +126,7 @@ const emit = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
 emit({ event: "ready", protocol: 3, python: process.version, capabilities: ${JSON.stringify(capabilities)} });
 const input = readline.createInterface({ input: process.stdin });
 let waitingCellId;
+let waitingCellFails;
 let stopped = false;
 input.on("line", (line) => {
 	const request = JSON.parse(line);
@@ -141,8 +142,9 @@ input.on("line", (line) => {
 		return;
 	}
 	if (request.type === "execute") {
-		if (request.code === "wait for test_barrier") {
+		if (request.code === "wait for test_barrier" || request.code === "fail after test_barrier") {
 			waitingCellId = request.id;
+			waitingCellFails = request.code.startsWith("fail");
 			emit({ event: "host_request", id: "fixture-barrier", data: { type: "test_barrier" } });
 			return;
 		}
@@ -150,8 +152,12 @@ input.on("line", (line) => {
 		return;
 	}
 	if (request.type === "host_reply" && request.id === "fixture-barrier") {
-		emit({ event: "result", id: waitingCellId, text: "cell result" });
-		emit({ event: "done", id: waitingCellId, status: "ok" });
+		if (waitingCellFails) {
+			emit({ event: "error", id: waitingCellId, ename: "ValueError", evalue: "fixture failure", traceback: [] });
+		} else {
+			emit({ event: "result", id: waitingCellId, text: "cell result" });
+		}
+		emit({ event: "done", id: waitingCellId, status: waitingCellFails ? "error" : "ok" });
 		waitingCellId = undefined;
 		return;
 	}
@@ -715,6 +721,66 @@ await host_request("test_barrier")
 			await provisioner.dispose({ snapshot: false });
 		}
 	});
+
+	it.each([
+		["over budget", 50, 51, false, false, true],
+		["at budget", 50, 50, false, false, false],
+		["disabled", 0, 51, false, false, false],
+		["direct", undefined, 51, false, false, false],
+		["internal", 50, 51, true, false, false],
+		["interrupted", 50, 51, false, true, false],
+		["failure", 50, 51, false, false, false],
+	] as const)(
+		"PAPI-315 settles %s Python execution without changing its outcome",
+		async (label, budget, elapsed, internal, interrupt, advisory) => {
+			const python = writeFakeReplRuntime(join(tempDir, "unused"), { factoryAction: true });
+			const entered = createDeferred<void>();
+			const release = createDeferred<void>();
+			const controller = new AbortController();
+			let clock = 0;
+			const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+			const manager = new ReplKernelManager({
+				python,
+				cwd: tempDir,
+				hostHandlers: {
+					test_barrier: async () => {
+						entered.resolve();
+						await release.promise;
+						return {};
+					},
+				},
+			});
+			try {
+				const failure = label === "failure";
+				const cell = manager.execute(failure ? "fail after test_barrier" : "wait for test_barrier", {
+					cellAdvisoryMs: budget,
+					internal,
+					signal: controller.signal,
+				});
+				await Promise.race([
+					entered.promise,
+					cell.then(() => {
+						throw new Error("Cell settled before the barrier");
+					}),
+				]);
+				const queued = manager.execute("queued short cell", { cellAdvisoryMs: 1 });
+				clock = elapsed;
+				if (interrupt) controller.abort();
+				release.resolve();
+				const result = await cell;
+				expect(result.status).toBe(interrupt ? "aborted" : failure ? "error" : "ok");
+				if (failure) expect(result.error?.evalue).toBe("fixture failure");
+				else if (!interrupt) expect(result.result).toBe("cell result");
+				if (advisory) expect(result.stderr).toMatch(/bash\(\).*smaller/);
+				else expect(result.stderr).toBe("");
+				await expect(queued).resolves.toMatchObject({ status: "ok", stderr: "" });
+			} finally {
+				release.resolve();
+				await manager.shutdown();
+				now.mockRestore();
+			}
+		},
+	);
 
 	it("PAPI-14 sends both actions to the owning kernel while a cell waits", async () => {
 		const python = writeFakeReplRuntime(join(tempDir, "unused"), { factoryAction: true });
