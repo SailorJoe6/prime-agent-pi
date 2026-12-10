@@ -1,10 +1,10 @@
 ---
 id: PAPI-317
 title: Prevent duplicate transcript rows after compaction refresh
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-10T04:21:00Z'
-updated_date: '2026-12-10T04:32:00Z'
+updated_date: '2026-12-10T04:48:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -48,3 +48,13 @@ Preserve existing session state, public Pi extension APIs, Python callers, and s
 
 4. Once implementation is authorized, prove the late-case test fails without the production fix, then run the modified focused suites directly, with multiple shuffle seeds for ordering coverage, plus project test policy and `npm run check` in the authorized checkout. Add the coding-agent changelog fragment and record evidence against the two existing criteria, distinguishing actual adapter coverage from fixture-only timing.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Step 3 resolution — ordinary user rows only. In-process: use the same user-message object when the refresh and `message_start` preserve it. Daemon: opt into the existing `get_session_context` RPC with `includeUserRowStartCursors?: true` only for compaction refresh and only when server capability `session_context_user_row_start_cursors` is advertised. Add optional response data `userRowStartCursors?: Array<{ index: number; cursor: DaemonEventCursor }>` alongside `context`; `index` refers only to that response’s `context.messages`. `[]` means the projection was correlated but no rows matched; absence means no correlation available. Use a private weak association at worker event stamping between the ordinary user-message object and its actual scoped `message_start` cursor; create the sparse response association synchronously with context capture. Preserve the actual cursor through supervisor relay and daemon adapter live/deferred event delivery. No cursor synthesized from transport watermarks. Supervisor must strip the opt-in for an incapable selected/recovered serving worker after routing, independent of supervisor hello. Update `DAEMON_SCHEMA_REVISION` against then-current integration main, `DAEMON_MESSAGE_FIELD_COMPATIBILITY`, the `get_session_context` field compatibility resolver, and affected command/outbound maps and coverage; baseline is schema 44/protocol 7 at 47eb52aa, not a reservation for the next revision. This is a capability-gated optional feature, not a protocol-major break or startup requirement. No event wire shape, attach/chunked snapshot, public Pi/Python API, durable transcript format, or provider/auth change.
+
+For resuming the compaction render, attach the association to its decoded row before ordering/limiting. Record a match only for an ordinary user row successfully displayed after ordering and tail limiting in this rebuild and session generation. Consume a positive match only at user insertion, not at other `message_start` handling. Clear matches on replacement, resync or superseding rebuild. If an otherwise usable cache has no annotation and the peer advertises support, make at most one existing context RPC for enrichment. If optional enrichment fails, keep the usable cached context without suppression. Do not retry for absent/empty correlation, change startup, match text/time/position across captures, or suppress an unmatched, stale or legacy event. Legacy peers may retain duplication rather than lose input.
+
+Use the retained manual-compaction early/late fixture and focused offline cases through actual worker stamp/projection, supervisor gate/relay, and adapter decode/live/deferred delivery, not fabricated UI matcher keys. Capture between start and durable append must render the buffered row; capture after append must render it once. Preserve same-text distinct rows, rename/refinement order and no row for metadata-only rename; assert one durable row and one dispatch for the queued prompt. Cover tail-excluded, unbound and stale-generation cases, correlated empty cache, optional enrichment failure with usable cache, new client/old daemon, old client/new daemon, and capable supervisor/incapable serving worker. No new PTY, automatic compaction, live-provider or broad transport-certification program.
+<!-- SECTION:NOTES:END -->
