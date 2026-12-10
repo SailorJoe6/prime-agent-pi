@@ -56,6 +56,25 @@ function deserializeSchema32SavedSessionInfo(
 }
 
 describe("daemon protocol helpers", () => {
+	it("PAPI-317 negotiates optional row metadata without changing legacy context reads", () => {
+		const base = { type: "get_session_context", activeSessionId: "active" } as const;
+		const requirement = DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionContext.userRowStartCursors"];
+		const hello = {
+			protocol: DAEMON_PROTOCOL_INFO,
+			schemaRevision: DAEMON_SCHEMA_REVISION,
+			serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES,
+		};
+		expect(getDaemonCommandCompatibilities(base)).toEqual([DAEMON_COMMAND_COMPATIBILITY.get_session_context]);
+		expect(getDaemonCommandCompatibilities({ ...base, includeUserRowStartCursors: true })).toEqual([
+			requirement,
+			DAEMON_COMMAND_COMPATIBILITY.get_session_context,
+		]);
+		expect(meetsDaemonCommandCompatibility(hello, requirement)).toBe(true);
+		expect(
+			meetsDaemonCommandCompatibility({ ...hello, schemaRevision: DAEMON_SCHEMA_REVISION - 1 }, requirement),
+		).toBe(false);
+		expect(meetsDaemonCommandCompatibility({ ...hello, serverCapabilities: [] }, requirement)).toBe(false);
+	});
 	it("PAPI-42 gates opt-in model serving metadata without changing the startup fingerprint", () => {
 		const base = { type: "get_model_catalog", activeSessionId: "active" } as const;
 		const serving = { minProtocol: 7, minSchemaRevision: 41, capability: "model_catalog_serving" };

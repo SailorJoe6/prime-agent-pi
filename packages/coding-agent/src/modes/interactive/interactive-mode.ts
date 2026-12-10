@@ -213,6 +213,7 @@ import type {
 	AgentConnectionToolDefinition,
 } from "../agent-connection/index.js";
 import { AgentConnectionPromptAdmissionError } from "../agent-connection/index.js";
+import { userRowCorrelation } from "../agent-connection/user-row-correlation.js";
 import { projectPersistentShells } from "../agents-view/persistent-shell-store.js";
 import type { SessionSummary } from "../daemon/daemon-session-list.js";
 import { getModelArgumentCompletions } from "../model-autocomplete.js";
@@ -1334,6 +1335,7 @@ export class InteractiveMode {
 	// renders await it so they never interleave with a half-built transcript.
 	private initialRenderPromise: Promise<void> | undefined = undefined;
 	private sessionEventGeneration = 0;
+	private compactionUserRows?: { generation: number; local: WeakSet<AgentMessage>; remote: Set<string> };
 	private serviceTierChangeQueue: Promise<void> = Promise.resolve();
 
 	private pendingTools = new Map<string, ToolExecutionComponent>();
@@ -5842,6 +5844,7 @@ export class InteractiveMode {
 					await run;
 				} else if (event.type === "session_replaced") {
 					const generation = ++this.sessionEventGeneration;
+					this.compactionUserRows = undefined;
 					const run = this.sessionEventQueue.then(async () => {
 						if (generation !== this.sessionEventGeneration) return;
 						// Let an in-flight initial render finish before clearing the
@@ -5859,6 +5862,7 @@ export class InteractiveMode {
 					this.sessionEventQueue = run.catch(() => {});
 					await run;
 				} else if (event.type === "session_resynced") {
+					this.compactionUserRows = undefined;
 					const generation = this.sessionEventGeneration;
 					const run = this.sessionEventQueue.then(async () => {
 						if (generation !== this.sessionEventGeneration) return false;
@@ -6249,7 +6253,13 @@ export class InteractiveMode {
 					this.addMessageToChat(event.message);
 					this.ui.requestRender();
 				} else if (event.message.role === "user") {
-					this.addMessageToChat(event.message);
+					const rows = this.compactionUserRows;
+					const key = userRowCorrelation.get(event.message);
+					const alreadyRendered =
+						rows?.generation === this.sessionEventGeneration &&
+						rows &&
+						(key === undefined ? rows.local.delete(event.message) : rows.remote.delete(key));
+					if (!alreadyRendered) this.addMessageToChat(event.message);
 					this.ui.requestRender();
 				} else if (event.message.role === "assistant") {
 					this.startAssistantStreamingMessage(event.message);
@@ -6428,7 +6438,7 @@ export class InteractiveMode {
 					if (event.reason === "manual") this.showError("Compaction cancelled");
 				} else if (event.result) {
 					try {
-						await this.rebuildChatFromMessages();
+						await this.rebuildChatFromMessages(true);
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
 						this.showError(`Compaction succeeded, but the transcript could not be refreshed: ${message}`);
@@ -7249,8 +7259,10 @@ export class InteractiveMode {
 			populateHistory?: boolean;
 			clearChat?: boolean;
 			limitTranscript?: boolean;
+			onRenderedUserRow?: (message: AgentMessage) => void;
 		} = {},
 	): Promise<void> {
+		this.compactionUserRows = undefined;
 		this.resetPendingToolState();
 		const transcriptMessages = this.orderMessagesForTranscript(sessionContext.messages);
 		const messagesToRender = options.limitTranscript ? initialRenderMessages(transcriptMessages) : transcriptMessages;
@@ -7379,7 +7391,11 @@ export class InteractiveMode {
 					}
 				} else {
 					// All other messages use standard rendering
+					const childCount = this.chatContainer.children.length;
 					this.addMessageToChat(message, renderOptions);
+					if (message.role === "user" && this.chatContainer.children.length > childCount) {
+						options.onRenderedUserRow?.(message);
+					}
 				}
 			} catch (error) {
 				// Render an inline placeholder instead of losing the transcript.
@@ -7488,9 +7504,28 @@ export class InteractiveMode {
 		});
 	}
 
-	private async rebuildChatFromMessages(): Promise<void> {
-		const context = await this.agentConnection.getSessionContext();
-		await this.renderSessionContext(context, { clearChat: true, limitTranscript: true });
+	private async rebuildChatFromMessages(correlateUserRows = false): Promise<void> {
+		this.compactionUserRows = undefined;
+		const generation = this.sessionEventGeneration;
+		const context = await this.agentConnection.getSessionContext(
+			correlateUserRows ? { correlateUserRows } : undefined,
+		);
+		if (generation !== this.sessionEventGeneration) return;
+		const rows = { generation, local: new WeakSet<AgentMessage>(), remote: new Set<string>() };
+		await this.renderSessionContext(context, {
+			clearChat: true,
+			limitTranscript: true,
+			...(correlateUserRows
+				? {
+						onRenderedUserRow: (message: AgentMessage) => {
+							const key = userRowCorrelation.get(message);
+							if (key === undefined) rows.local.add(message);
+							else rows.remote.add(key);
+						},
+					}
+				: {}),
+		});
+		if (correlateUserRows && generation === this.sessionEventGeneration) this.compactionUserRows = rows;
 	}
 
 	private handleEscape(): void {

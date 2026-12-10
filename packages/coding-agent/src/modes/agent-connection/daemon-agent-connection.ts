@@ -52,6 +52,7 @@ import {
 	type DaemonPersistentShellInventory,
 	type DaemonReplayInfo,
 	type DaemonSessionClosedReason,
+	type DaemonSessionContextData,
 	type DaemonSessionSnapshot,
 	FACTORY_RECENT_RUNS_COMMAND,
 	getDaemonCommandCompatibilities,
@@ -116,6 +117,7 @@ import type {
 	AgentConnectionUserMessage,
 } from "./types.js";
 import { AgentConnectionPromptAdmissionError } from "./types.js";
+import { userRowCorrelation, userRowCursorKey } from "./user-row-correlation.js";
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 type DaemonCommandBody = DistributiveOmit<DaemonCommand, "id">;
@@ -946,15 +948,45 @@ export class DaemonAgentConnection implements AgentConnection {
 		});
 	}
 
-	async getSessionContext(): Promise<AgentConnectionSessionContext> {
-		if (this.latestSnapshotIsFresh && this.latestSnapshotStateIsFresh && this.latestSnapshot?.sessionContext) {
-			return this.latestSnapshot.sessionContext;
+	async getSessionContext(options?: { correlateUserRows?: boolean }): Promise<AgentConnectionSessionContext> {
+		const cached =
+			this.latestSnapshotIsFresh && this.latestSnapshotStateIsFresh
+				? this.latestSnapshot?.sessionContext
+				: undefined;
+		const activeSessionId = this.activeSessionId;
+		const base = { type: "get_session_context", activeSessionId } as const;
+		const optIn = { ...base, includeUserRowStartCursors: true } as const;
+		const includeUserRowStartCursors =
+			options?.correlateUserRows === true &&
+			(this.client instanceof DaemonRoutedClient
+				? this.client.supportsAttachedSessionCommand(optIn)
+				: this.client.supportsServerCapability("session_context_user_row_start_cursors"));
+		if (cached && !includeUserRowStartCursors) return cached;
+		const revision = this.sessionRevision;
+		try {
+			const data = await this.requestData<DaemonSessionContextData>(
+				includeUserRowStartCursors ? optIn : base,
+				undefined,
+				cached ? { recoverable: false } : undefined,
+			);
+			if (
+				includeUserRowStartCursors &&
+				revision === this.sessionRevision &&
+				Array.isArray(data.userRowStartCursors)
+			) {
+				for (const row of data.userRowStartCursors) {
+					if (!row || !Number.isSafeInteger(row.index) || row.index < 0) continue;
+					const message = data.context.messages[row.index];
+					const key = userRowCursorKey(activeSessionId, row.cursor);
+					if (message?.role === "user" && key !== undefined) userRowCorrelation.set(message, key);
+				}
+			}
+			return data.context;
+		} catch (error) {
+			if (cached && revision === this.sessionRevision && this.latestSnapshot?.sessionContext === cached)
+				return cached;
+			throw error;
 		}
-		const data = await this.requestData<{ context: AgentConnectionSessionContext }>({
-			type: "get_session_context",
-			activeSessionId: this.activeSessionId,
-		});
-		return data.context;
 	}
 
 	async getSessionTree(): Promise<{ tree: AgentConnectionSessionTreeNode[]; leafId: string | null }> {
@@ -2253,6 +2285,11 @@ export class DaemonAgentConnection implements AgentConnection {
 		this.observeDaemonEventSequence(message);
 
 		if (message.type === "session_event") {
+			// Bind the actual received cursor before either immediate delivery or deferred replay.
+			if (message.event.type === "message_start" && message.event.message.role === "user") {
+				const key = userRowCursorKey(message.activeSessionId, getDaemonMessageCursor(message));
+				if (key !== undefined) userRowCorrelation.set(message.event.message, key);
+			}
 			if (this.deferSessionEvents) {
 				if (this.deferredSessionEventsOverflowed) return;
 				if (this.deferredSessionEvents.length >= MAX_DEFERRED_SESSION_EVENTS) {

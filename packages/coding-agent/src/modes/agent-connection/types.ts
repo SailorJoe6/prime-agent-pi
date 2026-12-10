@@ -714,7 +714,7 @@ export interface AgentConnection {
 	getAvailableModels(): Promise<AgentConnectionModel[]>;
 	getSessionStats(): Promise<SessionStats>;
 	getContextTree(): Promise<ContextTreeNode>;
-	getSessionContext(): Promise<AgentConnectionSessionContext>;
+	getSessionContext(options?: { correlateUserRows?: boolean }): Promise<AgentConnectionSessionContext>;
 	getSessionTree(): Promise<{ tree: AgentConnectionSessionTreeNode[]; leafId: string | null }>;
 	listSavedSessions(
 		scope: AgentConnectionSavedSessionScope,

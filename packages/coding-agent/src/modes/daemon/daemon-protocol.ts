@@ -83,7 +83,7 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 42 adds capability-gated, attached-session provider auth reload.
 // Revision 43 adds optional factory state sessions, activity, and grouped context metadata.
 // Revision 44 honors explicit send delivery modes behind a negotiated capability.
-export const DAEMON_SCHEMA_REVISION = 44;
+export const DAEMON_SCHEMA_REVISION = 45;
 // Startup fingerprint is unchanged: revisions 35 through 41 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
@@ -95,6 +95,10 @@ export type DaemonEventSequence = number;
 export interface DaemonEventCursor {
 	generation: string;
 	sequence: DaemonEventSequence;
+}
+export interface DaemonSessionContextData {
+	context: AgentConnectionSessionContext;
+	userRowStartCursors?: Array<{ index: number; cursor: DaemonEventCursor }>;
 }
 export type DaemonClientId = string;
 export type DaemonClientCapability =
@@ -113,6 +117,7 @@ export type DaemonServerCapability =
 	| "heartbeat_management"
 	| "model_catalog"
 	| "model_catalog_serving"
+	| "session_context_user_row_start_cursors"
 	// The daemon honors previousTurns on start_side_question (multi-turn side
 	// conversations). Clients must check before sending follow-up transcripts.
 	| "side_question_transcript"
@@ -183,6 +188,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"heartbeat_management",
 	"model_catalog",
 	"model_catalog_serving",
+	"session_context_user_row_start_cursors",
 	"side_question_transcript",
 	"transient_bash",
 	"session_input_admission",
@@ -770,7 +776,7 @@ export type DaemonCommand =
 	| { id?: string; type: "set_rlm_max_depth"; activeSessionId: string; maxDepth: number; global?: boolean }
 	| { id?: string; type: "rename_saved_session"; activeSessionId?: string; sessionPath: string; name: string }
 	| { id?: string; type: "delete_saved_session"; activeSessionId?: string; sessionPath: string }
-	| { id?: string; type: "get_session_context"; activeSessionId: string }
+	| { id?: string; type: "get_session_context"; activeSessionId: string; includeUserRowStartCursors?: true }
 	| { id?: string; type: "get_session_tree"; activeSessionId: string }
 	| { id?: string; type: "get_user_messages_for_forking"; activeSessionId: string }
 	| { id?: string; type: "get_last_assistant_text"; activeSessionId: string }
@@ -1140,6 +1146,9 @@ export function getDaemonCommandCompatibilities(command: DaemonCommand): readonl
 	if (command.type === "get_model_catalog" && command.includeServing === true) {
 		requirements.push(DAEMON_MESSAGE_FIELD_COMPATIBILITY["modelCatalog.primeServing"]);
 	}
+	if (command.type === "get_session_context" && command.includeUserRowStartCursors === true) {
+		requirements.push(DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionContext.userRowStartCursors"]);
+	}
 	if (command.type === "list_persistent_shells" && command.includeIncomplete === true) {
 		requirements.push({ minProtocol: 7, minSchemaRevision: 40, capability: "persistent_shell_coverage" });
 	}
@@ -1384,6 +1393,11 @@ export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
 	"toolResult.interrupted": { minProtocol: 7, minSchemaRevision: 34, capability: "tool_result_interruption" },
 	"sessionSummary.progressNote": { minProtocol: 7, minSchemaRevision: 35, capability: "roster_child_progress_notes" },
 	"modelCatalog.primeServing": { minProtocol: 7, minSchemaRevision: 41, capability: "model_catalog_serving" },
+	"sessionContext.userRowStartCursors": {
+		minProtocol: 7,
+		minSchemaRevision: 45,
+		capability: "session_context_user_row_start_cursors",
+	},
 } as const satisfies Record<string, DaemonCommandCompatibility>;
 
 const _DAEMON_OUTBOUND_COMPATIBILITY = {

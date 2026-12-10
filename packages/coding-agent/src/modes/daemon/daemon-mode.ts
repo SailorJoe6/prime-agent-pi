@@ -182,6 +182,7 @@ import {
 	type DaemonOutbound,
 	type DaemonResponse,
 	type DaemonSessionClosedReason,
+	type DaemonSessionContextData,
 	type DaemonSessionSnapshot,
 	type DaemonUpdateRestartManifest,
 	type DaemonUpdateRestartSession,
@@ -417,6 +418,13 @@ export async function runDaemonMode(options: DaemonModeOptions): Promise<never> 
 }
 
 export class AgentDaemon {
+	private readonly userRowStartCursors = new WeakMap<
+		object,
+		{
+			activeSessionId: string;
+			cursor: NonNullable<DaemonSessionContextData["userRowStartCursors"]>[number]["cursor"];
+		}
+	>();
 	private server?: Server;
 	private shuttingDown = false;
 	private readonly updateRestartQueuePauses = new Map<string, { release(): void }>();
@@ -5447,9 +5455,22 @@ export class AgentDaemon {
 
 			case "get_session_context": {
 				const state = this.getSessionState(command.activeSessionId);
-				return success(command.id, "get_session_context", {
-					context: state.runtime.session.buildSessionContext(),
-				});
+				const context = state.runtime.session.buildSessionContext();
+				const data: DaemonSessionContextData = { context };
+				if (command.includeUserRowStartCursors === true) {
+					const rows: NonNullable<DaemonSessionContextData["userRowStartCursors"]> = [];
+					for (const [index, message] of context.messages.entries()) {
+						const binding = message.role === "user" ? this.userRowStartCursors.get(message) : undefined;
+						if (
+							binding?.activeSessionId === state.activeSessionId &&
+							binding.cursor.generation === state.eventGeneration
+						) {
+							rows.push({ index, cursor: binding.cursor });
+						}
+					}
+					data.userRowStartCursors = rows;
+				}
+				return success(command.id, "get_session_context", data);
 			}
 
 			case "get_session_tree": {
@@ -8091,6 +8112,17 @@ export class AgentDaemon {
 			state.eventGeneration,
 		);
 		state.lastEventSequence = meta.sequence ?? state.lastEventSequence;
+		if (
+			message.type === "session_event" &&
+			message.event.type === "message_start" &&
+			message.event.message.role === "user" &&
+			meta.cursor
+		) {
+			this.userRowStartCursors.set(message.event.message, {
+				activeSessionId: state.activeSessionId,
+				cursor: meta.cursor,
+			});
+		}
 		return { ...message, meta };
 	}
 

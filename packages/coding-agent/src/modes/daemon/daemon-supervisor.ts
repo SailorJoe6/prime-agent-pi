@@ -5582,6 +5582,17 @@ export class DaemonSupervisor {
 		) {
 			workerCommand = { type: "get_model_catalog", activeSessionId: workerCommand.activeSessionId };
 		}
+		if (
+			workerCommand.type === "get_session_context" &&
+			workerCommand.includeUserRowStartCursors === true &&
+			(!client.hello ||
+				!meetsDaemonCommandCompatibility(
+					client.hello,
+					DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionContext.userRowStartCursors"],
+				))
+		) {
+			workerCommand = { type: "get_session_context", activeSessionId: workerCommand.activeSessionId };
+		}
 		const response = await client.request(workerCommand, timeoutMs);
 		if (command.type === "get_state" && response.success && isSessionSummary(response.data)) {
 			return { ...response, id: command.id, data: this.publicSummary(worker, response.data) };
