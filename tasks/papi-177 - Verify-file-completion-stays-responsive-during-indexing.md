@@ -1,10 +1,10 @@
 ---
 id: PAPI-177
 title: Verify file completion stays responsive during indexing
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
-updated_date: '2026-12-09T23:09:00Z'
+updated_date: '2026-12-10T02:45:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -36,9 +36,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 File suggestions become available without a blocking filesystem scan at the keystroke and large file-tree changes do not block editor input.
-- [ ] #2 Controlled index-ready/change events prove input can be handled while refresh is pending, with unchanged matching/order and correctly scoped cwd; do not enforce a flaky wall-clock benchmark.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 File suggestions become available without a blocking filesystem scan at the keystroke and large file-tree changes do not block editor input.
+- [x] #2 Controlled index-ready/change events prove input can be handled while refresh is pending, with unchanged matching/order and correctly scoped cwd; do not enforce a flaky wall-clock benchmark.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,3 +62,13 @@ AC1 remains partial/open. Pi launches `fd` on demand, not from an eager index wi
 
 Reviewed evidence SHA-256: original `92a2ac28b5e842e111a2280528e75de888d9c9c063f3723efbb2195dcfd6753d` (200/200, test policy and restored repository check passed; fixture-only omitted-input negative); supplement `86ee3e82a5044728a75f3c0bba4b5d198117eb924a7efd5ff0a3558ecf98ddd2` (199/199 and policy passed, two serial test-file orders, not randomized cases). Exact executed fixtures and logs retained; worktree restored.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Completed offline verification of the built-in `@` file-completion behavior corresponding to v0.10.2 #3725 on Pi `47eb52aa3229c37cf2559e9c05d15662df478fe1`. The partial Implementation Notes published at `8ab387bc2` describe the earlier checkpoint, not the final disposition. The editor handled input while a child-backed lookup was pending and discarded the obsolete query. Later, a child-originated key traversed the registered TUI input route and changed editor state before acknowledgement while the same real 256-entry recursive copy was pending at a controlled traversal checkpoint. After the copy, real `fd` 10.4.2 returned the expected matching order and cwd-scoped suggestions. The corrected omitted-delivery fixture failed the expected editor-state assertion after cooperative copy drain, clean child exit and temp removal. The earlier negative timed out; its cause is unknown and it provides no sensitivity evidence. Final positive suite: 199 passed, including both serial file orders in repeat runs; test policy and restored checkout check passed.
+
+Already safe at the observed built-in `@` boundaries. Pi walks on demand rather than publishing eager index-ready/watcher events. Scoped `@` uses synchronous `statSync` before child launch; ordinary Tab path completion uses synchronous `readdirSync` and may stat matching symlinks, which can delay input in wide or slow directories. These fixtures do not certify ordinary-path responsiveness, ungated I/O or syscall/`fd` overlap, physical paint, or zero synchronous I/O. No stall or production defect was observed, no repair was made, and the scoped architecture difference is not blanket N/A.
+
+Reviewed evidence SHA-256: `92a2ac28b5e842e111a2280528e75de888d9c9c063f3723efbb2195dcfd6753d`, `86ee3e82a5044728a75f3c0bba4b5d198117eb924a7efd5ff0a3558ecf98ddd2`, `36871a514536196a700956fc5ea2a2da538add50dd2d849495e244e65604bda9`, `322c02108c72acf18e9c66f71dc1dae505ce5939031ba4dd63915f53c4e1b92a`.
+<!-- SECTION:FINAL_SUMMARY:END -->
