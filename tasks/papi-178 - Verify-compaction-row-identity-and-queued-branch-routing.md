@@ -1,10 +1,10 @@
 ---
 id: PAPI-178
 title: Verify compaction row identity and queued branch routing
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:26:00Z'
-updated_date: '2026-12-10T02:32:00Z'
+updated_date: '2026-12-10T02:40:00Z'
 labels: []
 milestone: m-2
 dependencies: []
