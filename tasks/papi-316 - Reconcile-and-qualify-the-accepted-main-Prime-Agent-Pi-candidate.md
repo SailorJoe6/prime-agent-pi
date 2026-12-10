@@ -1,10 +1,10 @@
 ---
 id: PAPI-316
 title: Reconcile and qualify the accepted-main Prime Agent Pi candidate
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-10T02:35:00Z'
-updated_date: '2026-12-10T02:56:00Z'
+updated_date: '2026-12-10T04:02:00Z'
 labels: []
 dependencies: []
 references:
