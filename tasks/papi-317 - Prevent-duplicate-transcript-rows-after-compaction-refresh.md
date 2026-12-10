@@ -1,10 +1,10 @@
 ---
 id: PAPI-317
 title: Prevent duplicate transcript rows after compaction refresh
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-10T04:21:00Z'
-updated_date: '2026-12-10T04:48:00Z'
+updated_date: '2026-12-10T06:38:00Z'
 labels: []
 milestone: m-2
 dependencies: []
@@ -33,8 +33,8 @@ Preserve existing session state, public Pi extension APIs, Python callers, and s
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 After real manual compaction, a queued prompt appears once whether the rebuilt context includes it or its buffered event supplies it. Test both orders and confirm one durable row and one provider dispatch.
-- [ ] #2 Two distinct rows with identical text remain visible in order. Existing rename and refinement outcome rows preserve their identity and order; metadata-only rename does not add another visible row.
+- [x] #1 After real manual compaction, a queued prompt appears once whether the rebuilt context includes it or its buffered event supplies it. Test both orders and confirm one durable row and one provider dispatch.
+- [x] #2 Two distinct rows with identical text remain visible in order. Existing rename and refinement outcome rows preserve their identity and order; metadata-only rename does not add another visible row.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,3 +58,11 @@ For resuming the compaction render, attach the association to its decoded row be
 
 Use the retained manual-compaction early/late fixture and focused offline cases through actual worker stamp/projection, supervisor gate/relay, and adapter decode/live/deferred delivery, not fabricated UI matcher keys. Capture between start and durable append must render the buffered row; capture after append must render it once. Preserve same-text distinct rows, rename/refinement order and no row for metadata-only rename; assert one durable row and one dispatch for the queued prompt. Cover tail-excluded, unbound and stale-generation cases, correlated empty cache, optional enrichment failure with usable cache, new client/old daemon, old client/new daemon, and capable supervisor/incapable serving worker. No new PTY, automatic compaction, live-provider or broad transport-certification program.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Fixed duplicate queued user rows after manual compaction refresh. The UI now skips only an insertion whose row was already displayed; unmatched rows and distinct same-text prompts remain visible. The offline manual-compaction fixture verified both capture orders, one durable queued row and one provider dispatch, preserved rename/refinement order, and no additional metadata-only rename row. Daemon coverage verified exact row/event correlation, live and deferred delivery, legacy direct routing, and usable-cache fallback; it was not an end-to-end daemon compaction or terminal-paint test. Merged to main at 976fe8c569a001ad87d6d524364a3345471fc927. Four changed suites passed 371 tests on v2; the final test-only revision passed all 127 adapter tests, both focused shuffle runs, and the full repository check, with production bytes unchanged.
+
+Main CI 48486000947 failed; all six surfaced test failure locations matched the already-failing parent CI 48400198733. This task closeout does not claim globally green CI or release qualification.
+<!-- SECTION:FINAL_SUMMARY:END -->
