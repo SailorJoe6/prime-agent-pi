@@ -3,7 +3,7 @@ id: doc-2
 title: Upstream stable parity coverage — release-indexed intake
 type: other
 created_date: '2026-12-07T17:06:00Z'
-updated_date: '2026-12-09T17:21:00Z'
+updated_date: '2026-12-11T00:34:00Z'
 ---
 # Upstream stable parity coverage
 
@@ -184,3 +184,16 @@ No separate persistence fix is inferred from #4359’s title. PAPI-95 retains th
 - `backlog doc view doc-3 --plain`: v0.10.2–v0.10.5 exact notes and adjacent commits.
 - `backlog doc view doc-4 --plain`: v0.10.6 notes, adjacent commits and folded fragments.
 - Each new task links doc-2 and the standing product contract; its immutable upstream and Pi references provide the bounded next investigation. Future daily runs update these records rather than create daily ticket copies.
+
+## Daily recheck — 2026-12-10 (retained run 24)
+
+Release/route observation cutoff: 2026-12-10T17:03:43.217Z. Pi source reviewed: `976fe8c569a001ad87d6d524364a3345471fc927`. This records the completed read-only checks before the scheduling-provenance pause; resumption does not advance that cutoff or replay the audit. Earlier dispositions retain their exact dated source and fixture limits.
+
+- Enumerated all published GitHub Release pages: 70 records on one terminal `per_page=100` page. The same nine stable versions v0.10.0–v0.10.8 remain the targets; no newer stable was observed. All nine release IDs, publication/update timestamps, empty bodies and freshly peeled source commits match the existing records. Reuse unchanged tagged-note and adjacent-source mappings in doc-2–doc-5 rather than treat empty bodies as coverage or duplicate settled research. Every release already has its exact identity-matched milestone, including completed m-1; no new milestone or intake ticket was needed.
+- All 306 task IDs cited by the coverage documents resolve among 318 native tasks; archived task history was empty. All 233 original intake records (PAPI-81–229 and PAPI-231–314) retain their recorded first-stable milestone assignments. Of their 140 applicability investigations, 11 are Done, 128 In Design and PAPI-178 In Progress. The 26 v0.10.8 investigations remain In Design. These are native status and routing observations, not behavioral revalidation, universal applicability signoff, parity or milestone closure.
+- Read current full PAPI-81/82/87/88/97/175/176/177/178 and PAPI-315–318 records, plus the product-source delta from yesterday's pin. PAPI-81 issuer equivalence, PAPI-82 reported gateway cost and PAPI-88 native reasoning repairs are Done with accepted source included at the current pin. PAPI-87's offline SDK wire matrix found no supported-path mismatch within its explicit limits. PAPI-175 records bounded safe roster behavior; PAPI-176 records architecture-specific N/A for the absent deferred viewport-prepend race, not equivalent older-history scrolling; PAPI-177's final bounded built-in `@` evidence supersedes its earlier partial notes without certifying ordinary Tab-path responsiveness, ungated I/O or physical paint. No evidence or test was rerun by this maintainer.
+- Same-release follow-ups are now explicit: v0.10.2 watchdog advisory investigation PAPI-97 → PAPI-315 Done, source `47eb52aa3229c37cf2559e9c05d15662df478fe1`; v0.10.2 compaction/queued-routing investigation PAPI-178 → PAPI-317 Done, source `976fe8c569a001ad87d6d524364a3345471fc927`, and PAPI-318 In Planning for the still-open resulting-fork routing repair. All three follow-ups remain m-2; PAPI-178 stays protected In Progress. PAPI-317's closeout explicitly reports failed main CI and does not claim release qualification. PAPI-316 is separate protected candidate work, not this maintainer's implementation or publication authority. No owner task, plan, acceptance check, status or history was edited.
+- No new wrong-release assignment was found in the 233 checked routes. Historical PAPI-24's v0.10.1 outcome/m-3 mismatch remains reported, not rewritten. PAPI-89/PAPI-157 compatibility questions remain with Joe/supervisor; preserve Pi behavior. Later v0.10.8 work remains separate from earlier milestones. Open investigations and PAPI-318 remain unresolved; current Done counts do not establish parity or authorize a version claim.
+
+Only this coverage document is proposed for daily publication. The run was paused before any native mutation, commit or push while intentional automation re-enable provenance was checked; the exact supervisor later conveyed Joe's explicit confirmation to resume this same retained run only. A fresh short coordinated writer checkpoint is still required before authoring/publication. No product edits, tests/builds, implementation agents, provider/account switch, schedule change, installation, activation, restart or resource cleanup occurred. Publication outcome belongs to the final completion receipt, not an assumption in this record.
+
