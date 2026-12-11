@@ -1,10 +1,10 @@
 ---
 id: PAPI-205
 title: Verify Python card clicks do not expand sent-message bodies
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-11T16:19:00Z'
+updated_date: '2026-12-11T16:41:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -40,9 +40,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A click on a Python tool card expands or collapses that card's code/output without changing the visibility of its sent agent-message bodies; those bodies follow the conversation detail level, not the card-local click state.
-- [ ] #2 Record offline fixture evidence with a sent-message receipt for card-collapsed and card-expanded states at collapsed and full conversation detail: receipt summary rows remain visible, card-local clicks do not open message bodies, and conversation detail controls those bodies independently.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 A click on a Python tool card expands or collapses that card's code/output without changing the visibility of its sent agent-message bodies; those bodies follow the conversation detail level, not the card-local click state.
+- [x] #2 Record offline fixture evidence with a sent-message receipt for card-collapsed and card-expanded states at collapsed and full conversation detail: receipt summary rows remain visible, card-local clicks do not open message bodies, and conversation detail controls those bodies independently.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,4 +61,16 @@ Read-only provenance correction proposed 2026-12-11; no task mutation or status/
 Commit46e823d (#3788) adds separate card detail/conversation level inputs and renders sent-message bodies using conversation level. Its headless test a_click_toggles_only_the_clicked_component keeps the sent receipt summary visible while the queued receipt body stays collapsed after a card click. The v0.10.3 released renderer preserves that separation. PR3788 explicitly describes the same behavior and says no persistence/auth/network paths change. Its claimed test passes are upstream PR claims, not tests run by this reviewer.
 
 Exact stable release ID443322268, published2026-11-12T17:59:11Z, non-draft/non-prerelease, tag efb25e2be62507f8a13a157545d031da213abac9. GitHub compare proves commit46e823d is after previous v0.10.2 source ea9d9602ec0938d9e454e8963107cd85af1565c6 and ancestor of v0.10.3. Tagged changelog line52/doc3 row45 conflict remains preserved, not silently corrected or counted as navigation parity. This draft neither edits doc3 nor creates another task; Root must retain/resolve that source-mapping caveat separately without inventing a feature. Status In Design, type spike, m-3, all3ACunchecked, ownership/dependencies/refs/docs/history retained. No implementation authority.
+
+Root source-mapping disposition, 2026-12-11: preserve the exact historical v0.10.3 changelog sentence, "A click on a Python card opens that card's session, not the one selected when the click began." The supported cited implementation 46e823d775d77b549095a4d76b2d8a99a7c04765 / PR #3788 is Python-card code/output expansion independent of sent-message bodies. That is the outcome verified and repaired here. The released sentence misdescribes this cited implementation; no substitute Python-card navigation feature is inferred or counted as covered or N/A.
+
+The bounded follow-up compared complete untruncated TUI trees at both stable tags (314 blobs each, 99 changed paths), verified unchanged click/link/handoff helper blobs, and read the relevant input and interactive-loop deltas. The actual changed origin navigation positively maps to Factory child and /resume handoff in 407aa2b2d22c4aa9478be2fe358fbf88ff450282 / PR #3798, with its own distinct release bullet, not Python-card click origin capture. Release commit d649b93c / PR #4047 introduced the disputed final sentence; the inspected PR body supplies no alternate Python-card mapping. This is source reconciliation, not proof of navigation behavior or a semantic audit of all 99 changed paths.
+
+Exact evidence: second-pass source report SHA256 deaaba75f32b581cb81ac993bd322fccd82faf429ffce1b999214e9a75b076b4; request/source manifest SHA256 41978a80722b51101134ceb75b2baefdd4cd52c26f28bd97f144886c71ed0b9b. Preserve the earlier notes as historical review context. A separate reviewed doc-3 row 45 correction will retain the literal quote and this source mapping; this task write does not edit doc-3.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Fixed Python card clicks changing sent-message body visibility. The card toggle now controls its code and output independently; sent-message bodies follow conversation detail, and receipt summaries remain visible. The offline regression uses the actual header click callback and conversation detail path. It failed in both directions on the original source, then passed all six rendered states with the fix. All 32 tests across four related suites passed; the click suite passed with seeds 17 and 83 and after formatting. Test policy, the full repository check and normal commit hooks passed. Published to main at e15a7759de4431b9125d8c78e56805e43d69b233. The released navigation sentence misdescribes the cited Python-card expansion change; this task verifies expansion, not a session-navigation feature. No live terminal, kernel, provider, or release qualification is claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
