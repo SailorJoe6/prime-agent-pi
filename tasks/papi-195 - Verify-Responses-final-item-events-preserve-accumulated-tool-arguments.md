@@ -1,9 +1,10 @@
 ---
 id: PAPI-195
 title: Verify Responses final item events preserve accumulated tool arguments
-status: In Design
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-11T14:55:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -37,3 +38,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Deterministic stream delta/done fixtures preserve valid JSON arguments, distinguish genuinely empty calls and avoid concatenating complete duplicate argument payloads.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Verify the released v0.10.3 behavior (upstream 42a07c13) against Pi's real shared `processResponsesStream` in `packages/ai/test/openai-codex-stream.test.ts`. Use the existing synthetic `ResponseStreamEvent` generator and assistant stream. Cover a function call split into two deltas with an empty `response.output_item.done.item.arguments` and no intervening arguments-done event; a genuinely empty call with no deltas; and repeated complete argument snapshots after the same deltas. Assert parsed final arguments, one finalized tool call with the same identity, expected emitted deltas without duplicated complete JSON, and no leaked scratch state. Use no provider credentials, real tool execution, or live traffic.
+2. Prove the empty-final preservation assertion detects an overwrite by temporarily omitting only the existing partial-JSON fallback in the admitted checkout. Preserve the exact negative diff, test and output before restoring the production file byte-for-byte. Run the modified file directly from `packages/ai`, focused ordering cases with seeds 17 and 83, and the project test policy and full check. Stop at the first unexpected failure. Keep production unchanged; do not widen to `function_call_arguments.done` semantics, provider routing, reasoning replay, or other releases.
+3. Record the precise source and fixture evidence as already safe, architecture-specific N/A, or demonstrated defect. If a genuine gap appears, report the exact failing event sequence and finite repair scope separately; this spike does not authorize a production repair.
+<!-- SECTION:PLAN:END -->
