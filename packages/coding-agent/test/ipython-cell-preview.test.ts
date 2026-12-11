@@ -98,6 +98,35 @@ describe("IPythonCellComponent collapsed preview styling", () => {
 		expect(raw).toContain(theme.getFgAnsi("syntaxString"));
 	});
 
+	it.each([100, 14])("PAPI-207 preserves highlighted Unicode Python source at width %i", (width) => {
+		useTruecolor();
+		const code = 'v=r"\\é界𐐀abcdefghij"';
+		const lines = new IPythonCellComponent({ code, expanded: true }).render(width).slice(1);
+		expect(lines.join("\n")).toContain(theme.getFgAnsi("syntaxString"));
+		if (width === 14) expect(lines.length).toBeGreaterThan(1);
+		const source = lines.map((line) => stripAnsi(line).slice(4)).join("");
+		expect(source).toBe(code);
+	});
+
+	it("PAPI-207 preserves Unicode and line numbers in expanded Python edit diffs", () => {
+		useTruecolor();
+		const oldStr = 'label = "é𐐀"';
+		const newStr = 'label = "界𐐁"';
+		const raw = renderCell({
+			code: 'print("edit witness")',
+			expanded: true,
+			editDiffsExpanded: true,
+			details: { status: "ok", diffs: [{ path: "fixture.py", startLine: 27, oldStr, newStr }] },
+		});
+		const lines = stripAnsi(raw).split("\n");
+		expect(lines.some((line) => /fixture\.py.*\+1.*-1/.test(line))).toBe(true);
+		expect(lines.filter((line) => /^\s*27 [+-] /.test(line)).map((line) => line.trim())).toEqual([
+			`27 - ${oldStr}`,
+			`27 + ${newStr}`,
+		]);
+		expect(lines.join("\n")).not.toContain("\uFFFD");
+	});
+
 	it("keeps bash-mode green on the expanded bash code block", () => {
 		useTruecolor();
 		const raw = renderCell({
