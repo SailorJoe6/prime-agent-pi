@@ -1588,6 +1588,82 @@ describe("openai-responses shared conversions", () => {
 		return { role: "toolResult", toolCallId: "tool-1", toolName, content, isError: false, timestamp: 3 };
 	}
 
+	it.each(["empty final after deltas", "genuinely empty", "repeated complete arguments"] as const)(
+		"PAPI-195 finalizes streamed tool arguments once: %s",
+		async (scenario) => {
+			const deltas = scenario === "genuinely empty" ? [] : ['{"city":"Seattle"', ',"days":2}'];
+			const complete = deltas.join("");
+			const repeat = scenario === "repeated complete arguments";
+			const item = { type: "function_call", id: "fc_p195", call_id: "call_p195", name: "forecast" } as const;
+			async function* events(): AsyncIterable<ResponseStreamEvent> {
+				let sequence_number = 0;
+				const output_index = 0;
+				yield {
+					type: "response.output_item.added",
+					item: { ...item, arguments: "" },
+					output_index,
+					sequence_number: sequence_number++,
+				};
+				for (const delta of deltas) {
+					yield {
+						type: "response.function_call_arguments.delta",
+						item_id: item.id,
+						delta,
+						output_index,
+						sequence_number: sequence_number++,
+					};
+				}
+				if (repeat) {
+					yield {
+						type: "response.function_call_arguments.done",
+						item_id: item.id,
+						name: item.name,
+						arguments: complete,
+						output_index,
+						sequence_number: sequence_number++,
+					};
+				}
+				yield {
+					type: "response.output_item.done",
+					item: { ...item, arguments: repeat ? complete : "" },
+					output_index,
+					sequence_number,
+				};
+			}
+			const output: AssistantMessage = {
+				role: "assistant",
+				content: [],
+				api: responsesModel.api,
+				provider: responsesModel.provider,
+				model: responsesModel.id,
+				usage: emptyUsage,
+				stopReason: "stop",
+				timestamp: 1,
+			};
+			const stream = new AssistantMessageEventStream();
+			await processResponsesStream(events(), output, stream, responsesModel);
+			stream.end();
+			const emitted: AssistantMessageEvent[] = [];
+			for await (const event of stream) emitted.push(event);
+			const toolCall = {
+				type: "toolCall",
+				id: "call_p195|fc_p195",
+				name: "forecast",
+				arguments: scenario === "genuinely empty" ? {} : { city: "Seattle", days: 2 },
+			};
+			expect(emitted.map((event) => event.type)).toEqual([
+				"toolcall_start",
+				...deltas.map(() => "toolcall_delta"),
+				"toolcall_end",
+			]);
+			expect(emitted.flatMap((event) => (event.type === "toolcall_delta" ? [event.delta] : []))).toEqual(deltas);
+			expect(emitted.flatMap((event) => (event.type === "toolcall_end" ? [event.toolCall] : []))).toEqual([
+				toolCall,
+			]);
+			expect(output.content).toEqual([toolCall]);
+		},
+	);
+
 	it("removes partialJson from persisted tool-call blocks at output_item.done", async () => {
 		const argumentsJson = '{"path":"README.md","content":"updated"}';
 		async function* events(): AsyncIterable<ResponseStreamEvent> {
