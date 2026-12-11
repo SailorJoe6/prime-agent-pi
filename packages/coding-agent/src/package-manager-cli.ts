@@ -1011,7 +1011,7 @@ export async function prepareDaemonUpdateRestart(
 	try {
 		await client.connect(1000);
 		connected = true;
-		const hello = await client.waitForHello(2000).catch(() => undefined);
+		const hello = await client.waitForHello().catch(() => undefined);
 		return await prepareConnectedDaemonUpdateRestart(client, socketPath, agentDir, hello);
 	} catch (error) {
 		if (!connected && pendingManifest && pendingManifest.sessions.length > 0) {
@@ -1365,7 +1365,7 @@ export async function runDaemonUpdateRestartCoordinator(options: {
 		if (daemonProbe.reachable) {
 			connectedClient = new DaemonClient(options.socketPath);
 			await connectedClient.connect(1000);
-			const hello = await connectedClient.waitForHello(2000);
+			const hello = await connectedClient.waitForHello();
 			predecessor = processIdentityFromDaemonHello(hello);
 			statusWriter.update({ phase: "preparing", ...(predecessor ? { predecessor } : {}) });
 			try {

@@ -104,7 +104,7 @@ export class DaemonRoutedClient implements DaemonTransportClient {
 		);
 	}
 
-	waitForHello(timeoutMs = 3000): Promise<DaemonHello> {
+	waitForHello(timeoutMs?: number): Promise<DaemonHello> {
 		return this.supervisor.waitForHello(timeoutMs);
 	}
 

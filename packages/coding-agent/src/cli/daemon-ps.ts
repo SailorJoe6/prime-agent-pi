@@ -278,28 +278,11 @@ async function probeDaemon(socketPath: string): Promise<ProbeResult> {
 		return { reachable: false };
 	}
 	try {
-		let version: string | undefined;
-		let protocolVersion: number | undefined;
-		let schemaId: string | undefined;
-		let runtime: DaemonRuntimeIdentity | undefined;
-		let supervisorPid: number | undefined;
-		let supervisorProcessStartId: string | undefined;
-		let greeted = false;
-		try {
-			const hello = await client.waitForHello(1500);
-			version = hello.appVersion;
-			protocolVersion = hello.protocol.version;
-			schemaId = hello.schemaId;
-			runtime = hello.runtime;
-			supervisorPid = hello.supervisorPid;
-			supervisorProcessStartId = hello.supervisorProcessStartId;
-			greeted = true;
-		} catch {
-			// Connected but no recognizable greeting: an old/foreign daemon.
-		}
+		const hello = await client.waitForHello().catch(() => undefined);
+		if (!hello) return { reachable: true };
 		let sessionCount: number | undefined;
 		try {
-			const response = await client.request({ type: "list" }, greeted ? 30000 : 1500);
+			const response = await client.request({ type: "list" });
 			if (response.success) {
 				const sessions = (response.data as { sessions?: unknown })?.sessions;
 				if (Array.isArray(sessions)) {
@@ -310,13 +293,13 @@ async function probeDaemon(socketPath: string): Promise<ProbeResult> {
 			// Leave sessionCount undefined when the daemon will not answer list.
 		}
 		return {
-			version,
-			protocolVersion,
-			schemaId,
-			runtime,
+			version: hello.appVersion,
+			protocolVersion: hello.protocol.version,
+			schemaId: hello.schemaId,
+			runtime: hello.runtime,
+			supervisorPid: hello.supervisorPid,
+			supervisorProcessStartId: hello.supervisorProcessStartId,
 			sessionCount,
-			supervisorPid,
-			supervisorProcessStartId,
 			reachable: true,
 		};
 	} finally {

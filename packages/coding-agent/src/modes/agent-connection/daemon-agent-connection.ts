@@ -31,6 +31,7 @@ import { SessionAlreadyActiveError } from "../../core/session-lease.js";
 import type { SessionStats } from "../../core/session-stats.js";
 import { AgentsViewRosterStore, STALE_ROSTER_DAEMON_MESSAGE } from "../agents-view/roster-store.js";
 import {
+	DAEMON_HELLO_TIMEOUT_MS,
 	DaemonCapabilityUnavailableError,
 	type DaemonTransportClient,
 	getDaemonPersistentShellCatalog,
@@ -2088,7 +2089,11 @@ export class DaemonAgentConnection implements AgentConnection {
 						return;
 					}
 					await this.client.connect(1000);
-					await this.client.waitForHello(3000);
+					await this.client.waitForHello(
+						deadline === undefined
+							? DAEMON_HELLO_TIMEOUT_MS
+							: Math.min(DAEMON_HELLO_TIMEOUT_MS, Math.max(1, deadline - Date.now())),
+					);
 					controlPlaneHandshakeComplete = true;
 					if (directSessionHeld) {
 						// The roster subscription is a control-plane accessory; its usual rebind seam (attach) is skipped while held.
