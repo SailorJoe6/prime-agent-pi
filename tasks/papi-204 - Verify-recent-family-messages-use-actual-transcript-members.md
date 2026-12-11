@@ -1,9 +1,10 @@
 ---
 id: PAPI-204
 title: Verify recent family messages use actual transcript members
-status: In Design
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-11T15:48:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -41,3 +42,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 A saved/passive family member with multiple distinct messages returns actual recent rows, not repeated previews; live, compacted and unrelated-member isolation controls remain valid.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. In the existing daemon-mode test suite, call the real daemon AgentObserveController.recentMessages against synthetic family sessions. Use a saved/passive authorized member with distinct transcript rows and a misleading roster preview. Verify the returned rows, order and limits come from stored messages, and record whether the read creates or wakes a runtime. Exercise resident, compacted (including its summary), and out-of-family controls on synthetic data only.
+2. Use existing passive-session fixtures and private temporary paths. Observe real transcript projection and runtime creation, not mocked message results. Compare the upstream no-wake behavior separately from whether Pi returns accurate messages; do not substitute the neighboring sessionMessages route. Demonstrate assertion sensitivity for tests retained, then run the affected suite directly, focused ordering seeds, policy and full check in an admitted offline checkout. Stop at the first unexpected failure.
+3. Record exact evidence and classify already safe, architecture-specific N/A, or demonstrated defect. Existing source suggests the recentMessages route hydrates a passive target, unlike the separate read-only transcript route, but this is not execution evidence. If confirmed, propose only narrowly scoped follow-up repair outside this spike. Preserve authorization and do not access real transcripts or providers.
+<!-- SECTION:PLAN:END -->
