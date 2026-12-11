@@ -1,10 +1,10 @@
 ---
 id: PAPI-205
 title: Verify Python card clicks do not expand sent-message bodies
-status: In Design
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-11T15:58:00Z'
+updated_date: '2026-12-11T16:19:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -44,6 +44,14 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Record offline fixture evidence with a sent-message receipt for card-collapsed and card-expanded states at collapsed and full conversation detail: receipt summary rows remain visible, card-local clicks do not open message bodies, and conversation detail controls those bodies independently.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Extend the existing conversation-click-regions suite with one synthetic Python tool result containing distinct code/output and sent-message receipt/body markers. Use the real ToolExecutionComponent and its rendered header click callback, and apply collapsed/full conversation detail through InteractiveMode's existing detail path. Verify both directions of the card-local toggle at both detail levels: code/output follows the card state, the receipt summary remains visible, and the body follows conversation detail independently. Assert the rendered result outside callbacks; no live terminal, kernel, provider, account, or session navigation.
+2. Run the exact focused offline fixture first on the admitted pinned base. Source suggests the Python cell renderer uses the same expanded flag for code/output and receipt bodies. If a required assertion fails, preserve the executed fixture, source, command and log and stop with the precise failing interaction; do not commit a failing test or repair production in this spike. If the behavior passes, prove assertion sensitivity with an exact temporary mutation; restore production byte-for-byte and run the affected test file directly, focused ordering seeds as relevant, test policy and the full check.
+3. Record the tested scope and classify already safe, architecture-specific N/A, or demonstrated defect. The separate originating-session navigation wording in the v0.10.3 changelog remains unresolved and outside this verification. Any demonstrated defect needs finite separately reviewed repair scope.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
