@@ -1,0 +1,1 @@
+- Fixed Python card clicks changing sent-message body visibility instead of leaving it controlled by conversation detail.

@@ -36,6 +36,7 @@ export interface IPythonCellState {
 	isPartial?: boolean;
 	isError?: boolean;
 	expanded?: boolean;
+	sentAgentMessagesExpanded?: boolean;
 	editDiffsExpanded?: boolean;
 	showExpandHint?: boolean;
 	executionStarted?: boolean;
@@ -729,7 +730,7 @@ export class IPythonCellComponent implements Component {
 			const recipient = formatAgentMessageParticipant("sent", message.receiverRole, message.target);
 			if (this.state.expanded) this.addBlank(lines, width);
 			this.addPlain(lines, truncateToWidth(agentMessageSummaryLine(label, recipient), Math.max(1, width - 1), "…"));
-			if (this.state.expanded) {
+			if (this.state.sentAgentMessagesExpanded ?? this.state.expanded) {
 				for (const line of agentMessageBodyLines(message.message, width)) lines.push(line);
 			}
 		}
