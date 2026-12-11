@@ -3539,6 +3539,52 @@ describe("daemon mode helpers", () => {
 		}
 	});
 
+	it.each([false, true])("PAPI-204 reads actual stored family rows (compacted=%s)", async (compacted) => {
+		const tempDir = mkdtempSync(join(tmpdir(), "p204-observe-"));
+		try {
+			const fixture = makePersistedRlmDaemonFixture(tempDir, { projectStoredMessages: true });
+			const manager = SessionManager.open(fixture.childSessionFile, fixture.childSessionDir);
+			const kept = manager.appendMessage({ ...fauxAssistantMessage("stored answer"), timestamp: 10 });
+			if (compacted) manager.appendCompaction("stored summary", kept, 100);
+			manager.appendMessage({ role: "user", content: "stored tail", timestamp: 20 });
+			manager.flushNow();
+			const daemon = fixture.daemon as unknown as {
+				createRuntime(command: Extract<DaemonCommand, { type: "create" }>): Promise<ActiveSessionState>;
+				createAgentObserveController(getCurrentState: () => ActiveSessionState | undefined): AgentObserveController;
+			};
+			const parent = await daemon.createRuntime({ type: "create", sessionPath: fixture.parentSessionFile });
+			const observe = daemon.createAgentObserveController(() => parent);
+			const preview = (await observe.listAgents()).agents.find(
+				(member) => member.sessionId === manager.getSessionId(),
+			);
+			expect(preview).toMatchObject({ firstMessage: "complete this task" });
+			const before = fixture.createRuntime.mock.calls.length;
+			const passive = await observe.recentMessages({ target: "renamed-worker", limit: 3, maxChars: 120 });
+			const after = fixture.createRuntime.mock.calls.length;
+			const expected = [
+				compacted ? [0, "compactionSummary", "stored summary"] : [0, "user", "complete this task"],
+				[1, "assistant", "stored answer"],
+				[2, "user", "stored tail"],
+			];
+			const rows = (result: typeof passive) => result.messages.map(({ index, role, text }) => [index, role, text]);
+			console.info("PAPI-204 runtime observations", { compacted, before, after, target: passive.agent.sessionId });
+			expect(passive.agent.sessionId).toBe(manager.getSessionId());
+			expect(rows(passive)).toEqual(expected);
+			expect(passive).toMatchObject({ limit: 3, maxChars: 120, truncated: false });
+			const resident = await observe.recentMessages({ target: "renamed-worker", limit: 2 });
+			expect(rows(resident)).toEqual(expected.slice(1));
+			expect(resident.truncated).toBe(true);
+			const beforeDenied = fixture.createRuntime.mock.calls.length;
+			await expect(observe.recentMessages({ target: "nested-worker" })).rejects.toThrow(
+				"Agent reach is limited to parent, siblings, and children",
+			);
+			expect(fixture.createRuntime.mock.calls).toHaveLength(beforeDenied);
+			expect(fixture.acceptAgentMessagePrompt).not.toHaveBeenCalled();
+		} finally {
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
 	it("hydrates a passive child on agent message and delivers to it", async () => {
 		const tempDir = mkdtempSync(join(tmpdir(), "prime-agent-daemon-lazy-rlm-message-"));
 		try {
@@ -4696,6 +4742,7 @@ function installGatedTraceUpload(sessionManager: SessionManager): {
 function makePersistedRlmDaemonFixture(
 	tempDir: string,
 	options: {
+		projectStoredMessages?: boolean;
 		childRuntimeStarted?: () => void;
 		childRuntimeGate?: Promise<void>;
 		childBindingStarted?: () => void;
@@ -4810,6 +4857,9 @@ function makePersistedRlmDaemonFixture(
 			await options.grandchildRuntimeGate;
 		}
 		const runtimeSession = makeRuntimeSession(runtimeOptions.sessionManager);
+		if (options.projectStoredMessages) {
+			Object.assign(runtimeSession, { messages: runtimeOptions.sessionManager.buildSessionContext().messages });
+		}
 		runtimeSessions.push(runtimeSession);
 		if (isChild && options.childBindingGate) {
 			runtimeSession.bindExtensions = vi.fn(async () => {
