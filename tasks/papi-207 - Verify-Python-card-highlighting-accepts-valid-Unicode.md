@@ -1,10 +1,10 @@
 ---
 id: PAPI-207
 title: Verify Python card highlighting accepts valid Unicode
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-11T15:31:00Z'
+updated_date: '2026-12-11T15:44:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -34,9 +34,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Python card highlighting/rendering does not crash on valid non-ASCII source while retaining existing numbered edit diffs.
-- [ ] #2 Render targeted valid multibyte Python source/diff fixtures through the actual card; no panic, invalid slicing or changed extension tool display. Record architecture-specific N/A if the Rust offset failure has no analogous path.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Python card highlighting/rendering does not crash on valid non-ASCII source while retaining existing numbered edit diffs.
+- [x] #2 Render targeted valid multibyte Python source/diff fixtures through the actual card; no panic, invalid slicing or changed extension tool display. Record architecture-specific N/A if the Rust offset failure has no analogous path.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,3 +46,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 2. Separately pass a synthetic `.py` edit through the same card's actual expanded edit-diff path, with a nondefault starting line and distinct Unicode old/new lines. Check the file change summary, numbered removed/added rows and intact Unicode, independent of the source block assertions. Keep the existing adjacent presentation checks; add at most one real neighboring non-Python tool display assertion if the existing suite does not establish that scope. No kernel, PTY capture, provider, live account, project data, or extension execution is needed.
 3. Prove assertions detect visible Unicode loss and numbered-row loss with narrow temporary mutations specific to those render paths; retain exact failing bytes/logs, restore production byte-for-byte, and run the modified component suite directly plus any modified neighbor. Run focused seeds 17 and 83 if fixture ordering applies, test policy and the full repo check. Stop at the first unexpected failure. Record exact fixtures and the classification (already safe, architecture-specific N/A with special care to distinguish Rust mechanism from actual Pi behavior, or demonstrated defect). Any production repair requires separately bounded scope; this task verifies behavior only.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Verified that the existing Pi Python cell card safely highlights and renders valid BMP and supplementary Unicode, including a raw string with a backslash, at normal and narrow widths. A separate synthetic Python edit preserved Unicode in the numbered removed and added rows and retained the file-change summary. Negative controls detected loss of a supplementary character and wrong diff line numbers; production bytes were restored exactly. All eight component tests passed, including adjacent preview and Bash presentation; the three focused cases also passed with seeds 17 and 83. Test policy and the full repository check passed. Only the regression tests were committed and published to main at 72cc6a794d60a5d70bfd7b017e1858a302cbef2a. No production repair, live kernel, provider, terminal capture, or release qualification is claimed.
+<!-- SECTION:FINAL_SUMMARY:END -->
