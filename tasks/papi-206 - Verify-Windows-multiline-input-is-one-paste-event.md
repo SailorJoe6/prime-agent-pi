@@ -1,10 +1,10 @@
 ---
 id: PAPI-206
 title: Verify Windows multiline input is one paste event
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-12T03:38:00Z'
+updated_date: '2026-12-12T03:55:00Z'
 labels: []
 milestone: m-3
 dependencies: []
