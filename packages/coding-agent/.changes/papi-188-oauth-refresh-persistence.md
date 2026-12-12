@@ -1,0 +1,1 @@
+- Fixed concurrent OAuth lookups returning refreshed credentials before they were saved.

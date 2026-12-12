@@ -1070,6 +1070,7 @@ export class AuthStorage {
 			return null;
 		}
 
+		let passiveUpdate: { before: AuthStorageData[string] | undefined; updated: OAuthCredential } | undefined;
 		const result = await this.storage.withLockAsync(async (current) => {
 			const currentData = this.parseStorageData(current);
 			const cred = currentData[providerId];
@@ -1108,7 +1109,7 @@ export class AuthStorage {
 				throw new OAuthAccountChangedError();
 			}
 			const merged: AuthStorageData = { ...currentData, [providerId]: updated };
-			if (!selected) this.updatePassiveAuthData(merged);
+			if (!selected) passiveUpdate = { before: this.data[providerId], updated };
 			this.loadError = null;
 			return {
 				result: { apiKey: refreshed.apiKey, newCredentials: updated },
@@ -1117,6 +1118,9 @@ export class AuthStorage {
 		});
 
 		if (selected && result) this.data[providerId] = { ...result.newCredentials, type: "oauth" };
+		if (passiveUpdate && this.data[providerId] === passiveUpdate.before) {
+			this.updatePassiveAuthData({ ...this.data, [providerId]: passiveUpdate.updated });
+		}
 		return result;
 	}
 

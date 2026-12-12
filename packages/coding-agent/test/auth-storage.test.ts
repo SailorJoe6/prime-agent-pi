@@ -558,6 +558,198 @@ describe("AuthStorage", () => {
 		}
 	});
 
+	test.each([
+		["PAPI-188 same-instance lookup started during commit waits for the persisted OAuth revision", false],
+		["PAPI-188 distinct instances wait through the response and commit for one persisted OAuth revision", true],
+	] as const)("%s", async (_name, distinct) => {
+		const providerId = "papi-188-synthetic-oauth";
+		const now = Date.now();
+		const original = { access: "fixture-old-access", refresh: "fixture-old-refresh", expires: now - 1 };
+		const renewed = { access: "fixture-new-access", refresh: "fixture-new-refresh", expires: now + 60_000 };
+		function gate() {
+			let open!: () => void;
+			const wait = new Promise<void>((resolve) => {
+				open = resolve;
+			});
+			return { open, wait };
+		}
+		const refreshEntered = gate();
+		const allowRefresh = gate();
+		const commitEntered = gate();
+		const allowCommit = gate();
+		const secondLockRequested = gate();
+		let lockRequests = 0;
+		class GatedFileBackend extends FileAuthStorageBackend {
+			override withLockAsync<T>(
+				fn: (current: string | undefined) => Promise<{ result: T; next?: string }>,
+			): Promise<T> {
+				const request = ++lockRequests;
+				if (request === 2) secondLockRequested.open();
+				return super.withLockAsync(async (current) => {
+					const result = await fn(current);
+					if (request === 1 && result.next !== undefined) {
+						commitEntered.open();
+						await allowCommit.wait;
+					}
+					return result;
+				});
+			}
+		}
+		const refreshToken = vi.fn(async () => {
+			refreshEntered.open();
+			await allowRefresh.wait;
+			return renewed;
+		});
+		writeAuthJson({ [providerId]: { type: "oauth", ...original } });
+		const originalBytes = readFileSync(authJsonPath, "utf8");
+		registerOAuthProvider({
+			id: providerId,
+			name: "PAPI-188 offline fixture",
+			login: async () => original,
+			refreshToken,
+			getApiKey: (credentials) => credentials.access,
+		});
+		const earlyResults: string[] = [];
+		const lookups: Promise<Awaited<ReturnType<AuthStorage["getApiKeyWithSourceToken"]>>>[] = [];
+		try {
+			const storage = AuthStorage.fromStorage(new GatedFileBackend(authJsonPath), { usePrimeCliConfig: false });
+			const reader = distinct
+				? AuthStorage.fromStorage(new GatedFileBackend(authJsonPath), { usePrimeCliConfig: false })
+				: storage;
+			const first = storage.getApiKeyWithSourceToken(providerId, { includeFallback: false });
+			lookups.push(first);
+			void first.then(
+				() => earlyResults.push("first"),
+				() => earlyResults.push("first rejected"),
+			);
+			const firstReturn = first.then(() => "first returned" as const);
+			expect(await Promise.race([refreshEntered.wait.then(() => "refresh entered"), firstReturn])).toBe(
+				"refresh entered",
+			);
+			expect(readFileSync(authJsonPath, "utf8")).toBe(originalBytes);
+			const startSecond = () => {
+				const second = reader.getApiKeyWithSourceToken(providerId, { includeFallback: false });
+				lookups.push(second);
+				void second.then(
+					() => earlyResults.push("second"),
+					() => earlyResults.push("second rejected"),
+				);
+				return Promise.race([
+					second.then((result) => ({ caller: "second", apiKey: result.apiKey })),
+					first.then((result) => ({ caller: "first", apiKey: result.apiKey })),
+					secondLockRequested.wait.then(() => undefined),
+				]);
+			};
+			const secondDuringResponse = distinct ? startSecond() : undefined;
+			if (secondDuringResponse) {
+				expect(await secondDuringResponse, "public lookup fulfilled before the refresh response").toBeUndefined();
+			}
+			allowRefresh.open();
+			expect(await Promise.race([commitEntered.wait.then(() => "commit held"), firstReturn])).toBe("commit held");
+			const completedWhileHeld = distinct ? undefined : await startSecond();
+			expect(readFileSync(authJsonPath, "utf8")).toBe(originalBytes);
+			expect(refreshToken).toHaveBeenCalledTimes(1);
+			if (!distinct) {
+				expect(
+					completedWhileHeld,
+					"public lookup fulfilled while the credential file still held the old revision",
+				).toBeUndefined();
+			}
+			expect(earlyResults).toEqual([]);
+			allowCommit.open();
+			const results = await Promise.all(lookups);
+			const persisted = JSON.parse(readFileSync(authJsonPath, "utf8"))[providerId];
+			expect(persisted).toMatchObject({ type: "oauth", ...renewed });
+			expect(results).toEqual([
+				expect.objectContaining({ apiKey: persisted.access, credentialType: "oauth" }),
+				expect.objectContaining({ apiKey: persisted.access, credentialType: "oauth" }),
+			]);
+			const [firstResult, secondResult] = results;
+			expect(firstResult?.sourceToken).toMatchObject({ provider: providerId, source: "stored" });
+			expect(secondResult?.sourceToken).toEqual(firstResult?.sourceToken);
+			expect(refreshToken).toHaveBeenCalledTimes(1);
+		} finally {
+			allowRefresh.open();
+			allowCommit.open();
+			await Promise.allSettled(lookups);
+			unregisterOAuthProvider(providerId);
+		}
+	});
+
+	test.each([
+		["returns no replacement after an atomic write failure", false],
+		["reloads a newer peer revision after an atomic write failure", true],
+	] as const)("PAPI-188 %s", async (_name, peerCommits) => {
+		const providerId = "papi-188-synthetic-oauth-error";
+		const now = Date.now();
+		const lineage = "fixture-grant-lineage";
+		const original = { access: "fixture-old-access", refresh: "fixture-old-refresh", expires: now - 1 };
+		const attempted = {
+			access: "fixture-attempted-access",
+			refresh: "fixture-attempted-refresh",
+			expires: now + 60_000,
+		};
+		const peer = { access: "fixture-peer-access", refresh: "fixture-peer-refresh", expires: now + 60_000 };
+		const diskRecord = (credential: typeof original) => ({
+			[providerId]: { type: "oauth", ...credential, grantLineage: lineage },
+		});
+		const writeFailure = new Error("synthetic auth replace failure");
+		let bytesAfterFailure: string | undefined;
+		class FailureWitnessBackend extends FileAuthStorageBackend {
+			override async withLockAsync<T>(
+				fn: (current: string | undefined) => Promise<{ result: T; next?: string }>,
+			): Promise<T> {
+				try {
+					return await super.withLockAsync(fn);
+				} catch (error) {
+					if (error === writeFailure) {
+						bytesAfterFailure = readFileSync(authJsonPath, "utf8");
+						if (peerCommits) {
+							// Order the real peer write after release and before the caller's reload.
+							renameFault.error = undefined;
+							new FileAuthStorageBackend(authJsonPath).withLock(() => ({
+								result: undefined,
+								next: JSON.stringify(diskRecord(peer)),
+							}));
+						}
+					}
+					throw error;
+				}
+			}
+		}
+		const refreshToken = vi.fn(async () => attempted);
+		writeAuthJson(diskRecord(original));
+		const originalBytes = readFileSync(authJsonPath, "utf8");
+		registerOAuthProvider({
+			id: providerId,
+			name: "PAPI-188 offline failure fixture",
+			login: async () => original,
+			refreshToken,
+			getApiKey: (credentials) => credentials.access,
+		});
+		try {
+			const storage = AuthStorage.fromStorage(new FailureWitnessBackend(authJsonPath), { usePrimeCliConfig: false });
+			renameFault.error = writeFailure;
+			const result = await storage.getApiKeyWithSourceToken(providerId, { includeFallback: false });
+			expect(bytesAfterFailure).toBe(originalBytes);
+			expect(JSON.parse(readFileSync(authJsonPath, "utf8"))).toEqual(diskRecord(peerCommits ? peer : original));
+			if (peerCommits) {
+				expect(result).toMatchObject({
+					apiKey: peer.access,
+					credentialType: "oauth",
+					sourceToken: { provider: providerId, source: "stored" },
+				});
+			} else {
+				expect(result).toEqual({});
+			}
+			expect(storage.drainErrors()).toContain(writeFailure);
+			expect(refreshToken).toHaveBeenCalledTimes(1);
+		} finally {
+			renameFault.error = undefined;
+			unregisterOAuthProvider(providerId);
+		}
+	});
+
 	test("PAPI-56 explicitly reloads the selected provider credential and its removal", () => {
 		const providerId = "papi-56-explicit-reload";
 		const writer = AuthStorage.create(authJsonPath);
