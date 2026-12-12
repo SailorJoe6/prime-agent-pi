@@ -1,10 +1,10 @@
 ---
 id: PAPI-203
 title: Verify transcript follow mode survives terminal suspension
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-12T02:39:00Z'
+updated_date: '2026-12-12T02:55:00Z'
 labels: []
 milestone: m-3
 dependencies: []
