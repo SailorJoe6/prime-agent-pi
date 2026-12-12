@@ -155,7 +155,11 @@ import {
 	SESSION_SLASH_COMMAND_CUSTOM_TYPE,
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../core/messages.js";
-import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
+import {
+	findExactModelReferenceMatch,
+	PRIME_INFERENCE_DEFAULT_MODEL_ID,
+	resolveModelScopeFromModels,
+} from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { PRIME_INFERENCE_PROVIDER_ID, resolvePrimeAgentTracesBaseUrl } from "../../core/prime-inference-auth.js";
 import { setPrimeModelServing } from "../../core/prime-inference-model-catalog.js";
@@ -2343,6 +2347,19 @@ export class InteractiveMode {
 				label: option.name,
 				...(this.modelRegistry.getProviderAuthStatus(option.id).configured ? { connected: true } : {}),
 			}));
+			const currentModel = this.getCurrentModel();
+			let prompt = "Connect other providers, or continue.";
+			if (
+				currentModel?.provider &&
+				currentModel.id &&
+				!(currentModel.provider === "unknown" && currentModel.id === "unknown")
+			) {
+				prompt =
+					currentModel.provider === PRIME_INFERENCE_PROVIDER_ID &&
+					currentModel.id === PRIME_INFERENCE_DEFAULT_MODEL_ID
+						? "Prime Inference is your default model route. Connect other providers, or continue."
+						: "Connect other providers, or continue with your current model.";
+			}
 			const picked = await new Promise<string | undefined>((resolve) => {
 				let settled = false;
 				let close: (() => void) | undefined;
@@ -2360,7 +2377,7 @@ export class InteractiveMode {
 					() => settle(undefined),
 					() => settle(undefined),
 					{
-						prompt: "Connect other providers, or continue.",
+						prompt,
 						searchPlaceholder: "Search providers",
 						note: "You can add providers anytime with /login.",
 						onExit: () => void this.shutdown(),
