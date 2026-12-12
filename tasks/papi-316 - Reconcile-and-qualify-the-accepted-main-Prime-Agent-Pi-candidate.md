@@ -4,7 +4,7 @@ title: Reconcile and qualify the accepted-main Prime Agent Pi candidate
 status: In Progress
 assignee: []
 created_date: '2026-12-10T02:35:00Z'
-updated_date: '2026-12-12T04:06:00Z'
+updated_date: '2026-12-12T18:43:00Z'
 labels: []
 dependencies: []
 references:
@@ -114,4 +114,25 @@ Direct boundary2 + xAI3 + four exact catalog1each PASS. Seed17 and seed83 each b
 Evidence: P316-THREE-MINIMAL-REPAIRS-OPERATION.json (ordered17 command results/full log hashes), final44 snapshots/manifest and full44 candidate patch with reverse-check PASS. Original six REDs establish the observed before/after evidence; removing fixture corrections is not claimed as a production sensitivity control.
 
 Helper/interpreter seam and stale schema assertion remain read-only/not run. P41/default-managed/bootstrap/package/full-kernel/release qualification remain absent. Historical CI failures are not relabeled or waived. No native write/hold, commit/push/seal/identity/runtime activation/release occurred. This external Notes draft requires a fresh exact Root+Watcher publication reservation.
+
+## Historical validation checkpoint — 2026-12-12
+
+This entry records the accepted 57-path source and scoped validation checkpoint before publication of this entry. At that checkpoint PAPI-316 remained **In Progress**, with all six acceptance criteria unchecked (0/6 complete). Statements below describe that dated prepublication checkpoint, not later task-publication events. This record supplements existing Notes; it does not replace the Description, Plan, earlier Notes, metadata or historical failures.
+
+The same unmerged candidate remains based on HEAD `47eb52aa3229c37cf2559e9c05d15662df478fe1`, tree `eac4d49130109fa9f9a8745270ad6066b1902deb`, with an empty index and 57 dirty paths. The finite eight-commit published-late inventory is source-carried, including P188 and the exact P203/P202 composition. Shared `interactive-mode.ts` is `9e0bde46cb784ce92a2bf615a0c143ad75b125a478a0377fae8beff0c1807ac1`; the five private addition hunks and other 49 accepted paths were preserved. This finite inventory is not complete applicable older/0.10.3 parity evidence; that map remains with the existing parity owner.
+
+Accepted evidence, referenced rather than reproduced:
+
+- `P316-P41-P188-EXACT-THREE-PATH-CARRY-50-PATH-VALIDATION-COMPLETE.json`, SHA256 `da285b561d699074409a538b4870754e62633816683b0935f8e4a126c3a28d9c`: P188 exact three-path carry, 192 auth test executions/64 distinct tests, direct and actual seeds17/83, standalone policy and final check. Prior scoped evidence, not rerun later.
+- `P316-P41-P188-P203-P202-57-PATH-REMAINING-CHECKS-COMPLETE.json`, SHA256 `a7e40d03df889f171b7e2da054346a37e8f6ca79d63d5a5d0fb7355cd462bac6`: exact eight-path carry; coding39 executions/13 distinct tests across direct/actual17/83; native Node TUI38 passes/5 suites; standalone policy8710 and LAST canonical check9047 exit0. Full check:939 files/no fixes, policy against47eb, types, installer, push guard31 and browser smoke passed. Root independently accepted this bounded result.
+- `P316-P41-P188-P203-P202-CURRENT-PRIVATE-NAVIGATION-OBSERVATION-COMPLETE.json`, SHA256 `be6d9cf5d5075b097293956161f09809ffc4e31123cd169d3a640afe6ffa0cbe`: one current-composition virtual ordinary-root Back observation16007 exit0, actual17 selected cases passed;53 filter-unselected of70, not70 passes or authored skips. Native cancellation count was not separately printed. Reused the earlier private-delta/RED evidence; no new sensitivity mutation, seeds or following policy/check. Root accepted this observation, not a new release requirement.
+- Prior P41 focused lineage/identity/lifetime and sensitivity evidence remains unchanged and bounded. It is not whole26-case/default-bootstrap/universal worker-birth proof. `P316-EXPLICIT-SHELL-CATALOG39-45-PATH-SOURCE-NODE-COMPLETE.json` SHA256 `794db7b32b42d6f602e07a55d7d8acbe0a6efacb14400d442bed22c13e4e38a7` already resolves the explicit helper/catalog39 source seam in its recorded scope; the omitted locked-UV branch was not exercised.
+
+All prior failures remain immutable: the wrong-runner Vitest TUI zero-discovery43129 is not a pass; Root corrected to native Node. Capacity stops and the post-unlink directory-size and primary-OID/LF orchestration assertions remain recorded with their exact Root dispositions. They were not product failures, waived checks or unchanged test retries. Clean private env-i/pinnedNode/offline/networkdeny/Root-kernel-write-deny inputs were used; no ignore_scripts, hook/base/config/validator bypass or live-provider/paid-token acquisition occurred. Historical commands with earlier flags retain their actual argv and limits.
+
+Resource disposition and retention: exact completed outputs were removed only under new one-inode grants. Browser inode336305790 and old compile inode336077075 grants are consumed and cannot be replayed. The navigation run regenerated compile output `8a0e3aba`, inode336308906, SHA256 `fc912db445b0a42f807bd487928e64fd743eca89241581fd76c7c9bffc45ed3e`, and another compile output, plus five existing compile-entry updates; all were retained and are not protected-input changes. All old failure cases, logs, proofs, inputs, parents and other resources remain. Last observed inclusive endpoint including navigation receipt was50,044,152B; plus unchanged17,301,504B reserve=67,345,656B, above67,108,864B cap by236,792B before later records. No further runtime or cleanup follows from that arithmetic; endpoints are not peaks or exclusive/net reclaim claims.
+
+Remaining outcomes: complete applicable older/0.10.3 parity, truthful identity and exact-source sealing, separately admitted exact-source nonpublishing eight-target CI/new artifacts, default locked-UV/full managed-kernel evidence and exact-new-package compatibility/lifecycle remain open in their actual scopes. Existing installed Root dependencies differ from the runtime lock; the explicit source fixture/ACP proof is not managed-default or packaged-runtime proof. Keep row45, pending46, catalog39 and protocol7/startup minima distinct. No version/counter, parity/release, native Done/AC, publication or activation claim is made. P192 remains independent with all three roots retained; GLOBAL5/P27/PC76/PC79/P177/P178 and other existing boundaries remain unchanged.
+
+Cleanup status: the candidate is unmerged/unsealed with57 dirty paths. Retain its branch/worktree and failure evidence; no Episode was allocated in these slices. Joe's cleanup reminder applies after verified exact owned terminal merge, not as permission to abandon unmerged work or delete foreign resources. No merge, source commit/push, CI dispatch, activation or release occurred during these validation slices.
 <!-- SECTION:NOTES:END -->
