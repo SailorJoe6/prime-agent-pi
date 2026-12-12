@@ -4,7 +4,7 @@ title: Verify Windows multiline input is one paste event
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-12T03:55:00Z'
+updated_date: '2026-12-12T04:22:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -48,3 +48,15 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 2. In existing TUI suites, exercise ProcessTerminal/StdinBuffer through the real editor with deterministic input chunks and a submission witness. Test one bracketed paste split at its framing boundaries, a raw multiline chunk backed by the Pi Windows source/tests, and ordinary typed Enter (including a split control). Assert one paste/insertion, no submission until an independent Enter, and preservation of text including an internal blank line. Only test raw split delivery as Windows evidence if a supported capture supplies that framing. No fixed time waits, real PTY, Windows launcher, or provider.
 3. Preserve exact fixture/source and any first unexpected failure. Use a targeted negative control and exact source restoration if the scoped invariant passes. Run the affected existing suites and policy/full checks once admitted. Report byte-boundary results separately from Windows end-to-end coverage; if no retained supported-host capture is found, leave that AC evidence gap explicit rather than declaring full parity, a defect, or architecture N/A. Propose a repair only for a demonstrated supported-path failure.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+At Pi e4e44efb542bbb5365cd0fc6daea0ed79802517d, synthetic input through ProcessTerminal, StdinBuffer and Editor verified that split bracketed framing and a single raw multiline chunk each produce one paste, retain the internal blank line and submit only after a separate Enter. Split ordinary typing is a control. Removing raw-paste recognition produced premature submissions while both controls passed; production source was restored byte-for-byte. Terminal 14/14, adjacent 249/249, policy and full repository checks passed. The full terminal file also passed 14/14 in each of two seeded orders (17 and 83) of the three new cases; the original fixture order and bytes are restored.
+
+This is offline byte-boundary evidence. A capture or equivalent evidence binding raw chunk boundaries to a supported Windows Bash terminal is still missing. No Windows end-to-end behavior, defect, inapplicability, or full parity is established. Keep In Progress and leave all ACs open. No native write is proposed beyond review of this Notes draft.
+
+Original evidence SHA-256: 2890889b067be7b701a55d0fd222d87621cb4eef7c3f93cbb72d73aa790945ad. Order evidence SHA-256: b2c56f98ecdbfbb52cb696b4b62130d9ad8b6a86ab16c1436025bc764902bc1e.
+
+The regression fixture remains unstaged in the retained PAPI-206 worktree: packages/tui/test/terminal.test.ts, SHA-256 85aa9e19c1e341eba9c5275afb5bf47ea731031d95091b2f4c723ed01b0c78ac. It is not committed or present on main. The results bind the e4e44efb production baseline plus that fixture; no source publication or runtime activation is claimed.
+<!-- SECTION:NOTES:END -->
