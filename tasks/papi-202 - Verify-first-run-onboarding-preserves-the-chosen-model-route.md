@@ -1,10 +1,10 @@
 ---
 id: PAPI-202
 title: Verify first-run onboarding preserves the chosen model route
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-12T04:36:00Z'
+updated_date: '2026-12-12T04:45:00Z'
 labels: []
 milestone: m-3
 dependencies: []
