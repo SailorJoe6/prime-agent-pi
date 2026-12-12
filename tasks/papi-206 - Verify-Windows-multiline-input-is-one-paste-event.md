@@ -1,9 +1,10 @@
 ---
 id: PAPI-206
 title: Verify Windows multiline input is one paste event
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-12T03:38:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -39,3 +40,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Use captured benign input framing in an offline terminal/editor boundary fixture, covering bracketed and supported raw multiline paste without fixed delays or changing the documented Bash-only support target.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Bind v0.10.3 #3755 to the documented Pi Windows Bash paths. Upstream reads Win32 console records through crossterm; Pi consumes a byte stream. Use retained benign captures only if their host and chunk boundaries are known; distinguish those from source-backed synthetic byte fixtures. Do not port the Rust input coalescer or assume the Windows boundary is already safe.
+2. In existing TUI suites, exercise ProcessTerminal/StdinBuffer through the real editor with deterministic input chunks and a submission witness. Test one bracketed paste split at its framing boundaries, a raw multiline chunk backed by the Pi Windows source/tests, and ordinary typed Enter (including a split control). Assert one paste/insertion, no submission until an independent Enter, and preservation of text including an internal blank line. Only test raw split delivery as Windows evidence if a supported capture supplies that framing. No fixed time waits, real PTY, Windows launcher, or provider.
+3. Preserve exact fixture/source and any first unexpected failure. Use a targeted negative control and exact source restoration if the scoped invariant passes. Run the affected existing suites and policy/full checks once admitted. Report byte-boundary results separately from Windows end-to-end coverage; if no retained supported-host capture is found, leave that AC evidence gap explicit rather than declaring full parity, a defect, or architecture N/A. Propose a repair only for a demonstrated supported-path failure.
+<!-- SECTION:PLAN:END -->
