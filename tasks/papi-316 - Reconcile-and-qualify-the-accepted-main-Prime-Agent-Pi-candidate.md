@@ -4,7 +4,7 @@ title: Reconcile and qualify the accepted-main Prime Agent Pi candidate
 status: In Progress
 assignee: []
 created_date: '2026-12-10T02:35:00Z'
-updated_date: '2026-12-12T02:47:00Z'
+updated_date: '2026-12-12T04:06:00Z'
 labels: []
 dependencies: []
 references:
@@ -88,10 +88,30 @@ Then bind one admitted nonpublishing eight-target CI run and new archive/executa
 Return the five-check readiness report for exact .3 source/package evidence, actual coverage/failures/reuse and remaining authority boundaries. Preserve immutable public releases, protected worktrees/state/history, unrelated tasks/resources and GLOBAL5/P27/PC76/PC79 holds. No new parity claim until complete applicable outcomes and exact-source evidence support it; merge, publication, installation/activation/restart remain separate authority.
 
 The remaining parity map belongs to the existing parity owner and is incomplete, including applicable older milestones. The historical twenty-Done map is not a full current map; routing/intake documents and stale P205 navigation mapping are not behavior proof. Root's P319 CI triage found ten matched, unwaived baseline assertions and an Intel eight-minute preparation timeout whose internal stalled command remains unknown. Focused tests, publication and local package smoke do not qualify the release. Keep release blocked and preserve all existing holds.
+
+## Finite amendment: three minimal current-candidate repairs
+
+Preserve the accepted current42 carry and original six diagnostic REDs. Apply only ROOT-THREE-MINIMAL-REPAIR-ADMISSION.json: transport-neutral shell/inventory DTOs with daemon aliases and no wire change; explicit xAI fixture provider reselection with passive-subscription control and original caller identity checks; a connected-client getter spy confined to the four catalog view fixtures and restored in finally. Expected candidate44; preserve the other40 accepted paths, interpreter40, HEAD47eb, empty index and unsealed state.
+
+Validate full boundary2 and xAI3, four exact catalog cases serially, then affected tests seeds17/83 with the exact catalog filter. Do not run the whole lazy suite or blocked UV/schema case. Inspect and bound any additional existing protocol/connection/P193 offline tests before running. Stop on first unexpected failure; no retries, timeout/assertion weakening or new skips. Finish full check, standalone test-policy, final byte/hash/44-path manifest and exact candidate patch for Root review.
+
+Helper/interpreter seam and stale schema assertion remain read-only and separate. No provisioning/P41/default-managed Python qualification or native write/commit/push/seal/identity/runtime activation/release is authorized. Publish this amendment only under a fresh exact Root+Watcher reservation; no writer hold through validation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 Root accepted the read-only .3 readiness map: all20 Done source tips are already in main976 and frozen47eb. The exact thirteen-path before hashes/evidence are preserved. Joe/Root scope supersedes standalone.6 release instructions; no replacement identity or Pi-only classification is inferred. Current bounded slice combines actualP317 with necessary private retention carries and minimum offline synthetic Node controls using existing inputs only. P195 remains parity-owner-only. This content correction does not complete acceptance checks, seal source, establish qualification or claim release/parity. Current validation results and exact combined hashes must be appended from the final slice report, not presumed here. Root policy correction: the prior mixed .6 selection and explanation permitting upstream-related fixes under a Pi-only revision were wrong and are withdrawn. ALL required upstream fixes/features must be achieved before release; first three components identify achieved upstream parity; the fourth is ONLY Pi-specific work unrelated to ANY upstream work. Joe explicitly directs the existing software factory toward achieving then releasing0.10.3. Qualified routine integration, merge, nonforced publication and in-scope progress retain standing completion authority; agent-created phase labels must not create a new Joe approval gate. Genuine product/compatibility/foreign-ownership/runtime activation boundaries and exact checks remain. Root reviewed the full draft and approved these scope corrections; native status/AC completion are unchanged.
+
+## Three-minimal-repair current44 source/Node checkpoint
+
+All six original distinct diagnostic assertion REDs remain preserved. Root-admitted sections1–3 are complete: connection-owned transport-neutral shell/inventory DTOs with daemon aliases; explicit xAI fixture provider reselection plus passive-subscription preservation assertions; scoped connected-client getter spy in explicit/same-file catalog view fixtures, restored in finally. No production auth/catalog-routing repair or wire change was inferred.
+
+Current candidate44: previous42 plus two modified test files; only two existing source DTO files changed, fragment unchanged; other40 accepted files and40 existing-interpreter code/metadata hashes fixed. HEAD47eb/treeeac4/indexempty/unsealed. Incremental logical source delta475B; resource endpoints are not peak claims.
+
+Direct boundary2 + xAI3 + four exact catalog1each PASS. Seed17 and seed83 each boundary2+xAI3+catalog4 PASS. Additional offline protocol50+connection127+xai-auth4=181PASS; exact PAPI-193 semantic filter6PASS/39filter-unselected; explicit provider-reselection1PASS/59filter-unselected. Total215 test executions PASS across direct/repeated/related checks, not215 distinct tests. One REPL count expectation4 vs actual parameterized6 was corrected without rerunning the passing process. Full check EXIT0,939 files/no fixes, policy/types/installer/pushguard31/browser checks; standalone policy EXIT0. All44 bytes unchanged by check; no postformat rerun necessary.
+
+Evidence: P316-THREE-MINIMAL-REPAIRS-OPERATION.json (ordered17 command results/full log hashes), final44 snapshots/manifest and full44 candidate patch with reverse-check PASS. Original six REDs establish the observed before/after evidence; removing fixture corrections is not claimed as a production sensitivity control.
+
+Helper/interpreter seam and stale schema assertion remain read-only/not run. P41/default-managed/bootstrap/package/full-kernel/release qualification remain absent. Historical CI failures are not relabeled or waived. No native write/hold, commit/push/seal/identity/runtime activation/release occurred. This external Notes draft requires a fresh exact Root+Watcher publication reservation.
 <!-- SECTION:NOTES:END -->
