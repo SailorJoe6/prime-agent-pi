@@ -1,10 +1,10 @@
 ---
 id: PAPI-188
 title: Verify OAuth refresh stays single-flight through persistence
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-12T05:52:00Z'
+updated_date: '2026-12-12T06:09:00Z'
 labels: []
 milestone: m-3
 dependencies: []
