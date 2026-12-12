@@ -4,7 +4,7 @@ title: Reconcile and qualify the accepted-main Prime Agent Pi candidate
 status: In Progress
 assignee: []
 created_date: '2026-12-10T02:35:00Z'
-updated_date: '2026-12-11T15:06:00Z'
+updated_date: '2026-12-12T02:47:00Z'
 labels: []
 dependencies: []
 references:
@@ -61,14 +61,20 @@ Later exact-source sealing, required checks, one separately admitted nonpublishi
 ## Scope and current state
 Follow docs/product-contract.md and the recorded P316-UPSTREAM-03-ROOT-INTEGRATION-ADMISSION.json. Same Builder and existing direct checkout only. The 20 Done m-3 accepted source tips are already ancestors of both47eb and actualmain976; retain their existing review/validation receipts and limits. Do not rerun a full upstream audit or duplicate parity-owner P195. Former .6/schema44/unchanged-.2 release assumptions are superseded, not historical receipts rewritten.
 
+Current reviewed accepted-source selection additionally includes PAPI-319 canonical main `8553b16cb67df406e4989735e5b314bcdbf63b7e`, sole parent `e15a7759de4431b9125d8c78e56805e43d69b233`, tree `06bd8ae9c247c00ead7bd17b1246b6480177e855`. Root verified its twelve published blobs, publication and native Done receipt. The accepted P205 four-path carry and 31-path checkpoint remain the starting candidate. This extends source selection only; it does not authorize a blanket main merge, parity/release claim, identity edits or CI/runtime operations.
+
 ## 1. Preserve and combine actual source
 Keep the exact thirteen-path before hashes, frozen47eb provenance, existing completed dependency preparation and source-check evidence. Semantically combine actual P317976 twelve-path delta with the private carries; no whole-file overwrite, rebase/reset or recreation. Preserve P317 schema45 capability/maps/serving-worker gating/local WeakMap/remote cursor handling/four tests; keep pending-next-turn46 separately negotiated, protocol7 and startup unchanged. Preserve factory-handoff-before-root-return, P65/66/P84/P193/P23 behavior and all public interfaces.
+
+Review then carry only the accepted P319 twelve-path delta. The non-mutating apply check is clean. Eleven paths should match published blobs; `daemon-agent-connection.ts` must combine P319's constant import and deadline-clamped greeting wait with the already reviewed private untouched-draft method, yielding the separately reviewed combined hash. Preserve all other thirty checkpoint files byte-exact and the pre-existing private changes in the overlapping file. No rebase, whole-file transplant or merge of unrelated main changes. Stop on any real hunk, source or hash drift; propose an exact adaptation before editing.
 
 ## 2. Minimum carry controls
 Adapt the serving-prompt hash/observed-sent/retry regression and pending-context/untouched-root controls to current suites/harness. Cover new-client/old-serving-endpoint and legacy-client/new-endpoint behavior, schema/capability absence, pending/unknown state, active work and identity drift. Do not mechanically copy obsolete native fixture topology. Keep final public P15 table12k/12k/14k separate from80k/20% continuation; reconcile only actual fixture requirements. Required process/runtime environment not in admission is an exact input boundary, not permission to provision it.
 
 ## 3. Current bounded validation
 Use existing dependencies and offline synthetic Node tests from package roots. Run every modified test directly; prove meaningful production RED/restored GREEN and ordering shuffle seeds where applicable, stopping on first unexpected failure. Run npm run check with full output and standalone npm run check:test-policy. No sleeps, retry-to-green, broader test waivers or new production repair inferred from old CI. Record full command/output, exact hashes, free-space/allocation samples and limits within128MiB source/512MiB evidence-temp allowance. Preserve declared prior failures/skips honestly.
+
+After a separately admitted finite source carry, validate all four P319-modified suites directly plus current agent-connection, reconnect-park and routed-client suites against the actual combined candidate. Run modified timer/process/ordering suites with shuffle seeds17 and83, full repository checks and standalone test policy, and inspect final formatting bytes. Keep actual counts and first failures. Do not reuse the owner's focused169 tests as combined-candidate proof. Any sensitivity mutation must be explicitly bounded and restored exactly; no duplicate legacy capture. Preserve the accepted four explicit-interpreter ACP passes as scoped evidence, never as managed-default or packaged Python qualification.
 
 ## 4. Return combined checkpoint
 Return exact unsealed diff and hashes, P317 preservation, tests/source-check logs, remaining gaps and one finite next step or exact missing-input request. Do not edit version/counter fields, push, dispatch CI or claim parity/qualification. Prepare native Description/Plan/AC/Notes draft only until fresh Root+Watcher window; preserve all six unchecked ACs and unrelated metadata/foreign task bytes.
@@ -80,6 +86,8 @@ Then bind one admitted nonpublishing eight-target CI run and new archive/executa
 
 ## 6. Final report and boundaries
 Return the five-check readiness report for exact .3 source/package evidence, actual coverage/failures/reuse and remaining authority boundaries. Preserve immutable public releases, protected worktrees/state/history, unrelated tasks/resources and GLOBAL5/P27/PC76/PC79 holds. No new parity claim until complete applicable outcomes and exact-source evidence support it; merge, publication, installation/activation/restart remain separate authority.
+
+The remaining parity map belongs to the existing parity owner and is incomplete, including applicable older milestones. The historical twenty-Done map is not a full current map; routing/intake documents and stale P205 navigation mapping are not behavior proof. Root's P319 CI triage found ten matched, unwaived baseline assertions and an Intel eight-minute preparation timeout whose internal stalled command remains unknown. Focused tests, publication and local package smoke do not qualify the release. Keep release blocked and preserve all existing holds.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
