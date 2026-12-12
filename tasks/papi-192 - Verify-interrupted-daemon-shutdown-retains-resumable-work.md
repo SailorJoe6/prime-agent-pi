@@ -1,10 +1,10 @@
 ---
 id: PAPI-192
 title: Verify interrupted daemon shutdown retains resumable work
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-12T07:58:00Z'
+updated_date: '2026-12-12T08:24:00Z'
 labels: []
 milestone: m-3
 dependencies: []
