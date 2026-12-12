@@ -1,9 +1,10 @@
 ---
 id: PAPI-202
 title: Verify first-run onboarding preserves the chosen model route
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-12T04:36:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -37,3 +38,11 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Offline onboarding choices preserve selected provider/model in both default and user-model cases, with truthful Pi-branded explanation and no inferred account entitlement.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Bind the v0.10.3 #4031 outcome to Pi’s actual first-run onboarding flow. Separate the startup-ready existing-user shortcut from the post-login provider picker. Read the model selection helper and picker together; generic Continue copy is source evidence, not yet a demonstrated route change or actual rendered outcome.
+2. Extend an existing onboarding suite with deterministic offline cases. Drive the real runOnboardingFlow, post-login model-selection helper and real provider picker/Continue action. Use synthetic successful Prime authentication and controlled model registry/host boundaries, with no OAuth/provider calls or user credentials. For no startup model, verify the available Prime default is applied and retained; for an explicit non-Prime startup route that legitimately reaches the picker, verify the same provider/model is preserved with no selection or persistence side effect from Continue. Observe the actual rendered distinction and truthful explanation without requiring verbatim upstream branding or inferring account entitlement. Keep the existing ready-model shortcut distinct. If source or fixture evidence cannot reach the selected-path case legitimately, report that mapping gap rather than changing eligibility to force it.
+3. Run the focused cases against unchanged source, preserve first unexpected failure, and classify exact observed behavior. Separate truthful-copy failure from any proven route mutation; propose only the smallest reviewed repair, with no provider, account, or default policy changes. If safe, show a targeted negative control and exact restoration. Run relevant existing suites, seeds 17/83 where ordering is relevant, test policy and the full check. No live login or release claim.
+<!-- SECTION:PLAN:END -->
