@@ -124,6 +124,13 @@ export class FullscreenViewport {
 	private selectionHead: SelectionPoint | null = null;
 	private selectionMode: SelectionMode | null = null;
 
+	constructor(transcriptScrollTop?: number) {
+		if (transcriptScrollTop !== undefined) {
+			this.scrollTop = transcriptScrollTop;
+			this.following = false;
+		}
+	}
+
 	/**
 	 * Compose a frame of exactly `height` lines: an optional pinned header on
 	 * top, the scrolled transcript window in the middle, and the dock pinned

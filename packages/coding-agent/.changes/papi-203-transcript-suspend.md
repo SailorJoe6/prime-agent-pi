@@ -1,0 +1,1 @@
+- Fixed manually scrolled transcripts jumping to the bottom after terminal suspend and resume.

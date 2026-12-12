@@ -7825,6 +7825,9 @@ export class InteractiveMode {
 		const ignoreSigint = () => {};
 		process.on("SIGINT", ignoreSigint);
 
+		const scroll = this.fullscreenEnabled ? this.ui.getScrollInfo() : null;
+		const transcriptScrollTop = scroll?.following === false ? scroll.linesAbove : undefined;
+
 		// Set up handler to restore TUI when resumed
 		process.once("SIGCONT", () => {
 			clearInterval(suspendKeepAlive);
@@ -7832,7 +7835,7 @@ export class InteractiveMode {
 			this.ui.start();
 			// ui.stop() left the alt screen before suspending; re-enter it
 			if (this.fullscreenEnabled) {
-				this.applyFullscreen(true);
+				this.applyFullscreen(true, transcriptScrollTop);
 			}
 			this.ui.requestRender(true);
 		});
@@ -8111,7 +8114,7 @@ export class InteractiveMode {
 	}
 
 	/** Enter or leave fullscreen rendering without touching the persisted setting. */
-	private applyFullscreen(enabled: boolean): void {
+	private applyFullscreen(enabled: boolean, transcriptScrollTop?: number): void {
 		if (enabled) {
 			if (!process.stdout.isTTY) return;
 			this.ui.enterFullscreen({
@@ -8125,6 +8128,7 @@ export class InteractiveMode {
 				dock: this.promptDock,
 				pin: this.topBar,
 				mouse: this.settingsManager.getFullscreenMouse(),
+				transcriptScrollTop,
 			});
 		} else {
 			this.ui.exitFullscreen();

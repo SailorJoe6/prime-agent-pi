@@ -104,6 +104,8 @@ export interface FullscreenOptions {
 	pin?: Component;
 	mouse?: boolean;
 	viewportControls?: boolean;
+	/** Initial non-following transcript row, clamped when the first frame is composed. */
+	transcriptScrollTop?: number;
 }
 
 interface ExitFullscreenOptions {
@@ -716,7 +718,7 @@ export class TUI extends Container {
 		this.fullscreenPressedHyperlink = null;
 		this.fullscreenPressedClick = null;
 		this.fullscreen = {
-			viewport: new FullscreenViewport(),
+			viewport: new FullscreenViewport(options.transcriptScrollTop),
 			scroll: options.scroll,
 			dock: options.dock,
 			pin: options.pin,
