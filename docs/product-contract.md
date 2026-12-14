@@ -26,9 +26,9 @@ Treat preservation of these public interfaces, workflows, state, and rollback as
 
 ## 3. Versions, channels, and support
 
-The first three public version components identify the released upstream version whose feature/applicable-fix parity Pi has reached. Pi-only bug-fix revisions add a fourth component: `0.10.2.1`, `0.10.2.2`, and so on. Advance the upstream portion to `0.10.3` only after integrating that release’s features and applicable fixes under the compatibility rules, not merely because upstream publishes it. Do not adopt an independent public version series, an indefinite `0.9.x` ceiling, or an assumed next `0.9.9`.
+The first three public version components MUST match the released upstream version whose parity Pi has achieved. ALL upstream fixes and feature additions required for that parity must be completed and verified before publishing the Pi release. Do not release an incomplete parity milestone or defer its remaining upstream work into a fourth-component release. Advance the upstream portion to `0.10.3` only after achieving that release’s complete applicable parity under the compatibility rules, not merely because upstream publishes it. Do not adopt an independent public version series, an indefinite `0.9.x` ceiling, or an assumed next `0.9.9`.
 
-Intentionally defer Pi-only enhancement versioning until the first such feature is selected. Do not assume those features increment the fourth component. This deferral does not block the initial contract or upstream catch-up.
+The fourth public version component counts ONLY bug fixes and/or features specific to Prime Agent Pi and unrelated to ANY upstream work: `0.10.2.1`, `0.10.2.2`, and so on. Upstream-related fixes, features and parity reconciliation MUST NOT be counted or released as Pi-only revisions, even when upstream released that work in the version already named by the first three components. Release qualification alone does not justify another Pi-only revision. Pi-only features still require Joe’s explicit acceptance under the scope policy.
 
 Provide stable as the default channel and preview as an explicit opt-in. Release when changes are ready and validated, not on a weekly/monthly calendar. Maintain only the newest stable line; when stable advances from `0.10.2.*` to `0.10.3.*`, do not promise routine backports to the older line. A preview alone does not supersede stable maintenance. Retain older published releases and immutable legacy downstream releases as available rollback targets; do not move their tags or replace their artifacts.
 
@@ -51,7 +51,7 @@ The inspected TypeScript workflow checks a channel release manifest at startup, 
 
 ## 5. Publication and release evidence
 
-Automatically publish clearly marked previews for validated code changes merged into Pi product main. Offer them only to opted-in preview users; a preview is not stable promotion or proof of an unfinished parity milestone.
+Automatically publish clearly marked previews for validated code changes merged into Pi product main. Offer them only to opted-in preview users; a preview is not stable promotion or proof of an unfinished parity milestone. Preview publication does not waive the parity and version-component rules for the upstream version claimed by the package.
 
 Automatically publish stable, without asking Joe for approval each time, when an explicit stable-version bump is merged into product main and all agreed checks pass for that exact commit and its packages. Ordinary commits without that bump do not publish stable. Define these rules explicitly in the future automation rather than inheriting upstream triggers accidentally.
 

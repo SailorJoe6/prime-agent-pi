@@ -56,6 +56,50 @@ function deserializeSchema32SavedSessionInfo(
 }
 
 describe("daemon protocol helpers", () => {
+	it("PAPI-316 negotiates pending-state independently of user-row correlation", () => {
+		const pending = DAEMON_MESSAGE_FIELD_COMPATIBILITY["connectionState.pendingNextTurnMessageCount"];
+		const rows = DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionContext.userRowStartCursors"];
+		expect(pending).toEqual({ minProtocol: 7, minSchemaRevision: 46, capability: "pending_next_turn_state" });
+		expect(rows).toEqual({
+			minProtocol: 7,
+			minSchemaRevision: 45,
+			capability: "session_context_user_row_start_cursors",
+		});
+		const hello = {
+			protocol: DAEMON_PROTOCOL_INFO,
+			schemaRevision: DAEMON_SCHEMA_REVISION,
+			serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES,
+		};
+		expect(meetsDaemonCommandCompatibility(hello, pending)).toBe(true);
+		expect(meetsDaemonCommandCompatibility({ ...hello, schemaRevision: 45 }, rows)).toBe(true);
+		expect(meetsDaemonCommandCompatibility({ ...hello, schemaRevision: 45 }, pending)).toBe(false);
+		expect(meetsDaemonCommandCompatibility({ ...hello, serverCapabilities: [rows.capability] }, pending)).toBe(false);
+		expect(meetsDaemonCommandCompatibility({ ...hello, serverCapabilities: [pending.capability] }, rows)).toBe(false);
+		expect(getDaemonCommandCompatibilities({ type: "get_connection_state", activeSessionId: "legacy" })).toEqual([
+			DAEMON_COMMAND_COMPATIBILITY.get_connection_state,
+		]);
+		expect(DAEMON_SCHEMA_ID).toBe("protocol-7-schema-34-bf6c13307bb5");
+	});
+
+	it("PAPI-317 negotiates optional row metadata without changing legacy context reads", () => {
+		const base = { type: "get_session_context", activeSessionId: "active" } as const;
+		const requirement = DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionContext.userRowStartCursors"];
+		const hello = {
+			protocol: DAEMON_PROTOCOL_INFO,
+			schemaRevision: DAEMON_SCHEMA_REVISION,
+			serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES,
+		};
+		expect(getDaemonCommandCompatibilities(base)).toEqual([DAEMON_COMMAND_COMPATIBILITY.get_session_context]);
+		expect(getDaemonCommandCompatibilities({ ...base, includeUserRowStartCursors: true })).toEqual([
+			requirement,
+			DAEMON_COMMAND_COMPATIBILITY.get_session_context,
+		]);
+		expect(meetsDaemonCommandCompatibility(hello, requirement)).toBe(true);
+		expect(
+			meetsDaemonCommandCompatibility({ ...hello, schemaRevision: requirement.minSchemaRevision - 1 }, requirement),
+		).toBe(false);
+		expect(meetsDaemonCommandCompatibility({ ...hello, serverCapabilities: [] }, requirement)).toBe(false);
+	});
 	it("PAPI-42 gates opt-in model serving metadata without changing the startup fingerprint", () => {
 		const base = { type: "get_model_catalog", activeSessionId: "active" } as const;
 		const serving = { minProtocol: 7, minSchemaRevision: 41, capability: "model_catalog_serving" };

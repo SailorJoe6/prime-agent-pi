@@ -1,0 +1,1 @@
+- Fixed queued prompts appearing twice when the transcript refreshes after compaction.

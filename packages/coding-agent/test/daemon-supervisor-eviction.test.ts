@@ -9,8 +9,11 @@ import { getSessionArtifactPathForFile, type SessionInfo } from "../src/core/ses
 import { workerRosterEntryFromSummary } from "../src/modes/daemon/agent-roster.js";
 import type { DaemonHello } from "../src/modes/daemon/daemon-client.js";
 import {
+	DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	DAEMON_PROTOCOL_INFO,
+	DAEMON_SCHEMA_ID,
 	DAEMON_SCHEMA_REVISION,
+	type DaemonCommand,
 	type DaemonServerCapability,
 	success,
 } from "../src/modes/daemon/daemon-protocol.js";
@@ -72,6 +75,7 @@ interface SupervisorInternals {
 	broadcastHeartbeatsChanged(): void;
 	scheduleIdleEvictionSweep(): void;
 	runIdleEvictionSweep(now?: number): Promise<void>;
+	evictEmptySessionOnLastDetach(activeSessionId: string): Promise<void>;
 	recomputeScheduledSessionWake(): Promise<void>;
 	wakeDueScheduledSessions(now?: number): Promise<void>;
 	shutdown(exitCode: number, stopWorkers: boolean): Promise<never>;
@@ -119,12 +123,36 @@ function makeSummary(id: string, now: number, overrides: Partial<SessionSummary>
 	};
 }
 
-function makeWorker(id: string, summaries: SessionSummary[]): WorkerFixture {
+function makeWorker(
+	id: string,
+	summaries: SessionSummary[],
+	pendingState?: { pendingNextTurnMessageCount: unknown },
+): WorkerFixture {
 	const client: NonNullable<WorkerFixture["client"]> = {
+		hello: {
+			type: "daemon_hello",
+			socketPath: `/tmp/${id}.sock`,
+			protocol: DAEMON_PROTOCOL_INFO,
+			schemaId: DAEMON_SCHEMA_ID,
+			schemaRevision: DAEMON_SCHEMA_REVISION,
+			clientId: "supervisor-fixture",
+			serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES,
+		},
 		supportsServerCapability(capability) {
 			return this.hello?.serverCapabilities.includes(capability) === true;
 		},
-		request: vi.fn(async () => success(undefined, "list", { sessions: summaries })),
+		request: vi.fn(async (command: DaemonCommand) => {
+			if (command.type === "get_connection_state") {
+				const summary = summaries.find((entry) => (entry.activeSessionId ?? entry.id) === command.activeSessionId);
+				return success(command.id, command.type, {
+					activeSessionId: summary?.activeSessionId ?? summary?.id,
+					sessionId: summary?.sessionId,
+					sessionFile: summary?.sessionFile,
+					pendingNextTurnMessageCount: pendingState ? pendingState.pendingNextTurnMessageCount : 0,
+				});
+			}
+			return success(command.id, "list", { sessions: summaries });
+		}),
 		requestWorker: vi.fn(),
 		close: vi.fn(),
 	};
@@ -621,6 +649,37 @@ describe("daemon supervisor empty-session eviction on detach", () => {
 	async function settle(): Promise<void> {
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
+
+	it.each([
+		["pending", 1],
+		["missing", undefined],
+		["negative", -1],
+		["fractional", 0.5],
+	] as const)(
+		"PAPI-316 preserves an empty draft with %s pending state until zero is proven",
+		async (_state, count) => {
+			const now = Date.parse("2026-08-01T12:00:00.000Z");
+			const supervisor = makeSupervisor();
+			const pendingState: { pendingNextTurnMessageCount: unknown } = { pendingNextTurnMessageCount: count };
+			const worker = makeWorker(
+				"pending-draft",
+				[makeSummary("pending-root", now, { messageCount: 0 })],
+				pendingState,
+			);
+			supervisor.workers.set(worker.descriptor.workerId, worker);
+			seedSupervisorRoster(supervisor, worker);
+
+			await supervisor.evictEmptySessionOnLastDetach("pending-root");
+			expect(supervisor.stopWorker).not.toHaveBeenCalled();
+			expect(supervisor.workers.get(worker.descriptor.workerId)).toBe(worker);
+
+			pendingState.pendingNextTurnMessageCount = 0;
+			await supervisor.evictEmptySessionOnLastDetach("pending-root");
+			expect(supervisor.stopWorker).toHaveBeenCalledOnce();
+			expect(supervisor.stopWorker).toHaveBeenCalledWith(worker, true);
+			expect(supervisor.workers.has(worker.descriptor.workerId)).toBe(false);
+		},
+	);
 
 	it("evicts only abandoned empty unnamed sessions, and only on the last detach", async () => {
 		const now = Date.parse("2026-08-01T12:00:00.000Z");

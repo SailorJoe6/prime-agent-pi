@@ -244,7 +244,7 @@ function defaultDaemonRequestTimeout(command: DaemonCommandBody): number {
 
 const DEFAULT_RECONNECT_TIMEOUT_MS = 60_000;
 const RECONNECT_CONNECT_TIMEOUT_MS = 1000;
-const RECONNECT_HELLO_TIMEOUT_MS = 3000;
+export const DAEMON_HELLO_TIMEOUT_MS = 15_000;
 const MAX_RECONNECT_DELAY_MS = 2000;
 
 export class DaemonClient {
@@ -283,7 +283,7 @@ export class DaemonClient {
 	}
 
 	/** Wait for the daemon_hello greeting sent on connect. */
-	async waitForHello(timeoutMs = 3000): Promise<DaemonHello> {
+	async waitForHello(timeoutMs = DAEMON_HELLO_TIMEOUT_MS): Promise<DaemonHello> {
 		if (this.helloMessage) {
 			return this.helloMessage;
 		}
@@ -690,7 +690,7 @@ export class DaemonClient {
 						return;
 					}
 					await this.connect(RECONNECT_CONNECT_TIMEOUT_MS);
-					await this.waitForHello(RECONNECT_HELLO_TIMEOUT_MS);
+					await this.waitForHello(Math.min(DAEMON_HELLO_TIMEOUT_MS, Math.max(1, deadline - Date.now())));
 					this.emitReconnectStatus({ status: "connected" });
 					return;
 				} catch (error) {

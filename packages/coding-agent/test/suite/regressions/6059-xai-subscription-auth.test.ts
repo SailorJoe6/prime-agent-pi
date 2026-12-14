@@ -139,6 +139,10 @@ describe("ENG-6059 xAI subscription dispatch", () => {
 		}
 		writer.set("xai", { type: "api_key", key: "saved-key" });
 		await refresh();
+		expect(session.model?.api).toBe("openai-responses");
+		expect(session.scopedModels[0]?.model.api).toBe("openai-responses");
+		registry.authStorage.reloadProvider("xai");
+		await refresh();
 		expect(session.model).toBe(model);
 		expect(session.scopedModels[0]?.model).toBe(model);
 		await session.prompt("custom API key turn again");

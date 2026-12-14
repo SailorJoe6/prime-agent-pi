@@ -9,6 +9,7 @@ import type {
 	AgentConnectionRlmChildAgentSnapshot,
 	AgentConnectionState,
 } from "../src/modes/agent-connection/types.js";
+import { userRowCorrelation } from "../src/modes/agent-connection/user-row-correlation.js";
 import {
 	type DaemonClientCloseListener,
 	type DaemonClientMessageListener,
@@ -18,6 +19,7 @@ import {
 	type DaemonTransportClient,
 } from "../src/modes/daemon/daemon-client.js";
 import {
+	createDaemonEventMeta,
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	DAEMON_PROTOCOL_INFO,
 	DAEMON_SCHEMA_REVISION,
@@ -25,6 +27,7 @@ import {
 	type DaemonCommand,
 	type DaemonOutbound,
 	type DaemonResponse,
+	type DaemonSessionContextData,
 	failure,
 	success,
 } from "../src/modes/daemon/daemon-protocol.js";
@@ -952,6 +955,33 @@ describe("daemon-backed print mode", () => {
 });
 
 describe("DaemonAgentConnection", () => {
+	it("PAPI-317 keeps a required context read on a legacy direct worker when the supervisor disconnects", async () => {
+		const supervisor = new FakeDaemonClient();
+		supervisor.hello = { ...supervisor.hello!, serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES };
+		supervisor.serverCapabilities = new Set(DAEMON_DEFAULT_SERVER_CAPABILITIES);
+		const worker = new FakeDaemonClient();
+		worker.hello = { ...worker.hello!, schemaRevision: DAEMON_SCHEMA_REVISION - 1, serverCapabilities: [] };
+		worker.attachResultFactory = (command) =>
+			createAttachResult(command.activeSessionId, command.clientId, command.capabilities, 12, {
+				omitSessionContext: true,
+			});
+		const transport = new DaemonRoutedClient(asDaemonClient(supervisor), worker as unknown as DaemonWorkerClient);
+		const connection = await DaemonAgentConnection.attach(transport, "active-1");
+		try {
+			supervisor.connected = false;
+			const lost = vi.spyOn(supervisor, "request").mockRejectedValue(new Error("supervisor socket closed"));
+			await expect(connection.getSessionContext({ correlateUserRows: true })).resolves.toMatchObject({
+				messages: [{ role: "user", content: "context prompt" }],
+			});
+			expect(lost).not.toHaveBeenCalled();
+			expect(worker.requests.filter((command) => command.type === "get_session_context")).toEqual([
+				{ type: "get_session_context", activeSessionId: "active-1" },
+			]);
+		} finally {
+			await connection.dispose();
+		}
+	});
+
 	it.each([
 		["current daemon", true, true, false],
 		["old daemon", false, false, false],
@@ -3589,6 +3619,77 @@ async function nextMessageLoopTurn(): Promise<void> {
 }
 
 describe("DaemonAgentConnection deferred session events", () => {
+	it.each([false, true])(
+		"PAPI-317 joins decoded context and actual user-start frames (deferred=%s)",
+		async (deferSessionEvents) => {
+			const client = new FakeDaemonClient();
+			client.serverCapabilities.add("session_context_user_row_start_cursors");
+			const connection = new DaemonAgentConnection(asDaemonClient(client), "active-1", { deferSessionEvents });
+			try {
+				await connection.attach();
+				const baseContext = await connection.getSessionContext();
+				const message = { role: "user", content: "equal prompt", timestamp: 7 } as const;
+				const meta = createDaemonEventMeta("active-1", 20, undefined, "generation-active-1");
+				const request = client.request.bind(client);
+				const contextSpy = vi.spyOn(client, "request").mockImplementation(async (command, timeout, options) => {
+					if (command.type !== "get_session_context") return request(command, timeout, options);
+					expect(command.includeUserRowStartCursors).toBe(true);
+					const data: DaemonSessionContextData = {
+						context: { ...baseContext, messages: [{ ...message }, { ...message }] },
+						userRowStartCursors: [{ index: 1, cursor: meta.cursor! }],
+					};
+					return JSON.parse(JSON.stringify(success(command.id, command.type, data)));
+				});
+				const context = await connection.getSessionContext({ correlateUserRows: true });
+				const delivered: AgentMessage[] = [];
+				connection.subscribe((event) => {
+					if (event.type === "session_event" && event.event.type === "message_start")
+						delivered.push(event.event.message);
+				});
+				const frame: DaemonOutbound = {
+					type: "session_event",
+					activeSessionId: "active-1",
+					event: { type: "message_start", message },
+					meta,
+				};
+				client.emitMessage(JSON.parse(JSON.stringify(frame)));
+				if (deferSessionEvents) await connection.flushBufferedSessionEvents();
+				else await nextMessageLoopTurn();
+				expect(contextSpy).toHaveBeenCalledOnce();
+				expect(delivered).toHaveLength(1);
+				expect(context.messages[1]).not.toBe(delivered[0]);
+				expect(userRowCorrelation.get(delivered[0]!)).toBeDefined();
+				expect(userRowCorrelation.get(context.messages[1]!)).toBe(userRowCorrelation.get(delivered[0]!));
+				expect(userRowCorrelation.get(context.messages[0]!)).toBeUndefined();
+			} finally {
+				await connection.dispose();
+			}
+		},
+	);
+
+	it("PAPI-317 keeps legacy or cached context when optional enrichment is unavailable", async () => {
+		const client = new FakeDaemonClient();
+		const connection = new DaemonAgentConnection(asDaemonClient(client), "active-1");
+		try {
+			await connection.attach();
+			const legacy = await connection.getSessionContext({ correlateUserRows: true });
+			expect(client.requests.some((command) => command.type === "get_session_context")).toBe(false);
+			client.serverCapabilities.add("session_context_user_row_start_cursors");
+			const request = client.request.bind(client);
+			const spy = vi.spyOn(client, "request").mockImplementation(async (command, timeout, options) => {
+				if (command.type !== "get_session_context") return request(command, timeout, options);
+				throw new DaemonSocketClosedError("/tmp/fake.sock", "shutdown");
+			});
+			await expect(connection.getSessionContext({ correlateUserRows: true })).resolves.toBe(legacy);
+			expect(spy).toHaveBeenCalledExactlyOnceWith(
+				{ type: "get_session_context", activeSessionId: "active-1", includeUserRowStartCursors: true },
+				undefined,
+				{ recoverable: false },
+			);
+		} finally {
+			await connection.dispose();
+		}
+	});
 	it("defers events between attach and flush so the attach snapshot stays usable", async () => {
 		const fakeClient = new FakeDaemonClient();
 		const connection = new DaemonAgentConnection(asDaemonClient(fakeClient), "active-1", {

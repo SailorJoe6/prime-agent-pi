@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setImmediate as nextImmediate } from "node:timers/promises";
+import { describe, expect, it, vi } from "vitest";
 import {
 	type DaemonInfo,
+	discoverDaemons,
 	evaluateShutdownQuietPeriod,
 	isWorkerSocketPath,
 	planReap,
@@ -8,7 +15,87 @@ import {
 	planShutdownConfirmation,
 	verifyHelloSupervisorPid,
 } from "../src/cli/daemon-ps.js";
+import { ENV_AGENT_DIR, VERSION } from "../src/config.js";
 import { getProcessStartId } from "../src/core/session-lease.js";
+import { DAEMON_PROTOCOL_INFO, DAEMON_SCHEMA_ID } from "../src/modes/daemon/daemon-protocol.js";
+import { defaultDaemonSocketDir } from "../src/modes/daemon/daemon-socket.js";
+import type * as ChildProcess from "../src/utils/child-process.js";
+
+vi.mock("../src/utils/child-process.js", async (importOriginal) => ({
+	...(await importOriginal<typeof ChildProcess>()),
+	spawnSyncHidden: vi.fn(() => ({ status: 0, stdout: "" })),
+}));
+
+it("PAPI-319 discovers identity from a delayed daemon greeting", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "p319-ps-"));
+	vi.stubEnv("TMPDIR", dir);
+	vi.stubEnv("TMP", dir);
+	vi.stubEnv("TEMP", dir);
+	vi.stubEnv(ENV_AGENT_DIR, join(dir, "agent"));
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	const socketDir = defaultDaemonSocketDir();
+	mkdirSync(socketDir);
+	const path = join(socketDir, "d.sock");
+	let accept!: (socket: Socket) => void;
+	const accepted = new Promise<Socket>((resolve) => {
+		accept = resolve;
+	});
+	const peers = new Set<Socket>();
+	const errors: Error[] = [];
+	const wire: string[] = [];
+	const server = createServer((socket) => {
+		peers.add(socket);
+		socket.on("error", (error) => errors.push(error));
+		socket.setEncoding("utf8");
+		let pending = "";
+		socket.on("data", (chunk) => {
+			const text = chunk.toString();
+			wire.push(text);
+			pending += text;
+			if (!pending.includes("\n")) return;
+			const { id } = JSON.parse(pending.slice(0, pending.indexOf("\n")));
+			socket.write(
+				`${JSON.stringify({ id, type: "response", command: "list", success: true, data: { sessions: [] } })}\n`,
+			);
+		});
+		accept(socket);
+	});
+	try {
+		server.listen(path);
+		await once(server, "listening");
+		const discovery = discoverDaemons();
+		const socket = await accepted;
+		await nextImmediate();
+		await vi.advanceTimersByTimeAsync(3_500);
+		expect(wire).toEqual([]);
+		socket.write(
+			`${JSON.stringify({ type: "daemon_hello", socketPath: path, protocol: DAEMON_PROTOCOL_INFO, schemaId: DAEMON_SCHEMA_ID, appVersion: VERSION, clientId: "p319", runtime: { buildId: "discovery-p319", executablePath: "/offline/prime-agent" } })}\n`,
+		);
+		await expect(discovery).resolves.toMatchObject([
+			{
+				status: "current",
+				version: VERSION,
+				schemaId: DAEMON_SCHEMA_ID,
+				buildId: "discovery-p319",
+				sessionCount: 0,
+			},
+		]);
+		expect(
+			wire
+				.join("")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line).command.type),
+		).toEqual(["list"]);
+		expect(errors).toEqual([]);
+	} finally {
+		for (const peer of peers) peer.destroy();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+		vi.useRealTimers();
+		vi.unstubAllEnvs();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 it("recognizes Windows worker named pipes on every platform", () => {
 	expect(isWorkerSocketPath("\\\\.\\pipe\\prime-agent-worker-98ed5cb228d2-5b1d3aeb91ee")).toBe(true);

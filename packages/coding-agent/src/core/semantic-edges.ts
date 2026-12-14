@@ -606,6 +606,7 @@ export function wrapStreamFnWithSemanticEdges(
 	streamFn: StreamFn,
 	recorder: SemanticEdgeRecorder,
 	observeContext?: (context: Parameters<StreamFn>[1]) => void,
+	transformContext?: (model: Parameters<StreamFn>[0], context: Parameters<StreamFn>[1]) => Parameters<StreamFn>[1],
 ): StreamFn {
 	const inner = unwrapSemanticEdgeStreamFn(streamFn);
 	// Tool schemas are usually stable across a session's requests, so the digest is memoized by element identity;
@@ -626,7 +627,8 @@ export function wrapStreamFnWithSemanticEdges(
 		memoizedTools = { elements: tools, digest };
 		return digest;
 	};
-	const wrapped: StreamFn = (model, context, options) => {
+	const wrapped: StreamFn = (model, originalContext, options) => {
+		const context = transformContext?.(model, originalContext) ?? originalContext;
 		observeContext?.(context);
 		const requestId = recorder.startTurnRequest(hashTurnBody(model, context, options, toolsDigestFor(context.tools)));
 		if (requestId === undefined) {

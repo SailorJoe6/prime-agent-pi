@@ -13,6 +13,7 @@ import {
 	type SpawnSyncOptions,
 	type SpawnSyncOptionsWithStringEncoding,
 	type SpawnSyncReturns,
+	type StdioOptions,
 	spawn,
 	spawnSync,
 } from "node:child_process";
@@ -24,6 +25,14 @@ const EXIT_STDIO_GRACE_MS = 100;
 
 /** windowsHide for every non-interactive spawn (console children of a windowless parent flash a fresh console on Windows); only spawns that intentionally hand the user a console call node:child_process directly. */
 export function spawnHidden(command: string, args: readonly string[], options: SpawnOptions = {}): ChildProcess {
+	if ((options.env ?? process.env).PRIME_AGENT_INTERNAL_P41_STDERR_LIFETIME === "1") {
+		const stdio: StdioOptions = Array.isArray(options.stdio)
+			? [...options.stdio]
+			: [options.stdio ?? "pipe", options.stdio ?? "pipe", options.stdio ?? "pipe"];
+		// Keep the fixture's writer-lifetime pipe across detached descendants, including IPC/startup slots.
+		stdio[2] = "inherit";
+		return spawn(command, args, { ...options, stdio, windowsHide: true });
+	}
 	return spawn(command, args, { ...options, windowsHide: true });
 }
 

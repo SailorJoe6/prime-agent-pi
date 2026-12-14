@@ -1,11 +1,13 @@
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, Model, ServiceTier } from "@earendil-works/pi-ai";
+import { type Api, fauxAssistantMessage, type Model, type ServiceTier } from "@earendil-works/pi-ai";
 import { Container } from "@earendil-works/pi-tui";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { emptyGoalState } from "../src/core/goals.js";
+import { createRefinementOutcomeMessage } from "../src/core/messages.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
+import { readSessionTranscript } from "../src/core/session-transcript.js";
 import { InProcessAgentConnection } from "../src/modes/agent-connection/in-process-agent-connection.js";
 import type {
 	AgentConnectionExtensionUiRequest,
@@ -13,6 +15,7 @@ import type {
 	AgentConnectionModel,
 	AgentConnectionModelCatalog,
 	AgentConnectionSessionContext,
+	AgentConnectionSessionEvent,
 	AgentConnectionSnapshot,
 	AgentConnectionState,
 } from "../src/modes/agent-connection/types.js";
@@ -22,6 +25,7 @@ import type { ToolExecutionComponent } from "../src/modes/interactive/components
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 import { QueueSelection } from "../src/modes/interactive/queue-selection.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { createHarness, getMessageText } from "./suite/harness.js";
 import { createDeferred } from "./suite/scheduling.js";
 
 function renderAll(container: Container, width = 120): string {
@@ -1368,6 +1372,101 @@ describe("InteractiveMode Fast mode concurrency", () => {
 	});
 });
 
+describe("PAPI-316 ordinary-root Back", () => {
+	test.each([
+		"untouched",
+		"edited",
+		"pasted",
+		"stashed",
+		"queued stash",
+		"submitted stash",
+		"editor stash",
+		"submitting",
+		"pending release",
+		"startup pending",
+		"pending draft",
+		"missing evidence",
+		"rejected evidence",
+		"stale editor",
+		"replaced connection",
+		"replaced identity",
+		"scoped New",
+	] as const)("PAPI-316 returns observable navigation only for fresh empty client/server state (%s)", async (kind) => {
+		const expected = { sessionId: "new-root", sessionFile: "/tmp/new-root.jsonl", activeSessionId: "new-active" };
+		const probeStarted = createDeferred();
+		const probeRelease = createDeferred();
+		const racing = kind === "stale editor" || kind === "replaced connection" || kind === "replaced identity";
+		let editorText = "";
+		const images = new Map<string, object>();
+		const connection = {
+			isUntouchedEmptyDraft: async () => {
+				probeStarted.resolve();
+				if (racing) await probeRelease.promise;
+				if (kind === "rejected evidence") throw new Error("state unavailable");
+				return kind !== "pending draft";
+			},
+			dispose: vi.fn(async () => {}),
+		};
+		const state: Record<string, unknown> = {
+			options: { newOrdinaryRoot: expected, agentsViewOwnsStartupNotices: true },
+			connectionState: createConnectionState(expected),
+			agentConnection: connection,
+			editor: { getText: () => editorText },
+			pastedImages: images,
+			promptStashState: {},
+			inputSubmissionsPending: 0,
+			pendingPromptStashReleases: [],
+			isShuttingDown: false,
+			isReturningToAgentsView: false,
+			init: async () => {},
+			restorePromptStashOnOpen: () => {},
+			startShellActivity: () => {},
+			modelRegistry: { getError: () => undefined },
+			runStartupOnboarding: async () => {},
+			getModelFallbackWarningAction: () => "none",
+			maybeWarnAboutAnthropicSubscriptionAuth: async () => {},
+			stashDraftForAgentsView: () => {},
+			unregisterSignalHandlers: () => {},
+			teardownSessionUi: async () => {},
+			getUserInput: async () => {
+				if (kind === "startup pending") state.admitPendingStartupPrompts = async () => {};
+				const leave = Reflect.get(InteractiveMode.prototype, "returnToAgentsView") as (
+					request: string,
+				) => Promise<void>;
+				await leave.call(state, kind === "scoped New" ? "scoped_agents_view" : "agents_view");
+			},
+		};
+		if (kind === "edited") editorText = "keep this draft";
+		if (kind === "pasted") images.set("image", {});
+		if (kind === "stashed") state.promptStashState = { stash: {} };
+		if (kind === "queued stash") state.promptStashState = { queuedStashes: [{}] };
+		if (kind === "submitted stash") state.pendingSubmittedPromptStash = {};
+		if (kind === "editor stash") state.latestEditorPromptStash = {};
+		if (kind === "submitting") state.inputSubmissionsPending = 1;
+		if (kind === "pending release") state.pendingPromptStashReleases = [{}];
+		if (kind === "missing evidence") state.agentConnection = { dispose: connection.dispose };
+		Object.setPrototypeOf(state, InteractiveMode.prototype);
+		const run = (state as unknown as InteractiveMode).run();
+		try {
+			if (racing) {
+				await probeStarted.promise;
+				if (kind === "stale editor") editorText = "arrived during state read";
+				if (kind === "replaced connection") state.agentConnection = { ...connection };
+				if (kind === "replaced identity")
+					state.connectionState = createConnectionState({ ...expected, sessionId: "replacement" });
+				probeRelease.resolve();
+			}
+			const result = await run;
+			expect(result.type).toBe(kind === "scoped New" ? "scoped_agents_view" : "agents_view");
+			expect(result.source.sessionId).toBe(kind === "replaced identity" ? "replacement" : expected.sessionId);
+			expect(result.abandonedOrdinaryRoot === true).toBe(kind === "untouched");
+		} finally {
+			probeRelease.resolve();
+			await run;
+		}
+	});
+});
+
 describe("PAPI-66 factory activity dock", () => {
 	beforeAll(() => initTheme("dark"));
 
@@ -1552,4 +1651,195 @@ describe("PAPI-26 durable shell prompt dock", () => {
 			unsupported.state.stopShellActivity?.();
 		}
 	});
+});
+
+describe("PAPI-317 manual compaction transcript rebuild", () => {
+	test.each(["before queued turn", "after queued turn"] as const)(
+		"renders each row once with context captured %s",
+		async (capture) => {
+			initTheme("dark");
+			const compactEntered = createDeferred();
+			const releaseCompact = createDeferred();
+			const refreshEntered = createDeferred();
+			const releaseRefresh = createDeferred();
+
+			let keepId = "";
+			const h = await createHarness({
+				persistSession: true,
+				settings: { compaction: { enabled: false, keepRecentTokens: 1 } },
+				extensionFactories: [
+					(pi) => {
+						pi.on("session_before_compact", async ({ preparation }) => {
+							compactEntered.resolve();
+							await releaseCompact.promise;
+							return {
+								compaction: {
+									summary: "compact-witness",
+									firstKeptEntryId: keepId,
+									tokensBefore: preparation.tokensBefore,
+								},
+							};
+						});
+					},
+				],
+			});
+			const { session, sessionManager: manager } = h;
+			const connection = new InProcessAgentConnection({
+				session,
+				setRebindSession() {},
+				async dispose() {},
+			} as unknown as AgentSessionRuntime);
+			const uiFixture = createRenderSessionContextHarness();
+			const { harness, chatContainer } = uiFixture;
+			const methods = InteractiveMode.prototype as unknown as {
+				addMessageToChat: RenderSessionContextHarness["addMessageToChat"];
+				handleEvent(this: unknown, event: AgentConnectionSessionEvent): Promise<void>;
+				subscribeToAgent(this: unknown): void;
+			};
+			const errors: string[] = [];
+			const replay = Object.assign(harness, {
+				addMessageToChat: methods.addMessageToChat,
+				agentConnection: connection,
+				sessionEventGeneration: 0,
+				sessionEventQueue: Promise.resolve(),
+				unsubscribe: undefined as (() => void) | undefined,
+				isInitialized: true,
+				settingsManager: h.settingsManager,
+				activityTracker: { handleEvent() {} },
+				agentRunFileChanges: new Set(),
+				updateConnectionStateFromEvent() {},
+				clearShortcutGuide() {},
+				renderRecap() {},
+				updateWorkingLoaderMessage() {},
+				syncWorkingLoader() {},
+				updateWorkingPulse() {},
+				async refreshConnectionContextUsage() {},
+				showError(error: string) {
+					errors.push(error);
+					refreshEntered.resolve();
+				},
+				async handleEvent(event: AgentConnectionSessionEvent) {
+					if (event.type === "compaction_end") {
+						await methods.handleEvent.call(this, event);
+					} else if (
+						event.type === "message_start" &&
+						event.message.role === "user" &&
+						getMessageText(event.message) === "queued-witness"
+					) {
+						await methods.handleEvent.call(this, event);
+					}
+				},
+			});
+			const markers = [
+				"older-witness",
+				"same-witness",
+				"rename-after",
+				"refine-witness",
+				"compact-witness",
+				"queued-witness",
+			];
+			const visible = () =>
+				chatContainer.children.flatMap((child) => {
+					const text = child.render(120).join("\n");
+					return markers.filter((marker) => text.includes(marker));
+				});
+			const durable = () =>
+				readSessionTranscript(manager.getBranch(), { start: 0, limit: 100, role: "*" }).messages.flatMap(
+					({ id, text }) => markers.filter((marker) => text.includes(marker)).map((marker) => ({ id, marker })),
+				);
+			let compaction: ReturnType<typeof session.compact> | undefined;
+			try {
+				h.setResponses([
+					fauxAssistantMessage("older answer"),
+					fauxAssistantMessage("first answer"),
+					fauxAssistantMessage("second answer"),
+					fauxAssistantMessage("queued answer"),
+				]);
+				await session.prompt("older-witness");
+				await session.prompt("same-witness");
+				await session.prompt("same-witness");
+				session.setSessionName("rename-after");
+				session.appendPythonRenameNotice("rename-before", "rename-after");
+				const refinement = createRefinementOutcomeMessage({
+					id: "fixture-refine",
+					summary: "refine-witness",
+					rationale: "fixture",
+					expectedOutcome: "fixture",
+					appliedEdits: [],
+					harnessStatePath: h.tempDir,
+				});
+				manager.appendCustomMessageEntry(
+					refinement.customType,
+					refinement.content,
+					refinement.display,
+					refinement.details,
+				);
+				const before = durable();
+				const retained = before.filter(({ marker }) => marker !== "older-witness");
+				expect(retained.map(({ marker }) => marker)).toEqual([
+					"same-witness",
+					"same-witness",
+					"rename-after",
+					"refine-witness",
+				]);
+				expect(retained[0]?.id).not.toBe(retained[1]?.id);
+				keepId = retained[0]!.id;
+				await renderSessionContext.call(harness, await connection.getSessionContext());
+
+				expect(visible()).toEqual(["older-witness", ...retained.map(({ marker }) => marker)]);
+				const getContext = connection.getSessionContext.bind(connection);
+				vi.spyOn(connection, "getSessionContext").mockImplementation(async () => {
+					const early = capture === "before queued turn" ? await getContext() : undefined;
+					refreshEntered.resolve();
+					await releaseRefresh.promise;
+					const context = early ?? (await getContext());
+
+					expect(context.messages.some((message) => getMessageText(message) === "queued-witness")).toBe(
+						capture === "after queued turn",
+					);
+					return context;
+				});
+				methods.subscribeToAgent.call(replay);
+				compaction = session.compact();
+				await Promise.race([
+					compactEntered.promise,
+					compaction.then(() => {
+						throw new Error("Manual hook not entered");
+					}),
+				]);
+				const calls = h.faux.state.callCount;
+				expect(
+					await session.followUp("queued-witness", undefined, { queueKey: "queued-witness", resumeIfIdle: true }),
+				).toBe(true);
+				expect(h.faux.state.callCount).toBe(calls);
+				releaseCompact.resolve();
+				await compaction;
+				await refreshEntered.promise;
+				await session.waitForIdle();
+				expect(h.faux.state.callCount - calls).toBe(1);
+				manager.flushNow();
+				const after = durable();
+
+				releaseRefresh.resolve();
+				await replay.sessionEventQueue;
+
+				expect(errors).toEqual([]);
+				expect(after.slice(0, before.length)).toEqual(before);
+				expect(after.slice(before.length).map(({ marker }) => marker)).toEqual([
+					"compact-witness",
+					"queued-witness",
+				]);
+				expect(visible()).toEqual([...retained.map(({ marker }) => marker), "compact-witness", "queued-witness"]);
+			} finally {
+				releaseCompact.resolve();
+				releaseRefresh.resolve();
+
+				await compaction?.catch(() => undefined);
+				await replay.sessionEventQueue;
+				replay.unsubscribe?.();
+				await connection.dispose();
+				h.cleanup();
+			}
+		},
+	);
 });

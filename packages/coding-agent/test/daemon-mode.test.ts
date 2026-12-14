@@ -37,6 +37,7 @@ import { type CreateAgentSessionRuntimeFactory, rlmSubagentRuntimeSpec } from ".
 import { installAgentTraceUpload } from "../src/core/agent-traces.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { type AgentCronJob, AgentCronJobStore } from "../src/core/cron-jobs.js";
+import { HARNESS_DIGEST_CUSTOM_TYPE } from "../src/core/messages.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { PRIME_AGENT_TRACES_PROVIDER_ID } from "../src/core/prime-inference-auth.js";
 import type { CreateRlmSubagentRuntimeOptions, SubagentRuntimeHost } from "../src/core/rlm-runtime.js";
@@ -60,12 +61,14 @@ import {
 } from "../src/modes/daemon/daemon-mode.js";
 import {
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
+	DAEMON_MESSAGE_FIELD_COMPATIBILITY,
 	DAEMON_PROTOCOL_INFO,
 	DAEMON_SCHEMA_REVISION,
 	type DaemonAttachResult,
 	type DaemonCommand,
 	type DaemonOutbound,
 	type DaemonResponse,
+	type DaemonSessionContextData,
 } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
@@ -181,6 +184,71 @@ describe("daemon startup and model admission", () => {
 			restore: (sessionPath: string) => daemon.createRuntime({ type: "create", sessionPath }),
 		};
 	}
+
+	it("PAPI-317 projects only appended user rows with the actual start cursor", async () => {
+		const fixture = setup();
+		const state = await fixture.start(first);
+		const client = makeClient("papi317", state.activeSessionId);
+		const command = { type: "get_session_context", activeSessionId: state.activeSessionId } as const;
+		const starts: Array<{
+			cursor: NonNullable<DaemonSessionContextData["userRowStartCursors"]>[number]["cursor"];
+			early: Promise<DaemonResponse | undefined>;
+		}> = [];
+		client.socket.write = (line: string) => {
+			const frame: DaemonOutbound = JSON.parse(line);
+			if (
+				frame.type === "session_event" &&
+				frame.event.type === "message_start" &&
+				frame.event.message.role === "user" &&
+				frame.meta?.cursor
+			) {
+				starts.push({
+					cursor: frame.meta.cursor,
+					early: fixture.daemon.handleCommand(client, { ...command, includeUserRowStartCursors: true }),
+				});
+			}
+			return true;
+		};
+		state.clients.add(client);
+		try {
+			fixture.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("second")]);
+			await state.runtime.session.prompt("same prompt");
+			await state.runtime.session.prompt("same prompt");
+			const dataFrom = async (response: Promise<DaemonResponse | undefined>) => {
+				const result = await response;
+				if (!result?.success) throw new Error("Context request failed");
+				return result.data as DaemonSessionContextData;
+			};
+			const assertProjection = (data: DaemonSessionContextData, count: number) => {
+				const rows = data.context.messages;
+				expect(rows.map((message) => (message.role === "custom" ? message.customType : message.role))).toEqual([
+					HARNESS_DIGEST_CUSTOM_TYPE,
+					...Array.from({ length: count }, () => ["user", "assistant"]).flat(),
+				]);
+				const users = rows.flatMap((message, index) => (message.role === "user" ? [{ index, message }] : []));
+				expect(users).toHaveLength(count);
+				expect(users.map(({ message }) => message.content)).toEqual(
+					Array.from({ length: count }, () => [{ type: "text", text: "same prompt" }]),
+				);
+				expect(data.userRowStartCursors).toEqual(
+					users.map(({ index }, i) => ({ index, cursor: starts[i]!.cursor })),
+				);
+			};
+			expect(starts).toHaveLength(2);
+			expect(starts[0]!.cursor).not.toEqual(starts[1]!.cursor);
+			assertProjection(await dataFrom(starts[0]!.early), 0);
+			assertProjection(await dataFrom(starts[1]!.early), 1);
+			const late = await dataFrom(
+				fixture.daemon.handleCommand(client, { ...command, includeUserRowStartCursors: true }),
+			);
+			assertProjection(late, 2);
+			const legacy = await dataFrom(fixture.daemon.handleCommand(client, command));
+			expect(legacy.context).toEqual(late.context);
+			expect(legacy.userRowStartCursors).toBeUndefined();
+		} finally {
+			state.clients.delete(client);
+		}
+	});
 
 	it.each([
 		["interactive", "grant", undefined],
@@ -3472,6 +3540,52 @@ describe("daemon mode helpers", () => {
 		}
 	});
 
+	it.each([false, true])("PAPI-204 reads actual stored family rows (compacted=%s)", async (compacted) => {
+		const tempDir = mkdtempSync(join(tmpdir(), "p204-observe-"));
+		try {
+			const fixture = makePersistedRlmDaemonFixture(tempDir, { projectStoredMessages: true });
+			const manager = SessionManager.open(fixture.childSessionFile, fixture.childSessionDir);
+			const kept = manager.appendMessage({ ...fauxAssistantMessage("stored answer"), timestamp: 10 });
+			if (compacted) manager.appendCompaction("stored summary", kept, 100);
+			manager.appendMessage({ role: "user", content: "stored tail", timestamp: 20 });
+			manager.flushNow();
+			const daemon = fixture.daemon as unknown as {
+				createRuntime(command: Extract<DaemonCommand, { type: "create" }>): Promise<ActiveSessionState>;
+				createAgentObserveController(getCurrentState: () => ActiveSessionState | undefined): AgentObserveController;
+			};
+			const parent = await daemon.createRuntime({ type: "create", sessionPath: fixture.parentSessionFile });
+			const observe = daemon.createAgentObserveController(() => parent);
+			const preview = (await observe.listAgents()).agents.find(
+				(member) => member.sessionId === manager.getSessionId(),
+			);
+			expect(preview).toMatchObject({ firstMessage: "complete this task" });
+			const before = fixture.createRuntime.mock.calls.length;
+			const passive = await observe.recentMessages({ target: "renamed-worker", limit: 3, maxChars: 120 });
+			const after = fixture.createRuntime.mock.calls.length;
+			const expected = [
+				compacted ? [0, "compactionSummary", "stored summary"] : [0, "user", "complete this task"],
+				[1, "assistant", "stored answer"],
+				[2, "user", "stored tail"],
+			];
+			const rows = (result: typeof passive) => result.messages.map(({ index, role, text }) => [index, role, text]);
+			console.info("PAPI-204 runtime observations", { compacted, before, after, target: passive.agent.sessionId });
+			expect(passive.agent.sessionId).toBe(manager.getSessionId());
+			expect(rows(passive)).toEqual(expected);
+			expect(passive).toMatchObject({ limit: 3, maxChars: 120, truncated: false });
+			const resident = await observe.recentMessages({ target: "renamed-worker", limit: 2 });
+			expect(rows(resident)).toEqual(expected.slice(1));
+			expect(resident.truncated).toBe(true);
+			const beforeDenied = fixture.createRuntime.mock.calls.length;
+			await expect(observe.recentMessages({ target: "nested-worker" })).rejects.toThrow(
+				"Agent reach is limited to parent, siblings, and children",
+			);
+			expect(fixture.createRuntime.mock.calls).toHaveLength(beforeDenied);
+			expect(fixture.acceptAgentMessagePrompt).not.toHaveBeenCalled();
+		} finally {
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
 	it("hydrates a passive child on agent message and delivers to it", async () => {
 		const tempDir = mkdtempSync(join(tmpdir(), "prime-agent-daemon-lazy-rlm-message-"));
 		try {
@@ -4629,6 +4743,7 @@ function installGatedTraceUpload(sessionManager: SessionManager): {
 function makePersistedRlmDaemonFixture(
 	tempDir: string,
 	options: {
+		projectStoredMessages?: boolean;
 		childRuntimeStarted?: () => void;
 		childRuntimeGate?: Promise<void>;
 		childBindingStarted?: () => void;
@@ -4743,6 +4858,9 @@ function makePersistedRlmDaemonFixture(
 			await options.grandchildRuntimeGate;
 		}
 		const runtimeSession = makeRuntimeSession(runtimeOptions.sessionManager);
+		if (options.projectStoredMessages) {
+			Object.assign(runtimeSession, { messages: runtimeOptions.sessionManager.buildSessionContext().messages });
+		}
 		runtimeSessions.push(runtimeSession);
 		if (isChild && options.childBindingGate) {
 			runtimeSession.bindExtensions = vi.fn(async () => {
@@ -5132,6 +5250,44 @@ describe("daemon snapshot transfers", () => {
 		const optIn = { ...legacy, includeServing: true } as const;
 		await expect(internals.handleCommand(client, optIn)).resolves.toMatchObject({ success: true });
 		workerClient.hello.schemaRevision = 41;
+		await expect(internals.handleCommand(client, optIn)).resolves.toMatchObject({ success: true });
+		await expect(internals.handleCommand(client, legacy)).resolves.toMatchObject({ success: true });
+		expect(request.mock.calls.map(([command]) => command)).toEqual([legacy, optIn, legacy]);
+	});
+
+	it("PAPI-317 gates context metadata on the actual serving worker", async () => {
+		const supervisor = makeSupervisor(snapshotRoot());
+		const fixture = snapshotWorker(snapshotResult(snapshotSessionId, 0, 0));
+		const request = vi.fn(
+			async (command: DaemonCommand) =>
+				({
+					type: "response",
+					command: command.type,
+					success: true,
+				}) satisfies DaemonResponse,
+		);
+		const workerClient = {
+			...fixture.client,
+			request,
+			hello: {
+				protocol: DAEMON_PROTOCOL_INFO,
+				schemaRevision:
+					DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionContext.userRowStartCursors"].minSchemaRevision! - 1,
+				serverCapabilities: DAEMON_DEFAULT_SERVER_CAPABILITIES,
+			},
+		};
+		const worker = { ...fixture, client: workerClient };
+		const internals = supervisor as unknown as {
+			workers: Map<string, typeof worker>;
+			handleCommand(client: DaemonSocketClient, command: DaemonCommand): Promise<DaemonResponse>;
+		};
+		internals.workers.set(worker.descriptor.workerId, worker);
+		seedSupervisorRoster(supervisor, worker);
+		const client = makeClient("user-row-context", snapshotSessionId);
+		const legacy = { type: "get_session_context", activeSessionId: snapshotSessionId } as const;
+		const optIn = { ...legacy, includeUserRowStartCursors: true } as const;
+		await expect(internals.handleCommand(client, optIn)).resolves.toMatchObject({ success: true });
+		workerClient.hello.schemaRevision = DAEMON_SCHEMA_REVISION;
 		await expect(internals.handleCommand(client, optIn)).resolves.toMatchObject({ success: true });
 		await expect(internals.handleCommand(client, legacy)).resolves.toMatchObject({ success: true });
 		expect(request.mock.calls.map(([command]) => command)).toEqual([legacy, optIn, legacy]);

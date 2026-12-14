@@ -1,0 +1,1 @@
+- Clarified which model route Continue keeps during first-run provider setup.

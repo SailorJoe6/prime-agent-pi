@@ -318,7 +318,6 @@ import {
 } from "./rlm-runtime.js";
 import {
 	modelRequestHeaders,
-	preserveSemanticEdgeStreamUnwrap,
 	SemanticEdgeRecorder,
 	semanticEdgeLedgerPath,
 	wrapStreamFnWithSemanticEdges,
@@ -1925,7 +1924,7 @@ export class AgentSession {
 			parentSessionId: config.semanticParentSessionId,
 			spawnedByRequestId: config.semanticSpawnedByRequestId,
 		});
-		const streamWithSemanticEdges = wrapStreamFnWithSemanticEdges(
+		this.agent.streamFn = wrapStreamFnWithSemanticEdges(
 			this.agent.streamFn,
 			this._semanticEdges,
 			(context) => {
@@ -1934,18 +1933,10 @@ export class AgentSession {
 					this.settingsManager.getProviderFailoverRoutes().length > 0 &&
 					context.messages.some(messageCarriesImages);
 			},
-		);
-		this.agent.streamFn = preserveSemanticEdgeStreamUnwrap(
-			(model, context, options) =>
-				streamWithSemanticEdges(
-					model,
-					{
-						...context,
-						systemPrompt: this._systemPromptForServingModel(context.systemPrompt, model),
-					},
-					options,
-				),
-			streamWithSemanticEdges,
+			(model, context) => ({
+				...context,
+				systemPrompt: this._systemPromptForServingModel(context.systemPrompt, model),
+			}),
 		);
 		// A resumed child may have replied before this process started; false would
 		// claim knowledge that is not present in the session transcript.

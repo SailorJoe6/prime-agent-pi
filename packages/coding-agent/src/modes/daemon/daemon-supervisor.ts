@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
@@ -59,7 +59,7 @@ import {
 	signalProcessGroupOrProcess,
 	spawnHidden,
 } from "../../utils/child-process.js";
-import type { AgentConnectionHeartbeat } from "../agent-connection/types.js";
+import type { AgentConnectionHeartbeat, AgentConnectionState } from "../agent-connection/types.js";
 import { attachJsonlLineReader, serializeJsonLine } from "../rpc/jsonl.js";
 import type { PrivateFrame } from "../session-worker/private-framing.js";
 import { createActiveSessionId, type DaemonSocketClient } from "./active-session-state.js";
@@ -878,6 +878,21 @@ export class DaemonSupervisor {
 			this.assertSocketLeaseHeld();
 			this.startupComplete = true;
 			this.log(`Prime Agent daemon supervisor ${this.generation} listening on ${this.socketPath}`);
+			const witnessNonce = process.env.PRIME_AGENT_INTERNAL_P41_STDERR_NONCE;
+			if (process.env.PRIME_AGENT_INTERNAL_P41_STDERR_LIFETIME === "1" && witnessNonce) {
+				writeSync(
+					2,
+					`\nPAPI41_WRITER ${JSON.stringify({
+						kind: "ready",
+						nonce: witnessNonce,
+						socketPath: this.ownership.record.socketPath,
+						pid: process.pid,
+						processStartId: this.ownership.record.processStartId,
+						generation: this.generation,
+						ownerTokenHash: createHash("sha256").update(this.ownership.record.token).digest("hex"),
+					})}\n`,
+				);
+			}
 			this.markReady();
 		} catch (error) {
 			const startupError = error instanceof Error ? error : new Error(String(error));
@@ -1498,7 +1513,79 @@ export class DaemonSupervisor {
 		describeEvicted: () => string,
 	): Promise<void> {
 		await this.refreshWorkerSummaries(worker, false, true);
-		if (!isStillEligible()) return;
+		const client = worker.client;
+		if (
+			!client ||
+			worker.descriptor.lifecycle !== "ready" ||
+			worker.descriptor.ownerClientId !== undefined ||
+			!isStillEligible() ||
+			!client.hello ||
+			!meetsDaemonCommandCompatibility(
+				client.hello,
+				DAEMON_MESSAGE_FIELD_COMPATIBILITY["connectionState.pendingNextTurnMessageCount"],
+			)
+		) {
+			return;
+		}
+		const epoch = worker.rosterEpoch;
+		const summaries = this.workerRosterEntries(worker)
+			.filter((entry) => !entry.queuedChild)
+			.map(sessionSummaryFromRosterEntry);
+		try {
+			for (const summary of summaries) {
+				const activeSessionId = summary.activeSessionId ?? summary.id;
+				if (
+					!activeSessionId ||
+					!summary.sessionId ||
+					(summary.sessionFile !== undefined && typeof summary.sessionFile !== "string")
+				) {
+					return;
+				}
+				const response = await client.request({ type: "get_connection_state", activeSessionId }, 5000);
+				if (
+					!response.success ||
+					response.command !== "get_connection_state" ||
+					!response.data ||
+					typeof response.data !== "object"
+				) {
+					return;
+				}
+				const state = response.data as Partial<AgentConnectionState>;
+				if (
+					state.activeSessionId !== activeSessionId ||
+					state.sessionId !== summary.sessionId ||
+					state.sessionFile !== summary.sessionFile ||
+					!Number.isSafeInteger(state.pendingNextTurnMessageCount) ||
+					state.pendingNextTurnMessageCount !== 0
+				) {
+					return;
+				}
+			}
+		} catch {
+			return;
+		}
+		const currentSummaries = this.workerRosterEntries(worker)
+			.filter((entry) => !entry.queuedChild)
+			.map(sessionSummaryFromRosterEntry);
+		if (
+			worker.client !== client ||
+			worker.rosterEpoch !== epoch ||
+			worker.descriptor.lifecycle !== "ready" ||
+			worker.descriptor.ownerClientId !== undefined ||
+			currentSummaries.length !== summaries.length ||
+			summaries.some(
+				(summary) =>
+					!currentSummaries.some(
+						(current) =>
+							(current.activeSessionId ?? current.id) === (summary.activeSessionId ?? summary.id) &&
+							current.sessionId === summary.sessionId &&
+							current.sessionFile === summary.sessionFile,
+					),
+			) ||
+			!isStillEligible()
+		) {
+			return;
+		}
 		await this.stopWorker(worker, true);
 		this.log(describeEvicted());
 	}
@@ -5581,6 +5668,17 @@ export class DaemonSupervisor {
 				))
 		) {
 			workerCommand = { type: "get_model_catalog", activeSessionId: workerCommand.activeSessionId };
+		}
+		if (
+			workerCommand.type === "get_session_context" &&
+			workerCommand.includeUserRowStartCursors === true &&
+			(!client.hello ||
+				!meetsDaemonCommandCompatibility(
+					client.hello,
+					DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionContext.userRowStartCursors"],
+				))
+		) {
+			workerCommand = { type: "get_session_context", activeSessionId: workerCommand.activeSessionId };
 		}
 		const response = await client.request(workerCommand, timeoutMs);
 		if (command.type === "get_state" && response.success && isSessionSummary(response.data)) {

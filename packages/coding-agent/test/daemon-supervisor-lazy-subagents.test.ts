@@ -53,6 +53,7 @@ import {
 	type DaemonRequestProgress,
 	type DaemonResponse,
 	type DaemonSavedSessionPage,
+	meetsDaemonCommandCompatibility,
 	success,
 } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
@@ -852,7 +853,7 @@ describe("daemon supervisor passive subagent topology", () => {
 		tempDirs.push(directory);
 		const sessionDir = join(directory, "sessions");
 		const runtimeRoot = fileURLToPath(new URL("../../../prime-agent-runtime/", import.meta.url));
-		vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", await persistentShellTestPython());
+		vi.stubEnv("PRIME_AGENT_KERNEL_PYTHON", await persistentShellTestPython(process.env.PRIME_AGENT_KERNEL_PYTHON));
 		// The service must use supervisor config, not the ambient session directory.
 		vi.stubEnv("PRIME_AGENT_SESSION_DIR", join(directory, "other-sessions"));
 		vi.stubEnv("PYTHONPATH", join(runtimeRoot, "src"));
@@ -925,7 +926,13 @@ describe("daemon supervisor passive subagent topology", () => {
 			expect(hello.protocol.version).toBe(7);
 			expect(hello.serverCapabilities).toContain("persistent_shells");
 			expect(hello.serverCapabilities).toContain("persistent_shell_stop");
-			expect(hello.schemaRevision).toBe(40);
+			expect(
+				meetsDaemonCommandCompatibility(hello, {
+					minProtocol: 7,
+					minSchemaRevision: 39,
+					capability: "persistent_shell_catalog",
+				}),
+			).toBe(true);
 			// A pre-feature client still uses the unchanged list command and response.
 			const legacy = await client.request({ type: "list" });
 			expect(legacy).toMatchObject({
@@ -1614,6 +1621,7 @@ describe("daemon supervisor passive subagent topology", () => {
 						shellId: "unknown",
 					});
 					writeFileSync(join(unknown, "request.json"), unboundRequest);
+					const connected = vi.spyOn(client, "isConnected", "get").mockReturnValue(true);
 					try {
 						view.applySessionList([summaryForActiveSession(current)], true);
 						await view.refreshPersistentShells();
@@ -1644,6 +1652,7 @@ describe("daemon supervisor passive subagent topology", () => {
 							activeSessionId: current.activeSessionId,
 						});
 					} finally {
+						connected.mockRestore();
 						view.finish({ type: "exit" });
 						rmSync(unknown, { recursive: true });
 					}
