@@ -1,10 +1,10 @@
 ---
 id: PAPI-318
 title: Route queued steer and follow-up to the resulting fork
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-10T04:22:00Z'
-updated_date: '2026-12-10T04:44:00Z'
+updated_date: '2026-12-14T23:34:00Z'
 labels: []
 milestone: m-2
 dependencies: []
