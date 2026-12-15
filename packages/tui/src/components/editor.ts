@@ -422,7 +422,7 @@ export class Editor implements Component, Focusable {
 	setEmojiShortcodes(enabled: boolean): void {
 		if (this.emojiShortcodes === enabled) return;
 		this.emojiShortcodes = enabled;
-		if (this.autocompleteIsEmoji) this.cancelAutocomplete();
+		if (this.autocompleteIsEmoji) this.clearAutocompleteUi();
 		this.tui.requestRender();
 	}
 
@@ -2333,11 +2333,10 @@ export class Editor implements Component, Focusable {
 	}
 
 	private handleTabCompletion(): void {
-		if (this.emojiShortcodes && getEmojiSuggestions(this.state.lines, this.state.cursorLine, this.state.cursorCol)) {
-			this.tryTriggerAutocomplete(true);
+		if (!this.autocompleteProvider) {
+			if (this.emojiShortcodes) this.tryTriggerAutocomplete(true);
 			return;
 		}
-		if (!this.autocompleteProvider) return;
 
 		if (this.getCurrentSlashCommandContext()?.kind === "name") {
 			this.handleSlashCommandCompletion();

@@ -16,14 +16,17 @@ Type a colon followed by at least two shortcode characters, such as `:he`.
 The menu lists matching GitHub shortcodes, shortest first. The installed
 completion provider has priority; emoji suggestions appear only when it returns
 no items, or when no provider is installed. Existing provider interfaces are
-unchanged.
+unchanged. Explicit Tab retains the installed provider's force-completion and
+trigger rules before fallback. A single emoji fallback still requires menu
+acceptance.
 
 Accept with `tui.input.tab` or `tui.select.confirm` (Tab and Enter by default).
 Acceptance inserts one emoji without submitting, preserves text after the
 cursor, and can be undone in one step. `tui.select.cancel` dismisses the menu.
 Typing a closing colon or space keeps the entire text literal and dismisses
 pending emoji suggestions. Paste and ordinary submission do not convert text.
-Disabling the option leaves text unchanged and cancels pending emoji results.
+Disabling the option leaves text unchanged, clears visible emoji suggestions and
+suppresses pending emoji fallback without cancelling an extension lookup.
 
 Code spans, backtick/tilde fences, embedded word colons, times and URL-path
 colons do not offer emoji suggestions. Only the matching fence marker closes

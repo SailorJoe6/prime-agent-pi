@@ -1,1 +1,2 @@
 - Added opt-in emoji shortcode completion to the reusable TUI editor with explicit acceptance and configurable controls.
+- Fixed explicit Tab provider precedence and preserved pending extension completions when emoji suggestions are disabled.

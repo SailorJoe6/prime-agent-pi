@@ -1322,6 +1322,41 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.isShowingAutocomplete(), false);
 		});
 
+		for (const source of ["setText", "history", "insertTextAtCursor"] as const) {
+			for (const allowForce of [true, false]) {
+				it(`PAPI-35 preserves force-only provider precedence and trigger veto for ${source}/${allowForce}`, async () => {
+					const editor = emojiEditor({
+						shouldTriggerFileCompletion: () => allowForce,
+						getSuggestions: async (_lines, _row, _col, options) =>
+							options.force ? { items: [{ value: "extension", label: "extension" }], prefix: ":hear" } : null,
+						applyCompletion,
+					});
+					const submissions: string[] = [];
+					editor.onSubmit = (text) => submissions.push(text);
+					if (source === "history") {
+						editor.addToHistory(":hear");
+						editor.handleInput(K.up);
+					} else if (source === "setText") editor.setText(":hear");
+					else editor.insertTextAtCursor(":hear");
+					const previous = getKeybindings();
+					setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS, { "tui.input.tab": "ctrl+t" }));
+					try {
+						editor.handleInput("\x14");
+						await flushAutocomplete();
+						assert.strictEqual(editor.getText(), allowForce ? "extension" : ":hear");
+						assert.strictEqual(editor.isShowingAutocomplete(), false);
+						assert.deepStrictEqual(submissions, []);
+						if (allowForce) {
+							editor.handleInput(K.undo);
+							assert.strictEqual(editor.getText(), ":hear");
+						}
+					} finally {
+						setKeybindings(previous);
+					}
+				});
+			}
+		}
+
 		it("PAPI-35 keeps reusable editors disabled by default and supports live disable", async () => {
 			const disabled = newEditor();
 			runSteps(disabled, [typed(":hear")]);
@@ -1411,25 +1446,37 @@ describe("Editor component", () => {
 			});
 		}
 
-		it("PAPI-35 preserves pending extension results when emoji completion is disabled", async () => {
-			const started = deferred<void>();
-			const response = deferred<{ items: { value: string; label: string }[]; prefix: string }>();
-			const editor = emojiEditor({
-				getSuggestions: () => {
-					started.resolve();
-					return response.promise;
-				},
-				applyCompletion,
+		for (const extensionItems of [true, false]) {
+			it(`PAPI-35 clears an older emoji menu without cancelling a newer extension lookup (${extensionItems})`, async () => {
+				const started = deferred<void>();
+				const response = deferred<{ items: { value: string; label: string }[]; prefix: string }>();
+				const editor = emojiEditor({
+					getSuggestions: (lines, row, col) => {
+						if (lines[row].slice(0, col) !== ":hea") return Promise.resolve(null);
+						started.resolve();
+						return response.promise;
+					},
+					applyCompletion,
+				});
+				runSteps(editor, [typed(":he")]);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.handleInput("a");
+				await started.promise;
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.setEmojiShortcodes(false);
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+				assert.strictEqual(editor.getText(), ":hea");
+				response.resolve({
+					items: extensionItems ? [{ value: "extension", label: "extension" }] : [],
+					prefix: ":hea",
+				});
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), extensionItems);
+				if (extensionItems) editor.handleInput(K.tab);
+				assert.strictEqual(editor.getText(), extensionItems ? "extension" : ":hea");
 			});
-			runSteps(editor, [typed(":hear")]);
-			await started.promise;
-			editor.setEmojiShortcodes(false);
-			response.resolve({ items: [{ value: "extension", label: "extension" }], prefix: ":hear" });
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
-			editor.handleInput(K.tab);
-			assert.strictEqual(editor.getText(), "extension");
-		});
+		}
 
 		it("PAPI-35 honors remapped accept and cancel keys", async () => {
 			const previous = getKeybindings();
