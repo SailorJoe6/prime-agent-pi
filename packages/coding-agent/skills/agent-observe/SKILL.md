@@ -9,7 +9,10 @@ Observe the current agent's nuclear family through the local daemon: parent,
 siblings, direct children, and self. `list_agents` is the one family roster and
 covers every member `agent_message.send` can reach. `get_agent` and
 `recent_messages` hydrate an inactive child before reading it. They cannot read
-a root sibling that has no live session in this worker.
+a root sibling that has no live session in this worker. An `UnknownActiveSession`
+detail failure does not prove messaging cannot wake that saved target; see
+[Agent Message: saved or archived family sessions](../agent-message/SKILL.md#saved-or-archived-family-sessions)
+for authorized durable-ID messaging and its limits.
 This skill is read-only: it can list family sessions, inspect one session, and fetch
 bounded recent message previews. It cannot prompt, steer, clear, kill, rename, or
 otherwise mutate another session.
@@ -36,8 +39,8 @@ if child is not None:
   message previews known for it: `latestMessage` for a live session,
   `firstMessage` for an inactive child. A member with no live session has
   no `activeSessionId` and no live detail; address it with `agent_message.send`
-  using its `relationship` plus its `sessionName`, or its `sessionId` when the
-  member has no name. For direct children,
+  using its `relationship` plus its exact durable `sessionId` (or unique
+  `sessionName`); omit the name for the unique parent. For direct children,
   `await rlm.list_subagents()` also exposes parent-owned lifecycle handles.
 - `await agent_observe.get_agent(target)` returns `agent`, where `agent`
   contains one live agent summary. `target` is resolved like other live-session

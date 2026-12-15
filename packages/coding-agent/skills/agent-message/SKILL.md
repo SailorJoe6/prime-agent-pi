@@ -1,6 +1,6 @@
 ---
 name: agent-message
-description: Message an agent's parent, siblings, or direct children through the daemon. Discover reachable agents with agent_observe.list_agents, then send direct text without spoofing sender identity.
+description: Message an agent's parent, siblings, or direct children through the daemon. Discover reachable agents with agent_observe.list_agents, then send direct text without spoofing sender identity. Includes archived-session wake-up guidance.
 ---
 
 # Agent Message
@@ -10,7 +10,7 @@ local daemon: parent, siblings, and direct children only. Roots are siblings.
 The daemon derives your sender identity from the current session; do not try
 to include a `from` field.
 
-Call directly from the kernel:
+Example follow-up to a live child, when authorized:
 
 ```python
 children = await rlm.list_subagents()
@@ -36,7 +36,8 @@ if child is not None:
   and context.
   The child remains available only until its parent session closes. The daemon
   resolves `receiver_role` within the current agent family; `receiver_name` is
-  required for siblings and children and omitted for the unique parent.
+  required for siblings and children (unique family name or exact durable
+  `sessionId`) and omitted for the unique parent.
   `send("all", message)` broadcasts only to the family roster and returns
   `{receipts: [...]}` in roster order; successful entries are ordinary receipts
   and failed entries contain the target id and a short `error`. One failed delivery
@@ -47,8 +48,49 @@ if child is not None:
   the target's current work allows (`send` does not block waiting for that).
   Delivered receipts carry `deliveredAt`, queued receipts carry `queuedAt`.
 
+## Saved or archived family sessions
+
+Normal authorized `agent_message.send` can resolve and wake a known saved or
+archived family session, including a top-level sibling. Use its exact durable
+`sessionId` as `receiver_name` with the correct `receiver_role`; omit
+`receiver_name` for the unique parent. An `activeSessionId` is not a prerequisite.
+A new active route can still refer to the same durable session, not a replacement
+agent or Episode. Try normal authorized messaging before asserting that a UI
+resume is required.
+
+For example, from a top-level agent, contact an exact known sibling only when
+that message is authorized. Supply the known durable ID, not a guessed title or
+stale active route:
+
+```python
+saved_session_id = "<exact-known-durable-sessionId>"
+roster = await agent_observe.list_agents()
+target = next(
+    item for item in roster["agents"]
+    if item["sessionId"] == saved_session_id and item["relationship"] == "sibling"
+)
+receipt = await agent_message.send(
+    "Please confirm your durable session identity and current worktree; do not resume implementation.",
+    receiver_role=target["relationship"],
+    receiver_name=target["sessionId"],
+)
+```
+
+This does not promise recovery of deleted, tombstoned, out-of-family, or
+unresolvable targets. Saved catalog resolution, family/lifecycle policy, and
+runtime availability still apply. A failed observation detail read is not proof
+that messaging cannot wake a saved target.
+
 ## Safety
 
+- A send is a real action that can wake a session and start model work, not a
+  read-only health probe. Contact the target only within operator/workflow
+  authority. Neither `delivered` nor `queued` means the requested work completed.
+- If delivery is uncertain, inspect supported receipt/current-state evidence
+  before another send; do not blindly duplicate the message or assignment.
+- Wake-up does not grant implementation authority or change task ownership.
+  Preserve the owning workflow's same-session, provider, and owner checks before
+  continuing work; a new active route alone does not prove readiness.
 - Do not delete a child immediately after `send`: delivered follow-ups may still
   be running and queued receipts have not run yet. Wait until observation shows
   the child is idle and its context is no longer needed before calling
