@@ -4,7 +4,7 @@ title: Complete emoji shortcodes in editor prose
 status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-15T22:26:00Z'
+updated_date: '2026-12-15T22:52:00Z'
 labels: []
 milestone: m-4
 dependencies: []
@@ -48,3 +48,15 @@ Implement the existing four acceptance criteria under docs/product-contract.md, 
 
 The listed files and techniques are proposed implementation choices, not extra acceptance requirements. All four existing ACs remain unchanged. No code, tests, dependencies, runtime resources or new actors were created during planning.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+PAPI-35 implementation constraints from Root’s separate authorization:
+- Use only this isolated task Episode on the selected host. Preserve all four ACs, public v0.9.8 provider/completion/custom-editor interfaces, extension priority, configurable keys and effective settings. Implementation techniques may change within that scope.
+- New task resources are capped at 2 GiB total checkout plus own frozen dependencies/tools, and 128 MiB total control/test/evidence, while retaining a full 128 MiB host-free reserve. Keep all older Source/P192/discovery/planning charges, reservations, worktrees and evidence untouched. Do not borrow another owner’s runtime, environment, dependencies or dirty code. No allocation merely to test fit. Use task-owned package caches and temporary paths; stop before exceeding the caps.
+- Necessary released-compatible emoji catalog/source/license acquisition is allowed with provenance and attribution. Honor the dependency age policy. No real provider calls, paid tokens, kernel prewarm or unrelated Python bootstrap. Preserve approved startup recovery; no global activation, restart, live repair, merge, release, tag or old-resource cleanup.
+- New agents/reviewers must retain the owner’s current provider/authentication route and use only eligible GPT6.1 Astra/Sol, never 6.2/Terra or a provider fallback. No extra actor outside canonical independently scoped review without owner authority.
+- Shared Backlog edits use the owning Conversation’s fresh bounded grant naming PAPI-35, the current direct task-ref tip, named writer and permitted fields. Preserve unrelated tasks, staging and history. Before native mutation obtain that grant; publish only its approved fields and report the exact revision/blob/readback for owner verification and slot release. The Conversation owns lifecycle status. Keep interim evidence outside the shared task. This coordination rule does not require unrelated code, tests or read-only reviews to stop.
+- Run focused offline observable tests, every modified test directly, real negative controls with production behavior restored, and ordering seeds stopping at the first failure; retain all failures. Run full check and test-policy output. No unchanged retries, skips, weakening or deadline growth. Stop after the canonical single implemented/pushed slice and report actual code/check/publication evidence; no accepted-candidate claim before independent read-only review.
+<!-- SECTION:NOTES:END -->
