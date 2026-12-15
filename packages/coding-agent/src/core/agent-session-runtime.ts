@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { AgentSession } from "./agent-session.js";
+import type { AgentSession, ForkQueuedInput } from "./agent-session.js";
 import type { AgentSessionRuntimeConfig } from "./agent-session-config.js";
 import type {
 	AgentSessionCreationOptions,
@@ -112,6 +112,9 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 	private subagentRuntimeHost?: SubagentRuntimeHost;
 	private subagentRuntimes = new Map<string, AgentSessionRuntime>();
 	private disposePromise?: Promise<void>;
+	private pendingForkInput?: ForkQueuedInput;
+	private replacementInProgress?: symbol;
+	private forkReplacementPause?: { release(): void };
 
 	constructor(
 		private _session: AgentSession,
@@ -243,8 +246,10 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 			targetSessionFile,
 		});
 		this.beforeSessionInvalidate?.();
-		// Await the kernel's final snapshot flush before invalidating the session.
-		await this.session.disposeAsync();
+		// Drain refinement while the source is still live, then retain holds at actual invalidation.
+		await this.session.disposeAsync({
+			beforeInvalidate: () => this.pendingForkInput?.retainSuspension(this.session),
+		});
 		await this.disposeHostedSubagentRuntimes();
 	}
 
@@ -253,11 +258,14 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 	}
 
 	private apply(result: CreateAgentSessionRuntimeResult): void {
+		this.forkReplacementPause?.release();
+		this.forkReplacementPause = this.pendingForkInput ? result.session.acquireQueuedWorkPause() : undefined;
 		this._session = result.session;
 		this._services = result.services;
 		this._diagnostics = result.diagnostics;
 		this._modelFallbackMessage = result.modelFallbackMessage;
 		this.bindRuntimeHost();
+		this.pendingForkInput?.adopt(this.session);
 	}
 
 	private acquireReplacementLease(sessionPath: string | undefined): SessionLease | undefined {
@@ -409,18 +417,45 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 	}
 
 	private async finishSessionReplacement(withSession?: (ctx: ReplacedSessionContext) => Promise<void>): Promise<void> {
-		if (this.rebindSession) {
-			await this.rebindSession(this.session);
+		if (this.rebindSession) await this.rebindSession(this.session);
+		for (const listener of this.sessionReplacedListeners) await listener(this.session);
+		if (this.pendingForkInput) {
+			this.pendingForkInput = undefined;
+			this.forkReplacementPause?.release();
+			this.forkReplacementPause = undefined;
 		}
-		for (const listener of this.sessionReplacedListeners) {
-			await listener(this.session);
-		}
-		if (withSession) {
-			await withSession(this.session.createReplacedSessionContext());
+		this.replacementInProgress = undefined;
+		if (withSession) await withSession(this.session.createReplacedSessionContext());
+	}
+
+	private async withReplacement<T>(operation: () => Promise<T>): Promise<T> {
+		if (this.replacementInProgress) throw new Error("Session replacement is already in progress");
+		const replacement = Symbol();
+		this.replacementInProgress = replacement;
+		try {
+			return await operation();
+		} catch (error) {
+			if (this.replacementInProgress === replacement && this.pendingForkInput) {
+				this.session.acquireSessionInputPause();
+				this.pendingForkInput.detach();
+			}
+			throw error;
+		} finally {
+			if (this.replacementInProgress === replacement) this.replacementInProgress = undefined;
 		}
 	}
 
 	async switchSession(
+		sessionPath: string,
+		options?: {
+			cwdOverride?: string;
+			withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
+		},
+	): Promise<{ cancelled: boolean }> {
+		return this.withReplacement(() => this.switchSessionOwned(sessionPath, options));
+	}
+
+	private async switchSessionOwned(
 		sessionPath: string,
 		options?: {
 			cwdOverride?: string;
@@ -465,6 +500,14 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 	}
 
 	async newSession(options?: {
+		parentSession?: string;
+		setup?: (sessionManager: SessionManager) => Promise<void>;
+		withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
+	}): Promise<{ cancelled: boolean }> {
+		return this.withReplacement(() => this.newSessionOwned(options));
+	}
+
+	private async newSessionOwned(options?: {
 		parentSession?: string;
 		setup?: (sessionManager: SessionManager) => Promise<void>;
 		withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
@@ -518,6 +561,49 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 			withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
 		},
 	): Promise<{ cancelled: boolean; selectedText?: string }> {
+		return this.withReplacement(() => this.forkOwned(entryId, options));
+	}
+
+	private async forkOwned(
+		entryId: string,
+		options?: {
+			position?: "before" | "at";
+			withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
+		},
+	): Promise<{ cancelled: boolean; selectedText?: string }> {
+		if (this.pendingForkInput) throw new Error("Queued fork input is awaiting a valid session replacement");
+		const source = this.session;
+		const sourceId = source.sessionManager.getSessionId();
+		const hold = source.acquireQueuedWorkPause();
+		let admission: { release(): void } | undefined;
+		try {
+			return await this.forkHeld(entryId, options, () => {
+				admission = source.acquireSessionInputPause();
+				this.pendingForkInput = source.detachForkQueuedInput();
+			});
+		} finally {
+			if (source.isQueuedInputLineageValid(sourceId)) {
+				admission?.release();
+				try {
+					this.restorePendingForkInput(source);
+				} finally {
+					hold.release();
+				}
+			}
+		}
+	}
+
+	private restorePendingForkInput(source: AgentSession): void {
+		if (!this.pendingForkInput) return;
+		this.pendingForkInput.adopt(source);
+		this.pendingForkInput = undefined;
+	}
+
+	private async forkHeld(
+		entryId: string,
+		options: { position?: "before" | "at"; withSession?: (ctx: ReplacedSessionContext) => Promise<void> } | undefined,
+		detachInput: () => void,
+	): Promise<{ cancelled: boolean; selectedText?: string }> {
 		const position = options?.position ?? "before";
 		const beforeResult = await this.emitBeforeFork(entryId, { position });
 		if (beforeResult.cancelled) {
@@ -541,6 +627,7 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 			selectedText = extractUserMessageText(selectedEntry.message.content);
 		}
 
+		detachInput();
 		const previousSessionFile = this.session.sessionFile;
 		if (this.session.sessionManager.isPersisted()) {
 			const currentSessionFile = this.session.sessionFile;
@@ -583,7 +670,8 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 			if (!forkedSessionPath) {
 				throw new Error("Failed to create forked session");
 			}
-			const sessionManager = SessionManager.open(forkedSessionPath, sessionDir);
+			// The branch may not be flushed yet when its selected ancestry has no assistant entry.
+			const sessionManager = sourceManager;
 			const lease = this.acquireReplacementLease(sessionManager.getSessionFile());
 			await this.teardownForReplacement("fork", sessionManager.getSessionFile(), lease);
 			await this.buildAndApplyReplacement(
@@ -648,6 +736,10 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 	 * @throws {MissingSessionCwdError} When the imported session cwd cannot be resolved and no override is provided.
 	 */
 	async importFromJsonl(inputPath: string, cwdOverride?: string): Promise<{ cancelled: boolean }> {
+		return this.withReplacement(() => this.importFromJsonlOwned(inputPath, cwdOverride));
+	}
+
+	private async importFromJsonlOwned(inputPath: string, cwdOverride?: string): Promise<{ cancelled: boolean }> {
 		const resolvedPath = resolve(inputPath);
 		if (!existsSync(resolvedPath)) {
 			throw new SessionImportFileNotFoundError(resolvedPath);
@@ -701,6 +793,8 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 	}
 
 	private async disposeOnce(options: AgentSessionRuntimeDisposeOptions): Promise<void> {
+		this.pendingForkInput?.cancel();
+		this.pendingForkInput = undefined;
 		let disposeError: unknown;
 		try {
 			await emitSessionShutdownEvent(this.session.extensionRunner, {

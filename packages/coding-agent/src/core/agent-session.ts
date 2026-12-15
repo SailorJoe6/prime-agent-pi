@@ -835,6 +835,13 @@ export interface SessionActionRecoveryAction {
 	suppressAutonomousContinuation?: boolean;
 }
 
+export interface ForkQueuedInput {
+	adopt(session: AgentSession): void;
+	detach(): void;
+	retainSuspension(session: AgentSession): void;
+	cancel(): void;
+}
+
 export interface SessionActionRecoverySnapshot {
 	formatVersion: typeof SESSION_ACTION_RECOVERY_FORMAT_VERSION;
 	actions: SessionActionRecoveryAction[];
@@ -1010,6 +1017,7 @@ interface AgentMessageDeferred {
 }
 
 interface AgentMessageOutcome {
+	cancelQueued?: (error: Error) => void;
 	delivery?: AgentMessageDeferred;
 	completion?: AgentMessageDeferred;
 }
@@ -5147,7 +5155,7 @@ export class AgentSession {
 	 * (which flushes a final namespace snapshot) before the synchronous dispose, so
 	 * the latest state reaches disk instead of racing process exit.
 	 */
-	async disposeAsync(options?: { kernelSnapshot?: boolean }): Promise<void> {
+	async disposeAsync(options?: { kernelSnapshot?: boolean; beforeInvalidate?: () => void }): Promise<void> {
 		if (this._disposed) {
 			return this._disposeCallbacksPromise;
 		}
@@ -5164,6 +5172,7 @@ export class AgentSession {
 			if (this._disposed) {
 				return this._disposeCallbacksPromise;
 			}
+			options?.beforeInvalidate?.();
 			this._disposing = true;
 			this._sessionActionCommitDisposeAbortController.abort();
 			await this._disposeAsyncOnce(kernelSnapshot);
@@ -5903,6 +5912,7 @@ export class AgentSession {
 		}
 		const outcome = this._agentMessageOutcome(agentMessageId);
 		outcome.completion = createAgentMessageDeferred();
+		this._bindQueuedPromptCancellation(agentMessageId, outcome);
 		const completion = outcome.completion.promise;
 		const signal = options?.signal;
 		let cancelQueuedPrompt: (() => void) | undefined;
@@ -5911,13 +5921,7 @@ export class AgentSession {
 			if (signal) {
 				cancelQueuedPrompt = () => {
 					const error = new Error("Prompt was cancelled before it started.");
-					const cancelled = this._cancelSessionActions(
-						(action) => action.agentMessageId === agentMessageId && action.payload.kind === "turn",
-						error,
-					);
-					if (cancelled.length > 0) {
-						this._settleAgentMessage(agentMessageId, "completion", error);
-					}
+					outcome.cancelQueued?.(error);
 				};
 				signal.addEventListener("abort", cancelQueuedPrompt, { once: true });
 				if (signal.aborted) cancelQueuedPrompt();
@@ -6577,6 +6581,122 @@ export class AgentSession {
 		});
 	}
 
+	private _bindQueuedPromptCancellation(id: string, outcome: AgentMessageOutcome): void {
+		outcome.cancelQueued = (error) => {
+			const cancelled = this._cancelSessionActions(
+				(action) => action.agentMessageId === id && action.payload.kind === "turn",
+				error,
+			);
+			if (cancelled.length > 0) this._settleAgentMessage(id, "completion", error);
+		};
+	}
+
+	isQueuedInputLineageValid(sessionId: string): boolean {
+		return !this._disposed && !this._disposing && this.sessionManager.getSessionId() === sessionId;
+	}
+
+	detachForkQueuedInput(): ForkQueuedInput {
+		const store = new ActionStore<QueuedSessionAction>();
+		const outcomes = new Map<string, AgentMessageOutcome>();
+		let suspended = false;
+		let suspendedForUpdateRestart = false;
+		let owner: AgentSession | undefined;
+		const restorableContext: CustomMessage[] = [];
+		let rearmDigest = false;
+		const cancel = (id: string | undefined, error: Error) => {
+			const restored: CustomMessage[] = [];
+			for (const action of store.remove((action) => id === undefined || action.agentMessageId === id)) {
+				const ticket = store.ticketFor(action);
+				if (action.payload.kind === "turn") {
+					if (action.payload.acceptedAgentMessage) ticket.rejectDelivered(error);
+					else ticket.settleDelivered({ status: "not_applicable" });
+					if (id !== undefined) {
+						for (const record of action.payload.records) {
+							if (record.message.role !== "custom") continue;
+							if (record.message.customType === HARNESS_DIGEST_CUSTOM_TYPE) rearmDigest = true;
+							else if ((record.role === "prefix" || record.role === "next_turn") && !record.durable) {
+								restored.push(cloneCustomMessage(record.message));
+							}
+						}
+					}
+				}
+				ticket.settleCompleted(error);
+				if (action.agentMessageId) {
+					const outcome = outcomes.get(action.agentMessageId);
+					outcome?.delivery?.reject(error);
+					outcome?.completion?.reject(error);
+					outcomes.delete(action.agentMessageId);
+				}
+				store.releaseTerminal(action);
+			}
+			restorableContext.unshift(...restored);
+		};
+		const extract = (session: AgentSession) => {
+			// Fork-held visible turns move; active work and session commands keep their existing owner.
+			session._actionStore.transferQueuedTo(
+				store,
+				(action) =>
+					action.payload.kind === "turn" && (action.payload.queueVisible || action.payload.acceptedAgentMessage),
+			);
+			for (const action of store.queuedActions()) {
+				const id = action.agentMessageId;
+				const outcome = id ? session._agentMessageOutcomes.get(id) : undefined;
+				if (id && outcome) {
+					outcomes.set(id, outcome);
+					session._agentMessageOutcomes.delete(id);
+				}
+			}
+			suspended = session._sessionInputPumpSuspended;
+			suspendedForUpdateRestart = session._sessionInputSuspendedForUpdateRestart;
+			restorableContext.push(...session._pendingNextTurnMessages.splice(0));
+			for (const [id, outcome] of outcomes) outcome.cancelQueued = (error) => cancel(id, error);
+			session._emitQueueUpdate();
+		};
+		extract(this);
+		const detach = () => {
+			if (!owner) return;
+			extract(owner);
+			owner = undefined;
+		};
+		return {
+			adopt: (session) => {
+				if (owner) throw new Error("Fork input already has a bound owner");
+				if (session._disposed || session._disposing)
+					throw new Error("Cannot transfer queued input to a disposed session");
+				for (const id of outcomes.keys()) {
+					if (session._agentMessageOutcomes.has(id)) throw new Error(`Duplicate queued prompt outcome: ${id}`);
+				}
+				const actions = store.queuedActions();
+				store.transferQueuedTo(session._actionStore);
+				for (const action of actions) if (action.payload.kind === "turn") action.payload.prepared = undefined;
+				for (const [id, outcome] of outcomes) {
+					session._agentMessageOutcomes.set(id, outcome);
+					session._bindQueuedPromptCancellation(id, outcome);
+				}
+				outcomes.clear();
+				if (suspended) session._sessionInputPumpSuspended = true;
+				if (suspendedForUpdateRestart) session._sessionInputSuspendedForUpdateRestart = true;
+				session._pendingNextTurnMessages.unshift(...restorableContext.splice(0));
+				if (rearmDigest) session._harnessDigestPending = true;
+				rearmDigest = false;
+				owner = session;
+				session._notifySessionInputCheckpointChange();
+				session._emitQueueUpdate();
+			},
+			detach,
+			retainSuspension: (session) => {
+				if (session._disposed || session._disposing) return;
+				suspended ||= session._sessionInputPumpSuspended;
+				suspendedForUpdateRestart ||= session._sessionInputSuspendedForUpdateRestart;
+			},
+			cancel: () => {
+				detach();
+				cancel(undefined, new Error("Session disposed before prompt delivery."));
+				restorableContext.length = 0;
+			},
+		};
+	}
+
 	async restoreSessionActions(snapshot: SessionActionRecoverySnapshot): Promise<number> {
 		if (snapshot.formatVersion !== SESSION_ACTION_RECOVERY_FORMAT_VERSION) {
 			throw new Error(`Unsupported session action recovery format version: ${snapshot.formatVersion}`);
@@ -6978,7 +7098,7 @@ export class AgentSession {
 			);
 	}
 
-	private _assertSessionActionAdmissionAvailable(): void {
+	private _assertSessionInputAdmissionOpen(): void {
 		if (this._disposed || this._disposing) {
 			throw new Error("Cannot admit a session action because the session is disposing or disposed.");
 		}
@@ -6987,6 +7107,10 @@ export class AgentSession {
 				"Cannot admit a session action while session input admission is paused.",
 			);
 		}
+	}
+
+	private _assertSessionActionAdmissionAvailable(): void {
+		this._assertSessionInputAdmissionOpen();
 		if (this._sessionInputPumpSuspended) {
 			throw new Error("Cannot admit a session action while queued session input is suspended.");
 		}
@@ -7719,6 +7843,7 @@ export class AgentSession {
 			timestamp: Date.now(),
 		} satisfies CustomMessage<T>;
 		if (options?.deliverAs === "nextTurn") {
+			this._assertSessionInputAdmissionOpen();
 			this._pendingNextTurnMessages.push(appMessage);
 		} else if (this.isStreaming) {
 			const normalized = normalizeMessageContent(message.content);
