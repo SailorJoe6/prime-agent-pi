@@ -1,6 +1,7 @@
 import type { AutocompleteProvider, AutocompleteSuggestions } from "../autocomplete.js";
 import type { ClickPosition, ClickRegion } from "../click-regions.js";
 import type { EditorPasteSnapshot } from "../editor-component.js";
+import { applyEmojiCompletion, getEmojiSuggestions, getEmojiToken } from "../emoji-completion.js";
 import { getKeybindings } from "../keybindings.js";
 import { decodePrintableKey, matchesKey } from "../keys.js";
 import { KillRing } from "../kill-ring.js";
@@ -233,6 +234,7 @@ export interface EditorTheme {
 }
 
 export interface EditorOptions {
+	emojiShortcodes?: boolean;
 	paddingX?: number;
 	autocompleteMaxVisible?: number;
 	promptPrefix?: string;
@@ -282,6 +284,8 @@ export class Editor implements Component, Focusable {
 	public autocompleteBackgroundColor: ((str: string) => string) | undefined;
 	public commandColor: ((str: string) => string) | undefined;
 
+	private emojiShortcodes: boolean;
+	private autocompleteIsEmoji = false;
 	private autocompleteProvider?: AutocompleteProvider;
 	private autocompleteList?: SelectList;
 	private autocompleteState: "regular" | "force" | null = null;
@@ -337,6 +341,7 @@ export class Editor implements Component, Focusable {
 
 	constructor(tui: TUI, theme: EditorTheme, options: EditorOptions = {}) {
 		this.tui = tui;
+		this.emojiShortcodes = options.emojiShortcodes ?? false;
 		this.theme = theme;
 		this.borderColor = theme.borderColor;
 		this.backgroundColor = theme.backgroundColor;
@@ -412,6 +417,13 @@ export class Editor implements Component, Focusable {
 			return 0;
 		}
 		return Math.max(0, Math.min(line.length, Math.floor(hiddenLength)));
+	}
+
+	setEmojiShortcodes(enabled: boolean): void {
+		if (this.emojiShortcodes === enabled) return;
+		this.emojiShortcodes = enabled;
+		if (this.autocompleteIsEmoji) this.cancelAutocomplete();
+		this.tui.requestRender();
 	}
 
 	setAutocompleteProvider(provider: AutocompleteProvider): void {
@@ -823,6 +835,32 @@ export class Editor implements Component, Focusable {
 				return;
 			}
 
+			if (
+				this.autocompleteIsEmoji &&
+				(kb.matches(data, "tui.input.tab") || kb.matches(data, "tui.select.confirm"))
+			) {
+				const selected = this.autocompleteList.getSelectedItem();
+				if (
+					selected &&
+					this.emojiShortcodes &&
+					getEmojiToken(this.state.lines, this.state.cursorLine, this.state.cursorCol)
+				) {
+					this.pushUndoSnapshot();
+					this.lastAction = null;
+					const result = applyEmojiCompletion(
+						this.state.lines,
+						this.state.cursorLine,
+						this.state.cursorCol,
+						selected,
+					);
+					this.state.lines = result.lines;
+					this.state.cursorLine = result.cursorLine;
+					this.setCursorCol(result.cursorCol);
+					this.onChange?.(this.getText());
+				}
+				this.cancelAutocomplete();
+				return;
+			}
 			if (kb.matches(data, "tui.input.tab")) {
 				const selected = this.autocompleteList.getSelectedItem();
 				if (selected && this.autocompleteProvider) {
@@ -1247,6 +1285,8 @@ export class Editor implements Component, Focusable {
 	}
 
 	private insertCharacter(char: string, skipUndoCoalescing?: boolean): void {
+		const wasEmojiContext =
+			this.emojiShortcodes && getEmojiToken(this.state.lines, this.state.cursorLine, this.state.cursorCol) !== null;
 		this.historyIndex = -1; // Exit history browsing mode
 
 		// Undo coalescing (fish-style):
@@ -1273,9 +1313,23 @@ export class Editor implements Component, Focusable {
 			this.onChange(this.getText());
 		}
 
+		if (
+			wasEmojiContext &&
+			(!this.autocompleteState || this.autocompleteIsEmoji) &&
+			(char.includes(":") || /\s/.test(char))
+		) {
+			this.cancelAutocomplete();
+			return;
+		}
+
 		if (!this.autocompleteState) {
 			const slashContext = this.getCurrentSlashCommandContext();
-			if (char === "/" && slashContext?.kind === "name") {
+			if (
+				this.emojiShortcodes &&
+				getEmojiSuggestions(this.state.lines, this.state.cursorLine, this.state.cursorCol)
+			) {
+				this.tryTriggerAutocomplete();
+			} else if (char === "/" && slashContext?.kind === "name") {
 				this.tryTriggerAutocomplete();
 			} else if (char === "@" || char === "#") {
 				const currentLine = this.state.lines[this.state.cursorLine] || "";
@@ -2279,6 +2333,10 @@ export class Editor implements Component, Focusable {
 	}
 
 	private handleTabCompletion(): void {
+		if (this.emojiShortcodes && getEmojiSuggestions(this.state.lines, this.state.cursorLine, this.state.cursorCol)) {
+			this.tryTriggerAutocomplete(true);
+			return;
+		}
 		if (!this.autocompleteProvider) return;
 
 		if (this.getCurrentSlashCommandContext()?.kind === "name") {
@@ -2297,9 +2355,9 @@ export class Editor implements Component, Focusable {
 	}
 
 	private requestAutocomplete(options: { force: boolean; explicitTab: boolean }): void {
-		if (!this.autocompleteProvider) return;
+		if (!this.autocompleteProvider && !this.emojiShortcodes) return;
 
-		if (options.force) {
+		if (options.force && this.autocompleteProvider) {
 			const shouldTrigger =
 				!this.autocompleteProvider.shouldTriggerFileCompletion ||
 				this.autocompleteProvider.shouldTriggerFileCompletion(
@@ -2334,7 +2392,7 @@ export class Editor implements Component, Focusable {
 		const previousTask = this.autocompleteRequestTask;
 		this.autocompleteRequestTask = (async () => {
 			await previousTask;
-			if (startToken !== this.autocompleteStartToken || !this.autocompleteProvider) {
+			if (startToken !== this.autocompleteStartToken || (!this.autocompleteProvider && !this.emojiShortcodes)) {
 				return;
 			}
 
@@ -2369,9 +2427,7 @@ export class Editor implements Component, Focusable {
 		snapshotCol: number,
 		options: { force: boolean; explicitTab: boolean },
 	): Promise<void> {
-		if (!this.autocompleteProvider) return;
-
-		const suggestions = await this.autocompleteProvider.getSuggestions(
+		let suggestions = await this.autocompleteProvider?.getSuggestions(
 			this.state.lines,
 			this.state.cursorLine,
 			this.state.cursorCol,
@@ -2383,6 +2439,11 @@ export class Editor implements Component, Focusable {
 		}
 
 		this.autocompleteAbort = undefined;
+		this.autocompleteIsEmoji = false;
+		if (!suggestions?.items?.length && this.emojiShortcodes) {
+			suggestions = getEmojiSuggestions(this.state.lines, this.state.cursorLine, this.state.cursorCol);
+			this.autocompleteIsEmoji = suggestions !== null;
+		}
 
 		if (!suggestions || !Array.isArray(suggestions.items) || suggestions.items.length === 0) {
 			this.cancelAutocomplete();
@@ -2390,7 +2451,13 @@ export class Editor implements Component, Focusable {
 			return;
 		}
 
-		if (options.force && options.explicitTab && suggestions.items.length === 1) {
+		if (
+			options.force &&
+			options.explicitTab &&
+			suggestions.items.length === 1 &&
+			!this.autocompleteIsEmoji &&
+			this.autocompleteProvider
+		) {
 			const item = suggestions.items[0]!;
 			this.pushUndoSnapshot();
 			this.lastAction = null;
@@ -2469,6 +2536,7 @@ export class Editor implements Component, Focusable {
 		this.autocompleteList = undefined;
 		this.autocompletePrefix = "";
 		this.autocompleteKind = undefined;
+		this.autocompleteIsEmoji = false;
 	}
 
 	protected cancelAutocomplete(): void {
@@ -2484,7 +2552,10 @@ export class Editor implements Component, Focusable {
 		const currentLine = this.state.lines[this.state.cursorLine] || "";
 		const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
 		const hasCompletionContext =
-			this.getCurrentSlashCommandContext() !== null || /(?:^|[\s])[@#][^\s]*$/.test(textBeforeCursor);
+			this.getCurrentSlashCommandContext() !== null ||
+			/(?:^|[\s])[@#][^\s]*$/.test(textBeforeCursor) ||
+			(this.emojiShortcodes &&
+				getEmojiSuggestions(this.state.lines, this.state.cursorLine, this.state.cursorCol) !== null);
 
 		if (this.autocompleteState) {
 			if (this.getText().trim().length === 0 || (this.autocompleteState === "regular" && !hasCompletionContext)) {
@@ -2501,7 +2572,7 @@ export class Editor implements Component, Focusable {
 	}
 
 	private updateAutocomplete(): void {
-		if (!this.autocompleteState || !this.autocompleteProvider) return;
+		if (!this.autocompleteState || (!this.autocompleteProvider && !this.emojiShortcodes)) return;
 		this.requestAutocomplete({ force: this.autocompleteState === "force", explicitTab: false });
 	}
 }

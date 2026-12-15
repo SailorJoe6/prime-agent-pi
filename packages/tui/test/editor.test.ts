@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { type AutocompleteProvider, CombinedAutocompleteProvider } from "../src/autocomplete.js";
 import { Editor, wordWrapLine } from "../src/components/editor.js";
+import { getKeybindings, KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "../src/keybindings.js";
 import { TUI } from "../src/tui.js";
 import { visibleWidth } from "../src/utils.js";
 import { defaultEditorTheme } from "./test-themes.js";
@@ -1163,6 +1164,310 @@ describe("Editor component", () => {
 
 			assert.strictEqual(editor.getText(), "/help");
 			assert.strictEqual(editor.isShowingAutocomplete(), false);
+		});
+	});
+
+	describe("PAPI-35 opt-in emoji completion", () => {
+		function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+			let resolve!: (value: T) => void;
+			const promise = new Promise<T>((done) => {
+				resolve = done;
+			});
+			return { promise, resolve };
+		}
+
+		// Use node --random-seed to reproduce fixture order during ordering checks.
+		function shuffled<T>(values: readonly T[]): T[] {
+			return values
+				.map((value) => ({ value, order: Math.random() }))
+				.sort((a, b) => a.order - b.order)
+				.map(({ value }) => value);
+		}
+
+		function emojiEditor(provider?: AutocompleteProvider): Editor {
+			const editor = new Editor(createTestTUI(), defaultEditorTheme, { emojiShortcodes: true });
+			if (provider) editor.setAutocompleteProvider(provider);
+			return editor;
+		}
+
+		const contextCases: [string, boolean][] = [
+			[":h", false],
+			[":he", true],
+			["Hello :he", true],
+			["(:he", true],
+			["a:he", false],
+			["é:he", false],
+			["std::he", false],
+			["a:b:he", false],
+			["10:30", false],
+			["https://example.com/:he", false],
+			[":unknown_shortcode", false],
+			["`:he", false],
+			["``:he", false],
+			["`code` :he", true],
+			["```\n:he", false],
+			["~~~\n:he", false],
+			["~~~\n```\n:he", false],
+			["```\n~~~\n:he", false],
+			["~~~\n~~~\n:he", true],
+			["``` :he", false],
+		];
+		for (const [text, opens] of shuffled(contextCases)) {
+			it(`PAPI-35 preserves context ${JSON.stringify(text)}`, async () => {
+				const editor = emojiEditor();
+				runSteps(editor, [typed(text)]);
+				await flushAutocomplete();
+				assert.strictEqual(editor.getText(), text);
+				assert.strictEqual(editor.isShowingAutocomplete(), opens);
+				if (opens) {
+					editor.handleInput(K.tab);
+					assert.strictEqual(editor.getText(), `${text.slice(0, -3)}🌿`);
+				}
+			});
+		}
+
+		for (const accept of [K.enter, K.tab]) {
+			it(`PAPI-35 explicitly accepts ${JSON.stringify(accept)} with suffix and one-step undo`, async () => {
+				const editor = emojiEditor();
+				const submissions: string[] = [];
+				editor.onSubmit = (text) => submissions.push(text);
+				editor.setText("😀 tail");
+				editor.handleInput(K.home);
+				editor.handleInput(K.right);
+				runSteps(editor, [typed(" :hear")]);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.handleInput(accept);
+				assert.strictEqual(editor.getText(), "😀 ❤️ tail");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: "😀 ❤️".length });
+				assert.deepStrictEqual(submissions, []);
+				editor.handleInput(K.undo);
+				assert.strictEqual(editor.getText(), "😀 :hear tail");
+			});
+		}
+
+		for (const delimiter of [":", " "]) {
+			it(`PAPI-35 dismisses with literal ${JSON.stringify(delimiter)}`, async () => {
+				const editor = emojiEditor();
+				runSteps(editor, [typed(":heart")]);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.handleInput(delimiter);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+				assert.strictEqual(editor.getText(), `:heart${delimiter}`);
+			});
+		}
+
+		it("PAPI-35 accepts the selected menu item rather than rewriting while typing", async () => {
+			const editor = emojiEditor();
+			runSteps(editor, [typed(":he")]);
+			await flushAutocomplete();
+			assert.strictEqual(editor.getText(), ":he");
+			editor.handleInput(K.down);
+			editor.handleInput(K.enter);
+			assert.strictEqual(editor.getText(), "❤️");
+		});
+
+		it("PAPI-35 retains slash and argument completion when enabled", async () => {
+			const editor = emojiEditor(
+				new CombinedAutocompleteProvider(
+					[
+						{
+							name: "help",
+							getArgumentCompletions: async () => [{ value: "topic", label: "topic" }],
+						},
+					],
+					process.cwd(),
+				),
+			);
+			runSteps(editor, [typed("/he")]);
+			await flushAutocomplete();
+			editor.handleInput(K.tab);
+			assert.strictEqual(editor.getText(), "/help ");
+			editor.handleInput("t");
+			await flushAutocomplete();
+			editor.handleInput(K.tab);
+			assert.strictEqual(editor.getText(), "/help topic");
+		});
+
+		for (const symbol of ["@", "#"]) {
+			it(`PAPI-35 retains ${symbol} extension completion when enabled`, async (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				const editor = emojiEditor({
+					getSuggestions: async (lines, row, col) => ({
+						items: [{ value: `${symbol}complete`, label: "complete" }],
+						prefix: lines[row].slice(0, col),
+					}),
+					applyCompletion,
+				});
+				runSteps(editor, [typed(`${symbol}co`)]);
+				t.mock.timers.tick(20);
+				await flushAutocomplete();
+				editor.handleInput(K.tab);
+				assert.strictEqual(editor.getText(), `${symbol}complete`);
+			});
+		}
+
+		it("PAPI-35 retains the single forced-file fast path when enabled", async () => {
+			const editor = emojiEditor({
+				getSuggestions: async (_lines, _row, _col, options) =>
+					options.force ? { items: [{ value: "src/", label: "src/" }], prefix: "sr", kind: "file" } : null,
+				applyCompletion,
+			});
+			runSteps(editor, [typed("sr")]);
+			editor.handleInput(K.tab);
+			await flushAutocomplete();
+			assert.strictEqual(editor.getText(), "src/");
+			assert.strictEqual(editor.isShowingAutocomplete(), false);
+		});
+
+		it("PAPI-35 keeps reusable editors disabled by default and supports live disable", async () => {
+			const disabled = newEditor();
+			runSteps(disabled, [typed(":hear")]);
+			await flushAutocomplete();
+			assert.strictEqual(disabled.isShowingAutocomplete(), false);
+			assert.strictEqual(disabled.getText(), ":hear");
+			const enabled = emojiEditor();
+			runSteps(enabled, [typed(":hear")]);
+			await flushAutocomplete();
+			assert.strictEqual(enabled.isShowingAutocomplete(), true);
+			enabled.setEmojiShortcodes(false);
+			enabled.handleInput(":");
+			await flushAutocomplete();
+			assert.strictEqual(enabled.isShowingAutocomplete(), false);
+			assert.strictEqual(enabled.getText(), ":hear:");
+			runSteps(enabled, [typed(" :hear")]);
+			await flushAutocomplete();
+			assert.strictEqual(enabled.isShowingAutocomplete(), false);
+			assert.strictEqual(enabled.getText(), ":hear: :hear");
+			enabled.setEmojiShortcodes(true);
+			enabled.handleInput(K.tab);
+			await flushAutocomplete();
+			enabled.handleInput(K.enter);
+			assert.strictEqual(enabled.getText(), ":hear: ❤️");
+		});
+
+		it("PAPI-35 re-finds the token on accept and never submits a stale menu", async () => {
+			const editor = emojiEditor();
+			const submissions: string[] = [];
+			editor.onSubmit = (text) => submissions.push(text);
+			runSteps(editor, [typed("hello :hear")]);
+			await flushAutocomplete();
+			assert.strictEqual(editor.isShowingAutocomplete(), true);
+			editor.handleInput(K.home);
+			editor.handleInput(K.enter);
+			assert.strictEqual(editor.getText(), "hello :hear");
+			assert.deepStrictEqual(submissions, []);
+		});
+
+		it("PAPI-35 shows a unique forced suggestion without auto-accepting", async () => {
+			const editor = emojiEditor(new CombinedAutocompleteProvider([], process.cwd()));
+			editor.setText(":heart_on_fire");
+			editor.handleInput(K.tab);
+			await flushAutocomplete();
+			assert.strictEqual(editor.getText(), ":heart_on_fire");
+			assert.strictEqual(editor.isShowingAutocomplete(), true);
+			editor.handleInput(K.tab);
+			assert.strictEqual(editor.getText(), "❤️‍🔥");
+		});
+
+		it("PAPI-35 keeps extension suggestions authoritative and falls back only when empty", async () => {
+			const editor = emojiEditor({
+				getSuggestions: async () => ({ items: [{ value: "extension", label: "extension" }], prefix: ":hear" }),
+				applyCompletion,
+			});
+			runSteps(editor, [typed(":hear")]);
+			await flushAutocomplete();
+			editor.handleInput(K.tab);
+			assert.strictEqual(editor.getText(), "extension");
+			editor.setAutocompleteProvider({ getSuggestions: async () => ({ items: [], prefix: "" }), applyCompletion });
+			editor.setText("");
+			runSteps(editor, [typed(":hear")]);
+			await flushAutocomplete();
+			editor.handleInput(K.enter);
+			assert.strictEqual(editor.getText(), "❤️");
+		});
+
+		for (const action of shuffled(["colon", "space", "disable"] as const)) {
+			it(`PAPI-35 cannot reopen a pending emoji request after ${action}`, async () => {
+				const started = deferred<void>();
+				const response = deferred<null>();
+				const editor = emojiEditor({
+					getSuggestions: () => {
+						started.resolve();
+						return response.promise;
+					},
+					applyCompletion,
+				});
+				runSteps(editor, [typed(":hear")]);
+				await started.promise;
+				if (action === "disable") editor.setEmojiShortcodes(false);
+				else editor.handleInput(action === "colon" ? ":" : " ");
+				response.resolve(null);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+				assert.strictEqual(editor.getText(), `:hear${action === "colon" ? ":" : action === "space" ? " " : ""}`);
+			});
+		}
+
+		it("PAPI-35 preserves pending extension results when emoji completion is disabled", async () => {
+			const started = deferred<void>();
+			const response = deferred<{ items: { value: string; label: string }[]; prefix: string }>();
+			const editor = emojiEditor({
+				getSuggestions: () => {
+					started.resolve();
+					return response.promise;
+				},
+				applyCompletion,
+			});
+			runSteps(editor, [typed(":hear")]);
+			await started.promise;
+			editor.setEmojiShortcodes(false);
+			response.resolve({ items: [{ value: "extension", label: "extension" }], prefix: ":hear" });
+			await flushAutocomplete();
+			assert.strictEqual(editor.isShowingAutocomplete(), true);
+			editor.handleInput(K.tab);
+			assert.strictEqual(editor.getText(), "extension");
+		});
+
+		it("PAPI-35 honors remapped accept and cancel keys", async () => {
+			const previous = getKeybindings();
+			setKeybindings(
+				new KeybindingsManager(TUI_KEYBINDINGS, {
+					"tui.input.tab": "ctrl+t",
+					"tui.select.confirm": "ctrl+g",
+					"tui.select.cancel": "ctrl+x",
+				}),
+			);
+			try {
+				for (const accept of ["\x14", "\x07"]) {
+					const editor = emojiEditor();
+					runSteps(editor, [typed(":hear")]);
+					await flushAutocomplete();
+					editor.handleInput(accept);
+					assert.strictEqual(editor.getText(), "❤️");
+				}
+				const editor = emojiEditor();
+				runSteps(editor, [typed(":hear")]);
+				await flushAutocomplete();
+				editor.handleInput("\x18");
+				assert.strictEqual(editor.getText(), ":hear");
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+			} finally {
+				setKeybindings(previous);
+			}
+		});
+
+		it("PAPI-35 preserves literal bracketed paste and submission", async () => {
+			const editor = emojiEditor();
+			const submissions: string[] = [];
+			editor.onSubmit = (text) => submissions.push(text);
+			editor.handleInput("\x1b[200~:heart: :hear\x1b[201~");
+			await flushAutocomplete();
+			assert.strictEqual(editor.isShowingAutocomplete(), false);
+			editor.handleInput(K.enter);
+			assert.deepStrictEqual(submissions, [":heart: :hear"]);
 		});
 	});
 

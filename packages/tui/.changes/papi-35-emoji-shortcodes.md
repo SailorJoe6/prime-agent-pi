@@ -1,0 +1,1 @@
+- Added opt-in emoji shortcode completion to the reusable TUI editor with explicit acceptance and configurable controls.
