@@ -4,7 +4,7 @@ title: Complete emoji shortcodes in editor prose
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-15T23:20:00Z'
+updated_date: '2026-12-15T23:39:00Z'
 labels: []
 milestone: m-4
 dependencies: []
@@ -71,4 +71,20 @@ Evidence is retained in this Episode's ignored .prime-claw/papi-35-control/: che
 Independent-review disposition: the owner accepts two provider-interface defects for a LATER canonical in-scope revision, not as repaired or as an accepted candidate: (1) explicit Tab on shortcode-like setText/history content must retain existing force/shouldTriggerFileCompletion semantics before emoji fallback; (2) live disable while old emoji UI is visible must preserve a newer pending extension lookup. Both remain unresolved in this checkpoint. This note grants no new execute, repair, test run or implementation slice.
 
 Remaining implementation also includes prompt Settings/SettingsManager persistence, default-on effective prompt setting, settings selector and custom/default-editor reload wiring. Task remains In Progress with all four ACs unchecked (0/4). No plan/spec/AC/final-summary/status/reference/documentation changes, version/package changes, new CI, release, activation, main merge or cleanup are part of this checkpoint. Only this Implementation Notes append and the CLI-generated timestamp are authorized here.
+
+CANONICAL REPAIR SLICE — implementation report for independent owner review, not an accepted candidate or task completion.
+
+Published code: 482b9eb9b6bbada8bcf9ec04c61db7fdc523e23f, parent bf80c98ed3f9ea5f431a22f737b801ed1ee06b90, isolated branch JLanders/prime-agent-papi-35-episode-98aa7834. One normal non-force code push exited 0, creating the direct Episode branch and upstream. Direct remote ref matched the exact head; GitHub raw exact-commit reads of all four changed paths returned HTTP 200 and matched local bytes. The earlier local bf80 slice is now included in that published branch history, not retroactively accepted.
+
+Repaired the two owner-disposed provider defects: explicit configured Tab on shortcode-like setText/history/programmatic content now follows the installed provider's existing force/shouldTriggerFileCompletion path before fallback; emoji remains excluded from single forced-item auto-apply. Live disable clears an older visible emoji menu without aborting a newer authoritative extension lookup; current disabled state suppresses emoji fallback. Public provider signatures/item/result shapes and configurable controls remain unchanged. Changed editor.ts, existing editor.test.ts, docs/emoji-shortcodes.md and the existing TUI fragment only.
+
+Observable regressions: force-only provider collision on :hear through setText, history and insertTextAtCursor, with remapped Tab, allowed/vetoed provider trigger, final text/menu/non-submission and undo checks. Replaced the earlier no-visible-menu pending-extension case with visible :he emoji menu -> edit :hea -> deferred provider-start signal -> disable -> delayed extension result retained and explicitly accepted; its empty-result counterpart proves disabled fallback stays suppressed. No sleeps, polling, live/paid providers or new actors.
+
+Validation: both pre-repair baseline runs exited 1 (all six force/veto cases failed; delayed extension-result case failed). Four subsequent production negative controls each exited 1: restored old Tab routing, restored cancel-on-disable, removed disabled-fallback guard, removed forced-emoji exclusion. Every control has explicit equal before/after source SHA-256 restoration evidence and unchanged-test verification in repair-negative-results.json and the native session journal. The fourth control's REPL orchestration emitted an unawaited-coroutine warning; explicit restoration then ran and the source/test checks passed. This is not a project-test pass or hidden failure. All negative outputs remain retained.
+
+Full existing editor file: 212/212 passed under node --random-seed=355 and 356 --test --import tsx test/editor.test.ts from packages/tui. Full npm run check exited 0, with Biome formatting one test file; full output retained. Post-format direct editor runs under seeds 357 and 358 also passed 212/212. These seeds shuffle only the existing context/pending-action TABLES, not all tests or the new fixture tables; no seed failures or retries occurred. Standalone npm run check:test-policy exited 0. Four negative controls restored source SHA-256 f255ff902de5a6e957db8b09fb0b887e69987919dc585030ef8775140b5306a8; final formatted editor test SHA-256 b3bdcaff0bd8f5ba4b478f1b9f42eb26294c0b6e5001536f8081d9f1a2b702af. Prior historical failures and the tenth-control restoration limit above remain unchanged.
+
+Evidence: .prime-claw/papi-35-control/repair-checkpoint.json, repair-negative-results.json, repair-negative-*.log, repair-focused.log, repair-editor-seed355.log through repair-editor-seed358.log, repair-check.log and repair-test-policy.log. Own frozen dependencies/environment only. Measured checkout including own dependencies/cache/tmp/nested store/control was 620664 KiB, control 724 KiB, host free 75966768 KiB before native authoring; existing caps and the full reserve remain satisfied. Older charges, reservations, seals, history and resources were not credited, reset or cleaned.
+
+Remaining ordinary task work includes prompt Settings/SettingsManager persistence, effective default-on prompt setting, settings selector and custom/default-editor reload wiring. Task remains In Progress, all four ACs unchecked (0/4). Stop after this repaired/published slice for independent owner review. No version/package/build/new CI/release/activation/main merge/tag/restart/cleanup or accepted-candidate/Done/full-parity claim. This short native grant appends Notes and CLI timestamp only; it grants no next slice.
 <!-- SECTION:NOTES:END -->
