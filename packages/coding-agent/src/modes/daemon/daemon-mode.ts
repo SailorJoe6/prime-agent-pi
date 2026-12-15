@@ -439,6 +439,7 @@ export class AgentDaemon {
 	private readonly mutationDrain = new MutationDrainLatch();
 	private updateRestart?: {
 		id: symbol;
+		preserveQueuedSuspension: boolean;
 		owner?: DaemonSocketClient;
 		abort: AbortController;
 		deadline?: ReturnType<typeof setTimeout>;
@@ -4123,7 +4124,10 @@ export class AgentDaemon {
 				}
 				case "worker_prepare_update": {
 					this.fencePeerTransports("update");
-					const transaction = this.beginUpdateRestartTransaction(client);
+					const transaction = this.beginUpdateRestartTransaction(
+						client,
+						command.preserveQueuedSuspension === true,
+					);
 					const manifest = await this.runUpdateRestartPreparation(transaction);
 					this.writeWorkerSuccess(client, command, manifest);
 					return;
@@ -5532,7 +5536,11 @@ export class AgentDaemon {
 				this.log(
 					`prepare_update_restart command received over socket; ${this.sessions.size} active session(s) will be closed`,
 				);
-				return success(command.id, "prepare_update_restart", await this.prepareUpdateRestart());
+				return success(
+					command.id,
+					"prepare_update_restart",
+					await this.prepareUpdateRestart(command.preserveQueuedSuspension === true),
+				);
 
 			case "retry_worker":
 				throw new Error("Worker retry is only available through the daemon supervisor");
@@ -6726,7 +6734,8 @@ export class AgentDaemon {
 			actions: session.getSessionActionRecoverySnapshot(),
 			nextTurn: [...session.getPendingNextTurnMessageSnapshots()],
 		};
-		const hasQueuedMessages = queue.actions.actions.length > 0 || queue.nextTurn.length > 0;
+		const hasQueuedMessages =
+			queue.actions.formatVersion === 2 || queue.actions.actions.length > 0 || queue.nextTurn.length > 0;
 		const wasStreaming = session.isStreaming;
 		const wasCompacting = session.isCompacting;
 		const wasBashRunning = session.isBashRunning;
@@ -6734,13 +6743,14 @@ export class AgentDaemon {
 		const wasRetrying = session.isRetrying;
 		const hadAcceptedPromptInFlight = session.hasAcceptedPromptInFlight;
 		const shouldResume =
-			wasStreaming ||
-			wasCompacting ||
-			wasBashRunning ||
-			hadRunningRlmChildren ||
-			wasRetrying ||
-			hadAcceptedPromptInFlight ||
-			queue.actions.actions.length > 0;
+			queue.actions.formatVersion !== 2 &&
+			(wasStreaming ||
+				wasCompacting ||
+				wasBashRunning ||
+				hadRunningRlmChildren ||
+				wasRetrying ||
+				hadAcceptedPromptInFlight ||
+				queue.actions.actions.length > 0);
 		const sessionFile =
 			session.sessionFile ??
 			(hasQueuedMessages || shouldResume
@@ -6821,10 +6831,14 @@ export class AgentDaemon {
 		}
 	}
 
-	private beginUpdateRestartTransaction(owner?: DaemonSocketClient): NonNullable<AgentDaemon["updateRestart"]> {
+	private beginUpdateRestartTransaction(
+		owner?: DaemonSocketClient,
+		preserveQueuedSuspension = false,
+	): NonNullable<AgentDaemon["updateRestart"]> {
 		if (this.updateRestart) throw new Error("Daemon is already preparing an update restart");
 		const transaction: NonNullable<AgentDaemon["updateRestart"]> = {
 			id: Symbol("update-restart"),
+			preserveQueuedSuspension,
 			...(owner ? { owner } : {}),
 			abort: new AbortController(),
 			phase: "preparing",
@@ -6889,6 +6903,12 @@ export class AgentDaemon {
 					);
 				});
 			this.assertUpdateRestartNotCancelled(transaction);
+			if (
+				!transaction.preserveQueuedSuspension &&
+				restartSessions.some((session) => session.queue.actions.formatVersion === 2)
+			) {
+				throw new Error("User-suspended queues require negotiated queue recovery");
+			}
 			const includedActiveSessionIds = new Set(restartSessions.map((session) => session.activeSessionId));
 			const discardedActiveSessionIds = states
 				.filter(
@@ -6958,8 +6978,8 @@ export class AgentDaemon {
 		}
 	}
 
-	private async prepareUpdateRestart(): Promise<DaemonUpdateRestartManifest> {
-		const transaction = this.beginUpdateRestartTransaction();
+	private async prepareUpdateRestart(preserveQueuedSuspension = false): Promise<DaemonUpdateRestartManifest> {
+		const transaction = this.beginUpdateRestartTransaction(undefined, preserveQueuedSuspension);
 		try {
 			const manifest = await this.runUpdateRestartPreparation(transaction);
 			if (transaction.deadline) clearTimeout(transaction.deadline);

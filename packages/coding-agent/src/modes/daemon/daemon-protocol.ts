@@ -87,8 +87,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 44 honors explicit send delivery modes behind a negotiated capability.
 // Revision 45 adds optional user-row start cursors on canonical main.
 // Revision 46 adds capability-gated pending-next-turn state metadata.
-export const DAEMON_SCHEMA_REVISION = 46;
-// Startup fingerprint is unchanged: revisions 35 through 46 are optional.
+// Revision 47 adds opt-in user-suspended queue recovery.
+export const DAEMON_SCHEMA_REVISION = 47;
+// Startup fingerprint is unchanged: revisions 35 through 47 are optional.
 export const DAEMON_SCHEMA_ID = "protocol-7-schema-34-bf6c13307bb5";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
@@ -158,7 +159,8 @@ export type DaemonServerCapability =
 	| "persistent_shell_stop"
 	| "persistent_shell_catalog"
 	| "persistent_shell_coverage"
-	| "pending_next_turn_state";
+	| "pending_next_turn_state"
+	| "queued_action_suspension";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 
@@ -219,6 +221,7 @@ export const DAEMON_DEFAULT_SERVER_CAPABILITIES: readonly DaemonServerCapability
 	"roster_child_progress_notes",
 	"saved_deleted_child_cost",
 	"pending_next_turn_state",
+	"queued_action_suspension",
 ];
 
 /** Single-use short-lived credential for one direct TUI connection to one worker process incarnation. */
@@ -785,7 +788,7 @@ export type DaemonCommand =
 			response: DaemonExtensionUIResponse;
 	  }
 	| { id?: string; type: "ack_result"; commandId: string }
-	| { id?: string; type: "prepare_update_restart" }
+	| { id?: string; type: "prepare_update_restart"; preserveQueuedSuspension?: true }
 	| { id?: string; type: "retry_worker"; activeSessionId: string }
 	| { id?: string; type: "restart" }
 	| { id?: string; type: "shutdown"; force?: boolean };
@@ -1131,6 +1134,12 @@ export const FACTORY_RECENT_RUNS_COMMAND = {
 
 export function getDaemonCommandCompatibilities(command: DaemonCommand): readonly DaemonCommandCompatibility[] {
 	const requirements: DaemonCommandCompatibility[] = [];
+	if (
+		(command.type === "prepare_update_restart" && command.preserveQueuedSuspension === true) ||
+		(command.type === "restore_actions" && command.snapshot?.formatVersion === 2)
+	) {
+		requirements.push(DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionActionRecovery.userQueueSuspended"]);
+	}
 	if (command.type === "send_message" && command.deliveryMode === "follow_up") {
 		requirements.push({ minProtocol: 7, minSchemaRevision: 44, capability: "send_follow_up" });
 	}
@@ -1382,6 +1391,11 @@ export type DaemonOutbound =
 
 // The enclosing events and responses are unchanged; only reliance on optional fields is gated.
 export const DAEMON_MESSAGE_FIELD_COMPATIBILITY = {
+	"sessionActionRecovery.userQueueSuspended": {
+		minProtocol: 7,
+		minSchemaRevision: 47,
+		capability: "queued_action_suspension",
+	},
 	"connectionState.pendingNextTurnMessageCount": {
 		minProtocol: 7,
 		minSchemaRevision: 46,

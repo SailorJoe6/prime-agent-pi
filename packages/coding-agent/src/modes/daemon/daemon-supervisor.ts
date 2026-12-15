@@ -2786,7 +2786,7 @@ export class DaemonSupervisor {
 				return success(command.id, "shutdown");
 			}
 			case "prepare_update_restart": {
-				const manifest = await this.prepareUpdateRestart();
+				const manifest = await this.prepareUpdateRestart(command.preserveQueuedSuspension === true);
 				return success(command.id, "prepare_update_restart", manifest);
 			}
 			case "agent_messages_status": {
@@ -6936,7 +6936,7 @@ export class DaemonSupervisor {
 		if (retryError) throw retryError;
 	}
 
-	private async prepareUpdateRestart(): Promise<DaemonUpdateRestartManifest> {
+	private async prepareUpdateRestart(preserveQueuedSuspension = false): Promise<DaemonUpdateRestartManifest> {
 		if (this.updateRestartPhase !== undefined) throw new Error("Daemon is already preparing an update restart");
 		this.updateRestartPhase = "draining";
 		try {
@@ -6945,7 +6945,7 @@ export class DaemonSupervisor {
 			await this.mutationDrain.waitForDrain(1, abort, "Timed out draining daemon mutations for update restart");
 			this.updateRestartPhase = "fencing";
 			await this.mutationDrain.waitForDrain(1, abort, "Timed out draining daemon mutations for update restart");
-			const manifest = await this.prepareUpdateRestartFenced(deadline);
+			const manifest = await this.prepareUpdateRestartFenced(deadline, preserveQueuedSuspension);
 			this.updateRestartPhase = "prepared";
 			return manifest;
 		} catch (error) {
@@ -6955,7 +6955,10 @@ export class DaemonSupervisor {
 		}
 	}
 
-	private async prepareUpdateRestartFenced(deadline: number): Promise<DaemonUpdateRestartManifest> {
+	private async prepareUpdateRestartFenced(
+		deadline: number,
+		preserveQueuedSuspension = false,
+	): Promise<DaemonUpdateRestartManifest> {
 		const residents = [...this.workers.values()];
 		const unavailable = residents.find(
 			(worker) =>
@@ -6968,12 +6971,28 @@ export class DaemonSupervisor {
 			);
 		}
 		const workers = residents as Array<ResidentWorker & { client: DaemonWorkerClient }>;
+		if (
+			preserveQueuedSuspension &&
+			workers.some(
+				(worker) =>
+					!worker.client.hello ||
+					!meetsDaemonCommandCompatibility(
+						worker.client.hello,
+						DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionActionRecovery.userQueueSuspended"],
+					),
+			)
+		) {
+			throw new Error("Worker does not support negotiated user-suspended queue recovery");
+		}
 		const acknowledged: ResidentWorker[] = [];
 		const preparationResults = await Promise.allSettled(
 			workers.map(async (worker) => {
 				const client = worker.client;
 				const response = await client.requestWorker(
-					{ type: "worker_prepare_update" },
+					{
+						type: "worker_prepare_update",
+						...(preserveQueuedSuspension ? { preserveQueuedSuspension: true } : {}),
+					},
 					Math.max(1, Math.min(UPDATE_RESTART_WORKER_REQUEST_TIMEOUT_MS, deadline - Date.now())),
 				);
 				if (!response.success) throw new Error(response.error);

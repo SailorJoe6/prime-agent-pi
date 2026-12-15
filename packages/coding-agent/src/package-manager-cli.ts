@@ -47,7 +47,10 @@ import {
 	VERSION,
 } from "./config.js";
 import type { SessionActionRecoverySnapshot } from "./core/agent-session.js";
-import { SESSION_ACTION_RECOVERY_FORMAT_VERSION } from "./core/agent-session.js";
+import {
+	SESSION_ACTION_RECOVERY_FORMAT_VERSION,
+	SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION,
+} from "./core/agent-session.js";
 import type { AgentSessionRuntimeMetadata } from "./core/agent-session-runtime.js";
 import { type CustomMessage, isSessionSlashCommand } from "./core/messages.js";
 import { DefaultPackageManager } from "./core/package-manager.js";
@@ -759,18 +762,33 @@ function isSessionActionRecoveryAction(value: unknown): value is SessionActionRe
 	);
 }
 
+class SuspendedQueueRecoveryError extends Error {}
+
 function parseSessionActionRecoverySnapshot(value: unknown): SessionActionRecoverySnapshot {
 	if (!isRecord(value)) throw new Error("Daemon update restart response contains invalid session actions");
-	if (value.formatVersion !== SESSION_ACTION_RECOVERY_FORMAT_VERSION) {
+	if (
+		value.formatVersion !== SESSION_ACTION_RECOVERY_FORMAT_VERSION &&
+		value.formatVersion !== SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION
+	) {
 		throw new Error(`Unsupported session action recovery format version: ${String(value.formatVersion)}`);
 	}
 	if (!Array.isArray(value.actions) || !value.actions.every(isSessionActionRecoveryAction)) {
-		throw new Error("Daemon update restart response is missing session actions");
+		const message = "Daemon update restart response is missing session actions";
+		throw value.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION
+			? new SuspendedQueueRecoveryError(message)
+			: new Error(message);
 	}
-	return {
-		formatVersion: SESSION_ACTION_RECOVERY_FORMAT_VERSION,
-		actions: value.actions,
-	};
+	if (value.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION) {
+		if (value.userQueueSuspended !== true)
+			throw new SuspendedQueueRecoveryError("Invalid session action recovery suspension");
+		return {
+			formatVersion: SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION,
+			userQueueSuspended: true,
+			actions: value.actions,
+		};
+	}
+	if (value.userQueueSuspended !== undefined) throw new Error("Invalid session action recovery suspension");
+	return { formatVersion: SESSION_ACTION_RECOVERY_FORMAT_VERSION, actions: value.actions };
 }
 
 function parseDaemonUpdateRestartRuntimeMetadata(value: unknown): AgentSessionRuntimeMetadata | undefined {
@@ -823,6 +841,11 @@ function parseDaemonUpdateRestartSession(value: unknown): DaemonUpdateRestartSes
 	}
 	const clientEnv = readOptionalStringRecord(value.clientEnv, "clientEnv");
 	const runtimeMetadata = parseDaemonUpdateRestartRuntimeMetadata(value.runtimeMetadata);
+	const actions = parseSessionActionRecoverySnapshot(queue.actions);
+	const shouldResume = readBoolean(value.shouldResume, "shouldResume");
+	if (actions.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION && shouldResume) {
+		throw new SuspendedQueueRecoveryError("User-suspended queue cannot automatically resume");
+	}
 	return {
 		activeSessionId: readString(value.activeSessionId, "activeSessionId"),
 		sessionId: readString(value.sessionId, "sessionId"),
@@ -832,10 +855,10 @@ function parseDaemonUpdateRestartSession(value: unknown): DaemonUpdateRestartSes
 		...(runtimeMetadata ? { runtimeMetadata } : {}),
 		...(clientEnv ? { clientEnv } : {}),
 		queue: {
-			actions: parseSessionActionRecoverySnapshot(queue.actions),
+			actions,
 			nextTurn: readCustomMessages(queue.nextTurn, "queue.nextTurn"),
 		},
-		shouldResume: readBoolean(value.shouldResume, "shouldResume"),
+		shouldResume,
 		wasStreaming: readBoolean(value.wasStreaming, "wasStreaming"),
 		wasCompacting: readBoolean(value.wasCompacting, "wasCompacting"),
 		wasBashRunning: readBoolean(value.wasBashRunning, "wasBashRunning"),
@@ -906,7 +929,8 @@ function tryReadPreparedDaemonUpdateRestartManifest(
 ): DaemonUpdateRestartManifest | undefined {
 	try {
 		return readPreparedDaemonUpdateRestartManifest(socketPath, agentDir);
-	} catch {
+	} catch (error) {
+		if (error instanceof SuspendedQueueRecoveryError) throw error;
 		clearPreparedDaemonUpdateRestartManifest(socketPath, agentDir);
 		return undefined;
 	}
@@ -979,7 +1003,15 @@ async function prepareConnectedDaemonUpdateRestart(
 		}
 		clearPreparedDaemonUpdateRestartManifest(socketPath, agentDir);
 		startedAt = Date.now();
-		const response = await client.request({ type: "prepare_update_restart" }, 120000);
+		const response = await client.request(
+			{
+				type: "prepare_update_restart",
+				...(hello?.serverCapabilities?.includes("queued_action_suspension") === true
+					? { preserveQueuedSuspension: true }
+					: {}),
+			},
+			120000,
+		);
 		if (!response.success) {
 			throw new Error(response.error);
 		}
@@ -1087,6 +1119,12 @@ async function restoreDaemonUpdateRestartSession(
 	restoredActiveSessionIds: Map<string, string>,
 	restartOriginActiveSessionId?: string,
 ): Promise<RestoreDaemonUpdateRestartSessionResult> {
+	if (session.queue.actions.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION) {
+		const hello = client.hello ?? (await client.waitForHello());
+		if (!hello.serverCapabilities?.includes("queued_action_suspension") || (hello.schemaRevision ?? 0) < 47) {
+			throw new Error("Replacement daemon does not support user-suspended queue recovery");
+		}
+	}
 	const runtimeMetadata = remapDaemonUpdateRestartRuntimeMetadata(session, restoredActiveSessionIds);
 	const createResponse = await client.request(
 		{
@@ -1133,6 +1171,17 @@ async function restoreDaemonUpdateRestartSession(
 				),
 			);
 		}
+	}
+	if (session.queue.actions.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION) {
+		const response = await client.request(
+			{ type: "restore_actions", activeSessionId, snapshot: session.queue.actions },
+			30000,
+		);
+		if (!response.success) return { restored: false, resumed: false, failureMessage: response.error };
+		if (!(await restoreNextTurnMessages(client, activeSessionId, session.sessionFile, session.queue.nextTurn))) {
+			return { restored: false, resumed: false, failureMessage: "Could not restore pending context" };
+		}
+		return { restored: true, resumed: false };
 	}
 	await restoreNextTurnMessages(client, activeSessionId, session.sessionFile, session.queue.nextTurn);
 	if (!session.shouldResume) return { restored: true, resumed: false };
@@ -1377,7 +1426,11 @@ export async function runDaemonUpdateRestartCoordinator(options: {
 				);
 			} catch (error: unknown) {
 				const daemonLacksPrepareCommand = isUnknownDaemonCommandError(error, "prepare_update_restart");
-				if (daemonProbeMayHaveBusySessions(daemonProbe) || !daemonLacksPrepareCommand) {
+				if (
+					hello.serverCapabilities?.includes("queued_action_suspension") ||
+					daemonProbeMayHaveBusySessions(daemonProbe) ||
+					!daemonLacksPrepareCommand
+				) {
 					throw new Error(
 						`Could not prepare daemon sessions for automatic resume; the previous daemon is still running (${formatUnknownError(error)})`,
 					);
@@ -1407,7 +1460,12 @@ export async function runDaemonUpdateRestartCoordinator(options: {
 								reportRestoreProgress,
 							);
 							const { failures: restoreFailures, ...counts } = restoreResult;
-							clearPreparedDaemonUpdateRestartManifest(options.socketPath, options.agentDir);
+							if (
+								restoreResult.failed === 0 ||
+								!manifest.sessions.some((session) => session.queue.actions.formatVersion === 2)
+							) {
+								clearPreparedDaemonUpdateRestartManifest(options.socketPath, options.agentDir);
+							}
 							statusWriter.update({
 								counts,
 								...(restoreFailures.length > 0 ? { failures: restoreFailures } : {}),
@@ -1460,6 +1518,12 @@ export async function runDaemonUpdateRestartCoordinator(options: {
 				failed: restoreResult.failed,
 			};
 			failures = restoreResult.failures;
+			if (
+				restoreResult.failed > 0 &&
+				manifest.sessions.some((session) => session.queue.actions.formatVersion === 2)
+			) {
+				throw new Error(`Could not restore ${restoreResult.failed} daemon session(s); checkpoint retained`);
+			}
 			clearPreparedDaemonUpdateRestartManifest(options.socketPath, options.agentDir);
 		}
 		statusWriter.update({

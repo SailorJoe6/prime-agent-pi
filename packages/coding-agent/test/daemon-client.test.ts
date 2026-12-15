@@ -14,6 +14,7 @@ import {
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	DAEMON_PROTOCOL_VERSION,
 	DAEMON_SCHEMA_REVISION,
+	type DaemonCommand,
 	type DaemonOutbound,
 } from "../src/modes/daemon/daemon-protocol.js";
 import { DaemonRoutedClient } from "../src/modes/daemon/daemon-routed-client.js";
@@ -127,6 +128,80 @@ function emitHello(
 }
 
 describe("DaemonClient", () => {
+	it.each([false, true])(
+		"PAPI-192 gates queue preservation without gating legacy prepare (capability=%s)",
+		async (capable) => {
+			const client = new DaemonClient("/offline/p192.sock");
+			try {
+				const connected = client.connect();
+				const socket = netMock.sockets.at(-1)!;
+				socket.emit("connect");
+				emitHello(
+					socket,
+					DAEMON_PROTOCOL_VERSION,
+					capable ? ["queued_action_suspension"] : [],
+					DAEMON_SCHEMA_REVISION,
+				);
+				await connected;
+				const commands: DaemonCommand[] = [
+					{ type: "prepare_update_restart", preserveQueuedSuspension: true },
+					{
+						type: "restore_actions",
+						activeSessionId: "held",
+						snapshot: { formatVersion: 2, userQueueSuspended: true, actions: [] },
+					},
+				];
+				for (const command of commands) {
+					if (!capable) {
+						const acknowledgeUnexpectedWrite = (chunk: unknown) => {
+							const sent = JSON.parse(String(chunk));
+							socket.emit(
+								"data",
+								`${JSON.stringify({ id: sent.id, type: "response", command: command.type, success: true })}\n`,
+							);
+						};
+						socket.on("write", acknowledgeUnexpectedWrite);
+						try {
+							await expect(client.request(command)).rejects.toThrow("queued_action_suspension");
+							expect(socket.writes).toEqual([]);
+						} finally {
+							socket.off("write", acknowledgeUnexpectedWrite);
+						}
+					} else {
+						const response = client.request(command);
+						void response.catch(() => {});
+						const sent = JSON.parse(socket.writes.at(-1)!);
+						expect(sent.id).toEqual(expect.any(String));
+						expect(sent.command).toEqual({ ...command, id: sent.id });
+						socket.emit(
+							"data",
+							`${JSON.stringify({ id: sent.id, type: "response", command: command.type, success: true })}\n`,
+						);
+						await expect(response).resolves.toMatchObject({ id: sent.id, command: command.type, success: true });
+					}
+				}
+				const writesBeforeLegacy = socket.writes.length;
+				const response = client.request({ type: "prepare_update_restart" });
+				void response.catch(() => {});
+				expect(socket.writes).toHaveLength(writesBeforeLegacy + 1);
+				const sent = JSON.parse(socket.writes.at(-1)!);
+				expect(sent.id).toEqual(expect.any(String));
+				expect(sent.command).toEqual({ type: "prepare_update_restart", id: sent.id });
+				socket.emit(
+					"data",
+					`${JSON.stringify({ id: sent.id, type: "response", command: "prepare_update_restart", success: true })}\n`,
+				);
+				await expect(response).resolves.toMatchObject({
+					id: sent.id,
+					command: "prepare_update_restart",
+					success: true,
+				});
+			} finally {
+				client.close();
+			}
+		},
+	);
+
 	it("PAPI-319 waits for a delayed split greeting before writing a request", async () => {
 		vi.useFakeTimers();
 		const client = new DaemonClient("/offline/p319.sock");

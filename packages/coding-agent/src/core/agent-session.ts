@@ -794,6 +794,7 @@ interface RestoredPromptInput {
 }
 
 export const SESSION_ACTION_RECOVERY_FORMAT_VERSION = 1;
+export const SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION = 2;
 
 export interface SessionActionRecoveryRecord {
 	id: string;
@@ -842,10 +843,10 @@ export interface ForkQueuedInput {
 	cancel(): void;
 }
 
-export interface SessionActionRecoverySnapshot {
-	formatVersion: typeof SESSION_ACTION_RECOVERY_FORMAT_VERSION;
-	actions: SessionActionRecoveryAction[];
-}
+export type SessionActionRecoverySnapshot = { actions: SessionActionRecoveryAction[] } & (
+	| { formatVersion: typeof SESSION_ACTION_RECOVERY_FORMAT_VERSION; userQueueSuspended?: never }
+	| { formatVersion: typeof SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION; userQueueSuspended: true }
+);
 
 function cloneCustomMessage(message: CustomMessage): CustomMessage {
 	return {
@@ -6698,8 +6699,20 @@ export class AgentSession {
 	}
 
 	async restoreSessionActions(snapshot: SessionActionRecoverySnapshot): Promise<number> {
-		if (snapshot.formatVersion !== SESSION_ACTION_RECOVERY_FORMAT_VERSION) {
-			throw new Error(`Unsupported session action recovery format version: ${snapshot.formatVersion}`);
+		const formatVersion = snapshot.formatVersion;
+		if (
+			snapshot.formatVersion !== SESSION_ACTION_RECOVERY_FORMAT_VERSION &&
+			snapshot.formatVersion !== SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION
+		) {
+			throw new Error(`Unsupported session action recovery format version: ${formatVersion}`);
+		}
+		if (
+			(snapshot.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION &&
+				snapshot.userQueueSuspended !== true) ||
+			(snapshot.formatVersion === SESSION_ACTION_RECOVERY_FORMAT_VERSION &&
+				snapshot.userQueueSuspended !== undefined)
+		) {
+			throw new Error("Invalid session action recovery suspension");
 		}
 		const actionIds = new Set(this._actionStore.ownedActions().map((action) => action.id));
 		const actions = snapshot.actions.map((recovered): QueuedSessionAction => {
@@ -6783,6 +6796,12 @@ export class AgentSession {
 				...(recovered.suppressAutonomousContinuation ? { suppressAutonomousContinuation: true } : {}),
 			};
 		});
+		if (snapshot.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION) {
+			this._sessionInputPumpRequested = false;
+			this._sessionInputPumpEpoch++;
+			this._sessionInputPumpSuspended = true;
+			this._notifySessionInputCheckpointChange();
+		}
 		for (const action of actions) {
 			const durableTerminalNotice = this._isRlmTerminalNoticeAction(action);
 			if (durableTerminalNotice) this._durableRlmTerminalNoticeActionIds.add(action.id);
@@ -8194,7 +8213,9 @@ export class AgentSession {
 
 	getSessionActionRecoverySnapshot(): SessionActionRecoverySnapshot {
 		return {
-			formatVersion: SESSION_ACTION_RECOVERY_FORMAT_VERSION,
+			...(this._sessionInputPumpSuspended && !this._sessionInputSuspendedForUpdateRestart
+				? { formatVersion: SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION, userQueueSuspended: true as const }
+				: { formatVersion: SESSION_ACTION_RECOVERY_FORMAT_VERSION }),
 			actions: this._actionStore.snapshotActions().map((action) => ({
 				id: action.id,
 				source: action.source,

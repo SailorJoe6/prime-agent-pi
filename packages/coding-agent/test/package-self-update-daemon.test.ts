@@ -73,7 +73,7 @@ interface MockUpdateRestartSession {
 	config: Record<string, unknown>;
 	runtimeMetadata?: AgentSessionRuntimeMetadata;
 	queue: {
-		actions: { formatVersion: 1; actions: MockRecoveryAction[] };
+		actions: { formatVersion: 1 | 2; userQueueSuspended?: true; actions: MockRecoveryAction[] };
 		nextTurn: MockCustomMessage[];
 	};
 	shouldResume: boolean;
@@ -134,6 +134,8 @@ const mockState = vi.hoisted(() => ({
 	hello: { protocol: { version: 0 } } as {
 		protocol: { version: number };
 		schemaId?: string;
+		schemaRevision?: number;
+		serverCapabilities?: string[];
 		supervisorGeneration?: string;
 		supervisorOwnerToken?: string;
 		supervisorPid?: number;
@@ -330,6 +332,8 @@ vi.mock("../src/modes/daemon/daemon-client.js", async (importOriginal) => {
 					: {
 							protocol: { version: DAEMON_PROTOCOL_VERSION },
 							schemaId: DAEMON_SCHEMA_ID,
+							schemaRevision: mockState.hello.schemaRevision,
+							serverCapabilities: mockState.hello.serverCapabilities,
 							appVersion: VERSION,
 							supervisorPid: 1002,
 							supervisorGeneration: "replacement-generation",
@@ -1217,6 +1221,88 @@ describe("self-update daemon restart", () => {
 			errorSpy.mockRestore();
 			logSpy.mockRestore();
 		}
+	});
+
+	it.each([
+		{ empty: false, fails: false },
+		{ empty: true, fails: false },
+		{ empty: false, fails: true },
+	])("PAPI-192 preserves held payload and failed checkpoints (%j)", async ({ empty, fails }) => {
+		mockState.hello.schemaRevision = 47;
+		mockState.hello.serverCapabilities = ["queued_action_suspension"];
+		const manifest = createAcceptedRecoveryManifest([
+			{ role: "custom", customType: "papi192-context", content: "pending context", display: false, timestamp: 1 },
+		]);
+		const session = manifest.sessions[0]!;
+		for (const action of session.queue.actions.actions) {
+			action.payload.queueVisible = true;
+			action.payload.acceptedBeforeCompletion = false;
+		}
+		session.queue.actions = {
+			formatVersion: 2,
+			userQueueSuspended: true,
+			actions: empty ? [] : session.queue.actions.actions,
+		};
+		session.shouldResume = false;
+		session.hadAcceptedPromptInFlight = false;
+		mockState.prepareManifest = manifest;
+		mockState.restoreActionFailures = fails ? 1 : 0;
+		await performUpdateAndRunCoordinator();
+		expect(mockState.requestPayloads).toContainEqual({
+			type: "prepare_update_restart",
+			preserveQueuedSuspension: true,
+		});
+		expect(mockState.requestPayloads).toContainEqual({
+			type: "restore_actions",
+			activeSessionId: "restored-active",
+			snapshot: session.queue.actions,
+		});
+		expect(
+			mockState.requestPayloads.filter((request) => request.type === "prompt" || request.type === "resume_queue"),
+		).toEqual([]);
+		expect(
+			mockState.requestPayloads
+				.filter((request) => request.type === "restore_actions" || request.type === "restore_next_turn")
+				.map((request) => request.type),
+		).toEqual(fails ? ["restore_actions"] : ["restore_actions", "restore_next_turn"]);
+		const status = JSON.parse(readFileSync(join(agentDir, "update-restarts", "test-status.json"), "utf8"));
+		expect(status.phase).toBe(fails ? "failed" : "complete");
+		expect(status.counts).toEqual({ total: 1, restored: fails ? 0 : 1, resumed: 0, failed: fails ? 1 : 0 });
+		expect(existsSync(mockState.preparedManifestPath)).toBe(fails);
+	});
+
+	it.each([false, true])("PAPI-192 never downgrades failed opted preparation (negotiated=%s)", async (negotiated) => {
+		mockState.hello.schemaRevision = 47;
+		mockState.hello.serverCapabilities = negotiated ? ["queued_action_suspension"] : [];
+		mockState.prepareError = "Unknown daemon command: prepare_update_restart";
+		await performUpdateAndRunCoordinator();
+		expect(mockState.lastCoordinatorStatus!.phase).toBe(negotiated ? "failed" : "complete");
+		expect(mockState.calls.includes("shutdown-daemon")).toBe(!negotiated);
+		expect(mockState.requestPayloads.filter((request) => request.type === "prepare_update_restart")).toEqual([
+			{ type: "prepare_update_restart", ...(negotiated ? { preserveQueuedSuspension: true } : {}) },
+		]);
+	});
+
+	it("PAPI-192 keeps ordinary legacy prepare shape and rejects malformed held snapshots on disk", async () => {
+		await prepareDaemonUpdateRestart(mockState.socketPath, agentDir);
+		expect(mockState.requestPayloads).toContainEqual({ type: "prepare_update_restart" });
+		const manifest = createAcceptedRecoveryManifest();
+		const malformed = JSON.stringify({
+			...manifest,
+			sessions: [
+				{
+					...manifest.sessions[0],
+					queue: { ...manifest.sessions[0]!.queue, actions: { formatVersion: 2, actions: [] } },
+				},
+			],
+		});
+		writeFileSync(mockState.preparedManifestPath, malformed);
+		const previousRequestCount = mockState.requestPayloads.length;
+		await expect(prepareDaemonUpdateRestart(mockState.socketPath, agentDir)).rejects.toThrow(
+			"Invalid session action recovery suspension",
+		);
+		expect(readFileSync(mockState.preparedManifestPath, "utf8")).toBe(malformed);
+		expect(mockState.requestPayloads).toHaveLength(previousRequestCount);
 	});
 
 	it("still resumes accepted prompts when accepted context restore fails", async () => {
