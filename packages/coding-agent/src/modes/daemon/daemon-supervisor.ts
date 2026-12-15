@@ -7837,7 +7837,8 @@ export class DaemonSupervisor {
 		await this.catalog.stop();
 		for (const client of this.clients) {
 			client.detachInput();
-			client.socket.end();
+			// Flush queued output, then close without waiting for the peer's FIN.
+			client.socket.destroySoon();
 		}
 		await new Promise<void>((resolveClose) => this.server?.close(() => resolveClose()) ?? resolveClose());
 		await this.runCleanupStep("daemon socket", () => this.cleanupSocket());

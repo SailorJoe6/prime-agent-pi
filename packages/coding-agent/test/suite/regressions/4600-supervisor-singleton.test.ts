@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -10,19 +11,22 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { createConnection } from "node:net";
+import { createConnection, Socket } from "node:net";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR, getCronJobsPath } from "../../../src/config.js";
 import { getProcessStartId } from "../../../src/core/session-lease.js";
 import { DaemonAgentConnection } from "../../../src/modes/agent-connection/daemon-agent-connection.js";
 import { DaemonClient } from "../../../src/modes/daemon/daemon-client.js";
+import { createDaemonCommandEnvelope, type DaemonOutbound } from "../../../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../../../src/modes/daemon/daemon-session-list.js";
 import {
 	acquireDaemonSupervisorOwnership,
 	persistDaemonStartupFenceFromOwner,
 	waitForDaemonStartupFence,
 } from "../../../src/modes/daemon/daemon-supervisor-ownership.js";
+import { attachJsonlLineReader, serializeJsonLine } from "../../../src/modes/rpc/jsonl.js";
 import { createHarness, type Harness } from "../harness.js";
 
 type FixtureMessage =
@@ -126,9 +130,12 @@ function dispatchMessage(handle: FixtureHandle, message: FixtureMessage): void {
 function spawnFixture(
 	mode: "legacy_cleanup" | "owner" | "supervisor",
 	paths: { agentDir: string; descriptorDir: string; registryDir: string; socketPath: string },
-	options: { extraEnv?: NodeJS.ProcessEnv; generation?: string } = {},
+	options: { extraEnv?: NodeJS.ProcessEnv; generation?: string; directNode?: boolean } = {},
 ): FixtureHandle {
-	const child = spawn(process.execPath, [tsxPath, fixturePath], {
+	const args = options.directNode
+		? ["--import", pathToFileURL(resolve(tsxPath, "../loader.mjs")).href, fixturePath]
+		: [tsxPath, fixturePath];
+	const child = spawn(process.execPath, args, {
 		cwd: paths.agentDir,
 		env: {
 			...process.env,
@@ -562,6 +569,174 @@ async function stopSupervisor(handle: FixtureHandle, socketPath: string): Promis
 }
 
 describe("ENG-4600 daemon supervisor ownership", () => {
+	it("PAPI-192 exits normal supervisor shutdown without peer-initiated FIN", async () => {
+		const paths = await createPaths();
+		const supervisor = spawnFixture("supervisor", paths, { directNode: true });
+		const peer = new Socket({ allowHalfOpen: true });
+		const controller = new DaemonClient(paths.socketPath);
+		const frames: DaemonOutbound[] = [];
+		const frameListeners = new Set<() => void>();
+		const pendingFailures = new Set<(error: Error) => void>();
+		let failure: Error | undefined;
+		let eof = false;
+		let verdict = false;
+		const fail = (error: Error) => {
+			failure ??= error;
+			for (const reject of pendingFailures) reject(error);
+		};
+		const gate = async <T>(promise: Promise<T>, label: string): Promise<T> => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let rejectGate: (error: Error) => void = () => {};
+			try {
+				return await Promise.race([
+					promise,
+					new Promise<never>((_resolve, reject) => {
+						rejectGate = reject;
+						pendingFailures.add(reject);
+						// test-policy: allow wall-clock-timer -- bounds missing IPC, protocol, EOF or exit events; never signals readiness
+						timer = setTimeout(() => reject(new Error(`PAPI-192 timed out: ${label}`)), 10_000);
+						if (failure) reject(failure);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+				pendingFailures.delete(rejectGate);
+			}
+		};
+		const waitForFrame = <T extends DaemonOutbound["type"]>(type: T) =>
+			new Promise<Extract<DaemonOutbound, { type: T }>>((resolveFrame) => {
+				const check = () => {
+					const frame = frames.find((message) => message.type === type);
+					if (!frame) return;
+					frameListeners.delete(check);
+					resolveFrame(frame as Extract<DaemonOutbound, { type: T }>);
+				};
+				frameListeners.add(check);
+				check();
+			});
+		const onError = (error: Error) => fail(error);
+		const onClose = () => {
+			if (!eof && !verdict) fail(new Error("Held peer closed before readable EOF"));
+		};
+		let resolveEof: () => void = () => {};
+		const ended = new Promise<void>((resolveEnd) => {
+			resolveEof = resolveEnd;
+		});
+		const onEnd = () => {
+			eof = true;
+			resolveEof();
+		};
+		let resolveExit: (outcome: { code: number | null; signal: NodeJS.Signals | null }) => void = () => {};
+		const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveOutcome) => {
+			resolveExit = resolveOutcome;
+		});
+		const onExit = (code: number | null, signal: NodeJS.Signals | null) => resolveExit({ code, signal });
+		supervisor.child.once("error", onError);
+		supervisor.child.once("exit", onExit);
+		peer.on("error", onError);
+		peer.once("end", onEnd);
+		peer.once("close", onClose);
+		const detachReader = attachJsonlLineReader(peer, (line) => {
+			try {
+				const frame: unknown = JSON.parse(line);
+				if (!frame || typeof frame !== "object" || !("type" in frame) || typeof frame.type !== "string") {
+					throw new Error("Invalid held-peer JSONL frame");
+				}
+				frames.push(frame as DaemonOutbound);
+				for (const check of frameListeners) check();
+			} catch (error) {
+				fail(error instanceof Error ? error : new Error(String(error)));
+			}
+		});
+		try {
+			await gate(waitForType(supervisor, "booted", 10_000), "fixture booted");
+			send(supervisor, "go");
+			const ready = await gate(
+				waitForMessage(supervisor, (message) => message.type === "ready" || message.type === "failed", 10_000),
+				"fixture ready",
+			);
+			expect(ready, supervisor.diagnostics.stderr).toEqual({ type: "ready" });
+			const owners = listOwnerRecords(paths.registryDir);
+			expect(owners).toHaveLength(1);
+			const owner = owners[0];
+			if (!owner) throw new Error("Missing supervisor owner");
+			expect(owner.pid).toBe(supervisor.child.pid);
+			const helloPromise = waitForFrame("daemon_hello");
+			peer.connect(paths.socketPath);
+			const hello = await gate(helloPromise, "held-peer HELLO");
+			await gate(controller.connect(), "controller connect");
+			const controlHello = await gate(controller.waitForHello(), "controller HELLO");
+			for (const observed of [hello, controlHello]) {
+				expect(observed.supervisorPid).toBe(supervisor.child.pid);
+				expect(observed.supervisorGeneration).toBe(owner.generation);
+				expect(observed.supervisorSocketPath).toBe(owner.socketPath);
+				expect(observed.socketPath).toBe(paths.socketPath);
+			}
+			const listId = randomUUID();
+			const listedPromise = waitForFrame("response");
+			peer.write(serializeJsonLine(createDaemonCommandEnvelope({ type: "list", id: listId }, listId, randomUUID())));
+			const listed = await gate(listedPromise, "held-peer readonly list");
+			expect(listed).toMatchObject({ id: listId, command: "list", success: true, data: { sessions: [] } });
+			const closing = waitForFrame("daemon_closing");
+			const shutdown = await controller.request({ type: "shutdown" }, 10_000, {
+				onResponse: (response) => {
+					const records = readFileSync(join(paths.descriptorDir, "command-journal.jsonl"), "utf8")
+						.trim()
+						.split("\n")
+						.map((line) => JSON.parse(line) as Record<string, unknown>);
+					const received = records.find(
+						(record) => record.type === "received" && record.commandId === response.id,
+					);
+					expect(received).toMatchObject({ version: 1, commandType: "shutdown", clientId: expect.any(String) });
+					if (!received) throw new Error("Missing durable shutdown receipt");
+					expect(received.key).toBe(JSON.stringify([received.clientId, response.id]));
+					expect(records).toContainEqual(expect.objectContaining({ type: "result", key: received.key, response }));
+				},
+			});
+			expect(shutdown).toMatchObject({ command: "shutdown", success: true });
+			controller.close();
+			expect(await gate(closing, "held-peer shutdown notice")).toEqual({
+				type: "daemon_closing",
+				reason: "shutdown",
+			});
+			await gate(ended, "held-peer readable EOF");
+			expect(peer.writableEnded).toBe(false);
+			console.log(
+				"PAPI-192 gates passed",
+				JSON.stringify({
+					pid: owner.pid,
+					generation: owner.generation,
+					socket: paths.socketPath,
+					shutdownId: shutdown.id,
+					eof,
+					peerWritableEnded: peer.writableEnded,
+				}),
+			);
+			const outcome = await gate(exited, "natural supervisor exit without peer FIN");
+			expect(outcome).toEqual({ code: 0, signal: null });
+			if (failure) throw failure;
+			verdict = true;
+			console.log("PAPI-192 natural exit", JSON.stringify(outcome));
+		} finally {
+			controller.close();
+			peer.destroy();
+			detachReader();
+			peer.off("error", onError);
+			peer.off("end", onEnd);
+			peer.off("close", onClose);
+			frameListeners.clear();
+			for (const waiter of supervisor.waiters) clearTimeout(waiter.timeout);
+			supervisor.waiters = [];
+			if (supervisor.child.exitCode === null && supervisor.child.signalCode === null) {
+				supervisor.child.kill("SIGKILL");
+				await waitForExit(supervisor, 10_000);
+			}
+			supervisor.child.off("error", onError);
+			supervisor.child.off("exit", onExit);
+			handles.delete(supervisor);
+		}
+	});
+
 	it("elects one listener while 16 contenders atomically reclaim a stale owner", async () => {
 		const paths = await createPaths();
 		const stale = spawnFixture("owner", paths, { generation: "stale-owner" });
