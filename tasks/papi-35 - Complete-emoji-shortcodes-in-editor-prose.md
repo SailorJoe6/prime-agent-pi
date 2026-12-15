@@ -1,10 +1,10 @@
 ---
 id: PAPI-35
 title: Complete emoji shortcodes in editor prose
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-11-24T00:57:00Z'
+updated_date: '2026-12-15T22:26:00Z'
 labels: []
 milestone: m-4
 dependencies: []
@@ -33,3 +33,18 @@ v0.10.4 emoji completer. Prompt editor/completion settings. Preserve extension c
 - [ ] #3 Only explicit menu acceptance replaces the shortcode with the selected emoji.
 - [ ] #4 Typing a closing colon or a space dismisses the menu and preserves the typed text, including the delimiter.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+## Scope and source
+Implement the existing four acceptance criteria under docs/product-contract.md, preserving the public v0.9.8 editor/provider extension contracts. Released upstream aa13637d7d684a241d9c4e46d7c533661a0d74dd is the behavior reference; use its final explicit-acceptance behavior, not its superseded automatic closing-colon conversion. Baseline inspected: committed Pi 976fe8c569a001ad87d6d524364a3345471fc927. Rebase the implementation choices against the actual approved implementation checkout; neither frozen P318 nor mutable Builder work is authority for this task. This plan does not authorize implementation or claim parity completion.
+
+1. Add a small emoji shortcode matcher and bundled GitHub-shortcode/Unicode catalog to the TUI. Match released emojis 0.9.1 data/aliases (Cargo.lock checksum 589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2); verify source licensing and retain attribution when acquiring the catalog during separately authorized implementation. No runtime network lookup, Rust runtime, generic completion framework, or unrelated dependency upgrade. Offer prefix matches after at least two name characters after a word-start colon, e.g. :he; order shortest shortcode first and show emoji plus :shortcode: labels. Exclude inline backtick code, matching ```/~~~ fenced blocks (the other marker does not close the fence), embedded a:b:c/std::fmt, times and URL-path colons. Unknown names remain literal.
+2. Integrate into the existing Editor completion request/menu/accept paths in packages/tui/src/components/editor.ts and autocomplete.ts. Reuse SelectList, request cancellation/current-text-and-cursor checks, undo and configurable tui.input.tab/tui.select.confirm/tui.select.cancel controls. Keep old provider signatures and extension wrappers intact; do not replace extension/custom providers or require existing custom editors to implement a new method. Prefer an internal emoji fallback only when the installed provider supplies no suggestions for the valid shortcode context, keeping extension/custom suggestions authoritative and existing public provider/item/result shapes unchanged. Keep reusable/editor-modal behavior unchanged unless enabled through optional editor configuration; the prompt host opts in using the effective setting. Leave slash commands, argument completion, @/# and file completion behavior unchanged. Emoji acceptance must re-find a valid token at the current cursor, replace only that token, preserve suffix text and Unicode cursor correctness, create one undoable edit and not submit the prompt. A stale menu with no valid token must leave text unchanged. Do not auto-accept a single emoji suggestion through the forced-file fast path. Typing colon or space cancels the emoji menu/request and preserves the complete typed text including the delimiter; delayed earlier results cannot reopen it. Typing, paste and ordinary submit do not rewrite literal shortcodes.
+3. Add persisted emojiShortcodes with default true through Settings/SettingsManager, and a toggle in the existing settings selector's editor controls. Follow current global/project override and save behavior. Apply the effective value when constructing/reloading the default editor and changing the setting live; disabling cancels pending emoji suggestions without modifying text. Preserve setEditorComponent/addAutocompleteProvider and custom editor ownership; propagate only optional supported editor configuration, including when swapping back to the default editor. Do not introduce daemon commands or require new settings methods on third-party editor components.
+4. Add observable regression coverage in the existing editor.test.ts and settings-manager.test.ts, plus the appropriate existing settings/interactive suite (or one module-owned suite if absent). Cover all four ACs through input/menu selection and final text: :h versus :he, prefix ordering, disabled and fenced/mixed-marker/inline-code cases, literal embedded colon/time/URL inputs, colon/space dismissal, both configured accept keys, remapped keys, no submit on acceptance, cursor movement/stale menu, Unicode suffix and one-step undo. Check default/global/project/persisted settings and live disable, and keep extension/provider slash/argument/@/#/file completion working. Use concrete completion signals/deferred promises or fake clocks for stale-result ordering, never sleeps/polling/retries or paid providers. Prove new tests fail with the covered production behavior temporarily reverted/stubbed, then restore it; keep existing module suites rather than per-issue test files.
+5. During authorized implementation, directly run every changed focused test from its package root, repeat ordering-sensitive coverage with distinct shuffle seeds stopping on the first failure, and run npm run check plus npm run check:test-policy with full output. No npm test/build/dev. Update settings/keybinding usage docs as needed and one user-visible changelog fragment per touched package. Report actual passing checks and remaining limits; leave the four ACs unchecked until implementation evidence supports them. No release, activation, merge or full-parity claim is included.
+
+The listed files and techniques are proposed implementation choices, not extra acceptance requirements. All four existing ACs remain unchanged. No code, tests, dependencies, runtime resources or new actors were created during planning.
+<!-- SECTION:PLAN:END -->
