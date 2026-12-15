@@ -4,7 +4,7 @@ title: Complete emoji shortcodes in editor prose
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-15T23:39:00Z'
+updated_date: '2026-12-15T23:59:00Z'
 labels: []
 milestone: m-4
 dependencies: []
@@ -87,4 +87,14 @@ Full existing editor file: 212/212 passed under node --random-seed=355 and 356 -
 Evidence: .prime-claw/papi-35-control/repair-checkpoint.json, repair-negative-results.json, repair-negative-*.log, repair-focused.log, repair-editor-seed355.log through repair-editor-seed358.log, repair-check.log and repair-test-policy.log. Own frozen dependencies/environment only. Measured checkout including own dependencies/cache/tmp/nested store/control was 620664 KiB, control 724 KiB, host free 75966768 KiB before native authoring; existing caps and the full reserve remain satisfied. Older charges, reservations, seals, history and resources were not credited, reset or cleaned.
 
 Remaining ordinary task work includes prompt Settings/SettingsManager persistence, effective default-on prompt setting, settings selector and custom/default-editor reload wiring. Task remains In Progress, all four ACs unchecked (0/4). Stop after this repaired/published slice for independent owner review. No version/package/build/new CI/release/activation/main merge/tag/restart/cleanup or accepted-candidate/Done/full-parity claim. This short native grant appends Notes and CLI timestamp only; it grants no next slice.
+
+SECOND INDEPENDENT REVIEW / OWNER DISPOSITION — unresolved in-scope finding for a later canonical revision, not implementation authority or an accepted candidate.
+
+The owner reports that the actual second independent review used Codex Sol 6.1 with max thinking. It found both provider repairs in published code 482b9eb9b6bbada8bcf9ec04c61db7fdc523e23f correct and proportionate. It also found a new material AC #2 defect inherited from bf80c98ed3f9ea5f431a22f737b801ed1ee06b90: packages/tui/src/emoji-completion.ts lines 18-24 capture only triple fence markers and discard the marker run length. A four-backtick outer fence followed by an embedded three-backtick line is wrongly treated as closed, enabling :he suggestions and replacement inside code. The owner and Root's source checks accept this as an existing-scope finding. It remains UNRESOLVED; this notes checkpoint does not repair it or claim new validation.
+
+For a later canonical revision, the proportionate proposed approach is minimal fence-character/run-length handling plus an observable regression in the existing editor suite proving that both suggestions and replacement stay literal inside the longer open fence. Retain ordinary matching fence closure and provider behavior. Technique remains revisable; no new AC, framework, parser dependency or implementation slice is authorized here. Task remains In Progress, ACs 0/4. Prompt Settings/SettingsManager persistence, effective default-on prompt setting, selector, custom/default-editor reload wiring and remaining host work are still incomplete. Existing test results, failed controls, restoration and shuffle qualifications remain historical evidence of what actually ran, not proof the newly reported fence defect is covered or fixed.
+
+POLICY CORRECTION — the earlier alleged 6.1-only/Astra-Sol/no-6.2 model cap came from an agent-carried summary, not a verified Joe instruction. Root explicitly withdrew it. Preserve the earlier Notes as historical record, but do not treat that cap as user authority. The owner's corrected review-skill direction is: keep the same current provider/authentication route; a genuine explicit operator model request wins; otherwise select the latest same-provider Astra through CLI discovery and exact native launch eligibility, with max thinking, and ask if none is eligible. Do not relabel or erase the actual older Sol reviews as Astra reviews. The existing Sol Episode is unchanged. This correction allocates no reviewer/model and authorizes no provider change, code/test pass or new actor.
+
+This single short grant appends Implementation Notes and the native CLI timestamp only. All old Notes, plan/spec/AC/status/summary/references/documentation and other fields stay unchanged. Code remains 482b9eb9b6bbada8bcf9ec04c61db7fdc523e23f. No version/package/CI/release/activation/main merge/cleanup authority is included. Stop after publication and await owner verification and explicit writer-slot release; no further grant is assumed.
 <!-- SECTION:NOTES:END -->
