@@ -1,10 +1,10 @@
 ---
 id: PAPI-35
 title: Complete emoji shortcodes in editor prose
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-15T22:52:00Z'
+updated_date: '2026-12-15T22:56:00Z'
 labels: []
 milestone: m-4
 dependencies: []
