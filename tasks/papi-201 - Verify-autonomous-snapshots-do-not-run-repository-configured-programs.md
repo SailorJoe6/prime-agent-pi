@@ -1,10 +1,10 @@
 ---
 id: PAPI-201
 title: Verify autonomous snapshots do not run repository-configured programs
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T07:04:00Z'
+updated_date: '2026-12-16T07:25:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -98,8 +98,9 @@ Owner acceptance (2026-12-16): the owning Conversation accepted exact reviewed c
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Owner accepted the original three acceptance criteria and published snapshot repair b50fbf06f6e586d417986b4e794e12fb27f3516a within the recorded limits. PAPI-201 is Ready for Merge with all three original criteria checked and their wording unchanged.
-Actual readiness tuple: (PAPI-201, main, targetHead 2d9b0e1deff39a1643b45c55fc8d8e52a3f92f14, candidateHead 3dbb540efd6f4070b8c2fc0c8a7c85037db1fb07).
-Candidate 3dbb540 is the normal non-squash ancestry merge of accepted source b50fbf06f6e586d417986b4e794e12fb27f3516a and qualified main 2d9b0e1deff39a1643b45c55fc8d8e52a3f92f14. Its entire tree is b1a3d0c7761c9c177f107ac630e71cd486ccd9f5, with a full empty diff against that main; all accepted main outcomes and the four reviewed PAPI-201 blobs are preserved. Both parents are proven ancestors. Normal commit hooks passed full check939 with no fixes, policy, TypeScript, installer,31 push-guard cases and browser smoke; the existing own branch was nonforce-published. The exact message includes Legacy-Publication: skip.
-This metadata-only reconciliation adds no behavior or release qualification. Original full42, focused seeds201/2011, negative controls and independent Sol/MAX no-material-defect review remain recorded with historical failures. Ordinary gate/user Git behavior is preserved. Clean/process filters remain residual; transport/lazy-fetch evidence is boundary-only without missing-object/helper reproduction. Evidence is macOS Apple Git2.54.0, not a sandbox, all-program, platform or release guarantee. Status publication does not merge main or authorize Done, cleanup, release, build, tag, install, activation or restart.
+PAPI-201 is Done after owner acceptance of the original three acceptance criteria and operator-authorized publication of the exact accepted candidate to main. All three original criteria remain checked and their wording is unchanged.
+Actual merged tuple: (PAPI-201, main, targetHead 2d9b0e1deff39a1643b45c55fc8d8e52a3f92f14, candidateHead 3dbb540efd6f4070b8c2fc0c8a7c85037db1fb07). Main was fast-forwarded from that target to that candidate and normally pushed once; fresh primary HEAD/upstream/direct main and clean Episode branch/upstream/direct branch all equal 3dbb540efd6f4070b8c2fc0c8a7c85037db1fb07. The whole qualified tree remains b1a3d0c7761c9c177f107ac630e71cd486ccd9f5, with no source delta from qualified target 2d9. Accepted snapshot repair b50fbf06f6e586d417986b4e794e12fb27f3516a is retained as the candidate's first parent; target 2d9 is its second parent.
+The exact main commit includes Legacy-Publication: skip. GitHub run 49742198714 at exact 3dbb540 completed successfully: Contributor trust succeeded; release-context, standalone, build, publish and Final release jobs were all skipped. No beta/production external release, build output, activation or new release qualification is claimed. The owner's unrelated dirty product contract and foreign task work were preserved.
+Recorded technical acceptance remains finite: full42, focused seeds201/2011, meaningful negative controls/exact restoration, clean checks/normal hooks and independent Sol/MAX no-material-defect review. Ordinary gate/user Git behavior is preserved. Clean/process filters remain residual; transport/lazy-fetch protection was verified only at the spawn boundary without missing-object/helper reproduction. Evidence is macOS Apple Git2.54.0, not a sandbox, all-program or cross-platform guarantee.
+This is the independent task-history Done publication, not a new implementation or dispatch. The active Done task and audit history remain in place through the separately verified owned Episode cleanup; no archive or task deletion is authorized.
 <!-- SECTION:FINAL_SUMMARY:END -->
