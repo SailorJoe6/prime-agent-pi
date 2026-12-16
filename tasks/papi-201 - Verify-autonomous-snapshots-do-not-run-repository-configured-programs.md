@@ -4,7 +4,7 @@ title: Verify autonomous snapshots do not run repository-configured programs
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T02:13:00Z'
+updated_date: '2026-12-16T02:20:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -20,6 +20,12 @@ references:
 documentation:
   - doc-2
   - docs/product-contract.md
+  - packages/coding-agent/docs/usage.md
+modified_files:
+  - packages/coding-agent/src/core/autonomous.ts
+  - packages/coding-agent/test/suite/agent-session-autonomous.test.ts
+  - packages/coding-agent/docs/usage.md
+  - packages/coding-agent/.changes/papi-201-snapshot-probes.md
 type: spike
 ordinal: 201000
 ---
@@ -67,4 +73,20 @@ Finite repair scope: only private snapshot command-scoped fsmonitor=false and di
 Publication authority correction: the owner removed the agent-created global writer/ACK bottleneck for this same nonblocked Episode's content-only writes in its verified independent clone. This supersedes the earlier content-slot instruction above. Primary Conversation/status/create writes remain serialized; status remains In Progress and the Episode does not own lifecycle changes. Use native exact-task writes, selected-only commits with normal hooks, non-force publication and direct full-byte/native-field proofs. One informed reconciliation is allowed only for a definitive rejection of this Episode's own unpublished selected-task commit after full fresh remote review; uncertainty, foreign pending work, semantic conflict or second rejection stops for owner inspection.
 
 Owned setup: npm ci --no-audit --no-fund succeeded with 429 packages using private /tmp/p201-kkjamftm cache/config/TMP; no borrowed dependencies, catalog assets or test Python environment. Observed checkout including dependencies/task clone 493 MiB, node_modules 389 MiB, private cache/TMP 140 MiB, shared code Git directory 141 MiB conservatively counted; approved high-water forecast remains 1824 MiB within 2048 MiB, plus separate 128 MiB controls and 128 MiB host-free reserve. Native session model records confirm openai-codex/gpt-6.1-sol, medium. No merge/install/activation/release/tag/cleanup. All AC remain unchecked pending actual evidence and owner acceptance.
+
+Bounded snapshot repair checkpoint (2026-12-16): production changes only the private captureGitWorktreeSnapshot Git options/environment and optional environment plumbing in its existing child-process wrapper. Both probes retain --no-optional-locks and set core.fsmonitor=false/diff.autoRefreshIndex=false; diff retains --no-ext-diff and adds --no-textconv/--submodule=short; both force --ignore-submodules=none. Only these probes receive inherited environment plus GIT_ALLOW_PROTOCOL="" and GIT_NO_LAZY_FETCH=1. Gate commands keep their inherited environment. No hooksPath override, trust layer, public API, global config or daemon wire change. Usage documentation records the exact scope, missing-object/failure behavior and clean/process-filter residual; package fragment added.
+
+Corrected safe RED on unchanged original production blob012a297 is /tmp/p201-kkjamftm/red-corrected.log: four expected failures (same pre-spawn missing-fsmonitor boundary plus three real ignored-submodule retry failures). Before GREEN, corrected fixtures removed hooksPath=/dev/null and exact six-probe-order assumptions and moved environment setup under try/finally. The final boundary fixture configures only benign inert fsmonitor, external-diff, textconv and post-index-change marker programs in an isolated repository. Its pre-spawn guard refuses missing named protections before any helper can launch. Repaired real probes complete with no marker file and byte-identical index; gate output remains inherited "file 0" rather than probe overrides. Transport/lazy-fetch denial is proven at the spawn boundary only; no missing-object, lazy-fetch helper or network reproduction was executed. Already-safe --no-ext-diff and --no-optional-locks are preserved. No general sandbox or all-Git-helper guarantee is claimed; clean/process filters remain documented residual behavior.
+
+Verification: green-corrected.log passed all4 focused cases; original production blob012a297 was separately restored/verified, then exact repaired pre-format bytes restored (SHA-256 e8c482fbaa55fd7498dd3f900ff484fb6695ef27589b2346379c3b585503066d). npm run check formatted2 touched files and passed all checks, including policy/TypeScript/installer/31 push-guard cases/browser smoke (check.log). Final formatted source SHA-256 73b370284bc06b7328fc9f2d35ab81da87c0c7726e4e7a81b3668ad01ff75dff and test SHA-256 b35f71531f4cc4b66d3ea6e0ee358d344b4e05c2fab046386fbfdcd6deb9ef50. Direct complete modified-file run passed42/42 (green-full.log), including pre-existing cancellation/process timeout/continuation paths. Focused PAPI-201 repeat runs passed4/4 each with --sequence.shuffle --sequence.seed=201 and2011 (shuffle-201.log, shuffle-2011.log), sequential and stopping on failure. Standalone npm run check:test-policy passed (test-policy.log). All logs are in /tmp/p201-kkjamftm; no retry-to-green wrapper or unsafe helper baseline run. Initial red.log and corrected RED failures remain preserved.
+
+Acceptance evidence pending review: AC1 is supported by exact command-boundary controls, real no-marker/index invariance and three real submodule retry cases; no exploit/lazy-fetch reproduction is claimed. AC2 has benign named-helper marker fixture, public AgentSession.refreshAutonomousGates entry, isolated configuration and explicit filter residual. AC3 has the assessment published at fd62ba434d10798dddc269399e00d7c5df719923 before production changes, exact source classification and this finite repair. All three original AC remain unchanged/unchecked pending independent eligible same-provider6.1 review and owner acceptance; task remains In Progress. This is macOS Apple Git2.54.0 evidence only, not cross-platform or release qualification. No separate public API/Python/Orca/Claw behavior was changed or independently requalified by this private-boundary slice.
+
+Current allocated checkout505008KiB plus private TMP/cache141424KiB, with common code Git history conservatively counted in forecast1824MiB under2048MiB and separate controls128/reserve128. Own locked npm environment only; no catalog assets, test Python environment, borrowed dependencies or removal credits. Same owner/operation/base976fe8c/branch/worktree/integrationmain and actual openai-codex/gpt-6.1-sol medium. Final clean check and exact-candidate independent inherited6.1 Sol/MAX review follow; no merge/install/activation/release/tag/cleanup or lifecycle change.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented the bounded private autonomous snapshot Git repair, retaining ordinary gate/user Git behavior. Four new public-path regressions pass, all42 modified-file tests pass, two seeded focused repeats pass, and repository/standalone policy checks pass. Named-helper markers remain absent; index bytes stay unchanged; ignored tracked/untracked/gitlink changes trigger gate retries. Clean/process filters remain a documented limitation. Independent exact-candidate6.1 review and owner acceptance are pending; all three original AC remain unchecked and PAPI-201 stays In Progress. No release, merge, activation or lifecycle transition.
+<!-- SECTION:FINAL_SUMMARY:END -->
