@@ -1,10 +1,10 @@
 ---
 id: PAPI-27
 title: Bound slow Python cells and report outcome
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-16T04:00:00Z'
+updated_date: '2026-12-16T05:41:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -57,9 +57,9 @@ v0.10.2 cell watchdog advisory kept result, superseded by v0.10.3 bounded cell; 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A short cell returns normal result.
-- [ ] #2 Configured per-call overrun gets actionable timeout and cooperative interrupt preserves earlier variables.
-- [ ] #3 Uncooperative fixture forces recovery and next cell works.
+- [x] #1 A short cell returns normal result.
+- [x] #2 Configured per-call overrun gets actionable timeout and cooperative interrupt preserves earlier variables.
+- [x] #3 Uncooperative fixture forces recovery and next cell works.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -183,4 +183,16 @@ Final allocation measured710016KiB tree+139712KiB commonGit+historically charged
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Partial implementation: owner-accepted deadlines/UI/defaults/guidance through0ddec is followed by tests-only compatibility candidate b74717182b59d0060ef01595e16c73617b3a786d. Actual persistent wait survives its deadline, forced recovery retains the same durable shell ID/outcome without replay, and first-owned Bash cancellation stops its worker. Final direct49/seeds2742+27421 each49/check/policy pass after meaningful RED/exact restoration. Earlier failed2741 seed is retained and its startup fixture now uses an event gate. Candidate awaits owner review; PAPI-27 remains In Progress with the original3 unchecked AC, no overall acceptance.
+
+### Owner readiness: reviewed combined feature candidate
+
+The owning Conversation accepts all three original acceptance criteria: a short cell returns its normal result; configured overruns provide actionable timeout guidance and cooperative interruption preserves earlier variables; an uncooperative fixture forces recovery and a subsequent cell works. Existing saved-AgentSession/default/override/error-visibility, durable-shell identity and ordinary Bash-cancellation evidence remains bounded to the recorded offline fixtures. No new criterion or implementation scope is added.
+
+The same recorded Episode branch was ordinarily fast-forwarded from b74717182b59d0060ef01595e16c73617b3a786d to c7af14c7cd1fc21ea957408340775b6b301e3dfc and published without force. Both b747 and actual published main 3a0ff42c61554a3f0e9ea5479bf62924bd36b780 are ancestors of this candidate. Original owner, operation, durable session, worktree, branch, starting base 976fe8c569a001ad87d6d524364a3345471fc927 and integration branch main remain unchanged.
+
+Root independently accepted this exact combined candidate and its complete source/qualification evidence. Its actual 6.1 Sol/MAX independent review found no material defect in the corrected original scope. Root reports 751 tests across 12 files, 332 across six files for each seed 27 and 271 with heavy cases included, repository checks (939 files), test policy and normal-hook publication passing. These are Root-reviewed retained results, not new owner test runs. Earlier failures and repairs remain recorded; no retry-to-green or HTTP-only publication proof is claimed.
+
+Fresh supported native Episode observations and a report-only refresh establish completed known work and the final owner-side idle/not-active/queue-zero observation. The seven known descendants were rechecked through explicit canonical parent-session edges and retained deleted records; the current parent-owned child list is empty. Unexposed action/tool/Bash arrays and unavailable removed-child live state remain unknown, not invented empty values. These endpoint observations do not claim continuous runtime availability or universal absence.
+
+Prospective merge tuple: (PAPI-27, main, 3a0ff42c61554a3f0e9ea5479bf62924bd36b780, c7af14c7cd1fc21ea957408340775b6b301e3dfc). Ready for Merge is not merge, Done, release qualification, installation or activation. All-eight release-archive evidence still belongs to the older 68d basis; no new release/build/tag/cleanup action is claimed.
 <!-- SECTION:FINAL_SUMMARY:END -->
