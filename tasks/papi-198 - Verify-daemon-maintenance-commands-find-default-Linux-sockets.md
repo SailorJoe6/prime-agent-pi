@@ -1,9 +1,10 @@
 ---
 id: PAPI-198
 title: Verify daemon maintenance commands find default Linux sockets
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-16T03:51:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -39,3 +40,13 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Offline path/command-boundary fixtures for uid 1000/root and custom dirs identify the intended owned daemon, preserve foreign-socket rejection and exercise doctor-fix/shutdown routing without touching live services.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Verify the released v0.10.3 outcome in upstream 6eca1ec47d7e49c903abc5d3af2b6148f376d6fe (#3984), then bind the Pi source actually tested. Planning inspected canonical main 976fe8c569a001ad87d6d524364a3345471fc927 and immutable candidate 68d4a501c8986806ddc662f95a7f7f5f8d4a0208; bf719c079941c622acefeab6600d2fc18eea611c has identical relevant files to 68d. Only daemon-ps.ts differs between main and 68d in the five traced source files (probe greeting/request handling), not the default-path or root matcher. Do not substitute Builder/P27 staged changes or assume this is final release qualification. Follow docs/product-contract.md.
+2. Trace public-command.ts status/doctor -> runPs, doctor --fix -> runReap(json,false), shutdown -> runShutdownAll(json,explicit force), then daemon-ps.ts discovery/filter/probe/action paths. daemon-socket.ts generates tmpdir()/prime-agent-<getuid()>/daemon.sock; daemon-state-root.ts admits the exact default path, socket directory, agent-dir descendants and registered custom sockets. The Rust never-touch list removed upstream has no equivalent in these inspected TS paths. This supports a source-level already-safe hypothesis, not a completed command-wide fixture claim. Preserve root containment, worker filtering, existing doctor default/live-session protections and shutdown confirmation/force semantics; discovery does not mean doctor --fix must stop a reachable default daemon.
+3. Add the smallest offline cases to existing daemon-state-root.test.ts, daemon-socket.test.ts and daemon-ps.test.ts as needed, retaining public-command.test.ts routing coverage. Cover Linux uid 1000/root defaults, a custom TMPDIR, sockets within the selected agent directory and registered external custom sockets. Reject an unregistered outside socket, a socket registered to another agent directory and a shared-prefix sibling directory. Literal default Linux paths are string inputs only: never inspect, connect, unlink or signal those host paths. Exercise actual production discovery and command executors with controlled low-level filesystem/listener/protocol/process boundaries, not mocked discovery results or planner-only assertions. Verify status/doctor identify the intended daemon; doctor-fix safely routes eligible stale/idle custom cases and leaves protected default/live-session cases alone; shutdown routes the intended owned daemon without touching foreign sockets and keeps existing confirmation/force behavior. Do not add a root requirement, live daemon, container, provider call or generic harness. Restore environment/spies and close any disposable resources in finally; use concrete events for asynchronous boundaries, not sleep/poll readiness.
+4. After separately authorized implementation, run each modified test directly from packages/coding-agent using npx tsx ../../node_modules/vitest/dist/cli.js --run test/<existing-file>.test.ts. Prove new behavior assertions fail when the relevant production acceptance/routing is temporarily broken, then restore exact production bytes. Run applicable ordering/shuffle checks if concurrency changes, npm run check with full output, and npm run check:test-policy. None ran during planning. Do not weaken policy or copy inherited skips, timers-as-success or mock-only assertions.
+5. Record exact code/test revisions, commands and actual outcomes against all three original AC. Classify the verified TS behavior as already safe, genuinely Rust-only internals as architecture-specific N/A, and any demonstrated user-facing failure as a finite separately reviewable repair; missing fixture evidence is not a confirmed defect. No production patch follows merely from source resemblance. Update relevant docs only if behavior or supported usage needs correction; add a package fragment only for a user-visible code change. Keep unknowns and remaining work explicit. This publication authorizes planning only: no test execution, implementation, Episode allocation, AC completion, release or activation. Stop for plan review.
+<!-- SECTION:PLAN:END -->
