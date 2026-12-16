@@ -1,10 +1,10 @@
 ---
 id: PAPI-199
 title: Verify directory locks protect replacement owners and bound reads
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T01:31:00Z'
+updated_date: '2026-12-16T01:32:00Z'
 labels: []
 milestone: m-3
 dependencies: []
