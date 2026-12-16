@@ -4,7 +4,7 @@ title: Verify daemon maintenance commands find default Linux sockets
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T04:22:00Z'
+updated_date: '2026-12-16T04:30:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -61,6 +61,8 @@ Whole-task allowance: 2147483648 bytes code/dependencies/history/install/cache/t
 Trace and test only the original three AC using the existing suites and meaningful production-break controls with exact restoration; a demonstrated product defect requires finite separately reviewable repair scope, not silent spike expansion. Publish tested classification and candidate for owner review. Do not set lifecycle status, prematurely claim the whole task Done/Ready or parity/release qualification. Publish task content only in independent task history through native exact-task operations; preserve other fields, task staging and owners. Normal hooks/nonforce publication; stop on uncertainty. One definitive nonforce rejection permits only informed compatible-range reconciliation; a second rejection or conflict stops.
 
 Execution progress: slice 1 covers Linux default listener discovery, shared-prefix/worker rejection, reachable-default doctor guard and JSON shutdown confirmation refusal. Follow-up slice must complete custom-registry/agent-directory and successful action coverage before any original AC is checked. No scope expansion or production repair is inferred.
+
+Next accepted bounded revision supersedes the prior immediate follow-up order: correct autospy cleanup and overbroad fixture-isolation claims in daemon-ps.test.ts only, with observable broken-cleanup control and required checks. Remaining original coverage waits for a later owner-accepted continuation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -77,6 +79,10 @@ Reproduction (from packages/coding-agent): sandbox-exec -f /Users/jlanders/workt
 Negative controls: temporarily reintroducing Linux uid 0/1000 default-path exclusion made all four new cases fail with empty discovery. Temporarily accepting foreign registry misses made all four fail by listing the shared-prefix sibling socket. Each control exited 1 as intended. Exact production bytes were restored before checks/commit (no production diff). Logs and profile retained at /Users/jlanders/worktrees/prime-agent/prime-agent-papi-198-episode-a0c5cbb8/.papi-198-controls; no literal /tmp default fixture path was accessed. Linux platform/getuid descriptors, TMPDIR dependency spy, agent-dir environment, exit code and boundary spies are restored in finally. This slice tests listener census -> root/worker filtering -> probe -> JSON executor outputs; it does not prove real daemon wire interoperability or socket-directory file sweeps.
 
 Remaining within original task: agent-directory and registered external custom socket handling, another-agent registry rejection, stale/idle eligible doctor-fix actions, live-session protection, successful confirmed/forced shutdown routing and relevant retained public-command routing checks. All three original AC remain unchecked because this single bounded slice does not establish them in full. No lifecycle change; no merge/release/activation/cleanup. Local dependency/cache/control/TMP resources remain retained; full measured worktree plus common Git remains well below 2GiB, and controls below 128MiB. Continuous RSS/COW provisioning peak remains unmeasured; install time report is not a continuous measurement. Own locked Husky shims were materialized in this worktree without modifying shared core.hooksPath, so code commit/push used normal hooks.
+
+Accepted owner disposition for next bounded revision (independent read-only Sol6.1/MAX review of code 48c03e2dadb926e2d2f80e1c804d6c7bdc939275/task fcd1762319cf24e0f5ddea715b31ecf53d97102f): narrow listener/default-retention/JSON-refusal evidence is credible, not whole-task acceptance. Correct ONLY fixture isolation and claims in existing daemon-ps.test.ts next. In Vitest 4.1.10, vi.mock(...,{spy:true}) autospies have no restore callback; spyOn(existing mock) returns that mock, and restoreAllMocks invokes only MOCK_RESTORE. Current finally therefore leaves tmpdir, fs.existsSync/readdirSync/unlinkSync and spawnSyncHidden implementations installed. Explicitly reset these autospies in finally or apply an equivalent minimal correction. Prove observable cleanup with a meaningful fail-on-broken-cleanup control, not an assertion of a mock answer; restore exact source after controls. The earlier note claiming all boundary spies restored is incorrect and is superseded by this finding.
+
+Narrow the comment claiming filesystem boundaries cannot reach the host: foreign matching currently calls realpathSync.native on the fixture agent path. No literal Linux default socket access or mutation was demonstrated. Prefer an accurate comment or narrowly control that boundary; no guard framework. Existing validation.sb constrains networking only, NOT filesystem writes. Preserve own environment/resource allowances, network restrictions, no live default paths and primary/commonGit/kernel guards. Run the modified file directly and applicable shuffles, full npm run check and check:test-policy; publish one coherent test-only revision and native task evidence, then report/stop. No production patch, other task, scope expansion, lifecycle change, parity/release, or automatic extra slice. Original custom registry/agent-dir/action/live-session/successful-shutdown/public-command obligations remain open for a later accepted continuation; do not combine them with this correction.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
