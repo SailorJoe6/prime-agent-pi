@@ -364,21 +364,25 @@ export class FileSettingsStorage implements SettingsStorage {
 		return this.globalSettingsPath;
 	}
 
-	// Resolve missing descendants too, including dangling links, before any project I/O.
+	// Resolve each parent before interpreting '..'; lexical normalization can select a different file.
 	private resolveProjectPath(path: string, remainingLinks = 32): string {
-		try {
-			return realpathSync(path);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			const parent = dirname(path);
-			if (parent === path) throw error;
-			const physicalParent = this.resolveProjectPath(parent, remainingLinks);
-			if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
-				if (remainingLinks === 0) throw new Error(`Too many symlink hops resolving project settings: ${path}`);
-				return this.resolveProjectPath(resolve(physicalParent, readlinkSync(path)), remainingLinks - 1);
+		const parent = dirname(path);
+		if (parent === path) return realpathSync(path);
+		const physicalParent = this.resolveProjectPath(parent, remainingLinks);
+		const name = basename(path);
+		if (name === "." || name === "..") {
+			if (!statSync(physicalParent).isDirectory()) {
+				throw new Error(`Project settings path is not a directory: ${physicalParent}`);
 			}
-			return join(physicalParent, basename(path));
+			return name === ".." ? dirname(physicalParent) : physicalParent;
 		}
+		const target = join(physicalParent, name);
+		if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+			if (remainingLinks === 0) throw new Error(`Too many symlink hops resolving project settings: ${path}`);
+			const link = readlinkSync(target);
+			return this.resolveProjectPath(isAbsolute(link) ? link : `${physicalParent}${sep}${link}`, remainingLinks - 1);
+		}
+		return target;
 	}
 
 	private getProjectTarget(): string {

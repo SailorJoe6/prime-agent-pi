@@ -180,6 +180,46 @@ describe("SettingsManager", () => {
 			expect(SettingsManager.create(projectDir, agentDir).getExtensionPaths()).toEqual(["./updated.ts"]);
 		});
 
+		it.each([false, true])(
+			"PAPI-200 follows a link before '..' with intended target existing=%s",
+			async (existing) => {
+				const nested = join(projectDir, "physical", "nested");
+				mkdirSync(nested, { recursive: true });
+				symlinkSync(nested, join(projectDir, "alias"), "dir");
+				const intended = join(projectDir, "physical", "generated.json");
+				const unrelated = join(projectDir, "generated.json");
+				writeSettings(unrelated, { theme: "unrelated", prompts: ["unrelated"] });
+				const before = readFileSync(unrelated);
+				const linkTarget = "../../alias/../generated.json";
+				symlinkSync(linkTarget, projectPath, "file");
+				if (existing) {
+					writeSettings(intended, { theme: "intended", prompts: ["kept"] });
+					expect(readSettings(projectPath)).toEqual({ theme: "intended", prompts: ["kept"] });
+				} else {
+					expect(() => readFileSync(projectPath)).toThrow(expect.objectContaining({ code: "ENOENT" }));
+				}
+
+				const manager = SettingsManager.create(projectDir, agentDir);
+				expect(manager.getTheme()).toBe(existing ? "intended" : undefined);
+				manager.setProjectExtensionPaths(["./updated.ts"]);
+				await manager.flush();
+
+				expect(manager.drainErrors()).toEqual([]);
+				expect(readFileSync(unrelated)).toEqual(before);
+				expect(lstatSync(projectPath).isSymbolicLink()).toBe(true);
+				expect(readlinkSync(projectPath)).toBe(linkTarget);
+				expect(readSettings(intended)).toEqual(
+					existing
+						? { theme: "intended", prompts: ["kept"], extensions: ["./updated.ts"] }
+						: { extensions: ["./updated.ts"] },
+				);
+				expect(readSettings(projectPath)).toEqual(readSettings(intended));
+				await manager.reload();
+				expect(manager.getProjectSettings()).toEqual(readSettings(intended));
+				expect(manager.drainErrors()).toEqual([]);
+			},
+		);
+
 		it.each([
 			["file", "load"],
 			["parent", "load"],

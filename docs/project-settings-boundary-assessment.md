@@ -163,6 +163,11 @@ try {
 
 ## Repair candidate validation
 
+**Historical first candidate, superseded:** independent review of published
+`1f482117f3cb1992cdb51f0111d6e7245123158f` found a material wrong-target defect.
+The passing tests below missed it; their completion conclusion is not current
+acceptance evidence. See the intended-target revision below.
+
 The later repair stays inside project `FileSettingsStorage`. It resolves the
 physical project root and intended target on each operation, including missing
 paths and internal dangling file links. Containment uses path components, not a
@@ -234,3 +239,74 @@ Android were not exercised. Path resolution and size checks are not a claim of
 an OS sandbox or protection against hostile concurrent symlink replacement.
 Independent candidate review and actual-basis integration validation remain
 outstanding; this report does not establish whole-release upstream parity.
+
+
+## Intended-target revision
+
+The owner accepted one bounded revision after independent review superseded its
+initial clean conclusion. A benign all-internal fixture showed the first
+candidate loading and modifying an unrelated existing JSON while leaving the
+intended target absent. This is a target-selection/data-preservation defect,
+not a hostile concurrent-link-swap or OS-sandbox requirement.
+
+The existing settings-manager suite now adds two public-path cases: the intended
+file is missing or already exists. A directory alias points to `physical/nested`;
+the settings file link contains `../../alias/../generated.json`. Native reads
+establish the intended location before `SettingsManager.create`,
+`setProjectExtensionPaths`, `flush` and `reload` exercise actual storage. Both
+cases verify intended data, retained link spelling, unrelated bytes and errors.
+The tests use only disposable files and the existing teardown.
+
+The private project resolver now resolves each parent before interpreting its
+next component. Raw link contents are not passed through lexical normalization
+before their directory links are followed. `.`/`..` require an existing directory
+before traversal; ordinary missing descendants remain creatable. This fixes the
+observed behavior without changing public APIs, lock/write handling, limits,
+error reporting, global/custom/in-memory storage or the atomic-file utility.
+It does not claim a separate Node bug or assign the original failure to one
+unproved runtime route through `realpathSync` versus `path.resolve`.
+
+Failure sensitivity and restoration:
+
+- Exact reviewed source SHA-256
+  `427d1442da7d11660557e9b87b4a580f2ec15634a6360adef551e56132def810`
+  with the entire changed test file produced two real wrong-theme failures and
+  111 passes. Both cases read `unrelated`, not the intended/missing value.
+- After authoring the correction, temporarily restored those exact reviewed
+  bytes. Selecting just the two new cases again produced the same failures;
+  111 other cases were deselected by the command, not skipped in source.
+- Restored the corrected source byte-for-byte, SHA-256
+  `5cf5fc5b71abbe76034d4ad33652e0f5b4ed3e649411490758dc90042abe1c8d`.
+  The complete changed file passed 113 tests. Both focused files passed 118;
+  serial shuffle seeds 17 and 29 each passed 118, inspected in order with no
+  retry-to-green. Prior original-source RED evidence above remains historical;
+  unrelated mutations were not repeated.
+
+Commands from `packages/coding-agent`:
+
+```sh
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts -t "PAPI-200 follows a link"
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts --no-file-parallelism --sequence.shuffle --sequence.seed=17
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts --no-file-parallelism --sequence.shuffle --sequence.seed=29
+```
+
+The same owned Node 22.14.0, npm 11.19.0, installed dependencies/cache/TMP were
+reused without reinstalling or changing dependencies. Before allocation the
+owned tree was 943,584 KiB (~921.5 MiB), with 49,634 MiB host space available;
+forecast remains 1,792 MiB plus separate 128-MiB controls and 128-MiB reserve.
+No borrowed environment or deletion credit. Local complete logs use the
+`revision-` prefix under `.npm/papi-200/validation`.
+
+Coverage remains macOS ARM64 only, not the full suite, other platforms, a
+sandbox or hostile concurrent link replacement. The original `976fe8c` basis is
+unchanged; later actual-basis integration still requires checks. The revised
+candidate awaits independent review; lifecycle status remains In Progress.
+
+Full repository `check` and standalone `check:test-policy` passed using the root
+commands above. The complete check inspected 939 files, formatted only the new
+test layout, and completed type checking, installer, 31 push-guard cases and
+browser smoke with no diagnostics. A final focused run after formatting passed
+all 118 tests. `git diff --check` passed. No full test-suite or live-provider run
+is claimed.

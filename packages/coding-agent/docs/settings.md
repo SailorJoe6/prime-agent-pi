@@ -11,7 +11,8 @@ Edit directly or use `/settings` for common options.
 
 Project settings files must resolve inside the physical project root. Internal
 file and directory symlinks are supported: saves update the internal target and
-keep the link. Links outside the project are refused, including links to missing
+keep the link. Relative link targets follow directory links before interpreting
+`..`, including when the intended file does not exist yet. Links outside the project are refused, including links to missing
 targets. Project reads and serialized saves are limited to 4 MiB (4,194,304 UTF-8
 bytes, inclusive). A refused load or save is reported through settings errors;
 it does not replace the target file. Global settings and custom storage backends
