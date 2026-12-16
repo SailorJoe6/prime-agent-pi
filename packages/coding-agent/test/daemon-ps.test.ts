@@ -2,6 +2,7 @@ import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from "node:
 import * as fs from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import {
 	type DaemonInfo,
@@ -322,9 +323,17 @@ describe("PAPI-198 Linux default daemon public commands", () => {
 	});
 });
 
-describe("PAPI-198 custom daemon discovery and doctor fixes", () => {
-	it.each([1000, 0])("scopes uid %i custom listeners and rechecks live sessions before fixing", async (uid) => {
+describe("PAPI-198 custom daemon discovery and confirmed shutdown", () => {
+	it.each([1000, 0])("scopes uid %i listeners, safely fixes and confirms public shutdown", async (uid) => {
 		const hostTmp = os.tmpdir();
+		const realKill = process.kill.bind(process);
+		const hostInput = process.stdin;
+		const hostOutput = process.stdout;
+		const stdin = Object.getOwnPropertyDescriptor(process, "stdin")!;
+		const stdout = Object.getOwnPropertyDescriptor(process, "stdout")!;
+		const input = new PassThrough();
+		const terminalOutput = new PassThrough();
+		const previousExitCode = process.exitCode;
 		const fixture = fs.mkdtempSync(join(hostTmp, "papi-198-custom-"));
 		const agentDir = join(fixture, "agent");
 		const otherAgentDir = join(fixture, "agent-other");
@@ -386,9 +395,10 @@ describe("PAPI-198 custom daemon discovery and doctor fixes", () => {
 				const stdout =
 					command === "ss"
 						? sockets
+								.filter((path) => !protocolBoundary.daemons.get(path)?.stopped)
 								.map(
-									(path, index) =>
-										`u_str LISTEN 0 128 ${path} 1 * 0 users:(("${APP_NAME}",pid=${900001 + index},fd=1))`,
+									(path) =>
+										`u_str LISTEN 0 128 ${path} 1 * 0 users:(("${APP_NAME}",pid=${900001 + sockets.indexOf(path)},fd=1))`,
 								)
 								.join("\n")
 						: command === "ps"
@@ -428,7 +438,45 @@ describe("PAPI-198 custom daemon discovery and doctor fixes", () => {
 				expect(protocolBoundary.connected).not.toContain(path);
 			}
 			expect(signal).not.toHaveBeenCalled();
+
+			// Real readline consumes a controlled answer from owned streams, not the user's terminal.
+			Object.defineProperty(input, "isTTY", { value: true });
+			Object.defineProperty(process, "stdin", { configurable: true, value: input });
+			Object.defineProperty(process, "stdout", { configurable: true, value: terminalOutput });
+			let answer = "no\n";
+			terminalOutput.on("data", () => input.write(answer));
+			signal.mockImplementation((pid, requestedSignal) => {
+				if (pid === process.pid && requestedSignal === 0) return realKill(pid, requestedSignal);
+				throw new Error("Only the fixture process's own identity check is permitted");
+			});
+			output.mockClear();
+			expect((await handlePublicCommand(["shutdown"])).handled).toBe(true);
+			expect(sockets.filter((path) => protocolBoundary.daemons.get(path)!.stopped).sort()).toEqual(
+				[agentSocket, registeredSocket].sort(),
+			);
+			answer = " yes\n";
+			expect((await handlePublicCommand(["shutdown"])).handled).toBe(true);
+			expect(sockets.filter((path) => protocolBoundary.daemons.get(path)!.stopped).sort()).toEqual(
+				[defaultSocket, agentSocket, registeredSocket, busySocket, gainingSocket].sort(),
+			);
+			expect(process.exitCode).toBe(previousExitCode);
+			expect(fs.existsSync(join(registryDir, "shutdown-admission.json"))).toBe(false);
+			output.mockClear();
+			expect((await handlePublicCommand(["status", "--json"])).handled).toBe(true);
+			expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toEqual([]);
+			for (const path of [otherSocket, strangerSocket, workerSocket]) {
+				expect(protocolBoundary.connected).not.toContain(path);
+				expect(protocolBoundary.daemons.get(path)!.stopped).toBe(false);
+			}
+			expect(signal.mock.calls.every(([pid, requestedSignal]) => pid === process.pid && requestedSignal === 0)).toBe(
+				true,
+			);
 		} finally {
+			process.exitCode = previousExitCode;
+			Object.defineProperty(process, "stdin", stdin);
+			Object.defineProperty(process, "stdout", stdout);
+			input.destroy();
+			terminalOutput.destroy();
 			protocolBoundary.daemons.clear();
 			vi.mocked(os.tmpdir).mockReset();
 			vi.mocked(childProcess.spawnSyncHidden).mockReset();
@@ -443,6 +491,8 @@ describe("PAPI-198 custom daemon discovery and doctor fixes", () => {
 				fs.rmSync(fixture, { recursive: true, force: true });
 			}
 		}
+		expect(process.stdin).toBe(hostInput);
+		expect(process.stdout).toBe(hostOutput);
 		expect(os.tmpdir()).toBe(hostTmp);
 	});
 });
