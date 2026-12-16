@@ -1,10 +1,10 @@
 ---
 id: PAPI-197
 title: Verify kernel reopen and repair restore the final namespace
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T09:55:00Z'
+updated_date: '2026-12-16T10:00:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -92,5 +92,11 @@ Waiting for Root review of this ACTUAL completed candidate/evidence. Preserve or
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Ready for Merge: Root accepted actual test-only candidate 00494910dc2ca8ab501a14434450f3b6c0c4bd2c, sole parent 0de0712014683e950e752dc0a9aac86f008194ef, tree cacfec431f1f69124b90925ff3eec7ecdde95a2a, after independent read-only 6.1 Sol MAX full candidate/task/source/helper/retained-command review with no material defect. The original two requested outcomes are ALREADY SAFE on G and now covered by the two real offline fixtures, not architecture-specific N/A or production repair. Direct full files32/32, shuffled17/83 each32/32, full check939/policy and normal commit hooks passed. Ordering await-to-void control failed actual RPC reopen with KernelExitedBeforeReady; no claim that the premature-restore assertion fired. pendingRestore control failed actual retry status; full production bytes restored. Actual RLM host rename, Bash result/exit7, selected local Python skill/correct source and final variable42 verified. Runtime evidence is Darwin arm64/owned CPython3.12.11 only; no cross-platform/release qualification claimed. Original3AC checked against this accepted evidence. Main integration remains conditional on exact Ready publication/fresh G bindings; Done requires Root's later actual main-publication review. No production edit/new functional matrix/release/runtime activation/host repair/old Episode cleanup.
+Done under Root's independently verified actual-main-publication disposition. Accepted test-only source 00494910dc2ca8ab501a14434450f3b6c0c4bd2c, sole parent 0de0712014683e950e752dc0a9aac86f008194ef, tree cacfec431f1f69124b90925ff3eec7ecdde95a2a, is the exact verified primary HEAD/main ref and published GitHub main; owned integration and retained P197 feature identify the same candidate. Root verified main publication and then refreshed tracking normally; no repeated push/profile/config repair.
+
+The two original requested outcomes are ALREADY SAFE on G with new real offline verification, not N/A or a production repair: same ACTIVE saved-file RPC reopen holds FINAL snapshot before replacement and reads final variable42; known valid snapshot survives one fixture repair-bootstrap failure, then fault removal/retry restores variable42 and usable actual native RLM host operation, real Bash output/exit7 and selected local Python skill/correct source. Independent read-only6.1 Sol MAX full candidate/task/source/helper/retained-command review found no material defect. Direct32/32 and shuffle17/83 each32/32, full939/check:test-policy and normal required hooks passed. Honest negative-control limits retained in Notes: ordering mutant failed actual RPC with KernelExitedBeforeReady, not a claim that the premature-restore assertion fired; pendingRestore mutant failed retry status; all temporary production bytes restored.
+
+Execution evidence is Darwin arm64/owned CPython3.12.11 only, not cross-platform or release/artifact qualification. Exact-main CI49769316128 was last observed QUEUED at integration report; no PASS or new acceptance criterion inferred, and normal build monitoring remains independent. Exact-head legacy run49769316116 completed with trust success and release-context/standalone/build/FinalRelease/publish SKIPPED; no release/version/tag/install/runtime activation performed. Original3AC remain checked based on accepted actual evidence; Description/Plan/all Notes-history/references and foreign fields retained.
+
+This was DIRECT work: no P197 Episode allocated, no clone sync/finalizer/worktree/branch/resource cleanup authorized or performed. Protected Root working policy062 stayed byteexact IN PLACE through FF; P320/foreign native indices/ownership preserved. All4 old Done Episode owner resources and unanswered host repair question remain untouched. No additional tests/review matrix, code/main repeat, permission widening, new actor/workspace/dependencies or copied evidence store for this closure.
 <!-- SECTION:FINAL_SUMMARY:END -->
