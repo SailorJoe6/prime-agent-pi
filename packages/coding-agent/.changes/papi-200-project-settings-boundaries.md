@@ -1,2 +1,3 @@
 - Fixed project settings to reject external links and files over 4 MiB while saving through supported internal links.
 - Fixed relative internal settings links containing `..` to read and save the intended file instead of an unrelated file.
+- Fixed valid internal settings links being refused when a case-insensitive filesystem accepts a different project-directory spelling.

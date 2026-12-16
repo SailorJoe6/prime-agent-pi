@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { SettingsManager as PublicSettingsManager } from "@earendil-works/pi-coding-agent";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "fs";
 import { homedir, tmpdir } from "os";
 import { dirname, join, relative } from "path";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
@@ -178,6 +188,54 @@ describe("SettingsManager", () => {
 					: { theme: "kept", prompts: ["external"], extensions: ["./updated.ts"] },
 			);
 			expect(SettingsManager.create(projectDir, agentDir).getExtensionPaths()).toEqual(["./updated.ts"]);
+		});
+
+		it.each(["file", "parent"])("PAPI-200 honors filesystem case equivalence for a %s link", async (kind) => {
+			const root = join(testDir, "MixedProject");
+			const alternateRoot = join(testDir, "mixedproject");
+			const path = join(root, ".prime", "agent", "settings.json");
+			const target = join(alternateRoot, "data", "settings.json");
+			mkdirSync(dirname(path), { recursive: true });
+			mkdirSync(join(root, "data"), { recursive: true });
+			mkdirSync(dirname(target), { recursive: true });
+			writeSettings(target, { theme: "native", prompts: ["kept"] });
+			const before = readFileSync(target);
+			const rootStat = statSync(root);
+			const alternateStat = statSync(alternateRoot);
+			const sameRoot = rootStat.dev === alternateStat.dev && rootStat.ino === alternateStat.ino;
+			const unrelated = join(projectDir, "unrelated.json");
+			writeSettings(unrelated, { theme: "unrelated" });
+			const unrelatedBefore = readFileSync(unrelated);
+			const link = kind === "file" ? path : dirname(path);
+			rmSync(link, { recursive: true, force: true });
+			const linkTarget = kind === "file" ? target : dirname(target);
+			symlinkSync(linkTarget, link, kind === "file" ? "file" : "dir");
+			expect(readSettings(path)).toEqual({ theme: "native", prompts: ["kept"] });
+			expect(statSync(path).dev).toBe(statSync(target).dev);
+			expect(statSync(path).ino).toBe(statSync(target).ino);
+
+			// Distinct case-sensitive directories are outside, not equivalent spellings.
+			const manager = SettingsManager.create(root, agentDir);
+			expect(manager.getTheme()).toBe(sameRoot ? "native" : undefined);
+			manager.setProjectExtensionPaths(["./updated.ts"]);
+			await manager.flush();
+			if (sameRoot) {
+				expect(manager.drainErrors()).toEqual([]);
+				expect(readSettings(target)).toEqual({ theme: "native", prompts: ["kept"], extensions: ["./updated.ts"] });
+			} else {
+				const errors = manager.drainErrors();
+				expect(errors.length).toBeGreaterThan(0);
+				expect(errors.every((entry) => entry.scope === "project")).toBe(true);
+				expect(readFileSync(target)).toEqual(before);
+			}
+			expect(lstatSync(link).isSymbolicLink()).toBe(true);
+			expect(readlinkSync(link)).toBe(linkTarget);
+			expect(readFileSync(unrelated)).toEqual(unrelatedBefore);
+			await manager.reload();
+			expect(manager.getProjectSettings()).toEqual(
+				sameRoot ? { theme: "native", prompts: ["kept"], extensions: ["./updated.ts"] } : {},
+			);
+			expect(manager.drainErrors().map((entry) => entry.scope)).toEqual(sameRoot ? [] : ["project"]);
 		});
 
 		it.each([false, true])(

@@ -243,6 +243,10 @@ outstanding; this report does not establish whole-release upstream parity.
 
 ## Intended-target revision
 
+This revision resolved the directory-link-plus-`..` defect. Its unqualified
+completion conclusion was later superseded by the accepted case-equivalence
+finding below; the target-selection correction remains in place.
+
 The owner accepted one bounded revision after independent review superseded its
 initial clean conclusion. A benign all-internal fixture showed the first
 candidate loading and modifying an unrelated existing JSON while leaving the
@@ -310,3 +314,79 @@ test layout, and completed type checking, installer, 31 push-guard cases and
 browser smoke with no diagnostics. A final focused run after formatting passed
 all 118 tests. `git diff --check` passed. No full test-suite or live-provider run
 is claimed.
+
+
+## Filesystem case-equivalence revision
+
+Independent review of `4e6b35baaf97b784a3bda8b1e07e3449ba3007c2` found one
+supported-path defect on the actual case-insensitive macOS filesystem. An
+internal settings link used `mixedproject` where the project root was spelled
+`MixedProject`. Native read-through and matching device/inode values established
+that it reached the contained target, but public settings loading returned no
+theme and saving was refused as outside. The owner accepted one bounded
+correction; prior unqualified completion/AC1/2 claims were reopened first in the
+native task, without changing its In Progress lifecycle status.
+
+The existing component-based containment check now also recognizes the physical
+project root by matching its device/inode to an existing resolved target ancestor
+when the spellings compare outside. Missing descendants are still checked through
+their existing ancestors. This is a project-only containment correction, not
+blanket lowercasing, a new resolver or a trust framework. The component resolver,
+including link-before-`..` handling, is unchanged. So are lock/read/write handling,
+the inclusive 4,194,304-byte checks, public APIs and global/custom/in-memory rules.
+
+Two cases in the existing suite exercise file and parent-directory links. Both
+create their own `MixedProject` and `mixedproject` directories, determine native
+directory identity, and unconditionally run public create/write/flush/reload.
+On an insensitive filesystem they must load and update the contained target
+without replacing the link. On a sensitive filesystem those directories are
+distinct: the same operations must refuse the outside target and preserve its
+bytes. There is no environment-gated return or source skip. Native reads and file
+identity, retained link spelling, unrelated bytes, unrelated JSON fields and
+settings errors are checked. Existing teardown removes the disposable tree.
+
+Failure sensitivity and restoration on this macOS ARM64 host:
+
+- Exact reviewed production SHA-256
+  `5cf5fc5b71abbe76034d4ad33652e0f5b4ed3e649411490758dc90042abe1c8d`
+  produced two substantive missing-theme failures and 113 passes in the whole
+  changed file. Native read/identity assertions succeeded before those failures.
+- After authoring the correction, restored those exact reviewed bytes and ran
+  just the two new cases. Both failed for the same reason; 113 other cases were
+  deselected by CLI, not skipped in source.
+- Restored the corrected production bytes exactly, SHA-256
+  `044415f6e7d69cda265653de8d9056af9b47903df89a7da999cbde760b4ba9c6`.
+  The whole changed file passed 115 tests. Both focused files passed 120 tests;
+  serial shuffle seeds 17 and 29 each passed 120, inspected in order. Valid
+  historical RED/control evidence above was reused without unrelated mutations.
+
+From `packages/coding-agent`:
+
+```sh
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts -t "PAPI-200 honors filesystem case equivalence"
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts --no-file-parallelism --sequence.shuffle --sequence.seed=17
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts --no-file-parallelism --sequence.shuffle --sequence.seed=29
+```
+
+Reuse the root check and standalone test-policy commands above. Complete local
+logs have the `case-` prefix under `.npm/papi-200/validation`. The same owned
+Node 22.14.0, npm 11.19.0, dependencies/cache/TMP were reused with no reinstall,
+borrowed environment or dependency changes. Before allocation, the full owned
+tree measured 944,152 KiB and host free space 53,044 MiB. Retained forecast:
+1,792 MiB task plus separate 128-MiB controls and 128-MiB reserve; no deletion
+credit.
+
+Executed coverage is macOS ARM64 on its actual case-insensitive filesystem.
+The case-sensitive assertion branch has not been executed here; Linux, Windows
+and Android remain untested. No full-suite, live-provider, OS-sandbox or hostile
+concurrent-link-swap coverage is claimed. The Episode retains the original
+`976fe8c` basis; later integration into current main still needs actual-basis
+validation. Candidate review and lifecycle acceptance remain with the owner.
+
+Full repository `check` and standalone `check:test-policy` passed with complete
+output retained. Check inspected 939 files, formatted the new test import, and
+completed type checking, installer, 31 push-guard cases and browser smoke with
+no diagnostics. The final post-format focused run passed all 120 tests;
+`git diff --check` passed. These runs do not establish independent acceptance.

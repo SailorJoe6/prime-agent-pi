@@ -390,6 +390,16 @@ export class FileSettingsStorage implements SettingsStorage {
 		const target = this.resolveProjectPath(this.projectSettingsPath);
 		const path = relative(root, target);
 		if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+			// Equivalent directory spellings need not compare equal on a case-insensitive filesystem.
+			const rootStat = statSync(root);
+			let ancestor = target;
+			for (;;) {
+				const entry = lstatSync(ancestor, { throwIfNoEntry: false });
+				if (entry?.dev === rootStat.dev && entry.ino === rootStat.ino) return target;
+				const parent = dirname(ancestor);
+				if (parent === ancestor) break;
+				ancestor = parent;
+			}
 			throw new Error(`Project settings must stay inside the project: ${this.projectSettingsPath}`);
 		}
 		return target;
