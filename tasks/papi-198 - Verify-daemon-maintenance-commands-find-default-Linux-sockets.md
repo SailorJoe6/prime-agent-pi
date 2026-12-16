@@ -4,7 +4,7 @@ title: Verify daemon maintenance commands find default Linux sockets
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T04:18:00Z'
+updated_date: '2026-12-16T04:22:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -22,6 +22,8 @@ references:
 documentation:
   - doc-2
   - docs/product-contract.md
+modified_files:
+  - packages/coding-agent/test/daemon-ps.test.ts
 type: spike
 ordinal: 198000
 ---
@@ -57,6 +59,8 @@ Use eligible openai-codex/gpt-6.1-sol or gpt-6.1-astra on the same Codex authent
 Whole-task allowance: 2147483648 bytes code/dependencies/history/install/cache/temp/growth, plus 134217728 bytes controls/artifacts/journals/output; preserve normal 128MiB host reserve and all old retained Source envelopes without deletion/packing/sharing credit. Conservative preallocation forecast is 1776MiB: code/assets32, full commonGit160, task history112, own locked dependencies/install640, cache320, temporary/install peak256, code/test/object growth128, generated/typecheck scratch128 MiB; 272MiB code slack. Controls are separately held in full. Stop and report a forecast miss before exceeding allowances. Actual future install, guestFS, continuous RSS and COW peak are unknown until measured.
 
 Trace and test only the original three AC using the existing suites and meaningful production-break controls with exact restoration; a demonstrated product defect requires finite separately reviewable repair scope, not silent spike expansion. Publish tested classification and candidate for owner review. Do not set lifecycle status, prematurely claim the whole task Done/Ready or parity/release qualification. Publish task content only in independent task history through native exact-task operations; preserve other fields, task staging and owners. Normal hooks/nonforce publication; stop on uncertainty. One definitive nonforce rejection permits only informed compatible-range reconciliation; a second rejection or conflict stops.
+
+Execution progress: slice 1 covers Linux default listener discovery, shared-prefix/worker rejection, reachable-default doctor guard and JSON shutdown confirmation refusal. Follow-up slice must complete custom-registry/agent-directory and successful action coverage before any original AC is checked. No scope expansion or production repair is inferred.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -65,4 +69,18 @@ Trace and test only the original three AC using the existing suites and meaningf
 Execution slice 1 (Episode a0c5cbb8; code basis 976fe8c569a001ad87d6d524364a3345471fc927): inspected released upstream fix 6eca1ec47d7e49c903abc5d3af2b6148f376d6fe. Its never-touch default-directory exclusions have no analogue in the inspected TS matcher/probe/executors. Added offline command-executor fixtures in daemon-ps.test.ts for uid 1000/0 and /tmp/custom TMPDIR, using controlled process census, filesystem and protocol boundaries; discovery/root matching/executors are production code. Literal paths are data only. Status lists exactly the default daemon and filters shared-prefix foreign and worker sockets; doctor-fix retains the reachable default; shutdown JSON without force refuses after discovering that default. Initial fixture run failed on ESM namespace spying; explicit Vitest spy modules fixed the fixture. Direct file run then passed 18 tests. Mutation controls and required checks are next, not yet claimed. Custom registered/agent-dir action routing and successful shutdown remain outside this bounded slice; original AC remain unchecked.
 
 Provisioning: own locked npm ci --ignore-scripts --no-audit --no-fund (avoids changing shared Git hooks), own cache/TMP. Install max RSS 436174848 bytes, peak footprint 509384408 bytes; measured dependencies 379160 KiB/cache 138584 KiB; common Git 139960 KiB. Measured retained code/dependency/cache/temp plus full common Git is below allowance; continuous RSS/COW install peak was not measured. Validation uses Episode-owned macOS sandbox profile denying network except owned Unix paths; external TEST-NET connect returned EPERM and owned Unix event-based probe passed. No dynamic localhost TCP is admitted by this slice. No live service, provider, build, release, activation or primary changes.
+
+Slice 1 published code: 48c03e2dadb926e2d2f80e1c804d6c7bdc939275 on JLanders/prime-agent-papi-198-episode-a0c5cbb8 (nonforce push exit 0, ls-remote exact match). Only packages/coding-agent/test/daemon-ps.test.ts changed; production source is unchanged. Classification: default Linux listener discovery and existing default-daemon protection are already safe on the tested 976fe8c569a001ad87d6d524364a3345471fc927 source basis. Rust-only never-touch-list removal is architecture-specific N/A, not a TS production repair. This is partial verification, not whole-task completion or parity qualification.
+
+Reproduction (from packages/coding-agent): sandbox-exec -f /Users/jlanders/worktrees/prime-agent/prime-agent-papi-198-episode-a0c5cbb8/.papi-198-controls/validation.sb npx --no-install tsx ../../node_modules/vitest/dist/cli.js --run test/daemon-ps.test.ts. Final direct run: 18 passed. Final Linux-emulated fixtures also passed shuffled seeds 1981 and 1982 (18 each); earlier bytes passed seed 198. No retries-to-green wrapper. Initial ESM-spy fixture failure and subsequent string-encoding overload type error were fixed in test code. npm run check and npm run check:test-policy passed under the same sandbox; normal pre-commit independently passed full check (939 files, test policy, typecheck, installer, 31 push-guard cases and browser smoke). No new production behavior or protocol change.
+
+Negative controls: temporarily reintroducing Linux uid 0/1000 default-path exclusion made all four new cases fail with empty discovery. Temporarily accepting foreign registry misses made all four fail by listing the shared-prefix sibling socket. Each control exited 1 as intended. Exact production bytes were restored before checks/commit (no production diff). Logs and profile retained at /Users/jlanders/worktrees/prime-agent/prime-agent-papi-198-episode-a0c5cbb8/.papi-198-controls; no literal /tmp default fixture path was accessed. Linux platform/getuid descriptors, TMPDIR dependency spy, agent-dir environment, exit code and boundary spies are restored in finally. This slice tests listener census -> root/worker filtering -> probe -> JSON executor outputs; it does not prove real daemon wire interoperability or socket-directory file sweeps.
+
+Remaining within original task: agent-directory and registered external custom socket handling, another-agent registry rejection, stale/idle eligible doctor-fix actions, live-session protection, successful confirmed/forced shutdown routing and relevant retained public-command routing checks. All three original AC remain unchecked because this single bounded slice does not establish them in full. No lifecycle change; no merge/release/activation/cleanup. Local dependency/cache/control/TMP resources remain retained; full measured worktree plus common Git remains well below 2GiB, and controls below 128MiB. Continuous RSS/COW provisioning peak remains unmeasured; install time report is not a continuous measurement. Own locked Husky shims were materialized in this worktree without modifying shared core.hooksPath, so code commit/push used normal hooks.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Slice 1 only: published test-only code 48c03e2dadb926e2d2f80e1c804d6c7bdc939275. Linux uid 1000/root default listener discovery verified with controlled offline boundaries; reachable-default doctor protection and JSON shutdown confirmation refusal preserved. Direct and shuffled tests plus required checks pass; two production-break controls fail as intended and exact production bytes are restored. Production classification: already safe for tested paths; no repair made. Original AC/custom-action/successful-shutdown verification remain unfinished. Task remains In Progress for owner review.
+<!-- SECTION:FINAL_SUMMARY:END -->
