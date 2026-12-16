@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { type FauxResponseFactory, fauxAssistantMessage, registerFauxProvider } from "@earendil-works/pi-ai";
+import { join, resolve } from "node:path";
+import {
+	type FauxResponseFactory,
+	fauxAssistantMessage,
+	fauxToolCall,
+	registerFauxProvider,
+} from "@earendil-works/pi-ai";
 import { registerOAuthProvider, unregisterOAuthProvider } from "@earendil-works/pi-ai/oauth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.js";
@@ -16,6 +21,7 @@ import {
 	createAgentSessionServices,
 } from "../../src/core/agent-session-runtime.js";
 import { AuthStorage, type OAuthCredential } from "../../src/core/auth-storage.js";
+import { createDeferred, ReplKernelManager } from "../../src/core/kernel/index.js";
 import { ModelRegistry } from "../../src/core/model-registry.js";
 import type { SubagentRuntimeHost } from "../../src/core/rlm-runtime.js";
 import { createAgentSession } from "../../src/core/sdk.js";
@@ -27,6 +33,7 @@ import {
 import { SESSION_LEASE_OWNER_ID_ENV, SESSION_LEASES_ENABLED_ENV } from "../../src/core/session-lease.js";
 import { SessionManager } from "../../src/core/session-manager.js";
 import { SettingsManager } from "../../src/core/settings-manager.js";
+import { IpythonKernelProvisioner } from "../../src/core/tools/ipython.js";
 import type {
 	ExtensionAPI,
 	ExtensionFactory,
@@ -36,6 +43,7 @@ import type {
 	SessionStartEvent,
 } from "../../src/index.js";
 import { createDefaultRuntimeFactory } from "../../src/main.js";
+import { persistentShellTestPython } from "../fixtures/persistent-shell-runtime.js";
 import { assistantMsg, createTestResourceLoader, userMsg } from "../utilities.js";
 import { conversationMessages, createHarness, getMessageText, type Harness } from "./harness.js";
 
@@ -1323,6 +1331,133 @@ it("PAPI-56 uses renewed credentials on the next request without changing the se
 		unregisterOAuthProvider(provider);
 		fetch.mockRestore();
 	}
+});
+
+describe("PAPI-27 AgentSession ipython deadlines", () => {
+	it.each([
+		{ name: "default code-only call", settings: {}, timeout: undefined, limitMs: 60_000 },
+		{
+			name: "configured milliseconds above 180 seconds",
+			settings: { pythonCellTimeoutMs: 240_001 },
+			timeout: undefined,
+			limitMs: 240_001,
+		},
+		{
+			name: "zero disables even an explicit override",
+			settings: { pythonCellTimeoutMs: 0 },
+			timeout: 1,
+			limitMs: undefined,
+		},
+		{ name: "explicit seconds override", settings: { pythonCellTimeoutMs: 240_001 }, timeout: 1, limitMs: 1_000 },
+	])("enforces $name at the offline model boundary", async ({ settings, timeout, limitMs }) => {
+		const python = await persistentShellTestPython();
+		const reached = createDeferred<void>();
+		const release = createDeferred<void>();
+		let harness: Harness | undefined;
+		let manager: ReplKernelManager | undefined;
+		let prompt: Promise<void> | undefined;
+		const modelResults: string[] = [];
+		const observedErrors: boolean[] = [];
+		try {
+			harness = await createHarness({
+				settings,
+				persistSession: true,
+				extensionFactories:
+					limitMs === 240_001
+						? [
+								(pi) => {
+									pi.on("tool_result", (event) => {
+										observedErrors.push(event.isError);
+									});
+								},
+							]
+						: undefined,
+			});
+			manager = new ReplKernelManager({
+				python,
+				cwd: harness.tempDir,
+				env: { PYTHONPATH: resolve(import.meta.dirname, "../../../../prime-agent-runtime/src") },
+				hostHandlers: {
+					test_barrier: async () => {
+						reached.resolve();
+						await release.promise;
+						return {};
+					},
+				},
+			});
+			await manager.start();
+			// Select this test's real kernel; retain the built-in tool and its actual execution/results.
+			vi.spyOn(IpythonKernelProvisioner.prototype, "ensure").mockResolvedValue(manager);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("ipython", { code: "x = 41\nx + 1" }, { id: "short" }), {
+					stopReason: "toolUse",
+				}),
+				(context) => {
+					modelResults.push(getMessageText(context.messages.at(-1)));
+					return fauxAssistantMessage("short complete");
+				},
+			]);
+			await harness.session.prompt("Run a short Python cell.");
+			expect(modelResults).toEqual(["42"]);
+			expect(harness.session.messages.find((message) => message.role === "toolResult")).toMatchObject({
+				isError: false,
+			});
+
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+			const args = {
+				code: "from rlm import host_request\nprint('before limit')\nawait host_request('test_barrier')\nx + 1",
+				...(timeout === undefined ? {} : { timeout }),
+			};
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("ipython", args, { id: "bounded" }), { stopReason: "toolUse" }),
+				(context) => {
+					modelResults.push(getMessageText(context.messages.at(-1)));
+					return fauxAssistantMessage("outcome inspected");
+				},
+			]);
+			prompt = harness.session.prompt("Run the waiting Python cell and inspect its result.");
+			void prompt.catch(() => undefined);
+			await reached.promise;
+			if (limitMs === 240_001) {
+				await vi.advanceTimersByTimeAsync(180_001);
+				expect(harness.eventsOfType("tool_execution_end")).toHaveLength(1);
+				await vi.advanceTimersByTimeAsync(61_000);
+			} else {
+				await vi.advanceTimersByTimeAsync((limitMs ?? 300_000) + 1_000);
+			}
+			// Also settles missing-wiring production: success after this release must fail the timeout assertions.
+			release.resolve();
+			await prompt;
+			const result = harness.session.messages.filter((message) => message.role === "toolResult").at(-1);
+			if (limitMs === undefined) {
+				expect(result).toMatchObject({ isError: false });
+				expect(modelResults[1]).toMatch(/before limit\s+42/);
+				expect(result).not.toHaveProperty("details.cellTimeout");
+			} else {
+				expect(result).toMatchObject({ isError: true, details: { status: "error", cellTimeout: { limitMs } } });
+				expect(modelResults[1]).toContain(`${limitMs} ms wall-time limit`);
+				expect(modelResults[1]).toContain("before limit");
+			}
+			expect(observedErrors).toEqual(limitMs === 240_001 ? [false, true] : []);
+			harness.sessionManager.flushNow();
+			const saved = SessionManager.open(harness.sessionManager.getSessionFile()!).buildSessionContext().messages;
+			expect(saved.filter((message) => message.role === "toolResult")).toEqual(
+				harness.session.messages.filter((message) => message.role === "toolResult"),
+			);
+			const shortCall = saved.find((message) => message.role === "assistant");
+			expect(shortCall).toMatchObject({
+				content: [{ type: "toolCall", name: "ipython", arguments: { code: "x = 41\nx + 1" } }],
+			});
+		} finally {
+			release.resolve();
+			vi.useRealTimers();
+			await manager?.shutdown();
+			await prompt?.catch(() => undefined);
+			await harness?.session.disposeAsync();
+			harness?.cleanup();
+			vi.restoreAllMocks();
+		}
+	});
 });
 
 describe("ENG-4620 fast mode settings", () => {

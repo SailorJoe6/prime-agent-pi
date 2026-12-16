@@ -2162,9 +2162,10 @@ export class AgentSession {
 		};
 
 		this.agent.afterToolCall = async ({ toolCall, args, result, isError }) => {
+			isError ||= toolCall.name === "ipython" && "isError" in result && result.isError === true;
 			const runner = this._extensionRunner;
 			if (!runner.hasHandlers("tool_result")) {
-				return undefined;
+				return isError ? { isError } : undefined;
 			}
 
 			const hookResult = await runner.emitToolResult({
@@ -2178,7 +2179,7 @@ export class AgentSession {
 			});
 
 			if (!hookResult) {
-				return undefined;
+				return isError ? { isError } : undefined;
 			}
 
 			return {
@@ -11207,6 +11208,7 @@ export class AgentSession {
 			});
 			configuredBaseToolDefinitions = createAllToolDefinitions(this._cwd, {
 				ipython: {
+					cellTimeoutMs: this.settingsManager.getPythonCellTimeoutMs(),
 					cellAdvisoryMs: this._pythonCellAdvisoryMs,
 					provisioner: this._ipythonKernelProvisioner,
 					commandPrefix: this.settingsManager.getShellCommandPrefix(),

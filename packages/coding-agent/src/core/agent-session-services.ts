@@ -54,7 +54,7 @@ export interface CreateAgentSessionServicesOptions {
 }
 
 export interface AgentSessionCreationOptions {
-	/** @internal Enable the Python cell completion advisory for daemon-owned sessions. */
+	/** @internal Retained no-op option. Python cell limits use session settings. */
 	daemonPythonCellAdvisory?: true;
 	/** @internal Host policy for built-in model selections. */
 	validateBuiltInModel?: (settings: SettingsManager, model: Pick<Model<Api>, "provider" | "id">) => void;

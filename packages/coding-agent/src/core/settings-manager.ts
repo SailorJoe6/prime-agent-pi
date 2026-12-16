@@ -1262,7 +1262,9 @@ export class SettingsManager {
 
 	getPythonCellTimeoutMs(): number {
 		const value = this.settings.pythonCellTimeoutMs;
-		return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 60_000;
+		if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return 60_000;
+		if (value === 0) return 0;
+		return Math.max(1, Math.min(Math.trunc(value), 2_147_483_647));
 	}
 
 	getShellPath(): string | undefined {
