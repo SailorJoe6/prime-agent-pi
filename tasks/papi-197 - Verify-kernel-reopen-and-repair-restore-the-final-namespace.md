@@ -1,10 +1,10 @@
 ---
 id: PAPI-197
 title: Verify kernel reopen and repair restore the final namespace
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T09:04:00Z'
+updated_date: '2026-12-16T09:11:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -62,3 +62,13 @@ Retain every old hold/high-water/missing-root charge. Planning/report forecast i
 
 Planning publication changes only this Implementation Plan and canonical In Planning status. Preserve all original fields/history and live ownership; no AC is checked and no Ready/Done status is claimed. Root reviews the published plan before separately deciding whether to authorize either fixture or any implementation.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-16: Root pi-parity-overseer explicitly authorized only PAPI-197's two planned offline verification fixtures, DIRECT in this Builder's existing /Users/jlanders/worktrees/prime-agent/papi-316-accepted-main-candidate checkout and owned locked prime-agent-runtime/.venv. Created the selected feature branch papi-197-two-offline-verification-fixtures from exact current main 0de0712014683e950e752dc0a9aac86f008194ef; original integration branch ref remains at that commit. Fresh tracked/index state was clean, no pending Git operation, no PAPI-197 or conflicting worktree Episode binding. No Episode/owner entry/new actor/workspace was allocated.
+
+Fresh whole-phase fit with all old holds/high-water/missing-root charges and other forecasts retained: planning full forecast114537856 plus full2MiB controls=116635008/117440512; tooling retained1993365320 plus128MiB=2127583048/2147483648; source aggregate8583474656 plus8MiB=8591863264/8992587776; host free53872316416 with128MiB reserve. No closed-task credit. Existing CPython3.12.11 interpreter symlink/config and editable runtime source route point to this Builder's owned installation; lockSHA2569f1c9bd7c6597a9ebe78d1be524853fbfd70842800b63cfc5894c19591dc5457 unchanged. This is filesystem/routetype proof, not a new runtime/IPC success claim. Use only existing approved private scratch/IPC-loopback allowances; an unavailable interpreter/IPC prerequisite stops the phase, with no install, dependency update, environment/permission/socket/service/timeout repair or isolated fallback.
+
+Only fixture changes and required temporary negative-control break/restore are authorized. Verify ACTIVE same-file RPC reopen with event-deferred final snapshot/latest variable, and VALID-state one repair/rebootstrap failure then removed-fault retry with actual usable RLM host/Bash/selected Python skill results. Existing owning suites/harness/faux provider, unconditional self-contained offline tests, event-driven ordering, unique owned temporary state and finally resource closure. No paid/live provider fallback, permanent production logic/API/lifecycle repair, generic framework, P192 fourth runtime grant, P199 bypass, P200/foreign resources, host repair, main integration/publication, release/activation/restart or owner cleanup. A necessary production completion seam or actual defect requires concrete evidence/proposal and STOP before production change. Native In Progress publication precedes implementation test/source edits. Required direct full-file tests, negative controls with full-byte restore, multiple focused shuffle seeds stopping first failure, full npm check and test-policy, normal hooks and own feature-branch-only nonforce publication remain pending. Original AC stay unchecked; explicit Root candidate/native-evidence review hold forbids Ready/Done promotion now.
+<!-- SECTION:NOTES:END -->
