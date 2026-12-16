@@ -1,0 +1,162 @@
+# PAPI-200 project-settings boundary assessment
+
+## Classification
+
+**Demonstrated defect**, assessed on 2026-12-16. This slice changes documentation only. It does not fix project storage or establish upstream parity.
+
+The public `SettingsManager.create`, `reload`, `setProjectExtensionPaths`, `flush`, and `drainErrors` paths were exercised against disposable benign files. No provider, credential, daemon, or real user settings were used.
+
+### Source basis
+
+- Episode base: `976fe8c569a001ad87d6d524364a3345471fc927`.
+- `packages/coding-agent/src/core/settings-manager.ts`: blob `8347d7a44456221a55f7ba55318c0416109b1f09`.
+- `packages/coding-agent/src/utils/atomic-file.ts`: blob `8b4076048541972093b9a1ed64865509284c7c85`.
+- Both blobs are identical in comparison candidate `68d4a501c8986806ddc662f95a7f7f5f8d4a0208`.
+- The branches differ: the Episode base includes PAPI-317; the comparison candidate includes PAPI-318, PAPI-192 and the PAPI-316 seal. The compared utility directory differs in `child-process.ts`; neither assessed storage blob differs. Later integration still needs validation against its actual target.
+- Required outcome: released upstream v0.10.3 change `91b90f1dc1a2d420170f51c3e68e9766ca581c08`, as recorded in PAPI-200. This assessment runs Pi, not upstream Rust.
+
+## Results
+
+Run platform: macOS ARM64, Node `v22.14.0`. Every recorded create, reload and save error array was empty. The probe exited 0; that means the observation completed, **not** that the required boundaries passed.
+
+| Fixture | Create/reload | Save observation | Classification |
+| --- | --- | --- | --- |
+| Missing ordinary settings | Empty project settings | Created settings with `extensions: ["after"]` | Working baseline |
+| Internal file symlink | Loaded `["before"]` | Replaced link with regular file containing `["after"]`; intended target remained `["before"]` | Defect: internal write-through lost |
+| Internal parent-directory symlink | Loaded `["before"]` | Updated intended target to `["after"]`; parent link retained | Supported baseline to preserve |
+| Outside file symlink | Loaded outside `["before"]` | Replaced link with regular file; outside target bytes unchanged | Defect: outside read accepted; save not refused |
+| Outside parent-directory symlink | Loaded outside `["before"]` | Changed outside target to `["after"]`; parent link retained | Defect: outside read and write accepted |
+| Valid JSON, 4,194,304 bytes | Loaded extension string of length 4,194,285 on create/reload; bytes unchanged | Separate save fixture persisted exactly 4,194,304 bytes | Inclusive boundary baseline |
+| Valid JSON, 4,194,305 bytes | Loaded extension string of length 4,194,286 on create/reload; bytes unchanged | Separate save fixture persisted exactly 4,194,305 bytes | Defect: oversized read and save accepted |
+
+All linked fixtures retained unrelated `theme: "keep"` in the saved lexical document. The size fixtures use ASCII, which is valid UTF-8; their byte lengths were asserted before use. Save lengths include the storage path's actual pretty-printed JSON format. Outside means outside the disposable project, still inside the probe-owned temporary root. Temporary fixture trees were removed in `finally`.
+
+No refusal occurred. This run therefore cannot claim unchanged target bytes **on refusal**, repaired behavior, or AC1/AC2 completion. Windows link privileges, Linux, dangling links, concurrent link replacement and other platforms were not tested. This is not a general filesystem race-hardening assessment.
+
+## Finite repair scope for a later slice
+
+Limit the repair to project `FileSettingsStorage` and its existing settings-manager regression suite:
+
+1. Resolve the intended project settings target, including supported internal file and parent-directory links. Require the resolved target to remain inside the physical project root before reading or writing. Preserve ordinary and missing-path creation.
+2. Lock/read/write the intended internal target so atomic replacement updates that target without replacing the supported file link. Refuse outside targets through existing settings error reporting without changing their bytes.
+3. Enforce an inclusive 4-MiB UTF-8 document limit for existing reads and serialized saves before replacement. Preserve the previous file when a save exceeds the limit.
+4. Prove refusal, target-byte preservation, internal-link retention/write-through, exact boundary behavior, unrelated-field retention, and unchanged global/custom/in-memory behavior in the existing suite. Run production RED/restoration/GREEN, repository checks, and applicable ordering validation before claiming repair.
+
+Do not add a trust framework, P194 activation, P27 option changes, or a public API change. Coordinate the shared source file with the owning Conversation before a production patch. See [the product contract](product-contract.md).
+
+## Reproduction and environment
+
+The assessment used an Episode-owned environment under `.npm/papi-200`, not another checkout's dependencies. Node came from `https://nodejs.org/dist/v22.14.0/node-v22.14.0-darwin-arm64.tar.gz`; its SHA-256 matched the distribution's `SHASUMS256.txt`:
+
+```text
+e9404633bc02a5162c5c573b1e2490f5fb44648345d64a958b17e325729a5e42
+```
+
+The minimal fixture tooling had `tsx@4.23.1` and `proper-lockfile@4.1.2`, matching the repository's selected versions. Installed runtime dependencies were `esbuild@0.28.2`, `@esbuild/darwin-arm64@0.28.2`, `graceful-fs@4.2.12`, `retry@0.12.0` and `signal-exit@3.0.7`. These were fixture-only installs, not a change to repository manifests or lockfiles. Bootstrap used the distribution's npm 10.9.2; owned npm 11.19.0 was then installed for repository commands. The full repository dependency tree was not installed.
+
+`PATH` selected the owned Node distribution. `TMPDIR` and npm cache pointed into `.npm/papi-200/tmp` and `.npm/papi-200/cache`; npm user configuration was an owned empty-home configuration. Root `node_modules` contained only links to this Episode's own tooling modules. The probe imports unchanged repository source through tsx, without stubbing storage or copying production code.
+
+The pre-allocation forecast remained 1,792 MiB (64 checkout/COW/metadata, 192 Git growth, 128 task clone/history, 512 dependencies, 416 runtime/tools, 288 cache/TMP, 192 fixtures/logs), plus separate 128-MiB controls and 128-MiB reserve. Host free space was about 67.8 GiB. After environment allocation and fixture execution, `du -sk .` reported 392,320 KiB (383.1 MiB), including the independent task clone and retained runtime archives. This counts retained allocation without cleanup credits; it is not a promise about later full checks. Recheck costs before later allocation.
+
+Save the following manual assessment program as `.npm/papi-200/probe.ts`. It intentionally records behavior rather than asserting that the unfixed implementation is safe. With the owned tools and environment described above, run from the checkout root:
+
+```sh
+node .npm/papi-200/tooling/node_modules/tsx/dist/cli.mjs .npm/papi-200/probe.ts
+```
+
+The complete observed JSON is retained locally at `.npm/papi-200/logs/assessment.json`; the table above records all nine fixture outcomes. The program below reproduces them without that local artifact. It is a manual assessment, not a CI regression or repair validation.
+
+```typescript
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { SettingsManager } from "../../packages/coding-agent/src/core/settings-manager.js";
+
+const cap = 4 * 1024 * 1024;
+const root = mkdtempSync(join(process.env.TMPDIR!, "papi-200-fixtures-"));
+const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const errors = (manager: SettingsManager) => manager.drainErrors().map(({ scope, error }) => ({ scope, message: error.message.replaceAll(root, "<fixture>") }));
+const results: object[] = [];
+function setup(name: string) {
+ const project = join(root, name, "project");
+ const agent = join(root, name, "global");
+ const path = join(project, ".prime/agent/settings.json");
+ mkdirSync(dirname(path), { recursive: true });
+ mkdirSync(agent, { recursive: true });
+ return { project, agent, path };
+}
+try {
+ for (const kind of ["ordinary", "internal-file", "internal-parent", "outside-file", "outside-parent"]) {
+  const { project, agent, path } = setup(kind);
+  let target = path;
+  if (kind.endsWith("file")) {
+   target = join(kind.startsWith("internal") ? project : dirname(project), "target.json");
+   writeFileSync(target, JSON.stringify({ extensions: ["before"], theme: "keep" }));
+   symlinkSync(target, path);
+  } else if (kind.endsWith("parent")) {
+   const destination = join(kind.startsWith("internal") ? project : dirname(project), "config");
+   mkdirSync(destination);
+   rmSync(dirname(path), { recursive: true });
+   symlinkSync(destination, dirname(path));
+   target = join(destination, "settings.json");
+   writeFileSync(target, JSON.stringify({ extensions: ["before"], theme: "keep" }));
+  }
+  const before = kind === "ordinary" ? undefined : digest(target);
+  const manager = SettingsManager.create(project, agent);
+  const createPaths = manager.getExtensionPaths();
+  const createErrors = errors(manager);
+  await manager.reload();
+  const reloadPaths = manager.getExtensionPaths();
+  const reloadErrors = errors(manager);
+  manager.setProjectExtensionPaths(["after"]);
+  await manager.flush();
+  const saveErrors = errors(manager);
+  const lexical = JSON.parse(readFileSync(path, "utf8"));
+  const physical = JSON.parse(readFileSync(target, "utf8"));
+  assert.deepEqual(lexical.extensions, ["after"]);
+  if (kind !== "ordinary") assert.equal(lexical.theme, "keep");
+  results.push({ kind, createPaths, createErrors, reloadPaths, reloadErrors, saveErrors,
+   lexicalPaths: lexical.extensions, targetPaths: physical.extensions,
+   targetUnchanged: before === undefined ? null : digest(target) === before,
+   fileLinkRetained: lstatSync(path).isSymbolicLink(), parentLinkRetained: lstatSync(dirname(path)).isSymbolicLink() });
+ }
+ for (const size of [cap, cap + 1]) {
+  const { project, agent, path } = setup(`read-${size}`);
+  const prefix = '{"extensions":["';
+  const suffix = '"]}';
+  const content = prefix + "x".repeat(size - Buffer.byteLength(prefix + suffix)) + suffix;
+  assert.equal(Buffer.byteLength(content), size);
+  writeFileSync(path, content);
+  const before = digest(path);
+  const manager = SettingsManager.create(project, agent);
+  const createLength = manager.getExtensionPaths()[0]?.length;
+  const createErrors = errors(manager);
+  await manager.reload();
+  results.push({ kind: "read-size", size, createLength, createErrors,
+   reloadLength: manager.getExtensionPaths()[0]?.length, reloadErrors: errors(manager),
+   fileUnchanged: before === digest(path) });
+ }
+ for (const size of [cap, cap + 1]) {
+  const { project, agent, path } = setup(`write-${size}`);
+  writeFileSync(path, "{}");
+  const manager = SettingsManager.create(project, agent);
+  const value = "x".repeat(size - Buffer.byteLength(JSON.stringify({ extensions: [""] }, null, 2)));
+  assert.equal(Buffer.byteLength(JSON.stringify({ extensions: [value] }, null, 2)), size);
+  manager.setProjectExtensionPaths([value]);
+  await manager.flush();
+  const saved = readFileSync(path);
+  results.push({ kind: "write-size", requestedSize: size, savedSize: saved.byteLength,
+   persisted: JSON.parse(saved.toString()).extensions[0] === value, saveErrors: errors(manager) });
+ }
+ console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version, results }, null, 2));
+} finally {
+ rmSync(root, { recursive: true, force: true });
+}
+```
+
+## Validation for this slice
+
+- Manual assessment: exit 0, nine fixture outcomes above.
+- `node .npm/papi-200/npm-tool/node_modules/npm/bin/npm-cli.js run check:test-policy`: passed against the Episode base.
+- No tracked production or test code changed. Full `npm run check`, the existing regression suite and production RED/GREEN were not run in this documentation-only assessment; they remain required for a repair.
