@@ -4,7 +4,7 @@ title: Complete emoji shortcodes in editor prose
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-16T02:32:00Z'
+updated_date: '2026-12-16T02:33:00Z'
 labels: []
 milestone: m-4
 dependencies: []
@@ -157,4 +157,6 @@ Publication authority is current Root direction for in-scope nonblocked Episode 
 Measured own checkout/dependencies/cache/tmp/nested store/control622412KiB, control1084KiB, host free68119892KiB before this append; within existing2GiB/128MiB caps and full128MiB reserve. All older Source/P192/discovery/planning/history/seals/charges/reservations, full PAPI-92 allocation and P320 remain held, untouched and unavailable; no credit/reset/deletion/borrowing/new actor/acquisition. Preserve failed prior preparation receipt and UNKNOWN prior preparation effects; this current informed attempt is not reconstruction of a delivered chain.
 
 Task remains In Progress, ACs0/4. Settings/SettingsManager persistence, effective default-on prompt setting, selector/custom-default-editor reload and whole host work remain incomplete and outside this slice. No Ready/Done, whole-task/full-parity acceptance, new model/reviewer, next slice, release prerequisite, merge/version/build/newCI/release/activation/restart/cleanup authority. Stop after this ONE published candidate report for OWNER-arranged independent eligible same-provider6.1 review; do not allocate an actor or dispatch continuation. This native update appends Notes and CLI timestamp only; all other native fields, old Notes and lifecycle status remain unchanged.
+
+PUBLICATION STOP — collapsed-large-paste slice task push was rejected, not published. Local code commit da1e48007400bf6e838f6d4ad9ec2090dce80e93 is clean but UNPUBLISHED (upstream remains e3b0d650a12d5d2c5e9ccd7c9fbbd3cdb82caa24); no code push ran. Local task evidence commit c17e2d17c1d16cc9a3ac8302eb17bb22305c8d89 (parent 23139343c158a776efc1e96e55b11017c5644318) contains the Notes above. Its ONE nonforce push to HEAD:refs/heads/prime-claw/tasks exited1 with fetch-first rejection. A subsequent read-only direct ref observation returned f7f3ffb44580177df70fd40989a2953a75385ed4; that remote checkpoint has not been fetched/read here, so its task changes and semantic compatibility remain UNKNOWN. No reset/rebase/merge/force/push retry or primary sync ran after rejection. This is a publication coordination blocker, not evidence of a PAPI-35 semantic conflict, and not an accepted/published candidate. All passed tests and retained failures above remain local evidence. Unblock condition: owning Conversation assesses the current native published history and authorizes compatible own-clone reconciliation/publication or supplies an exact disposition. Do not recreate the Episode, dispatch another slice or treat the rejected push as publication. Status remains In Progress, ACs0/4; independent review remains pending. This local Notes-only append records the actual stop; publication cannot be completed without resolving the rejected operation.
 <!-- SECTION:NOTES:END -->
