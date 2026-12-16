@@ -1,0 +1,1 @@
+- Added support for restoring a scrolled transcript position when re-entering fullscreen.

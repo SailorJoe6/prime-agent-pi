@@ -1,11 +1,15 @@
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs";
+import { createServer, type Socket } from "node:net";
 import * as os from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { setImmediate as nextImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import {
 	type DaemonInfo,
+	discoverDaemons,
 	evaluateShutdownQuietPeriod,
 	isWorkerSocketPath,
 	planReap,
@@ -14,8 +18,11 @@ import {
 	verifyHelloSupervisorPid,
 } from "../src/cli/daemon-ps.js";
 import { handlePublicCommand } from "../src/cli/public-command.js";
-import { APP_NAME } from "../src/config.js";
+import { APP_NAME, ENV_AGENT_DIR, VERSION } from "../src/config.js";
 import { getProcessStartId } from "../src/core/session-lease.js";
+import type * as DaemonClientModule from "../src/modes/daemon/daemon-client.js";
+import { DAEMON_PROTOCOL_INFO, DAEMON_SCHEMA_ID } from "../src/modes/daemon/daemon-protocol.js";
+import { defaultDaemonSocketDir } from "../src/modes/daemon/daemon-socket.js";
 import { acquireDaemonSupervisorOwnership } from "../src/modes/daemon/daemon-supervisor-ownership.js";
 import * as childProcess from "../src/utils/child-process.js";
 
@@ -24,6 +31,7 @@ vi.mock("node:fs", { spy: true });
 vi.mock("../src/utils/child-process.js", { spy: true });
 
 const protocolBoundary = vi.hoisted(() => ({
+	realSocketPath: undefined as string | undefined,
 	connected: [] as string[],
 	requests: [] as string[],
 	daemons: new Map<
@@ -32,8 +40,9 @@ const protocolBoundary = vi.hoisted(() => ({
 	>(),
 }));
 
-vi.mock("../src/modes/daemon/daemon-client.js", () => ({
-	DaemonClient: class {
+vi.mock("../src/modes/daemon/daemon-client.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof DaemonClientModule>();
+	class FixtureDaemonClient {
 		constructor(private readonly socketPath: string) {}
 		async connect(): Promise<void> {
 			protocolBoundary.connected.push(this.socketPath);
@@ -46,8 +55,8 @@ vi.mock("../src/modes/daemon/daemon-client.js", () => ({
 				if (!daemon || daemon.stopped) throw new Error("Fixture socket is not listening");
 			}
 		}
-		async waitForHello(): Promise<never> {
-			throw new Error("Fixture represents a reachable older daemon");
+		async waitForHello() {
+			return { appVersion: VERSION, protocol: DAEMON_PROTOCOL_INFO, schemaId: DAEMON_SCHEMA_ID };
 		}
 		async request(command: { type: string; force?: boolean }): Promise<unknown> {
 			protocolBoundary.requests.push(command.type);
@@ -63,8 +72,101 @@ vi.mock("../src/modes/daemon/daemon-client.js", () => ({
 			return { success: true, data: { sessions: Array.from({ length: count }, () => ({ id: "live" })) } };
 		}
 		close(): void {}
-	},
-}));
+	}
+	function DaemonClient(socketPath: string) {
+		return socketPath === protocolBoundary.realSocketPath
+			? new actual.DaemonClient(socketPath)
+			: new FixtureDaemonClient(socketPath);
+	}
+	return { DaemonClient };
+});
+
+it("PAPI-319 discovers identity from a delayed daemon greeting", async () => {
+	const dir = fs.mkdtempSync(join(os.tmpdir(), "p319-ps-"));
+	vi.stubEnv("TMPDIR", dir);
+	vi.stubEnv("TMP", dir);
+	vi.stubEnv("TEMP", dir);
+	vi.stubEnv(ENV_AGENT_DIR, join(dir, "agent"));
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	const socketDir = defaultDaemonSocketDir();
+	fs.mkdirSync(socketDir);
+	const path = join(socketDir, "d.sock");
+	let accept!: (socket: Socket) => void;
+	const accepted = new Promise<Socket>((resolve) => {
+		accept = resolve;
+	});
+	const peers = new Set<Socket>();
+	const errors: Error[] = [];
+	const wire: string[] = [];
+	const server = createServer((socket) => {
+		peers.add(socket);
+		socket.on("error", (error) => errors.push(error));
+		socket.setEncoding("utf8");
+		let pending = "";
+		socket.on("data", (chunk) => {
+			const text = chunk.toString();
+			wire.push(text);
+			pending += text;
+			if (!pending.includes("\n")) return;
+			const { id } = JSON.parse(pending.slice(0, pending.indexOf("\n")));
+			socket.write(
+				`${JSON.stringify({ id, type: "response", command: "list", success: true, data: { sessions: [] } })}\n`,
+			);
+		});
+		accept(socket);
+	});
+	try {
+		protocolBoundary.realSocketPath = path;
+		const census: (
+			command: string,
+			args: readonly string[],
+			options: SpawnSyncOptionsWithStringEncoding,
+		) => SpawnSyncReturns<string> = childProcess.spawnSyncHidden;
+		vi.mocked(census).mockReturnValue({
+			pid: 0,
+			status: 0,
+			signal: null,
+			stdout: "",
+			stderr: "",
+			output: [null, "", ""],
+		});
+		server.listen(path);
+		await once(server, "listening");
+		const discovery = discoverDaemons();
+		const socket = await accepted;
+		await nextImmediate();
+		await vi.advanceTimersByTimeAsync(3_500);
+		expect(wire).toEqual([]);
+		socket.write(
+			`${JSON.stringify({ type: "daemon_hello", socketPath: path, protocol: DAEMON_PROTOCOL_INFO, schemaId: DAEMON_SCHEMA_ID, appVersion: VERSION, clientId: "p319", runtime: { buildId: "discovery-p319", executablePath: "/offline/prime-agent" } })}\n`,
+		);
+		await expect(discovery).resolves.toMatchObject([
+			{
+				status: "current",
+				version: VERSION,
+				schemaId: DAEMON_SCHEMA_ID,
+				buildId: "discovery-p319",
+				sessionCount: 0,
+			},
+		]);
+		expect(
+			wire
+				.join("")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line).command.type),
+		).toEqual(["list"]);
+		expect(errors).toEqual([]);
+	} finally {
+		for (const peer of peers) peer.destroy();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+		protocolBoundary.realSocketPath = undefined;
+		vi.mocked(childProcess.spawnSyncHidden).mockReset();
+		vi.useRealTimers();
+		vi.unstubAllEnvs();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 it("recognizes Windows worker named pipes on every platform", () => {
 	expect(isWorkerSocketPath("\\\\.\\pipe\\prime-agent-worker-98ed5cb228d2-5b1d3aeb91ee")).toBe(true);

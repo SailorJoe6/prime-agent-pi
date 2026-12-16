@@ -104,6 +104,42 @@ Reading the finished result withdraws the notice. Any read from a live cell coun
 
 Each `bash()` call is its own process, while Python state, `os.chdir(...)`, and `os.environ[...]` changes persist in the kernel and apply to later `bash()` calls. Prime Agent extensions may intentionally add custom tools, but the built-in RLM design does not require a separate model tool for every capability.
 
+### Python cell limits
+
+The built-in `ipython` tool accepts an optional `timeout` in seconds. Explicit
+numeric inputs are truncated and clamped to 1–180 seconds. The clock starts at
+cell dispatch, excluding kernel startup and queue wait, and counts Python,
+host-request and shell awaits. AgentSession-built tools use the existing
+`pythonCellTimeoutMs` setting (default `60000` milliseconds) for code-only calls.
+`0` disables deadlines, including explicit per-call overrides. Positive settings
+are truncated and clamped to 1–2147483647 milliseconds, without the per-call
+180-second ceiling; invalid, negative or non-finite settings use the default.
+Settings follow the existing new-session and `/reload` lifecycle, not a new
+hot-reload mechanism.
+
+On expiry, the tool sends a targeted interrupt and allows one second for the
+cell to finish. Cooperative interruption keeps earlier variables and partial
+output. An unresponsive kernel is killed before the next tool call provisions
+a replacement. Live state is lost; saved namespace restoration is best-effort
+when configured. The timed-out cell is never replayed. Raw Python errors remain
+in result details, alongside the limit, elapsed time and forced-settlement flag.
+The interactive cell card and replay place timeout/reset status before the code
+preview and optional counts/duration in the collapsed summary. Long previews are
+truncated after this status; very narrow panes can still truncate the summary.
+Expand the card for the limit, recovery consequences and next-step guidance,
+alongside partial output and raw Python errors.
+
+Interruption does not roll back Python changes or external effects. An admitted
+host operation may still finish: inspect its outcome before retrying. User
+cancellation takes precedence during timeout grace and keeps the existing
+busy-kernel Wait/Kill behavior. A cell limit does not background the cell,
+return a `BashSnapshot`, enable `yield_after`, or change persistent-shell waits.
+
+For tool integrators, `IpythonToolOptions.cellTimeoutMs` supplies an opt-in
+millisecond default; `0` disables it and per-call overrides. Unconfigured
+factories and direct manager calls have no automatic default. Bootstrap and
+state operations retain their existing internal bounds.
+
 ### 2. Subagents are native RLM calls
 
 The `rlm` object is preloaded in the kernel. Spawn a child with `rlm.spawn`, which requires a `name`:

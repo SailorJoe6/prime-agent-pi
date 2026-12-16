@@ -64,6 +64,21 @@ const CONTENT_ENTRY_TYPES = new Set([
 	"branch_summary",
 ]);
 
+export function hasSessionUserContent(entries: readonly Pick<SessionEntry, "type">[]): boolean {
+	const contentEntries = entries.filter((entry) => CONTENT_ENTRY_TYPES.has(entry.type));
+	let start = 0;
+	if (contentEntries[start]?.type === "model_change") {
+		start++;
+	}
+	if (contentEntries[start]?.type === "thinking_level_change") {
+		start++;
+	}
+	if (contentEntries[start]?.type === "service_tier_change") {
+		start++;
+	}
+	return contentEntries.length > start;
+}
+
 function statMetadataIfPresent(path: string): { mode: number; uid: number; gid: number } | undefined {
 	try {
 		const { mode, uid, gid } = statSync(path);
@@ -2257,18 +2272,7 @@ export class SessionManager {
 	 * prefix is skipped; anything beyond it is user content.
 	 */
 	hasUserContent(): boolean {
-		const contentEntries = this.getEntries().filter((entry) => CONTENT_ENTRY_TYPES.has(entry.type));
-		let start = 0;
-		if (contentEntries[start]?.type === "model_change") {
-			start++;
-		}
-		if (contentEntries[start]?.type === "thinking_level_change") {
-			start++;
-		}
-		if (contentEntries[start]?.type === "service_tier_change") {
-			start++;
-		}
-		return contentEntries.length > start;
+		return hasSessionUserContent(this.getEntries());
 	}
 
 	appendAgentStatus(status: AgentStatus): string {

@@ -63,6 +63,88 @@ describe("conversation click regions", () => {
 		expect(tool.render(80).join("\n")).toBe(collapsedTool);
 		expect(compaction.render(80).join("\n")).toBe(collapsedCompaction);
 	});
+	test("PAPI-205 Python card clicks leave receipt bodies at conversation detail", () => {
+		const tool = new ToolExecutionComponent(
+			"ipython",
+			"call-p205",
+			{ code: "header_witness = 1\nprint('code-witness')" },
+			{},
+			undefined,
+			mockTui,
+			"/tmp",
+		);
+		tool.markExecutionStarted();
+		tool.setArgsComplete();
+		tool.updateResult({
+			content: [{ type: "text", text: "output-witness" }],
+			details: {
+				status: "ok",
+				stdout: "output-witness",
+				sentAgentMessages: [
+					{
+						id: "receipt-p205",
+						message: "sent-body-witness",
+						deliveryStatus: "queued",
+						target: { activeSessionId: "active-p205", sessionId: "session-p205", sessionName: "Child" },
+					},
+				],
+			},
+			isError: false,
+		});
+		const chat = new Container();
+		chat.addChild(tool);
+		const mode = Object.assign(Object.create(InteractiveMode.prototype), {
+			chatContainer: chat,
+			pendingBashComponents: [],
+			ui: { isFullscreen: () => true, requestRender: vi.fn() },
+		});
+		const setDetail = (detail: "overview" | "all") =>
+			Reflect.get(InteractiveMode.prototype, "setChatDetail").call(mode, detail);
+		const click = () => {
+			const lines = chat.render(100);
+			const region = regionFor(lines, chat.getClickRegions(), "header_witness");
+			region.onClick({ row: region.line, col: 0 });
+		};
+		const observe = (detail: string, card: string) => {
+			const rendered = stripAnsi(chat.render(100).join("\n"));
+			return {
+				detail,
+				card,
+				code: rendered.includes("code-witness"),
+				output: rendered.includes("output-witness"),
+				receipt: rendered.includes("Agent message queued"),
+				body: rendered.includes("sent-body-witness"),
+			};
+		};
+		setDetail("overview");
+		const overviewCollapsed = observe("overview", "collapsed");
+		click();
+		const overviewExpanded = observe("overview", "expanded");
+		click();
+		const overviewCollapsedAgain = observe("overview", "collapsed");
+		setDetail("all");
+		const fullExpanded = observe("all", "expanded");
+		click();
+		const fullCollapsed = observe("all", "collapsed");
+		click();
+		const fullExpandedAgain = observe("all", "expanded");
+		expect([
+			overviewCollapsed,
+			overviewExpanded,
+			overviewCollapsedAgain,
+			fullExpanded,
+			fullCollapsed,
+			fullExpandedAgain,
+		]).toEqual([
+			{ detail: "overview", card: "collapsed", code: false, output: false, receipt: true, body: false },
+			{ detail: "overview", card: "expanded", code: true, output: true, receipt: true, body: false },
+			{ detail: "overview", card: "collapsed", code: false, output: false, receipt: true, body: false },
+			{ detail: "all", card: "expanded", code: true, output: true, receipt: true, body: true },
+			{ detail: "all", card: "collapsed", code: false, output: false, receipt: true, body: true },
+			{ detail: "all", card: "expanded", code: true, output: true, receipt: true, body: true },
+		]);
+	});
+
 	test("ToolPanel offsets child regions past its header and separator rows", () => {
 		const calls: { row: number; col: number }[] = [];
 		const panel = new ToolPanel();

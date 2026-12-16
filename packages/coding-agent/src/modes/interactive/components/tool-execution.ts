@@ -87,6 +87,7 @@ export class ToolExecutionComponent extends Container {
 	private toolCallId: string;
 	private args: any;
 	private expanded = false;
+	private sentAgentMessagesExpanded = false;
 	private editDiffsExpanded = false;
 	private showExpandHint = true;
 	private showImages: boolean;
@@ -335,6 +336,11 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	setExpanded(expanded: boolean): void {
+		this.sentAgentMessagesExpanded = expanded;
+		this.setCardExpanded(expanded);
+	}
+
+	private setCardExpanded(expanded: boolean): void {
 		this.expanded = expanded;
 		this.updateDisplay();
 	}
@@ -402,7 +408,7 @@ export class ToolExecutionComponent extends Container {
 							...region,
 							line: region.line + leadingBlank + (editTiming ? 1 : 0),
 						})),
-						{ line: leadingBlank, col: 0, width, height: 1, onClick: () => this.setExpanded(!this.expanded) },
+						{ line: leadingBlank, col: 0, width, height: 1, onClick: () => this.setCardExpanded(!this.expanded) },
 					]
 				: [];
 		return leadingBlank ? ["", ...lines] : lines;
@@ -440,6 +446,7 @@ export class ToolExecutionComponent extends Container {
 					isPartial: this.isPartial,
 					isError: this.result?.isError ?? false,
 					expanded: this.expanded,
+					sentAgentMessagesExpanded: this.sentAgentMessagesExpanded,
 					editDiffsExpanded: this.editDiffsExpanded,
 					executionStarted: this.executionStartedAt !== undefined,
 					executionStartedAt: this.executionStartedAt,

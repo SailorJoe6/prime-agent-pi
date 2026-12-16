@@ -14,10 +14,13 @@ import {
 	DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	DAEMON_PROTOCOL_VERSION,
 	DAEMON_SCHEMA_REVISION,
+	type DaemonCommand,
 	type DaemonOutbound,
 } from "../src/modes/daemon/daemon-protocol.js";
+import { DaemonRoutedClient } from "../src/modes/daemon/daemon-routed-client.js";
 import { DaemonWorkerClient } from "../src/modes/daemon/daemon-worker-client.js";
 import { listDaemonHeartbeats } from "../src/modes/daemon/heartbeat-catalog.js";
+import { encodePrivateFrame } from "../src/modes/session-worker/private-framing.js";
 
 const netMock = vi.hoisted(() => {
 	type Listener = (...args: unknown[]) => void;
@@ -125,6 +128,183 @@ function emitHello(
 }
 
 describe("DaemonClient", () => {
+	it.each([false, true])(
+		"PAPI-192 gates queue preservation without gating legacy prepare (capability=%s)",
+		async (capable) => {
+			const client = new DaemonClient("/offline/p192.sock");
+			try {
+				const connected = client.connect();
+				const socket = netMock.sockets.at(-1)!;
+				socket.emit("connect");
+				emitHello(
+					socket,
+					DAEMON_PROTOCOL_VERSION,
+					capable ? ["queued_action_suspension"] : [],
+					DAEMON_SCHEMA_REVISION,
+				);
+				await connected;
+				const commands: DaemonCommand[] = [
+					{ type: "prepare_update_restart", preserveQueuedSuspension: true },
+					{
+						type: "restore_actions",
+						activeSessionId: "held",
+						snapshot: { formatVersion: 2, userQueueSuspended: true, actions: [] },
+					},
+				];
+				for (const command of commands) {
+					if (!capable) {
+						const acknowledgeUnexpectedWrite = (chunk: unknown) => {
+							const sent = JSON.parse(String(chunk));
+							socket.emit(
+								"data",
+								`${JSON.stringify({ id: sent.id, type: "response", command: command.type, success: true })}\n`,
+							);
+						};
+						socket.on("write", acknowledgeUnexpectedWrite);
+						try {
+							await expect(client.request(command)).rejects.toThrow("queued_action_suspension");
+							expect(socket.writes).toEqual([]);
+						} finally {
+							socket.off("write", acknowledgeUnexpectedWrite);
+						}
+					} else {
+						const response = client.request(command);
+						void response.catch(() => {});
+						const sent = JSON.parse(socket.writes.at(-1)!);
+						expect(sent.id).toEqual(expect.any(String));
+						expect(sent.command).toEqual({ ...command, id: sent.id });
+						socket.emit(
+							"data",
+							`${JSON.stringify({ id: sent.id, type: "response", command: command.type, success: true })}\n`,
+						);
+						await expect(response).resolves.toMatchObject({ id: sent.id, command: command.type, success: true });
+					}
+				}
+				const writesBeforeLegacy = socket.writes.length;
+				const response = client.request({ type: "prepare_update_restart" });
+				void response.catch(() => {});
+				expect(socket.writes).toHaveLength(writesBeforeLegacy + 1);
+				const sent = JSON.parse(socket.writes.at(-1)!);
+				expect(sent.id).toEqual(expect.any(String));
+				expect(sent.command).toEqual({ type: "prepare_update_restart", id: sent.id });
+				socket.emit(
+					"data",
+					`${JSON.stringify({ id: sent.id, type: "response", command: "prepare_update_restart", success: true })}\n`,
+				);
+				await expect(response).resolves.toMatchObject({
+					id: sent.id,
+					command: "prepare_update_restart",
+					success: true,
+				});
+			} finally {
+				client.close();
+			}
+		},
+	);
+
+	it("PAPI-319 waits for a delayed split greeting before writing a request", async () => {
+		vi.useFakeTimers();
+		const client = new DaemonClient("/offline/p319.sock");
+		try {
+			const connected = client.connect();
+			const socket = netMock.sockets.at(-1)!;
+			socket.emit("connect");
+			await connected;
+			const request = client.request({ type: "list" });
+			void request.catch(() => {});
+			const written = vi.fn();
+			socket.on("write", written);
+			await vi.advanceTimersByTimeAsync(3_500);
+			const wire = JSON.stringify({
+				type: "daemon_hello",
+				socketPath: "/offline/p319.sock",
+				protocol: { name: "prime-agent.daemon", version: DAEMON_PROTOCOL_VERSION },
+				appVersion: "9.9.9",
+				clientId: "p319",
+			});
+			socket.emit("data", wire.slice(0, 12));
+			await vi.advanceTimersByTimeAsync(1);
+			expect(socket.writes).toEqual([]);
+			socket.emit("data", `${wire.slice(12)}\n`);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(written).toHaveBeenCalledTimes(1);
+			const { id } = JSON.parse(socket.writes[0]!);
+			socket.emit(
+				"data",
+				`${JSON.stringify({ id, type: "response", command: "list", success: true, data: { sessions: [] } })}\n`,
+			);
+			await expect(request).resolves.toMatchObject({ success: true, data: { sessions: [] } });
+		} finally {
+			client.close();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["missing", "invalid", "closed"] as const)(
+		"PAPI-319 bounds a %s greeting without writing",
+		async (ending) => {
+			vi.useFakeTimers();
+			const client = new DaemonClient("/offline/p319.sock");
+			try {
+				const connected = client.connect();
+				const socket = netMock.sockets.at(-1)!;
+				socket.emit("connect");
+				await connected;
+				const settled = vi.fn();
+				const pending = client.request({ type: "list" }).then(settled, settled);
+				if (ending === "invalid") socket.emit("data", '{"type":"daemon_hello","protocol":null}\n');
+				await vi.advanceTimersByTimeAsync(14_999);
+				expect(settled).not.toHaveBeenCalled();
+				if (ending === "closed") socket.emit("close");
+				else await vi.advanceTimersByTimeAsync(1);
+				await pending;
+				expect(settled).toHaveBeenCalledOnce();
+				expect(settled.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+				if (ending !== "closed") expect(settled.mock.calls[0]?.[0].message).toContain("15000ms");
+				expect(socket.writes).toEqual([]);
+			} finally {
+				client.close();
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it("PAPI-319 waits for delayed greetings through the routed and direct worker clients", async () => {
+		vi.useFakeTimers();
+		const supervisor = new DaemonClient("/offline/p319-supervisor.sock");
+		const worker = new DaemonWorkerClient("/offline/p319-worker.sock");
+		const routed = new DaemonRoutedClient(supervisor, worker);
+		try {
+			const connected = routed.connect();
+			const supervisorSocket = netMock.sockets.at(-1)!;
+			supervisorSocket.emit("connect");
+			await connected;
+			const workerConnect = worker.connect();
+			const workerSocket = netMock.sockets.at(-1)!;
+			workerSocket.emit("connect");
+			await workerConnect;
+			const hello = Promise.all([routed.waitForHello(), worker.waitForHello()]);
+			void hello.catch(() => {});
+			await vi.advanceTimersByTimeAsync(3_501);
+			emitHello(supervisorSocket);
+			const payload = Buffer.from(
+				JSON.stringify({
+					type: "daemon_hello",
+					protocol: { version: DAEMON_PROTOCOL_VERSION },
+					clientId: "worker",
+				}),
+			);
+			const frame = encodePrivateFrame({ kind: "outbound", outboundType: "daemon_hello" }, payload);
+			workerSocket.emit("data", frame.subarray(0, 7));
+			expect(worker.hello).toBeUndefined();
+			workerSocket.emit("data", frame.subarray(7));
+			await expect(hello).resolves.toMatchObject([{ clientId: "client-1" }, { clientId: "worker" }]);
+		} finally {
+			routed.close();
+			vi.useRealTimers();
+		}
+	});
+
 	it.each([{ cwd: "/offline", sessionDir: "/offline/sessions" }, { activeSessionId: "attached" }])(
 		"PAPI-26 refreshes catalog binding with one-row pages, not full catalogs (%j)",
 		async (context) => {
@@ -1399,50 +1579,59 @@ describe("DaemonClient", () => {
 		client.close();
 	});
 
-	it("reconnects raw clients and replays pending commands after supervisor replacement", async () => {
+	it("PAPI-319 reconnects after a delayed greeting and resends one pending read", async () => {
+		vi.useFakeTimers();
 		const client = new DaemonClient("/tmp/prime-agent.sock");
-		const firstConnect = client.connect();
-		const firstSocket = netMock.sockets[0]!;
-		firstSocket.emit("connect");
-		await firstConnect;
-		emitHello(firstSocket);
+		try {
+			const firstConnect = client.connect();
+			const firstSocket = netMock.sockets[0]!;
+			firstSocket.emit("connect");
+			await firstConnect;
+			emitHello(firstSocket);
 
-		const statuses: string[] = [];
-		const recoverDaemon = vi.fn(async () => {});
-		client.enableAutoReconnect({
-			recoverDaemon,
-			onStatus: (status) => statuses.push(status.status),
-		});
-		const response = client.request({ type: "list" });
-		const firstWireData = firstSocket.writes[0]!;
-		const firstEnvelope = JSON.parse(firstWireData) as { id: string };
+			const statuses: string[] = [];
+			const recoverDaemon = vi.fn(async () => {});
+			client.enableAutoReconnect({
+				recoverDaemon,
+				onStatus: (status) => statuses.push(status.status),
+			});
+			const response = client.request({ type: "list" });
+			const firstWireData = firstSocket.writes[0]!;
+			const firstEnvelope = JSON.parse(firstWireData) as { id: string };
 
-		firstSocket.emit("close");
-		await vi.waitFor(() => expect(netMock.sockets).toHaveLength(2));
-		const secondSocket = netMock.sockets[1]!;
-		secondSocket.emit("connect");
-		await Promise.resolve();
-		secondSocket.emit(
-			"data",
-			`${JSON.stringify({
-				type: "daemon_hello",
-				socketPath: "/tmp/prime-agent.sock",
-				protocol: { name: "prime-agent.daemon", version: DAEMON_PROTOCOL_VERSION },
-				clientId: "server-client-2",
-				serverCapabilities: [],
-			})}\n`,
-		);
+			firstSocket.emit("close");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(netMock.sockets).toHaveLength(2);
+			const secondSocket = netMock.sockets[1]!;
+			secondSocket.emit("connect");
+			await vi.advanceTimersByTimeAsync(3_500);
+			expect(statuses).toEqual(["reconnecting"]);
+			expect(secondSocket.writes).toEqual([]);
+			secondSocket.emit(
+				"data",
+				`${JSON.stringify({
+					type: "daemon_hello",
+					socketPath: "/tmp/prime-agent.sock",
+					protocol: { name: "prime-agent.daemon", version: DAEMON_PROTOCOL_VERSION },
+					clientId: "server-client-2",
+					serverCapabilities: [],
+				})}\n`,
+			);
 
-		await vi.waitFor(() => expect(statuses).toEqual(["reconnecting", "connected"]));
-		expect(recoverDaemon).toHaveBeenCalledOnce();
-		expect(secondSocket.writes).toEqual([firstWireData]);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(statuses).toEqual(["reconnecting", "connected"]);
+			expect(recoverDaemon).toHaveBeenCalledOnce();
+			expect(secondSocket.writes).toEqual([firstWireData]);
 
-		secondSocket.emit(
-			"data",
-			`${JSON.stringify({ id: firstEnvelope.id, type: "response", command: "list", success: true })}\n`,
-		);
-		await expect(response).resolves.toMatchObject({ id: firstEnvelope.id, success: true });
-		client.close();
+			secondSocket.emit(
+				"data",
+				`${JSON.stringify({ id: firstEnvelope.id, type: "response", command: "list", success: true })}\n`,
+			);
+			await expect(response).resolves.toMatchObject({ id: firstEnvelope.id, success: true });
+		} finally {
+			client.close();
+			vi.useRealTimers();
+		}
 	});
 });
 

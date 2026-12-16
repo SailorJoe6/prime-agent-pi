@@ -224,6 +224,26 @@ export class ActionStore<TAction extends SessionAction = SessionAction> {
 		this.tickets.set(action.id, new ActionTicketController(action.id));
 	}
 
+	transferQueuedTo(target: ActionStore<TAction>, predicate: (action: TAction) => boolean = () => true): void {
+		const actions = this.queuedActions().filter(predicate);
+		for (const action of actions) target.assertNewAction(action);
+		for (const policy of ["next_turn_boundary", "when_run_idle"] as const) {
+			const lane = actions.filter((action) => action.delivery === policy);
+			if (lane.length === 0) continue;
+			for (const action of lane) {
+				const source = this.list(policy);
+				source.splice(source.indexOf(action), 1);
+				target.tickets.set(action.id, this.ticketFor(action));
+				this.tickets.delete(action.id);
+			}
+			const targetLane = target.list(policy);
+			const later = targetLane.filter((action) => action.lifecycle.state === "queued");
+			const merged = [...targetLane.filter((action) => action.lifecycle.state !== "queued"), ...lane];
+			for (const action of later) merged.splice(target.insertionIndex(merged, action, "priority"), 0, action);
+			targetLane.splice(0, targetLane.length, ...merged);
+		}
+	}
+
 	selectFirst(): TAction | undefined {
 		const action =
 			this.nextTurnBoundary.find((item) => item.lifecycle.state === "queued") ??
