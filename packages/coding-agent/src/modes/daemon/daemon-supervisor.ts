@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
@@ -59,7 +59,7 @@ import {
 	signalProcessGroupOrProcess,
 	spawnHidden,
 } from "../../utils/child-process.js";
-import type { AgentConnectionHeartbeat } from "../agent-connection/types.js";
+import type { AgentConnectionHeartbeat, AgentConnectionState } from "../agent-connection/types.js";
 import { attachJsonlLineReader, serializeJsonLine } from "../rpc/jsonl.js";
 import type { PrivateFrame } from "../session-worker/private-framing.js";
 import { createActiveSessionId, type DaemonSocketClient } from "./active-session-state.js";
@@ -878,6 +878,21 @@ export class DaemonSupervisor {
 			this.assertSocketLeaseHeld();
 			this.startupComplete = true;
 			this.log(`Prime Agent daemon supervisor ${this.generation} listening on ${this.socketPath}`);
+			const witnessNonce = process.env.PRIME_AGENT_INTERNAL_P41_STDERR_NONCE;
+			if (process.env.PRIME_AGENT_INTERNAL_P41_STDERR_LIFETIME === "1" && witnessNonce) {
+				writeSync(
+					2,
+					`\nPAPI41_WRITER ${JSON.stringify({
+						kind: "ready",
+						nonce: witnessNonce,
+						socketPath: this.ownership.record.socketPath,
+						pid: process.pid,
+						processStartId: this.ownership.record.processStartId,
+						generation: this.generation,
+						ownerTokenHash: createHash("sha256").update(this.ownership.record.token).digest("hex"),
+					})}\n`,
+				);
+			}
 			this.markReady();
 		} catch (error) {
 			const startupError = error instanceof Error ? error : new Error(String(error));
@@ -1498,7 +1513,79 @@ export class DaemonSupervisor {
 		describeEvicted: () => string,
 	): Promise<void> {
 		await this.refreshWorkerSummaries(worker, false, true);
-		if (!isStillEligible()) return;
+		const client = worker.client;
+		if (
+			!client ||
+			worker.descriptor.lifecycle !== "ready" ||
+			worker.descriptor.ownerClientId !== undefined ||
+			!isStillEligible() ||
+			!client.hello ||
+			!meetsDaemonCommandCompatibility(
+				client.hello,
+				DAEMON_MESSAGE_FIELD_COMPATIBILITY["connectionState.pendingNextTurnMessageCount"],
+			)
+		) {
+			return;
+		}
+		const epoch = worker.rosterEpoch;
+		const summaries = this.workerRosterEntries(worker)
+			.filter((entry) => !entry.queuedChild)
+			.map(sessionSummaryFromRosterEntry);
+		try {
+			for (const summary of summaries) {
+				const activeSessionId = summary.activeSessionId ?? summary.id;
+				if (
+					!activeSessionId ||
+					!summary.sessionId ||
+					(summary.sessionFile !== undefined && typeof summary.sessionFile !== "string")
+				) {
+					return;
+				}
+				const response = await client.request({ type: "get_connection_state", activeSessionId }, 5000);
+				if (
+					!response.success ||
+					response.command !== "get_connection_state" ||
+					!response.data ||
+					typeof response.data !== "object"
+				) {
+					return;
+				}
+				const state = response.data as Partial<AgentConnectionState>;
+				if (
+					state.activeSessionId !== activeSessionId ||
+					state.sessionId !== summary.sessionId ||
+					state.sessionFile !== summary.sessionFile ||
+					!Number.isSafeInteger(state.pendingNextTurnMessageCount) ||
+					state.pendingNextTurnMessageCount !== 0
+				) {
+					return;
+				}
+			}
+		} catch {
+			return;
+		}
+		const currentSummaries = this.workerRosterEntries(worker)
+			.filter((entry) => !entry.queuedChild)
+			.map(sessionSummaryFromRosterEntry);
+		if (
+			worker.client !== client ||
+			worker.rosterEpoch !== epoch ||
+			worker.descriptor.lifecycle !== "ready" ||
+			worker.descriptor.ownerClientId !== undefined ||
+			currentSummaries.length !== summaries.length ||
+			summaries.some(
+				(summary) =>
+					!currentSummaries.some(
+						(current) =>
+							(current.activeSessionId ?? current.id) === (summary.activeSessionId ?? summary.id) &&
+							current.sessionId === summary.sessionId &&
+							current.sessionFile === summary.sessionFile,
+					),
+			) ||
+			!isStillEligible()
+		) {
+			return;
+		}
 		await this.stopWorker(worker, true);
 		this.log(describeEvicted());
 	}
@@ -2699,7 +2786,7 @@ export class DaemonSupervisor {
 				return success(command.id, "shutdown");
 			}
 			case "prepare_update_restart": {
-				const manifest = await this.prepareUpdateRestart();
+				const manifest = await this.prepareUpdateRestart(command.preserveQueuedSuspension === true);
 				return success(command.id, "prepare_update_restart", manifest);
 			}
 			case "agent_messages_status": {
@@ -6849,7 +6936,7 @@ export class DaemonSupervisor {
 		if (retryError) throw retryError;
 	}
 
-	private async prepareUpdateRestart(): Promise<DaemonUpdateRestartManifest> {
+	private async prepareUpdateRestart(preserveQueuedSuspension = false): Promise<DaemonUpdateRestartManifest> {
 		if (this.updateRestartPhase !== undefined) throw new Error("Daemon is already preparing an update restart");
 		this.updateRestartPhase = "draining";
 		try {
@@ -6858,7 +6945,7 @@ export class DaemonSupervisor {
 			await this.mutationDrain.waitForDrain(1, abort, "Timed out draining daemon mutations for update restart");
 			this.updateRestartPhase = "fencing";
 			await this.mutationDrain.waitForDrain(1, abort, "Timed out draining daemon mutations for update restart");
-			const manifest = await this.prepareUpdateRestartFenced(deadline);
+			const manifest = await this.prepareUpdateRestartFenced(deadline, preserveQueuedSuspension);
 			this.updateRestartPhase = "prepared";
 			return manifest;
 		} catch (error) {
@@ -6868,7 +6955,10 @@ export class DaemonSupervisor {
 		}
 	}
 
-	private async prepareUpdateRestartFenced(deadline: number): Promise<DaemonUpdateRestartManifest> {
+	private async prepareUpdateRestartFenced(
+		deadline: number,
+		preserveQueuedSuspension = false,
+	): Promise<DaemonUpdateRestartManifest> {
 		const residents = [...this.workers.values()];
 		const unavailable = residents.find(
 			(worker) =>
@@ -6881,12 +6971,28 @@ export class DaemonSupervisor {
 			);
 		}
 		const workers = residents as Array<ResidentWorker & { client: DaemonWorkerClient }>;
+		if (
+			preserveQueuedSuspension &&
+			workers.some(
+				(worker) =>
+					!worker.client.hello ||
+					!meetsDaemonCommandCompatibility(
+						worker.client.hello,
+						DAEMON_MESSAGE_FIELD_COMPATIBILITY["sessionActionRecovery.userQueueSuspended"],
+					),
+			)
+		) {
+			throw new Error("Worker does not support negotiated user-suspended queue recovery");
+		}
 		const acknowledged: ResidentWorker[] = [];
 		const preparationResults = await Promise.allSettled(
 			workers.map(async (worker) => {
 				const client = worker.client;
 				const response = await client.requestWorker(
-					{ type: "worker_prepare_update" },
+					{
+						type: "worker_prepare_update",
+						...(preserveQueuedSuspension ? { preserveQueuedSuspension: true } : {}),
+					},
 					Math.max(1, Math.min(UPDATE_RESTART_WORKER_REQUEST_TIMEOUT_MS, deadline - Date.now())),
 				);
 				if (!response.success) throw new Error(response.error);
@@ -7750,7 +7856,8 @@ export class DaemonSupervisor {
 		await this.catalog.stop();
 		for (const client of this.clients) {
 			client.detachInput();
-			client.socket.end();
+			// Flush queued output, then close without waiting for the peer's FIN.
+			client.socket.destroySoon();
 		}
 		await new Promise<void>((resolveClose) => this.server?.close(() => resolveClose()) ?? resolveClose());
 		await this.runCleanupStep("daemon socket", () => this.cleanupSocket());

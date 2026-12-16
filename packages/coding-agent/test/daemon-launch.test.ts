@@ -13,6 +13,7 @@ import {
 	shutdownDaemonAndWait,
 } from "../src/cli/daemon-launch.js";
 import { ENV_AGENT_DIR, getDaemonLogPath, VERSION } from "../src/config.js";
+import { DAEMON_HELLO_TIMEOUT_MS } from "../src/modes/daemon/daemon-client.js";
 import { DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID } from "../src/modes/daemon/daemon-protocol.js";
 
 interface FakeDaemonOptions {
@@ -368,7 +369,7 @@ describe("ensureInteractiveDaemonRunning", () => {
 		try {
 			const ensuring = ensureInteractiveDaemonRunning(daemon.socketPath);
 			await firstConnection;
-			await vi.advanceTimersByTimeAsync(2000);
+			await vi.advanceTimersByTimeAsync(DAEMON_HELLO_TIMEOUT_MS);
 			await secondConnection;
 			await expect(ensuring).resolves.toBeUndefined();
 		} finally {
@@ -397,7 +398,7 @@ describe("ensureInteractiveDaemonRunning", () => {
 			const ensuring = ensureInteractiveDaemonRunning(daemon.socketPath);
 			const rejected = expect(ensuring).rejects.toThrow(/accepted connections but did not finish startup/);
 			await connected[0];
-			await vi.advanceTimersByTimeAsync(2000);
+			await vi.advanceTimersByTimeAsync(DAEMON_HELLO_TIMEOUT_MS);
 			await connected[1];
 			await vi.advanceTimersByTimeAsync(30_000);
 			await rejected;

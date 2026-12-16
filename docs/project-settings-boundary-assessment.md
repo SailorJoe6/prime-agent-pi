@@ -446,3 +446,69 @@ no Linux, Windows, Android, case-sensitive-filesystem, full-suite, sandbox or
 hostile-race coverage is claimed. Production remains on the original `976fe8c`
 basis. Independent candidate acceptance and actual-current-main integration
 validation remain outstanding; lifecycle stays In Progress.
+
+
+## Combined-main readiness validation
+
+The owner and Root accepted test-only candidate
+`576f1bce324c80abdcc0a136dc5d6b10478060ba` with production
+`e47fb36df06a13f16c5ba7281b3964ee7cba48c0` after personal and actual
+GPT-6.1 Sol/MAX independent review. This supersedes the preceding owner-review
+wait, not the historical fixture observations or platform limits.
+
+One newly authorized private-branch intake combines that accepted candidate
+with published main `be76f0cad197e04d7098c0d798ac27a9c4736050` (tree
+`2daf317bc0344e92f1207cc3105c72843472c1ba`) by an ordinary non-squash merge.
+The merge parents are the accepted `576f1bce3` candidate and `be76f0cad`.
+Original Episode base `976fe8c569a001ad87d6d524364a3345471fc927`, integration
+branch `main`, operation, branch, worktree, provider and account remain unchanged.
+This is not a merge into product main or release/activation authority.
+
+The only conflict was adjacent additions in `settings-manager.test.ts`.
+Both complete test groups were retained, with their closing delimiters aligned:
+P200 project-boundary tests are unchanged, and all 59 incoming lines of the P27
+Python-timeout group remain unchanged. The shared source and settings docs
+merged automatically. The only source difference from the accepted P200
+candidate is the incoming P27 getter normalization/truncation/clamp. Accepted
+project-storage logic, including link-before-`..`, native case equivalence,
+containment, inclusive 4-MiB checks and refusal-state behavior, is unchanged.
+The historical whole-module SHA is not the integrated module SHA.
+
+Against the intake target, exactly the five existing P200 paths differ:
+this assessment, the P200 changelog fragment, settings documentation,
+`src/core/settings-manager.ts`, and `test/settings-manager.test.ts` under
+`packages/coding-agent`. All other target content is identical, retaining its
+runtime/daemon/UI/auth/session outcomes, contract, Pi-only fixes ledger,
+version metadata and `test:kernel` script. The P27 timeout getter, full test
+group, documentation and runtime fields remain present. `atomic-file.ts` and
+dependency lockfile are unchanged. No P27 functionality or other main behavior
+was altered to obtain green.
+
+Validation ran against the actual combined tree using the commands above:
+
+- Whole `settings-manager.test.ts`: 136 passed.
+- Both focused files: 141 passed.
+- Serial shuffle seeds 17 and 29: 141 passed each, inspected in order.
+- Full repository `check`: passed, 939 files with no fixes or diagnostics,
+  including type checking, test policy, installer, 31 push-guard cases and
+  browser smoke.
+- Standalone `check:test-policy` and `git diff --check`: passed.
+
+Complete local output is under `.npm/papi-200/validation/intake-*.log`.
+Accepted historical production RED/restoration, directory-link-plus-`..`,
+case-equivalence and false-test-assertion evidence was reused, not repeated.
+No new production mutation, probe, reviewer or runtime environment was added.
+The owned Node 22.14.0/npm 11.19.0/dependencies/cache/TMP were reused without
+reinstallation or borrowing. After checks the owned tree measured 945,076 KiB,
+including 441,848 KiB owned `.npm` and 68,116 KiB task clone. Retained task
+forecast is 1,792 MiB within 2 GiB, plus separate 128-MiB controls and 128-MiB
+host reserve; existing holds remain and no deletion credit was used.
+
+Executed coverage is actual macOS ARM64 on a case-insensitive filesystem,
+including real outside fixtures. The case-sensitive branch, other platforms,
+full suite, live providers, sandbox and hostile-race coverage are not claimed.
+This establishes bounded combined-candidate evidence only. Native status stays
+In Progress and existing AC states stay unchanged. Final merge/tree/publication
+identifiers are recorded in the native task; owner review and product-main
+publication remain separate. No main merge/push, release, tag, installation,
+activation or cleanup was performed.

@@ -1,9 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
+import { createConnection, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { ProcessTerminal } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -74,6 +76,317 @@ interface CliResult {
 	stderr: string;
 }
 
+interface Papi41Ready {
+	kind: "ready";
+	nonce: string;
+	socketPath: string;
+	pid: number;
+	processStartId?: string;
+	generation: string;
+	ownerTokenHash: string;
+}
+
+function papi41ProcessStartId(
+	identity: object,
+	field: "processStartId" | "supervisorProcessStartId",
+): string | undefined {
+	if (!(field in identity)) return undefined;
+	const value: unknown = Reflect.get(identity, field);
+	if (typeof value !== "string" || !value) throw new Error("PAPI-41 invalid process start identity");
+	return value;
+}
+
+function papi41Signal<T>() {
+	const signal = createDeferred<T>();
+	// Signals can reject before the fixture reaches its corresponding wait.
+	void signal.promise.catch(() => {});
+	return signal;
+}
+
+class Papi41WriterLifetime {
+	readonly nonce = randomUUID();
+	private readonly deadline = Date.now() + 27_000;
+	private readonly ready = papi41Signal<Papi41Ready>();
+	private readonly worker = papi41Signal<{ pid: number; ppid: number; daemonWorker: boolean }>();
+	private readonly exited = papi41Signal<{ code: number | null; signal: NodeJS.Signals | null }>();
+	private readonly stdoutEnd = papi41Signal<void>();
+	private readonly stderrEnd = papi41Signal<void>();
+	private readonly closed = papi41Signal<void>();
+	private readonly stdoutDecoder = new StringDecoder("utf8");
+	private readonly stderrDecoder = new StringDecoder("utf8");
+	private readonly removeListeners: (() => void)[] = [];
+	private child?: ChildProcess;
+	private environment?: NodeJS.ProcessEnv;
+	private stdout = "";
+	private stderr = "";
+	private lineStart = 0;
+	private identity?: Papi41Ready;
+	private workerIdentity?: { pid: number; ppid: number; daemonWorker: boolean };
+	private fault?: Error;
+	private stdoutEnded = false;
+	private stderrEnded = false;
+	private childClosed = false;
+
+	constructor(
+		private readonly root: string,
+		private readonly socketPath: string,
+	) {}
+
+	private within<T>(promise: Promise<T>, label: string, limit = 5000): Promise<T> {
+		const remaining = Math.min(limit, this.deadline - Date.now());
+		const failure = () => new Error(`PAPI-41 ${label} did not settle; retained ${this.root}`);
+		if (remaining <= 0) return Promise.reject(failure());
+		return new Promise<T>((resolveWait, reject) => {
+			// test-policy: allow wall-clock-timer -- Failure-only deadline rejects missing lifecycle events; actual EOF and process close determine success.
+			const timeout = setTimeout(() => reject(failure()), remaining);
+			promise.then(
+				(value) => {
+					clearTimeout(timeout);
+					resolveWait(value);
+				},
+				(error: unknown) => {
+					clearTimeout(timeout);
+					reject(error);
+				},
+			);
+		});
+	}
+
+	attach(child: ChildProcess, environment: NodeJS.ProcessEnv): void {
+		this.child = child;
+		this.environment = environment;
+		const onError = (error: Error) => {
+			this.fault ??= error;
+			this.exited.reject(error);
+			this.ready.reject(error);
+			this.worker.reject(error);
+		};
+		const onStdout = (chunk: Buffer) => {
+			this.stdout += this.stdoutDecoder.write(chunk);
+		};
+		const onStderr = (chunk: Buffer) => {
+			this.stderr += this.stderrDecoder.write(chunk);
+			for (;;) {
+				const newline = this.stderr.indexOf("\n", this.lineStart);
+				if (newline === -1) break;
+				const line = this.stderr.slice(this.lineStart, newline);
+				this.lineStart = newline + 1;
+				if (!line.startsWith("PAPI41_WRITER ")) continue;
+				try {
+					if (line.length > 4096) throw new Error("PAPI-41 oversized writer marker");
+					const value: unknown = JSON.parse(line.slice("PAPI41_WRITER ".length));
+					if (
+						!value ||
+						typeof value !== "object" ||
+						!("nonce" in value) ||
+						value.nonce !== this.nonce ||
+						!("pid" in value) ||
+						typeof value.pid !== "number" ||
+						!Number.isInteger(value.pid) ||
+						value.pid <= 0 ||
+						!("kind" in value)
+					)
+						throw new Error("PAPI-41 invalid writer marker");
+					if (value.kind === "ready") {
+						const processStartId = papi41ProcessStartId(value, "processStartId");
+						if (
+							this.identity ||
+							!("socketPath" in value) ||
+							value.socketPath !== this.socketPath ||
+							!("generation" in value) ||
+							typeof value.generation !== "string" ||
+							!value.generation ||
+							!("ownerTokenHash" in value) ||
+							typeof value.ownerTokenHash !== "string" ||
+							!/^[a-f0-9]{64}$/.test(value.ownerTokenHash)
+						)
+							throw new Error("PAPI-41 invalid ready identity");
+						this.identity = {
+							kind: "ready",
+							nonce: this.nonce,
+							socketPath: value.socketPath,
+							pid: value.pid,
+							processStartId,
+							generation: value.generation,
+							ownerTokenHash: value.ownerTokenHash,
+						};
+						this.ready.resolve(this.identity);
+					} else if (value.kind === "worker") {
+						if (
+							this.workerIdentity ||
+							!("ppid" in value) ||
+							typeof value.ppid !== "number" ||
+							!Number.isInteger(value.ppid) ||
+							value.ppid <= 0 ||
+							!("daemonWorker" in value) ||
+							value.daemonWorker !== true
+						)
+							throw new Error("PAPI-41 invalid worker identity");
+						this.workerIdentity = { pid: value.pid, ppid: value.ppid, daemonWorker: value.daemonWorker };
+						this.worker.resolve(this.workerIdentity);
+					} else throw new Error("PAPI-41 unknown writer marker");
+				} catch (error) {
+					onError(error instanceof Error ? error : new Error(String(error)));
+				}
+			}
+		};
+		const onStdoutEnd = () => {
+			this.stdout += this.stdoutDecoder.end();
+			this.stdoutEnded = true;
+			this.stdoutEnd.resolve();
+		};
+		const onStderrEnd = () => {
+			this.stderr += this.stderrDecoder.end();
+			this.stderrEnded = true;
+			if (this.stderr.slice(this.lineStart).includes("PAPI41_WRITER ")) {
+				onError(new Error("PAPI-41 truncated writer marker"));
+			}
+			this.stderrEnd.resolve();
+			const missing = new Error("PAPI-41 writer stream ended before a required marker");
+			if (!this.identity) this.ready.reject(missing);
+			if (!this.workerIdentity) this.worker.reject(missing);
+		};
+		const onStdoutClose = () => {
+			if (!this.stdoutEnded) this.stdoutEnd.reject(new Error("PAPI-41 stdout closed without end"));
+		};
+		const onStderrClose = () => {
+			if (!this.stderrEnded) this.stderrEnd.reject(new Error("PAPI-41 writer pipe closed without EOF"));
+		};
+		const onExit = (code: number | null, signal: NodeJS.Signals | null) => this.exited.resolve({ code, signal });
+		const onClose = () => {
+			this.childClosed = true;
+			this.closed.resolve();
+		};
+		child.on("error", onError);
+		child.on("exit", onExit);
+		child.on("close", onClose);
+		child.stdin?.on("error", onError);
+		child.stdout?.on("data", onStdout).on("end", onStdoutEnd).on("close", onStdoutClose).on("error", onError);
+		child.stderr?.on("data", onStderr).on("end", onStderrEnd).on("close", onStderrClose).on("error", onError);
+		this.removeListeners.push(() => {
+			child.off("error", onError).off("exit", onExit).off("close", onClose);
+			child.stdin?.off("error", onError);
+			child.stdout?.off("data", onStdout).off("end", onStdoutEnd).off("close", onStdoutClose).off("error", onError);
+			child.stderr?.off("data", onStderr).off("end", onStderrEnd).off("close", onStderrClose).off("error", onError);
+		});
+	}
+
+	async result(): Promise<CliResult> {
+		const [exit] = await this.within(Promise.all([this.exited.promise, this.stdoutEnd.promise]), "frontend", 20_000);
+		if (this.fault) throw this.fault;
+		return { ...exit, stdout: this.stdout, stderr: this.stderr };
+	}
+
+	async expectWorker(): Promise<void> {
+		const [ready, worker] = await this.within(
+			Promise.all([this.ready.promise, this.worker.promise]),
+			"worker identity",
+		);
+		expect(worker.ppid).toBe(ready.pid);
+	}
+
+	async finish(failures: unknown[]): Promise<void> {
+		let client: DaemonClient | undefined;
+		try {
+			if (this.child) {
+				const ready = await this.within(this.ready.promise, "supervisor ready");
+				client = new DaemonClient(this.socketPath);
+				await this.within(client.connect(500), "shutdown connect");
+				const hello = await this.within(client.waitForHello(), "shutdown hello");
+				const processStartId = papi41ProcessStartId(hello, "supervisorProcessStartId");
+				const ownerTokenHash =
+					typeof hello.supervisorOwnerToken === "string"
+						? createHash("sha256").update(hello.supervisorOwnerToken).digest("hex")
+						: undefined;
+				// Never pass the raw hello/token to assertion output or durable evidence.
+				expect({
+					pid: hello.supervisorPid,
+					processStartId,
+					generation: hello.supervisorGeneration,
+					socketPath: hello.supervisorSocketPath,
+					ownerTokenHash,
+				}).toEqual({
+					pid: ready.pid,
+					processStartId: ready.processStartId,
+					generation: ready.generation,
+					socketPath: ready.socketPath,
+					ownerTokenHash: ready.ownerTokenHash,
+				});
+				const response = await this.within(client.request({ type: "shutdown" }, 5000), "shutdown ACK");
+				expect(response.success).toBe(true);
+			}
+		} catch (error) {
+			failures.push(error);
+		} finally {
+			client?.close();
+		}
+		try {
+			if (this.child)
+				await this.within(
+					Promise.all([this.exited.promise, this.stdoutEnd.promise, this.stderrEnd.promise, this.closed.promise]),
+					"writer EOF and close",
+				);
+			if (this.fault && !failures.includes(this.fault)) failures.push(this.fault);
+		} catch (error) {
+			failures.push(error);
+		} finally {
+			for (const remove of this.removeListeners) remove();
+			// An unresolved observation is a failure, never manufactured EOF or deletion.
+			this.child?.unref();
+			if (this.child?.stdin instanceof Socket) this.child.stdin.unref();
+			if (this.child?.stdout instanceof Socket) this.child.stdout.unref();
+			if (this.child?.stderr instanceof Socket) this.child.stderr.unref();
+		}
+		const writeProof = () => {
+			writeFileSync(
+				process.env.PRIME_AGENT_P41_PROOF_PATH ?? join(this.root, "papi41-proof.json"),
+				JSON.stringify(
+					{
+						root: this.root,
+						socketPath: this.socketPath,
+						nonce: this.nonce,
+						ready: this.identity,
+						argv: this.child?.spawnargs,
+						environment: this.environment,
+						frontend: { pid: this.child?.pid, code: this.child?.exitCode, signal: this.child?.signalCode },
+						worker: this.workerIdentity,
+						stdoutEnded: this.stdoutEnded,
+						stderrEnded: this.stderrEnded,
+						childClosed: this.childClosed,
+						stdout: this.stdout,
+						stderr: this.stderr,
+						failures: failures.map((error) =>
+							error instanceof Error ? (error.stack ?? error.message) : String(error),
+						),
+					},
+					null,
+					2,
+				),
+			);
+		};
+		try {
+			writeProof();
+		} catch (error) {
+			failures.push(error);
+		}
+		if (!failures.length) {
+			try {
+				rmSync(this.root, { recursive: true, force: true });
+			} catch (error) {
+				failures.push(error);
+				try {
+					writeProof();
+				} catch (proofError) {
+					failures.push(proofError);
+				}
+			}
+		}
+		if (failures.length) {
+			throw new AggregateError(failures, `PAPI-41 failed; retained ${this.root}`, { cause: failures[0] });
+		}
+	}
+}
+
 async function runCli(
 	args: string[],
 	options: {
@@ -81,28 +394,35 @@ async function runCli(
 		cwd?: string;
 		stdin?: string;
 		baseEnvironment?: NodeJS.ProcessEnv;
+		lifetime?: Papi41WriterLifetime;
 		environment?: NodeJS.ProcessEnv;
 	},
 ): Promise<CliResult> {
+	const environment = {
+		...(options.baseEnvironment ?? process.env),
+		TSX_TSCONFIG_PATH: repoTsconfigPath,
+		[ENV_AGENT_DIR]: options.agentDir,
+		PI_SKIP_VERSION_CHECK: "1",
+		PRIME_AGENT_INTERNAL_LEGACY_OWNED_WORKER_FRONTEND: "0",
+		PRIME_AGENT_INTERNAL_DAEMON_WORKER: undefined,
+		PRIME_AGENT_INTERNAL_DAEMON_WORKER_TOKEN: undefined,
+		PRIME_AGENT_INTERNAL_DAEMON_WORKER_ACTIVE_SESSION_ID: undefined,
+		PRIME_AGENT_INTERNAL_DAEMON_SUPERVISOR_SOCKET: undefined,
+		PRIME_AGENT_INTERNAL_DAEMON_WORKER_RECOVERY_JOURNAL: undefined,
+		RLM_DEPTH: undefined,
+		RLM_MAX_DEPTH: undefined,
+		...options.environment,
+	};
 	const child = spawn(process.execPath, [tsxPath, cliPath, ...args], {
 		cwd: options.cwd,
-		env: {
-			...(options.baseEnvironment ?? process.env),
-			TSX_TSCONFIG_PATH: repoTsconfigPath,
-			[ENV_AGENT_DIR]: options.agentDir,
-			PI_SKIP_VERSION_CHECK: "1",
-			PRIME_AGENT_INTERNAL_LEGACY_OWNED_WORKER_FRONTEND: "0",
-			PRIME_AGENT_INTERNAL_DAEMON_WORKER: undefined,
-			PRIME_AGENT_INTERNAL_DAEMON_WORKER_TOKEN: undefined,
-			PRIME_AGENT_INTERNAL_DAEMON_WORKER_ACTIVE_SESSION_ID: undefined,
-			PRIME_AGENT_INTERNAL_DAEMON_SUPERVISOR_SOCKET: undefined,
-			PRIME_AGENT_INTERNAL_DAEMON_WORKER_RECOVERY_JOURNAL: undefined,
-			RLM_DEPTH: undefined,
-			RLM_MAX_DEPTH: undefined,
-			...options.environment,
-		},
+		env: environment,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
+	if (options.lifetime) {
+		options.lifetime.attach(child, environment);
+		child.stdin?.end(options.stdin ?? "");
+		return options.lifetime.result();
+	}
 	children.add(child);
 	let stdout = "";
 	let stderr = "";
@@ -419,25 +739,31 @@ describe("ENG-4685 daemon-backed client modes", () => {
 		{ name: "rejects a duplicate unqualified ID", scope: keyedModel },
 		{ name: "rejects a mixed scope without preexisting auth", scope: mixedKeyScope },
 		{ name: "keeps the authenticated provider in a mixed scope", scope: mixedKeyScope, provider: "faux-other" },
-	])("PAPI-41 --api-key with fresh --models: $name", async ({ scope, provider }) => {
+	])("PAPI-41 --api-key with fresh --models: $name", async ({ name, scope, provider }) => {
 		const root = realpathSync(mkdtempSync(join(tmpdir(), "prime-papi41-key-")));
-		tempRoots.add(root);
 		const agentDir = join(root, "agent");
 		const socketPath = join(root, "daemon.sock");
-		daemonSockets.add(socketPath);
-		const extensionPath = join(root, "providers.ts");
-		const aiSource = resolve(__dirname, "../../../../ai/src/index.ts");
-		const key = "papi41-test-key";
-		mkdirSync(agentDir);
-		writeFileSync(
-			extensionPath,
-			`import { fauxAssistantMessage, getApiProvider, registerFauxProvider } from ${JSON.stringify(aiSource)};
+		const lifetime =
+			name === "bootstraps a single qualified provider" ? new Papi41WriterLifetime(root, socketPath) : undefined;
+		if (!lifetime) {
+			tempRoots.add(root);
+			daemonSockets.add(socketPath);
+		}
+		const failures: unknown[] = [];
+		try {
+			const extensionPath = join(root, "providers.ts");
+			const aiSource = resolve(__dirname, "../../../../ai/src/index.ts");
+			const key = "papi41-test-key";
+			mkdirSync(agentDir);
+			writeFileSync(
+				extensionPath,
+				`${lifetime ? 'import { writeSync } from "node:fs";\n' : ""}import { fauxAssistantMessage, getApiProvider, registerFauxProvider } from ${JSON.stringify(aiSource)};
 export default function(pi) {
 	for (const provider of ["faux-keyed", "faux-other"]) {
 		const faux = registerFauxProvider({ provider, models: [{ id: ${JSON.stringify(keyedModel)} }] });
-		faux.setResponses([(_context, options) => fauxAssistantMessage(
+		faux.setResponses([(_context, options) => ${lifetime ? `(writeSync(2, "\\nPAPI41_WRITER " + JSON.stringify({ kind: "worker", nonce: ${JSON.stringify(lifetime.nonce)}, pid: process.pid, ppid: process.ppid, daemonWorker: process.env.PRIME_AGENT_INTERNAL_DAEMON_WORKER === "1" }) + "\\n"), ` : ""}fauxAssistantMessage(
 			options?.apiKey === ${JSON.stringify(key)} ? "used CLI key" : "did not use CLI key",
-		)]);
+		)${lifetime ? ")" : ""}]);
 		const unavailable = () => { throw new Error("Fixture has no OAuth credentials"); };
 		pi.registerProvider(provider, {
 			api: faux.api,
@@ -448,67 +774,100 @@ export default function(pi) {
 		});
 	}
 }`,
-		);
-		writeFileSync(
-			join(agentDir, "settings.json"),
-			JSON.stringify({ defaultProvider: "faux-keyed", defaultModel: keyedModel }),
-		);
-		const args = [
-			"--offline",
-			"--mode",
-			"json",
-			"--no-session",
-			"--daemon-socket",
-			socketPath,
-			"--no-extensions",
-			"--extension",
-			extensionPath,
-			"--no-tools",
-			"--no-skills",
-			"--no-prompt-templates",
-			"--no-themes",
-			"--no-context-files",
-		];
-		const options = {
-			agentDir,
-			cwd: root,
-			baseEnvironment: {
-				PATH: process.env.PATH,
-				SystemRoot: process.env.SystemRoot,
-				HOME: root,
-				USERPROFILE: root,
-				PI_OFFLINE: "1",
-			},
-		};
-		if (provider === "faux-other") {
-			writeFileSync(
-				join(agentDir, "auth.json"),
-				JSON.stringify({ "faux-other": { type: "api_key", key: "existing" } }),
 			);
-		}
-		const result = await runCli([...args, "--models", scope, "--api-key", key, "keyed prompt"], options);
-		if (!provider) {
-			expect(result, result.stderr).toMatchObject({ code: 1, signal: null, stdout: "" });
-			expect(result.stderr).toContain("--api-key requires a model");
-			return;
-		}
-		expect(result, result.stderr).toMatchObject({ code: 0, signal: null });
-		const events = result.stdout
-			.trim()
-			.split("\n")
-			.map((line) => JSON.parse(line) as object);
-		expect(events).toContainEqual(
-			expect.objectContaining({
-				type: "message_end",
-				message: expect.objectContaining({
-					role: "assistant",
-					provider,
-					model: keyedModel,
-					content: [{ type: "text", text: "used CLI key" }],
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ defaultProvider: "faux-keyed", defaultModel: keyedModel }),
+			);
+			const args = [
+				"--offline",
+				"--mode",
+				"json",
+				"--no-session",
+				"--daemon-socket",
+				socketPath,
+				"--no-extensions",
+				"--extension",
+				extensionPath,
+				"--no-tools",
+				"--no-skills",
+				"--no-prompt-templates",
+				"--no-themes",
+				"--no-context-files",
+			];
+			const options = {
+				agentDir,
+				cwd: root,
+				lifetime,
+				baseEnvironment: {
+					PATH: process.env.PATH,
+					SystemRoot: process.env.SystemRoot,
+					HOME: root,
+					USERPROFILE: root,
+					PI_OFFLINE: "1",
+					...(lifetime
+						? {
+								XDG_CONFIG_HOME: join(root, "config"),
+								XDG_CACHE_HOME: join(root, "cache"),
+								XDG_DATA_HOME: join(root, "data"),
+								XDG_STATE_HOME: join(root, "state"),
+								TMPDIR: root,
+								TMP: root,
+								TEMP: root,
+								NODE_COMPILE_CACHE: join(root, "node-cache"),
+								TSX_DISABLE_CACHE: "1",
+								DO_NOT_TRACK: "1",
+								PRIME_AGENT_TELEMETRY: "0",
+								UV_OFFLINE: "1",
+								UV_CACHE_DIR: join(root, "uv-cache"),
+								PRIME_AGENT_KERNEL_PYTHON: join(root, "python-not-authorized"),
+								PRIME_AGENT_INTERNAL_P41_STDERR_LIFETIME: "1",
+								PRIME_AGENT_INTERNAL_P41_STDERR_NONCE: lifetime.nonce,
+							}
+						: {}),
+				},
+			};
+			if (provider === "faux-other") {
+				writeFileSync(
+					join(agentDir, "auth.json"),
+					JSON.stringify({ "faux-other": { type: "api_key", key: "existing" } }),
+				);
+			}
+			if (lifetime) {
+				expect(existsSync(socketPath)).toBe(false);
+				expect(Buffer.byteLength(socketPath)).toBeLessThan(104);
+				expect(existsSync(options.baseEnvironment.PRIME_AGENT_KERNEL_PYTHON!)).toBe(false);
+			}
+			const result = await runCli([...args, "--models", scope, "--api-key", key, "keyed prompt"], options);
+			if (!provider) {
+				expect(result, result.stderr).toMatchObject({ code: 1, signal: null, stdout: "" });
+				expect(result.stderr).toContain("--api-key requires a model");
+				return;
+			}
+			expect(result, result.stderr).toMatchObject({ code: 0, signal: null });
+			const events = result.stdout
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as object);
+			expect(events).toContainEqual(
+				expect.objectContaining({
+					type: "message_end",
+					message: expect.objectContaining({
+						role: "assistant",
+						provider,
+						model: keyedModel,
+						content: [{ type: "text", text: "used CLI key" }],
+					}),
 				}),
-			}),
-		);
-		expect(events.at(-1)).toMatchObject({ type: "agent_end" });
+			);
+			expect(events.at(-1)).toMatchObject({ type: "agent_end" });
+			if (lifetime) await lifetime.expectWorker();
+		} catch (error) {
+			if (!lifetime) throw error;
+			failures.push(error);
+		} finally {
+			if (lifetime) await lifetime.finish(failures);
+		}
 	});
 
 	it("PAPI-29 opens New in scope, restores Back, and keeps root New compatible", async () => {

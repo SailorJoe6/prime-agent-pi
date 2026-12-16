@@ -284,6 +284,10 @@ All `<n>` values must be positive integers: zero, negative, fractional, and non-
 
 After each assistant response, configured gates run before the ordinary continuation limits are evaluated. All gates must pass for the run to finish. A failed gate supplies bounded command output to the next continuation so the agent can repair it; Prime Agent avoids rerunning an unchanged failed gate and advances its attempt count instead. A passing gate permits completion even if a continuation, turn, token, or time limit has otherwise been reached. If a gate does not pass, or if there are no gates, the host can inject another continuation only while all four limits remain below their configured values. Limits are checked in this order: continuations, turns, tokens, then elapsed time. Reaching one prevents another automatic continuation; it does not imply task success.
 
+Workspace-change detection uses private Git status/diff probes. These disable fsmonitor, optional index locking/refresh writes, external diff and textconv, and deny transport protocols and lazy fetch for the probes only. Dirty submodules and changed gitlinks remain visible even when repository configuration ignores them; diffs use short submodule summaries. Configured gate commands and ordinary user Git commands keep their normal environment and behavior.
+
+This inspection is not a sandbox. Git can still apply configured clean/process filters while comparing working-tree files. Use trusted repositories or an external sandbox for untrusted code and configuration. Missing objects or failed/limited probes leave the snapshot unavailable, so an unchanged-workspace shortcut is not applied; the configured gate can still run. Existing path exclusions and output/time limits remain in effect.
+
 For example, this noninteractive run uses a locally available model configuration, skips startup network operations, and bounds every autonomous budget while requiring the project check to pass:
 
 ```bash

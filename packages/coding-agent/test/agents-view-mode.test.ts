@@ -14,6 +14,7 @@ import type { AgentConnectionSavedSessionInfo } from "../src/modes/agent-connect
 import {
 	AgentsViewMode,
 	type AgentsViewPersistentState,
+	type AgentsViewRunResult,
 	createInitialAgentsViewPersistentState,
 	runAgentsViewMode,
 	waitThroughDaemonUpdateRestart,
@@ -747,6 +748,129 @@ describe("AgentsViewMode", () => {
 			runView.mockRestore();
 		}
 	});
+
+	it.each(["untouched", "used", "scoped", "replaced", "factory"] as const)(
+		"PAPI-316 preserves exact New/Back selection across remounts (%s)",
+		async (kind) => {
+			const prior = summary({
+				id: "prior",
+				activeSessionId: "prior",
+				sessionId: "prior",
+				sessionFile: "/tmp/prior.jsonl",
+			});
+			const back = summary({ id: "back", activeSessionId: "back", sessionId: "back" });
+			const draft = summary({
+				id: "draft",
+				activeSessionId: "draft",
+				sessionId: "draft",
+				sessionFile: "/tmp/draft.jsonl",
+				messageCount: 0,
+			});
+			const child = summary({
+				id: "child",
+				activeSessionId: "child",
+				sessionId: "child",
+				sessionFile: "/tmp/child.jsonl",
+				rlmDepth: 1,
+			});
+			const selection = { runId: "run-new", nodeId: "review" };
+			let before: Pick<
+				AgentsViewPersistentState,
+				"selectedRowIdentity" | "selectedSessionKey" | "backSession" | "pendingExpandedAncestorSessionIds"
+			>;
+			let mounts = 0;
+			const runView = vi.spyOn(AgentsViewMode.prototype, "run").mockImplementation(async function (
+				this: AgentsViewMode,
+			) {
+				const state = Reflect.get(this, "persistentState") as AgentsViewPersistentState;
+				if (mounts++ === 0) {
+					invoke("selectSummary", this, prior);
+					state.backSession = back;
+					state.pendingExpandedAncestorSessionIds = ["ancestor"];
+					(Reflect.get(this, "expandedSubagentParents") as Set<string>).add("file:/tmp/ancestor.jsonl");
+					before = {
+						selectedRowIdentity: state.selectedRowIdentity,
+						selectedSessionKey: state.selectedSessionKey,
+						backSession: state.backSession,
+						pendingExpandedAncestorSessionIds: state.pendingExpandedAncestorSessionIds,
+					};
+					if (kind === "scoped") Reflect.set(this, "scopeKey", { sessionId: prior.sessionId });
+					let opened: Extract<AgentsViewRunResult, { type: "open" }> | undefined;
+					Reflect.set(this, "finish", (result: typeof opened) => {
+						opened = result;
+					});
+					expect(await invoke("createNewSession", this)).toBe(true);
+					if (!opened) throw new Error("New did not produce an open result");
+					return opened;
+				}
+				const restored = kind === "untouched";
+				const returned = kind === "replaced" ? { ...draft, sessionId: "replacement" } : draft;
+				expect(state.selectedRowIdentity).toBe(
+					restored ? before.selectedRowIdentity : agentsViewState.getAgentsViewSummaryIdentity(returned),
+				);
+				expect(state.selectedSessionKey?.sessionId).toBe(restored ? prior.sessionId : returned.sessionId);
+				expect(state.backSession).toEqual(restored ? back : returned);
+				if (restored)
+					expect(state.pendingExpandedAncestorSessionIds).toEqual(before.pendingExpandedAncestorSessionIds);
+				expect((Reflect.get(this, "expandedSubagentParents") as Set<string>).has("file:/tmp/ancestor.jsonl")).toBe(
+					true,
+				);
+				invoke("applySessionList", this, [prior, returned], true);
+				const rows = Reflect.get(this, "rows") as AgentsViewRow[];
+				expect(rows[Reflect.get(this, "selectedIndex") as number]?.summary.sessionId).toBe(
+					restored ? prior.sessionId : returned.sessionId,
+				);
+				return { type: "exit" };
+			});
+			modeMocks.clientRequest.mockResolvedValue({ success: true, data: draft });
+			if (kind === "factory") {
+				modeMocks.interactiveRun
+					.mockResolvedValueOnce({
+						type: "agents_view",
+						source: draft,
+						abandonedOrdinaryRoot: true,
+						factoryHandoff: { target: child, selection },
+					})
+					.mockResolvedValueOnce({ type: "agents_view", source: child })
+					.mockResolvedValueOnce({ type: "agents_view", source: draft });
+			} else {
+				modeMocks.interactiveRun.mockResolvedValueOnce({
+					type: "agents_view",
+					source: kind === "replaced" ? { ...draft, sessionId: "replacement" } : draft,
+					abandonedOrdinaryRoot: kind !== "used",
+				});
+			}
+			try {
+				await runAgentsViewMode({
+					socketPath: "/tmp/fake-daemon.sock",
+					config: { cwd: "/tmp" } as never,
+					uiServices: createUiServices(),
+				});
+				expect(mounts).toBe(2);
+				const opened = modeMocks.interactiveRun.mock.calls.map(([options]) => options);
+				expect(opened[0]?.newOrdinaryRoot).toEqual(
+					kind === "scoped"
+						? undefined
+						: {
+								sessionId: draft.sessionId,
+								sessionFile: draft.sessionFile,
+								activeSessionId: draft.activeSessionId,
+							},
+				);
+				if (kind === "factory") {
+					expect(vi.mocked(DaemonAgentConnection.attach).mock.calls.map(([, id]) => id)).toEqual([
+						draft.activeSessionId,
+						child.activeSessionId,
+						draft.activeSessionId,
+					]);
+					expect(opened[2]?.initialFactorySelection).toEqual(selection);
+				}
+			} finally {
+				runView.mockRestore();
+				stopThemeWatcher();
+			}
+		},
+	);
 
 	it("uses the opened session as the crash-path back target", async () => {
 		const opened = summary({ sessionName: "opened" });
@@ -2918,6 +3042,7 @@ describe("agents view reply delivery on inactive sessions", () => {
 			const self: Record<string, unknown> = {
 				creatingNewSession: false,
 				stopped: false,
+				persistentState: {},
 				options: { config: {} },
 				connectDedicatedClient: vi.fn(async () => ({
 					close,
@@ -2942,7 +3067,16 @@ describe("agents view reply delivery on inactive sessions", () => {
 			} else {
 				expect(result).toBe(true);
 				expect(self.selectSummary).toHaveBeenCalledWith(created);
-				expect(self.finish).toHaveBeenCalledWith({ type: "open", summary: created });
+				expect(self.finish).toHaveBeenCalledWith({
+					type: "open",
+					summary: created,
+					ordinaryRootReturn: {
+						selectedRowIdentity: undefined,
+						selectedSessionKey: undefined,
+						backSession: undefined,
+						pendingExpandedAncestorSessionIds: undefined,
+					},
+				});
 				expect(close).toHaveBeenCalledOnce();
 				expect(self.creatingNewSession).toBe(false);
 			}

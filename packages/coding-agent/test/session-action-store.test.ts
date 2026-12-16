@@ -85,6 +85,60 @@ function activity(overrides: Partial<RuntimeActivity> = {}): RuntimeActivity {
 }
 
 describe("ActionStore selection", () => {
+	it.each([false, true])("PAPI-318 leaves edited queues unchanged without incoming lane work (%s)", (otherLane) => {
+		const source = new ActionStore();
+		const target = new ActionStore();
+		const human = turn("human", "when_run_idle", "user");
+		const background = turn("background");
+		target.enqueue(human);
+		target.enqueue(background);
+		target.swapQueued(human, background);
+		if (otherLane) source.enqueue(turn("incoming steer", "next_turn_boundary"));
+		source.transferQueuedTo(target);
+		expect(target.queuedActions("when_run_idle")).toEqual([background, human]);
+	});
+
+	it("PAPI-318 merges older edited order with later startup priority", () => {
+		const source = new ActionStore();
+		const target = new ActionStore();
+		const first = turn("older first");
+		const second = turn("older second");
+		const pinned = turn("later pinned", "when_run_idle", "pinned");
+		source.enqueue(first);
+		source.enqueue(second);
+		source.swapQueued(first, second);
+		target.enqueue(pinned);
+		source.transferQueuedTo(target);
+		expect(target.queuedActions()).toEqual([pinned, second, first]);
+	});
+
+	it("PAPI-318 transfers original queued actions and tickets in edited lane order atomically", async () => {
+		const source = new ActionStore();
+		const target = new ActionStore();
+		const first = turn("first");
+		const second = turn("second");
+		const steer = turn("steer", "next_turn_boundary");
+		for (const action of [first, second, steer]) source.enqueue(action);
+		source.swapQueued(first, second);
+		const ticket = source.ticketFor(second);
+		const targetExisting = turn("arrived later");
+		target.enqueue(targetExisting);
+		source.transferQueuedTo(target);
+		expect(source.ownedActions()).toEqual([]);
+		expect(target.queuedActions()).toEqual([steer, second, first, targetExisting]);
+		expect(target.queuedActions()[1]).toBe(second);
+		expect(target.ticketFor(second)).toBe(ticket);
+		ticket.settleDelivered({ status: "delivered" });
+		ticket.settleCompleted();
+		expect(await ticket.ticket.delivered).toEqual({ status: "delivered" });
+		await ticket.ticket.completed;
+		const duplicateSource = new ActionStore();
+		duplicateSource.enqueue(second);
+		expect(() => duplicateSource.transferQueuedTo(target)).toThrow("Duplicate session action id");
+		expect(duplicateSource.queuedActions()).toEqual([second]);
+		expect(target.queuedActions()).toEqual([steer, second, first, targetExisting]);
+	});
+
 	it("uses structural policy priority and FIFO order within each policy", () => {
 		const store = new ActionStore();
 		const followUpOne = turn("f1");

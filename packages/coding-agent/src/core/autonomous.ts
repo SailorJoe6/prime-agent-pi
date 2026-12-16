@@ -553,11 +553,24 @@ async function captureGitWorktreeSnapshot(
 		":(exclude)submission.tar.gz",
 		":(exclude)runner_args.log",
 	];
+	const gitOptions = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
+	// These probes inspect state; configured gates and ordinary user Git keep their environment.
+	const env = { ...process.env, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
 	const status = await runChildProcess(
 		"git",
-		["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall", "--no-renames", ...pathspec],
+		[
+			...gitOptions,
+			"status",
+			"--porcelain=v1",
+			"-z",
+			"-uall",
+			"--no-renames",
+			"--ignore-submodules=none",
+			...pathspec,
+		],
 		{
 			cwd,
+			env,
 			timeoutMs: 10_000,
 			signal,
 		},
@@ -568,9 +581,20 @@ async function captureGitWorktreeSnapshot(
 	}
 	const diff = await runChildProcess(
 		"git",
-		["--no-optional-locks", "diff", "--no-ext-diff", "--binary", "HEAD", ...pathspec],
+		[
+			...gitOptions,
+			"diff",
+			"--no-ext-diff",
+			"--no-textconv",
+			"--ignore-submodules=none",
+			"--submodule=short",
+			"--binary",
+			"HEAD",
+			...pathspec,
+		],
 		{
 			cwd,
+			env,
 			timeoutMs: 10_000,
 			signal,
 		},
@@ -647,6 +671,7 @@ function runChildProcess(
 	args: string[],
 	options: {
 		cwd?: string;
+		env?: NodeJS.ProcessEnv;
 		shell?: boolean;
 		timeoutMs?: number;
 		maxOutputChars?: number;
@@ -657,6 +682,7 @@ function runChildProcess(
 	return new Promise((resolve) => {
 		const child = spawnHidden(command, args, {
 			cwd: options.cwd,
+			env: options.env,
 			detached: process.platform !== "win32",
 			shell: options.shell === true,
 			stdio: ["ignore", "pipe", "pipe"],

@@ -1,0 +1,2 @@
+- Fixed serving-model request attribution and empty-root navigation while retaining newer main behavior.
+- Preserved pending next-turn context when evaluating idle daemon workers.

@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { type FauxResponseFactory, fauxAssistantMessage, registerFauxProvider } from "@earendil-works/pi-ai";
+import { join, resolve } from "node:path";
+import {
+	type FauxResponseFactory,
+	fauxAssistantMessage,
+	fauxToolCall,
+	registerFauxProvider,
+} from "@earendil-works/pi-ai";
 import { registerOAuthProvider, unregisterOAuthProvider } from "@earendil-works/pi-ai/oauth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.js";
@@ -16,6 +21,8 @@ import {
 	createAgentSessionServices,
 } from "../../src/core/agent-session-runtime.js";
 import { AuthStorage, type OAuthCredential } from "../../src/core/auth-storage.js";
+import type { ReplacedSessionContext } from "../../src/core/extensions/index.js";
+import { createDeferred, ReplKernelManager } from "../../src/core/kernel/index.js";
 import { ModelRegistry } from "../../src/core/model-registry.js";
 import type { SubagentRuntimeHost } from "../../src/core/rlm-runtime.js";
 import { createAgentSession } from "../../src/core/sdk.js";
@@ -27,6 +34,7 @@ import {
 import { SESSION_LEASE_OWNER_ID_ENV, SESSION_LEASES_ENABLED_ENV } from "../../src/core/session-lease.js";
 import { SessionManager } from "../../src/core/session-manager.js";
 import { SettingsManager } from "../../src/core/settings-manager.js";
+import { IpythonKernelProvisioner } from "../../src/core/tools/ipython.js";
 import type {
 	ExtensionAPI,
 	ExtensionFactory,
@@ -36,6 +44,7 @@ import type {
 	SessionStartEvent,
 } from "../../src/index.js";
 import { createDefaultRuntimeFactory } from "../../src/main.js";
+import { persistentShellTestPython } from "../fixtures/persistent-shell-runtime.js";
 import { assistantMsg, createTestResourceLoader, userMsg } from "../utilities.js";
 import { conversationMessages, createHarness, getMessageText, type Harness } from "./harness.js";
 
@@ -48,6 +57,14 @@ type RecordedSessionEvent =
 type RuntimeSubagentMapAccess = {
 	subagentRuntimes: Map<string, AgentSessionRuntime>;
 };
+
+function forkInputDeferred(): { promise: Promise<void>; resolve(): void } {
+	let resolve = () => {};
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}
 
 let testHome: string;
 
@@ -441,8 +458,9 @@ describe("AgentSessionRuntime characterization", () => {
 
 		await runtime.session.runRlmChild("fail after startup");
 
-		await vi.waitFor(() => expect(deleteRlmSubagentRuntime).toHaveBeenCalledOnce());
-		expect(runtime.listSubagentRuntimes()).toEqual([]);
+		await runtime.session.waitForRlmQuiescence();
+		expect(deleteRlmSubagentRuntime).toHaveBeenCalledOnce();
+		expect(runtime.listSubagentRuntimes().length).toBe(0);
 	});
 
 	it("plumbs the parent agent identity into runtime-created child prompts", async () => {
@@ -725,6 +743,1084 @@ describe("AgentSessionRuntime characterization", () => {
 		expect(resumeResult.cancelled).toBe(true);
 		expect(runtime.session.sessionFile).toBe(originalSessionFile);
 	});
+
+	it.each([
+		{ inMemory: false, position: "before" as const },
+		{ inMemory: false, position: "at" as const },
+		{ inMemory: true, position: "before" as const },
+		{ inMemory: true, position: "at" as const },
+	])("PAPI-318: moves held fork input exactly once ($inMemory/$position)", async ({ inMemory, position }) => {
+		const entered = forkInputDeferred();
+		const release = forkInputDeferred();
+		const { runtime, faux } = await createRuntimeForTest(
+			(pi) => {
+				pi.on("session_before_fork", async () => {
+					entered.resolve();
+					await release.promise;
+				});
+			},
+			{ inMemory },
+		);
+		await runtime.session.prompt("seed");
+		faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage("reply")));
+		const source = runtime.session;
+		const sourceId = source.sessionId;
+		const entryId = source.getUserMessagesForForking()[0]!.entryId;
+		runtime.setRebindSession(async (session) => {
+			await session.bindExtensions({});
+			await session.followUp("bind arrival", undefined, { resumeIfIdle: true });
+		});
+		const fork = runtime.fork(entryId, {
+			position,
+			withSession: async () => {
+				const actions = runtime.session.getSessionActionRecoverySnapshot().actions;
+				expect(actions.slice(0, 2)).toEqual(snapshot.actions);
+				expect(actions.map((action) => action.payload.text)).toEqual([
+					"held steer",
+					"held followup",
+					"bind arrival",
+				]);
+			},
+		});
+		await entered.promise;
+		const delivered = source.waitForAgentMessagePromptDelivery("held-steer-id");
+		await source.steer("held steer", undefined, {
+			agentMessageId: "held-steer-id",
+			queueKey: "s",
+			resumeIfIdle: true,
+		});
+		await source.followUp("held followup", undefined, { queueKey: "f", resumeIfIdle: true });
+		const snapshot = source.getSessionActionRecoverySnapshot();
+		expect(snapshot.actions).toHaveLength(2);
+		expect(
+			conversationMessages(source)
+				.filter((message) => message.role === "user")
+				.map(getMessageText),
+		).toEqual(["seed"]);
+		release.resolve();
+		expect((await fork).cancelled).toBe(false);
+		expect(runtime.session.sessionId).not.toBe(sourceId);
+		await delivered;
+		await runtime.session.waitForSessionInputIdle();
+		expect(
+			conversationMessages(runtime.session)
+				.filter((message) => message.role === "user")
+				.map(getMessageText),
+		).toEqual([...(position === "at" ? ["seed"] : []), "held steer", "held followup", "bind arrival"]);
+		expect(source.getSessionActionRecoverySnapshot().actions).toEqual([]);
+		expect(runtime.session.getSessionActionRecoverySnapshot().actions).toEqual([]);
+	});
+
+	it.each(["veto", "shutdown", "build", "rebind", "callback"] as const)(
+		"PAPI-318: retains one input owner across %s outcomes",
+		async (failure) => {
+			const entered = forkInputDeferred();
+			const release = forkInputDeferred();
+			let failBuild = false;
+			const { runtime, faux } = await createRuntimeForTest(
+				(pi) => {
+					pi.on("session_before_fork", async () => {
+						entered.resolve();
+						await release.promise;
+						if (failure === "veto") return { cancel: true };
+					});
+				},
+				{
+					onCreateRuntime: () => {
+						if (failBuild) throw new Error("build failure");
+					},
+				},
+			);
+			await runtime.session.prompt("seed");
+			faux.setResponses(Array.from({ length: 3 }, () => fauxAssistantMessage("reply")));
+			const source = runtime.session;
+			const oldId = source.sessionId;
+			try {
+				if (failure === "shutdown")
+					runtime.setBeforeSessionInvalidate(() => {
+						throw new Error("shutdown failure");
+					});
+				runtime.setRebindSession(async (session) => {
+					if (failure === "rebind") throw new Error("rebind failure");
+					await session.bindExtensions({});
+				});
+				const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId, {
+					withSession: async () => {
+						if (failure === "callback") throw new Error("callback failure");
+					},
+				});
+				const result = fork.then(
+					() => "resolved",
+					(error: Error) => error.message,
+				);
+				await entered.promise;
+				const delivered = source.waitForAgentMessagePromptDelivery("one-owner");
+				await source.steer("survivor", undefined, { agentMessageId: "one-owner", resumeIfIdle: true });
+				failBuild = failure === "build";
+				release.resolve();
+				expect(await result).toBe(failure === "veto" ? "resolved" : `${failure} failure`);
+				if (failure === "veto" || failure === "shutdown") {
+					expect(runtime.session.sessionId).toBe(oldId);
+				} else if (failure !== "callback") {
+					failBuild = false;
+					runtime.setRebindSession((session) => session.bindExtensions({}));
+					await runtime.newSession();
+				}
+				await delivered;
+				await runtime.session.waitForSessionInputIdle();
+				expect(
+					conversationMessages(runtime.session)
+						.filter((message) => message.role === "user")
+						.map(getMessageText),
+				).toEqual([...(failure === "veto" || failure === "shutdown" ? ["seed"] : []), "survivor"]);
+				expect(runtime.session.getSessionActionRecoverySnapshot().actions).toEqual([]);
+			} finally {
+				// createRuntimeForTest installs no before-invalidation callback.
+				if (failure === "shutdown") runtime.setBeforeSessionInvalidate(undefined);
+			}
+		},
+	);
+
+	it.each(["retained", "adopted", "dispose"] as const)(
+		"PAPI-318: preserves original queued completion ownership when %s",
+		async (state) => {
+			const entered = forkInputDeferred();
+			const release = forkInputDeferred();
+			const busyEntered = forkInputDeferred();
+			const busyRelease = forkInputDeferred();
+			const admitted = forkInputDeferred();
+			let failBuild = false;
+			const { runtime, faux } = await createRuntimeForTest(
+				(pi) => {
+					pi.on("session_before_fork", async () => {
+						entered.resolve();
+						await release.promise;
+					});
+				},
+				{
+					onCreateRuntime: () => {
+						if (failBuild) throw new Error("retained build failure");
+					},
+				},
+			);
+			await runtime.session.prompt("seed");
+			const source = runtime.session;
+			faux.setResponses([
+				async () => {
+					busyEntered.resolve();
+					await busyRelease.promise;
+					return fauxAssistantMessage("busy reply");
+				},
+			]);
+			const busy = source.prompt("busy");
+			await busyEntered.promise;
+			let adoptedHold: { release(): void } | undefined;
+			runtime.setRebindSession(async (session) => {
+				adoptedHold = session.acquireQueuedWorkPause();
+				await session.bindExtensions({});
+			});
+			const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			const forkResult = fork.then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
+			const abort = new AbortController();
+			try {
+				await entered.promise;
+				const completion = source
+					.promptAndWait("never deliver", {
+						agentMessageId: "original-completion",
+						streamingBehavior: "followUp",
+						signal: abort.signal,
+						preflightResult: (success) => {
+							if (success) admitted.resolve();
+						},
+					})
+					.then(
+						() => "resolved",
+						(error: Error) => error.message,
+					);
+				await admitted.promise;
+				busyRelease.resolve();
+				await busy;
+				failBuild = state !== "adopted";
+				release.resolve();
+				expect(await forkResult).toBe(state === "adopted" ? "resolved" : "retained build failure");
+				if (state === "dispose") {
+					await runtime.dispose();
+					expect(await completion).toBe("Session disposed before prompt delivery.");
+				} else {
+					abort.abort();
+					expect(await completion).toBe("Prompt was cancelled before it started.");
+					if (state === "retained") {
+						failBuild = false;
+						await runtime.newSession();
+					}
+					adoptedHold?.release();
+					await runtime.session.waitForSessionInputIdle();
+					expect(conversationMessages(runtime.session).filter((message) => message.role === "user")).toEqual([]);
+					expect(runtime.session.getSessionActionRecoverySnapshot().actions).toEqual([]);
+				}
+			} finally {
+				busyRelease.resolve();
+				release.resolve();
+				adoptedHold?.release();
+				await busy;
+				await forkResult;
+			}
+		},
+	);
+
+	it.each([
+		{ outcome: "adoption", restart: true },
+		{ outcome: "rollback", restart: true },
+		{ outcome: "recovery", restart: true },
+		{ outcome: "adoption", restart: false },
+		{ outcome: "rollback", restart: false },
+		{ outcome: "recovery", restart: false },
+	])("PAPI-318: preserves update-restart suspension ($outcome/$restart)", async ({ outcome, restart }) => {
+		const entered = forkInputDeferred();
+		const release = forkInputDeferred();
+		let failBuild = false;
+		const { runtime, faux } = await createRuntimeForTest(
+			(pi) => {
+				pi.on("session_before_fork", async () => {
+					entered.resolve();
+					await release.promise;
+				});
+			},
+			{
+				onCreateRuntime: () => {
+					if (failBuild) throw new Error("suspended build failure");
+				},
+			},
+		);
+		await runtime.session.prompt("seed");
+		faux.setResponses([fauxAssistantMessage("parked reply")]);
+		const source = runtime.session;
+		if (restart) source.abortForUpdateRestart();
+		else source.requestAbort();
+		runtime.setRebindSession((session) => session.bindExtensions({}));
+		try {
+			if (outcome === "rollback")
+				runtime.setBeforeSessionInvalidate(() => {
+					throw new Error("suspended shutdown failure");
+				});
+			const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			const result = fork.then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
+			await entered.promise;
+			await source.steer("parked", undefined, { queueKey: "parked" });
+			const snapshot = source.getSessionActionRecoverySnapshot();
+			failBuild = outcome === "recovery";
+			release.resolve();
+			expect(await result).toBe(
+				outcome === "rollback"
+					? "suspended shutdown failure"
+					: outcome === "recovery"
+						? "suspended build failure"
+						: "resolved",
+			);
+			if (outcome === "recovery") {
+				failBuild = false;
+				await runtime.newSession();
+			}
+			await runtime.session.waitForSessionInputIdle();
+			expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+			expect(
+				conversationMessages(runtime.session)
+					.filter((message) => message.role === "user")
+					.map(getMessageText),
+			).toEqual(outcome === "rollback" ? ["seed"] : []);
+			expect(runtime.session.abortAndSendQueued()).toBe(!restart);
+			if (restart) {
+				expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+				expect(runtime.session.resumeQueuedWork()).toBe(true);
+			}
+			await runtime.session.waitForSessionInputIdle();
+			expect(
+				conversationMessages(runtime.session)
+					.filter((message) => message.role === "user")
+					.map(getMessageText),
+			).toEqual([...(outcome === "rollback" ? ["seed"] : []), "parked"]);
+			expect(runtime.session.getSessionActionRecoverySnapshot().actions).toEqual([]);
+		} finally {
+			release.resolve();
+			if (outcome === "rollback") runtime.setBeforeSessionInvalidate(undefined);
+		}
+	});
+
+	it.each(["rebind", "listener"] as const)(
+		"PAPI-318: recovers accepted bind arrivals after %s failure",
+		async (failure) => {
+			const entered = forkInputDeferred();
+			const release = forkInputDeferred();
+			let fail = true;
+			const { runtime, faux } = await createRuntimeForTest((pi) => {
+				pi.on("session_before_fork", async () => {
+					entered.resolve();
+					await release.promise;
+				});
+			});
+			await runtime.session.prompt("seed");
+			faux.setResponses([fauxAssistantMessage("old reply"), fauxAssistantMessage("bind reply")]);
+			const source = runtime.session;
+			let acceptedSnapshot = source.getSessionActionRecoverySnapshot();
+			let bindDelivered: Promise<void> | undefined;
+			const admitAndFail = async (session: AgentSession) => {
+				if (!fail) return;
+				bindDelivered = session.waitForAgentMessagePromptDelivery("bind-owner");
+				await session.followUp("accepted bind arrival", undefined, {
+					agentMessageId: "bind-owner",
+					resumeIfIdle: true,
+				});
+				acceptedSnapshot = session.getSessionActionRecoverySnapshot();
+				throw new Error("bind failure");
+			};
+			runtime.setRebindSession(async (session) => {
+				await session.bindExtensions({});
+				if (failure === "rebind") await admitAndFail(session);
+			});
+			const unsubscribe = runtime.onSessionReplaced(async (session) => {
+				if (failure === "listener") await admitAndFail(session);
+			});
+			const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			const result = fork.then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
+			try {
+				await entered.promise;
+				const originalDelivered = source.waitForAgentMessagePromptDelivery("source-owner");
+				await source.steer("accepted original", undefined, { agentMessageId: "source-owner", resumeIfIdle: true });
+				release.resolve();
+				expect(await result).toBe("bind failure");
+				expect(acceptedSnapshot.actions.map((action) => action.payload.text)).toEqual([
+					"accepted original",
+					"accepted bind arrival",
+				]);
+				fail = false;
+				await runtime.newSession({
+					withSession: async () => {
+						expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(acceptedSnapshot);
+					},
+				});
+				expect(bindDelivered).toBeDefined();
+				await Promise.all([originalDelivered, bindDelivered!]);
+				await runtime.session.waitForSessionInputIdle();
+				expect(
+					conversationMessages(runtime.session)
+						.filter((message) => message.role === "user")
+						.map(getMessageText),
+				).toEqual(["accepted original", "accepted bind arrival"]);
+			} finally {
+				release.resolve();
+				await result;
+				unsubscribe();
+			}
+		},
+	);
+
+	it("PAPI-318: bind admission sees inherited keys and preserves priority plus edited order", async () => {
+		const entered = forkInputDeferred();
+		const release = forkInputDeferred();
+		const { runtime, faux } = await createRuntimeForTest((pi) => {
+			pi.on("session_before_fork", async () => {
+				entered.resolve();
+				await release.promise;
+			});
+		});
+		await runtime.session.prompt("seed");
+		faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage("reply")));
+		const source = runtime.session;
+		let duplicateAccepted: boolean | undefined;
+		runtime.setRebindSession(async (session) => {
+			await session.bindExtensions({});
+			duplicateAccepted = await session.followUp("duplicate", undefined, {
+				queueKey: "same-key",
+				resumeIfIdle: true,
+			});
+			await session.followUp("new pinned", undefined, { priority: "pinned", resumeIfIdle: true });
+		});
+		const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId, {
+			withSession: async () => {
+				expect(duplicateAccepted).toBe(false);
+				expect(
+					runtime.session.getSessionActionRecoverySnapshot().actions.map((action) => action.payload.text),
+				).toEqual(["new pinned", "old second", "old first"]);
+			},
+		});
+		try {
+			await entered.promise;
+			await source.followUp("old first", undefined, {
+				queueKey: "same-key",
+				priority: "background",
+				resumeIfIdle: true,
+			});
+			await source.followUp("old second", undefined, { priority: "background", resumeIfIdle: true });
+			expect(source.mutateQueuedMessage("followUp", 1, "old second", { type: "move", direction: -1 })).toBe(
+				"applied",
+			);
+			release.resolve();
+			await fork;
+			await runtime.session.waitForSessionInputIdle();
+			expect(
+				conversationMessages(runtime.session)
+					.filter((message) => message.role === "user")
+					.map(getMessageText),
+			).toEqual(["new pinned", "old second", "old first"]);
+		} finally {
+			release.resolve();
+			await fork;
+		}
+	});
+
+	it("PAPI-318: reserves one replacement before deferred fork and shutdown hooks", async () => {
+		const entered = forkInputDeferred();
+		const release = forkInputDeferred();
+		const shutdownEntered = forkInputDeferred();
+		const shutdownRelease = forkInputDeferred();
+		let hookCalls = 0;
+		const { runtime, faux } = await createRuntimeForTest((pi) => {
+			pi.on("session_before_fork", async () => {
+				hookCalls++;
+				entered.resolve();
+				await release.promise;
+			});
+			pi.on("session_shutdown", async (event) => {
+				if (event.reason === "fork") {
+					shutdownEntered.resolve();
+					await shutdownRelease.promise;
+				}
+			});
+		});
+		await runtime.session.prompt("seed");
+		faux.setResponses([fauxAssistantMessage("queued reply")]);
+		const source = runtime.session;
+		const entryId = source.getUserMessagesForForking()[0]!.entryId;
+		runtime.setRebindSession((session) => session.bindExtensions({}));
+		const first = runtime.fork(entryId);
+		const second = runtime.fork(entryId).then(
+			() => "resolved",
+			(error: Error) => error.message,
+		);
+		try {
+			await entered.promise;
+			expect(hookCalls).toBe(1);
+			expect(await second).toBe("Session replacement is already in progress");
+			await source.steer("surviving input", undefined, { resumeIfIdle: true });
+			release.resolve();
+			await shutdownEntered.promise;
+			await expect(runtime.newSession()).rejects.toThrow("Session replacement is already in progress");
+			shutdownRelease.resolve();
+			await first;
+			await runtime.session.waitForSessionInputIdle();
+			expect(
+				conversationMessages(runtime.session)
+					.filter((message) => message.role === "user")
+					.map(getMessageText),
+			).toEqual(["surviving input"]);
+		} finally {
+			release.resolve();
+			shutdownRelease.resolve();
+			await Promise.allSettled([first, second]);
+		}
+	});
+
+	it("PAPI-318: preserves a new destination restart hold over generic source suspension", async () => {
+		const entered = forkInputDeferred();
+		const release = forkInputDeferred();
+		const { runtime, faux } = await createRuntimeForTest((pi) => {
+			pi.on("session_before_fork", async () => {
+				entered.resolve();
+				await release.promise;
+			});
+		});
+		await runtime.session.prompt("seed");
+		faux.setResponses([fauxAssistantMessage("held reply")]);
+		const source = runtime.session;
+		source.requestAbort();
+		runtime.setRebindSession(async (session) => {
+			await session.bindExtensions({});
+			session.abortForUpdateRestart();
+		});
+		const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+		try {
+			await entered.promise;
+			await source.steer("held by destination");
+			const snapshot = source.getSessionActionRecoverySnapshot();
+			release.resolve();
+			await fork;
+			expect(runtime.session.abortAndSendQueued()).toBe(false);
+			expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+			expect(runtime.session.resumeQueuedWork()).toBe(true);
+			await runtime.session.waitForSessionInputIdle();
+			expect(
+				conversationMessages(runtime.session)
+					.filter((message) => message.role === "user")
+					.map(getMessageText),
+			).toEqual(["held by destination"]);
+		} finally {
+			release.resolve();
+			await fork;
+		}
+	});
+
+	it.each([
+		{ userHold: true, empty: false },
+		{ userHold: true, empty: true },
+		{ userHold: false, empty: false },
+		{ userHold: false, empty: true },
+	])(
+		"PAPI-192: keeps user hold independent of destination restart (user=$userHold, empty=$empty)",
+		async ({ userHold, empty }) => {
+			const { runtime, faux } = await createRuntimeForTest(() => {});
+			await runtime.session.prompt("seed");
+			const source = runtime.session;
+			if (!empty) await source.restoreFollowUpMessage("independent held input");
+			if (userHold) source.requestAbort();
+			const snapshot = source.getSessionActionRecoverySnapshot();
+			expect(snapshot).toEqual({
+				...(userHold ? { formatVersion: 2, userQueueSuspended: true } : { formatVersion: 1 }),
+				actions: empty
+					? []
+					: [expect.objectContaining({ payload: expect.objectContaining({ text: "independent held input" }) })],
+			});
+			faux.setResponses([fauxAssistantMessage("held reply")]);
+			runtime.setRebindSession(async (session) => {
+				await session.bindExtensions({});
+				session.abortForUpdateRestart();
+			});
+			await runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			expect(runtime.session.abortAndSendQueued()).toBe(false);
+			expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+			await runtime.session.waitForSessionInputIdle();
+			expect(conversationMessages(runtime.session).filter((message) => message.role === "user")).toHaveLength(0);
+			expect(runtime.session.resumeQueuedWork()).toBe(!empty);
+			await runtime.session.waitForSessionInputIdle();
+			expect(
+				conversationMessages(runtime.session)
+					.filter((message) => message.role === "user")
+					.map(getMessageText),
+			).toEqual(empty ? [] : ["independent held input"]);
+			expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual({ formatVersion: 1, actions: [] });
+		},
+	);
+
+	it("PAPI-318: retained prompt cancellation restores next-turn extension context for later delivery", async () => {
+		const entered = forkInputDeferred();
+		const release = forkInputDeferred();
+		const busyEntered = forkInputDeferred();
+		const busyRelease = forkInputDeferred();
+		const admitted = forkInputDeferred();
+		let failBuild = false;
+		const { runtime, faux } = await createRuntimeForTest(
+			(pi) => {
+				pi.on("session_before_fork", async () => {
+					entered.resolve();
+					await release.promise;
+				});
+			},
+			{
+				onCreateRuntime: () => {
+					if (failBuild) throw new Error("context build failure");
+				},
+			},
+		);
+		await runtime.session.prompt("seed");
+		const source = runtime.session;
+		faux.setResponses([
+			async () => {
+				busyEntered.resolve();
+				await busyRelease.promise;
+				return fauxAssistantMessage("busy reply");
+			},
+		]);
+		const busy = source.prompt("busy");
+		await busyEntered.promise;
+		runtime.setRebindSession((session) => session.bindExtensions({}));
+		const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+		const result = fork.then(
+			() => "resolved",
+			(error: Error) => error.message,
+		);
+		try {
+			await entered.promise;
+			await source.sendCustomMessage(
+				{ customType: "independent-context", content: "prefix sentinel", display: false },
+				{ deliverAs: "nextTurn" },
+			);
+			const abort = new AbortController();
+			const completion = source
+				.promptAndWait("cancel this prompt", {
+					agentMessageId: "context-owner",
+					signal: abort.signal,
+					streamingBehavior: "followUp",
+					preflightResult: (success) => {
+						if (success) admitted.resolve();
+					},
+				})
+				.then(
+					() => "resolved",
+					(error: Error) => error.message,
+				);
+			await admitted.promise;
+			busyRelease.resolve();
+			await busy;
+			failBuild = true;
+			release.resolve();
+			expect(await result).toBe("context build failure");
+			abort.abort();
+			expect(await completion).toBe("Prompt was cancelled before it started.");
+			failBuild = false;
+			await runtime.newSession();
+			const requests: string[][] = [];
+			faux.setResponses([
+				(context) => {
+					requests.push(context.messages.map(getMessageText));
+					return fauxAssistantMessage("later reply");
+				},
+			]);
+			await runtime.session.prompt("later input");
+			expect(requests).toHaveLength(1);
+			expect(requests[0]!.filter((text) => text.includes("prefix sentinel"))).toHaveLength(1);
+			expect(requests[0]!.some((text) => text.includes("cancel this prompt"))).toBe(false);
+		} finally {
+			busyRelease.resolve();
+			release.resolve();
+			await busy;
+			await result;
+		}
+	});
+
+	it("PAPI-318: preserves accepted owners and context across repeated recovery setup failures", async () => {
+		const entered = forkInputDeferred();
+		const release = forkInputDeferred();
+		const { runtime, faux } = await createRuntimeForTest((pi) => {
+			pi.on("session_before_fork", async () => {
+				entered.resolve();
+				await release.promise;
+			});
+		});
+		await runtime.session.prompt("seed");
+		const source = runtime.session;
+		let failBind = true;
+		runtime.setRebindSession(async (session) => {
+			await session.bindExtensions({});
+			if (failBind) throw new Error("initial bind failure");
+		});
+		const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+		const result = fork.then(
+			() => "resolved",
+			(error: Error) => error.message,
+		);
+		try {
+			await entered.promise;
+			const originalDelivery = source.waitForAgentMessagePromptDelivery("setup-original").then(
+				() => "delivered",
+				(error: Error) => error.message,
+			);
+			await source.steer("original setup input", undefined, {
+				agentMessageId: "setup-original",
+				resumeIfIdle: true,
+			});
+			const originalSnapshot = source.getSessionActionRecoverySnapshot();
+			release.resolve();
+			expect(await result).toBe("initial bind failure");
+			failBind = false;
+			let setupDelivery: Promise<string> | undefined;
+			let allAccepted = originalSnapshot;
+			await expect(
+				runtime.newSession({
+					setup: async () => {
+						setupDelivery = runtime.session.waitForAgentMessagePromptDelivery("setup-arrival").then(
+							() => "delivered",
+							(error: Error) => error.message,
+						);
+						await runtime.session.followUp("accepted setup input", undefined, {
+							agentMessageId: "setup-arrival",
+							resumeIfIdle: true,
+						});
+						await runtime.session.sendCustomMessage(
+							{ customType: "recovery-context", content: "setup context sentinel", display: false },
+							{ deliverAs: "nextTurn" },
+						);
+						allAccepted = runtime.session.getSessionActionRecoverySnapshot();
+						throw new Error("first setup failure");
+					},
+				}),
+			).rejects.toThrow("first setup failure");
+			await expect(
+				runtime.newSession({
+					setup: async () => {
+						expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(allAccepted);
+						throw new Error("second setup failure");
+					},
+				}),
+			).rejects.toThrow("second setup failure");
+			const requests: string[][] = [];
+			const capture: FauxResponseFactory = (context) => {
+				requests.push(context.messages.map(getMessageText));
+				return fauxAssistantMessage("recovered reply");
+			};
+			faux.setResponses([capture, capture]);
+			await runtime.newSession({
+				withSession: async () => {
+					expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(allAccepted);
+					expect(allAccepted.actions[0]).toEqual(originalSnapshot.actions[0]);
+				},
+			});
+			expect(setupDelivery).toBeDefined();
+			expect(await originalDelivery).toBe("delivered");
+			expect(await setupDelivery).toBe("delivered");
+			await runtime.session.waitForSessionInputIdle();
+			expect(
+				conversationMessages(runtime.session)
+					.filter((message) => message.role === "user")
+					.map(getMessageText),
+			).toEqual(["original setup input", "accepted setup input"]);
+			expect(requests[0]!.filter((text) => text.includes("setup context sentinel"))).toHaveLength(1);
+		} finally {
+			release.resolve();
+			await result;
+		}
+	});
+
+	it.each(["steer", "followUp", "nextTurn"] as const)(
+		"PAPI-318: rejects %s admission on an unbound failed replacement",
+		async (method) => {
+			const entered = forkInputDeferred();
+			const release = forkInputDeferred();
+			const { runtime, faux } = await createRuntimeForTest((pi) => {
+				pi.on("session_before_fork", async () => {
+					entered.resolve();
+					await release.promise;
+				});
+			});
+			await runtime.session.prompt("seed");
+			const source = runtime.session;
+			let fail = true;
+			runtime.setRebindSession(async (session) => {
+				await session.bindExtensions({});
+				if (fail) throw new Error("unbound failure");
+			});
+			const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			const result = fork.then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
+			try {
+				await entered.promise;
+				const delivery = source.waitForAgentMessagePromptDelivery("unbound-original").then(
+					() => "delivered",
+					(error: Error) => error.message,
+				);
+				await source.steer("kept input", undefined, { agentMessageId: "unbound-original", resumeIfIdle: true });
+				const snapshot = source.getSessionActionRecoverySnapshot();
+				release.resolve();
+				expect(await result).toBe("unbound failure");
+				const submission =
+					method === "nextTurn"
+						? runtime.session.sendCustomMessage(
+								{ customType: "unbound-context", content: "unbound context sentinel", display: false },
+								{ deliverAs: "nextTurn" },
+							)
+						: runtime.session[method]("unbound arrival", undefined, { resumeIfIdle: true });
+				await expect(submission).rejects.toThrow("session input admission is paused");
+				fail = false;
+				faux.setResponses([fauxAssistantMessage("kept reply")]);
+				await runtime.newSession({
+					withSession: async () => {
+						expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+					},
+				});
+				expect(await delivery).toBe("delivered");
+				await runtime.session.waitForSessionInputIdle();
+				expect(
+					conversationMessages(runtime.session)
+						.filter((message) => message.role === "user")
+						.map(getMessageText),
+				).toEqual(["kept input"]);
+			} finally {
+				release.resolve();
+				await result;
+			}
+		},
+	);
+
+	it.each([
+		{ restart: false, recover: false },
+		{ restart: true, recover: false },
+		{ restart: false, recover: true },
+		{ restart: true, recover: true },
+	])(
+		"PAPI-318: retains live shutdown suspension (restart=$restart, recovery=$recover)",
+		async ({ restart, recover }) => {
+			const entered = forkInputDeferred();
+			const release = forkInputDeferred();
+			const shutdownEntered = forkInputDeferred();
+			const shutdownRelease = forkInputDeferred();
+			let failBuild = false;
+			const { runtime, faux } = await createRuntimeForTest(
+				(pi) => {
+					pi.on("session_before_fork", async () => {
+						entered.resolve();
+						await release.promise;
+					});
+					pi.on("session_shutdown", async (event) => {
+						if (event.reason === "fork") {
+							shutdownEntered.resolve();
+							await shutdownRelease.promise;
+						}
+					});
+				},
+				{
+					onCreateRuntime: () => {
+						if (failBuild) throw new Error("shutdown recovery failure");
+					},
+				},
+			);
+			await runtime.session.prompt("seed");
+			faux.setResponses([fauxAssistantMessage("held reply")]);
+			const source = runtime.session;
+			runtime.setRebindSession((session) => session.bindExtensions({}));
+			const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			const result = fork.then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
+			try {
+				await entered.promise;
+				await source.steer("shutdown-held input", undefined, { resumeIfIdle: true });
+				const snapshot = source.getSessionActionRecoverySnapshot();
+				expect(snapshot.formatVersion).toBe(1);
+				release.resolve();
+				await shutdownEntered.promise;
+				if (restart) source.abortForUpdateRestart();
+				else source.requestAbort();
+				failBuild = recover;
+				shutdownRelease.resolve();
+				expect(await result).toBe(recover ? "shutdown recovery failure" : "resolved");
+				if (recover) {
+					failBuild = false;
+					await runtime.newSession();
+				}
+				expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual({
+					...(restart ? { formatVersion: 1 } : { formatVersion: 2, userQueueSuspended: true }),
+					actions: snapshot.actions,
+				});
+				expect(conversationMessages(runtime.session).filter((message) => message.role === "user")).toHaveLength(0);
+				if (restart) expect(runtime.session.abortAndSendQueued()).toBe(false);
+				expect(runtime.session.resumeQueuedWork()).toBe(true);
+				await runtime.session.waitForSessionInputIdle();
+				expect(
+					conversationMessages(runtime.session)
+						.filter((message) => message.role === "user")
+						.map(getMessageText),
+				).toEqual(["shutdown-held input"]);
+			} finally {
+				release.resolve();
+				shutdownRelease.resolve();
+				await result;
+			}
+		},
+	);
+
+	it("PAPI-318: valid suspended owners still accept independent next-turn context", async () => {
+		const { runtime, faux } = await createRuntimeForTest(() => {});
+		const source = runtime.session;
+		const requests: string[][] = [];
+		faux.setResponses([
+			(context) => {
+				requests.push(context.messages.map(getMessageText));
+				return fauxAssistantMessage("valid context reply");
+			},
+		]);
+		source.requestAbort();
+		await source.sendCustomMessage(
+			{ customType: "valid-context", content: "valid suspended context sentinel", display: false },
+			{ deliverAs: "nextTurn" },
+		);
+		await source.prompt("valid input");
+		expect(requests).toHaveLength(1);
+		expect(requests[0]!.filter((text) => text.includes("valid suspended context sentinel"))).toHaveLength(1);
+	});
+
+	it.each([
+		{ restart: true, recover: false },
+		{ restart: true, recover: true },
+		{ restart: false, recover: false },
+	])(
+		"PAPI-318: retains holds set during real refinement disposal drain (restart=$restart, recovery=$recover)",
+		async ({ restart, recover }) => {
+			const entered = forkInputDeferred();
+			const release = forkInputDeferred();
+			const planEntered = forkInputDeferred();
+			const planRelease = forkInputDeferred();
+			const disposalEntered = forkInputDeferred();
+			let planningSignal: AbortSignal | undefined;
+			let failBuild = false;
+			const { runtime, faux } = await createRuntimeForTest(
+				(pi) => {
+					pi.on("session_before_fork", async () => {
+						entered.resolve();
+						await release.promise;
+					});
+					pi.on("session_before_refine", async (event) => {
+						planningSignal = event.signal;
+						planEntered.resolve();
+						await planRelease.promise;
+						return { skip: true };
+					});
+				},
+				{
+					onCreateRuntime: () => {
+						if (failBuild) throw new Error("drain recovery failure");
+					},
+				},
+			);
+			await runtime.session.prompt("seed");
+			faux.setResponses([fauxAssistantMessage("held reply")]);
+			const source = runtime.session;
+			const sourceId = source.sessionId;
+			source.settingsManager.setHarnessRefinementsEnabled(true);
+			const refinement = source.refine({ instructions: "exercise the real disposal drain" }).then(
+				() => false,
+				() => true,
+			);
+			await planEntered.promise;
+			runtime.setBeforeSessionInvalidate(() => disposalEntered.resolve());
+			runtime.setRebindSession((session) => session.bindExtensions({}));
+			const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			const result = fork.then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
+			try {
+				await entered.promise;
+				await source.steer("refinement-drain held input", undefined, { resumeIfIdle: true });
+				const snapshot = source.getSessionActionRecoverySnapshot();
+				expect(snapshot.formatVersion).toBe(1);
+				release.resolve();
+				await disposalEntered.promise;
+				expect(runtime.session).toBe(source);
+				expect(source.isQueuedInputLineageValid(sourceId)).toBe(true);
+				if (restart) source.abortForUpdateRestart();
+				else source.requestAbort();
+				expect(planningSignal).toBeDefined();
+				expect(planningSignal!.aborted).toBe(!restart);
+				failBuild = recover;
+				planRelease.resolve();
+				expect(await refinement).toBe(true);
+				expect(await result).toBe(recover ? "drain recovery failure" : "resolved");
+				if (recover) {
+					failBuild = false;
+					await runtime.newSession();
+				}
+				expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual({
+					...(restart ? { formatVersion: 1 } : { formatVersion: 2, userQueueSuspended: true }),
+					actions: snapshot.actions,
+				});
+				expect(conversationMessages(runtime.session).filter((message) => message.role === "user")).toHaveLength(0);
+				if (restart) expect(runtime.session.abortAndSendQueued()).toBe(false);
+				expect(runtime.session.resumeQueuedWork()).toBe(true);
+				await runtime.session.waitForSessionInputIdle();
+				expect(
+					conversationMessages(runtime.session)
+						.filter((message) => message.role === "user")
+						.map(getMessageText),
+				).toEqual(["refinement-drain held input"]);
+			} finally {
+				release.resolve();
+				planRelease.resolve();
+				await refinement;
+				await result;
+			}
+		},
+	);
+
+	it.each([
+		{ method: "steer" as const, recover: false },
+		{ method: "followUp" as const, recover: false },
+		{ method: "steer" as const, recover: true },
+	])(
+		"PAPI-318: preserves initially parked nextTurn context ($method, recovery=$recover)",
+		async ({ method, recover }) => {
+			const entered = forkInputDeferred();
+			const release = forkInputDeferred();
+			let failBuild = false;
+			const { runtime, faux } = await createRuntimeForTest(
+				(pi) => {
+					pi.on("session_before_fork", async () => {
+						entered.resolve();
+						await release.promise;
+					});
+				},
+				{
+					onCreateRuntime: () => {
+						if (failBuild) throw new Error("parked context build failure");
+					},
+				},
+			);
+			await runtime.session.prompt("seed");
+			const source = runtime.session;
+			const requests: string[][] = [];
+			faux.setResponses([
+				(context) => {
+					requests.push(context.messages.map(getMessageText));
+					return fauxAssistantMessage("parked context reply");
+				},
+			]);
+			runtime.setRebindSession((session) => session.bindExtensions({}));
+			const fork = runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			const result = fork.then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
+			try {
+				await entered.promise;
+				await source.sendCustomMessage(
+					{
+						customType: "independent-initial-context",
+						content: "initial independent prefix sentinel",
+						display: false,
+					},
+					{ deliverAs: "nextTurn" },
+				);
+				const delivery = source.waitForAgentMessagePromptDelivery("parked-context-owner").then(
+					() => "delivered",
+					(error: Error) => error.message,
+				);
+				await source[method]("direct queued context input", undefined, {
+					agentMessageId: "parked-context-owner",
+					resumeIfIdle: true,
+				});
+				const snapshot = source.getSessionActionRecoverySnapshot();
+				expect(snapshot.actions).toHaveLength(1);
+				failBuild = recover;
+				release.resolve();
+				expect(await result).toBe(recover ? "parked context build failure" : "resolved");
+				if (recover) {
+					failBuild = false;
+					await runtime.newSession();
+				}
+				expect(await delivery).toBe("delivered");
+				await runtime.session.waitForSessionInputIdle();
+				expect(requests).toHaveLength(1);
+				expect(requests[0]!.filter((text) => text.includes("initial independent prefix sentinel"))).toHaveLength(1);
+				expect(
+					conversationMessages(runtime.session)
+						.filter((message) => message.role === "user")
+						.map(getMessageText),
+				).toEqual(["direct queued context input"]);
+			} finally {
+				release.resolve();
+				await result;
+			}
+		},
+	);
 
 	it("emits session_before_fork and session_start and honors cancellation", async () => {
 		const events: RecordedSessionEvent[] = [];
@@ -1172,6 +2268,106 @@ describe("AgentSessionRuntime characterization", () => {
 			expect(conversation(runtime)).toEqual(["user:Hello from the new session!", "assistant:hello reply"]);
 		});
 
+		it.each(["new", "fork", "switch"] as const)(
+			"PAPI-318: committed %s callback can replace through its fresh public context",
+			async (method) => {
+				let target = "";
+				const committedIds: string[] = [];
+				const { runtime } = await createRuntimeForTest((pi) => {
+					pi.registerCommand("replace-again", {
+						description: "replace from the committed callback",
+						handler: async (_args, ctx) => {
+							const options = {
+								withSession: async (next: ReplacedSessionContext) => {
+									committedIds.push(next.sessionManager.getSessionId());
+									expect((await next.newSession()).cancelled).toBe(false);
+								},
+							};
+							if (method === "new") await ctx.newSession(options);
+							else if (method === "switch") await ctx.switchSession(target, options);
+							else {
+								const leaf = ctx.sessionManager.getLeafId();
+								if (!leaf) throw new Error("Missing fork leaf");
+								await ctx.fork(leaf, { ...options, position: "at" });
+							}
+						},
+					});
+				});
+				await bindCommandContextActions(runtime);
+				await runtime.session.prompt("seed");
+				target = runtime.session.sessionFile!;
+				if (method === "switch") {
+					await runtime.newSession();
+					await runtime.session.prompt("second seed");
+				}
+				const replacements: string[] = [];
+				const unsubscribe = runtime.onSessionReplaced((session) => {
+					replacements.push(session.sessionId);
+				});
+				try {
+					await runtime.session.prompt("/replace-again");
+					expect(replacements).toHaveLength(2);
+					expect(committedIds).toEqual([replacements[0]]);
+					expect(runtime.session.sessionId).toBe(replacements[1]);
+					expect(replacements[1]).not.toBe(replacements[0]);
+					expect(conversation(runtime)).toEqual([]);
+				} finally {
+					unsubscribe();
+				}
+			},
+		);
+
+		it.each([false, true])(
+			"PAPI-318: committed callback failure=%s cannot release a newer replacement owner",
+			async (failCallback) => {
+				const entered = forkInputDeferred();
+				const release = forkInputDeferred();
+				const { runtime } = await createRuntimeForTest(() => {});
+				await bindCommandContextActions(runtime);
+				let binds = 0;
+				const replacements: string[] = [];
+				const unsubscribe = runtime.onSessionReplaced((session) => {
+					replacements.push(session.sessionId);
+				});
+				runtime.setRebindSession(async (session) => {
+					await session.bindExtensions({});
+					if (++binds === 2) {
+						entered.resolve();
+						await release.promise;
+					}
+				});
+				let nested: Promise<{ cancelled: boolean }> | undefined;
+				try {
+					const result = runtime.session.createReplacedSessionContext().newSession({
+						withSession: async (next) => {
+							await next.sendUserMessage("nested fork seed");
+							const leaf = next.sessionManager.getLeafId();
+							if (!leaf) throw new Error("Missing nested fork leaf");
+							nested = runtime.fork(leaf, { position: "at" });
+							await entered.promise;
+							if (failCallback) throw new Error("committed callback failed");
+						},
+					});
+					if (failCallback) await expect(result).rejects.toThrow("committed callback failed");
+					else expect(await result).toEqual({ cancelled: false });
+					await expect(runtime.newSession()).rejects.toThrow("Session replacement is already in progress");
+					expect(replacements).toHaveLength(1);
+					release.resolve();
+					if (!nested) throw new Error("Nested replacement was not started");
+					expect(await nested).toMatchObject({ cancelled: false });
+					expect(replacements).toHaveLength(2);
+					expect(runtime.session.sessionId).toBe(replacements[1]);
+					expect(conversation(runtime)).toEqual(["user:nested fork seed", "assistant:one"]);
+					await runtime.newSession();
+					expect(replacements).toHaveLength(3);
+				} finally {
+					release.resolve();
+					await nested;
+					unsubscribe();
+				}
+			},
+		);
+
 		it("supports withSession for fork", async () => {
 			const { runtime, faux } = await createRuntimeForTest((pi: ExtensionAPI) => {
 				pi.registerCommand("fork-it", {
@@ -1323,6 +2519,133 @@ it("PAPI-56 uses renewed credentials on the next request without changing the se
 		unregisterOAuthProvider(provider);
 		fetch.mockRestore();
 	}
+});
+
+describe("PAPI-27 AgentSession ipython deadlines", () => {
+	it.each([
+		{ name: "default code-only call", settings: {}, timeout: undefined, limitMs: 60_000 },
+		{
+			name: "configured milliseconds above 180 seconds",
+			settings: { pythonCellTimeoutMs: 240_001 },
+			timeout: undefined,
+			limitMs: 240_001,
+		},
+		{
+			name: "zero disables even an explicit override",
+			settings: { pythonCellTimeoutMs: 0 },
+			timeout: 1,
+			limitMs: undefined,
+		},
+		{ name: "explicit seconds override", settings: { pythonCellTimeoutMs: 240_001 }, timeout: 1, limitMs: 1_000 },
+	])("enforces $name at the offline model boundary", async ({ settings, timeout, limitMs }) => {
+		const python = await persistentShellTestPython();
+		const reached = createDeferred<void>();
+		const release = createDeferred<void>();
+		let harness: Harness | undefined;
+		let manager: ReplKernelManager | undefined;
+		let prompt: Promise<void> | undefined;
+		const modelResults: string[] = [];
+		const observedErrors: boolean[] = [];
+		try {
+			harness = await createHarness({
+				settings,
+				persistSession: true,
+				extensionFactories:
+					limitMs === 240_001
+						? [
+								(pi) => {
+									pi.on("tool_result", (event) => {
+										observedErrors.push(event.isError);
+									});
+								},
+							]
+						: undefined,
+			});
+			manager = new ReplKernelManager({
+				python,
+				cwd: harness.tempDir,
+				env: { PYTHONPATH: resolve(import.meta.dirname, "../../../../prime-agent-runtime/src") },
+				hostHandlers: {
+					test_barrier: async () => {
+						reached.resolve();
+						await release.promise;
+						return {};
+					},
+				},
+			});
+			await manager.start();
+			// Select this test's real kernel; retain the built-in tool and its actual execution/results.
+			vi.spyOn(IpythonKernelProvisioner.prototype, "ensure").mockResolvedValue(manager);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("ipython", { code: "x = 41\nx + 1" }, { id: "short" }), {
+					stopReason: "toolUse",
+				}),
+				(context) => {
+					modelResults.push(getMessageText(context.messages.at(-1)));
+					return fauxAssistantMessage("short complete");
+				},
+			]);
+			await harness.session.prompt("Run a short Python cell.");
+			expect(modelResults).toEqual(["42"]);
+			expect(harness.session.messages.find((message) => message.role === "toolResult")).toMatchObject({
+				isError: false,
+			});
+
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+			const args = {
+				code: "from rlm import host_request\nprint('before limit')\nawait host_request('test_barrier')\nx + 1",
+				...(timeout === undefined ? {} : { timeout }),
+			};
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("ipython", args, { id: "bounded" }), { stopReason: "toolUse" }),
+				(context) => {
+					modelResults.push(getMessageText(context.messages.at(-1)));
+					return fauxAssistantMessage("outcome inspected");
+				},
+			]);
+			prompt = harness.session.prompt("Run the waiting Python cell and inspect its result.");
+			void prompt.catch(() => undefined);
+			await reached.promise;
+			if (limitMs === 240_001) {
+				await vi.advanceTimersByTimeAsync(180_001);
+				expect(harness.eventsOfType("tool_execution_end")).toHaveLength(1);
+				await vi.advanceTimersByTimeAsync(61_000);
+			} else {
+				await vi.advanceTimersByTimeAsync((limitMs ?? 300_000) + 1_000);
+			}
+			// Also settles missing-wiring production: success after this release must fail the timeout assertions.
+			release.resolve();
+			await prompt;
+			const result = harness.session.messages.filter((message) => message.role === "toolResult").at(-1);
+			if (limitMs === undefined) {
+				expect(result).toMatchObject({ isError: false });
+				expect(modelResults[1]).toMatch(/before limit\s+42/);
+				expect(result).not.toHaveProperty("details.cellTimeout");
+			} else {
+				expect(result).toMatchObject({ isError: true, details: { status: "error", cellTimeout: { limitMs } } });
+				expect(modelResults[1]).toContain(`${limitMs} ms wall-time limit`);
+				expect(modelResults[1]).toContain("before limit");
+			}
+			expect(observedErrors).toEqual(limitMs === 240_001 ? [false, true] : []);
+			harness.sessionManager.flushNow();
+			const saved = SessionManager.open(harness.sessionManager.getSessionFile()!).buildSessionContext().messages;
+			expect(saved.filter((message) => message.role === "toolResult")).toEqual(
+				harness.session.messages.filter((message) => message.role === "toolResult"),
+			);
+			const shortCall = saved.find((message) => message.role === "assistant");
+			expect(shortCall).toMatchObject({
+				content: [{ type: "toolCall", name: "ipython", arguments: { code: "x = 41\nx + 1" } }],
+			});
+		} finally {
+			release.resolve();
+			vi.useRealTimers();
+			await manager?.shutdown();
+			await prompt?.catch(() => undefined);
+			await harness?.session.disposeAsync();
+			harness?.cleanup();
+			vi.restoreAllMocks();
+		}
+	});
 });
 
 describe("ENG-4620 fast mode settings", () => {

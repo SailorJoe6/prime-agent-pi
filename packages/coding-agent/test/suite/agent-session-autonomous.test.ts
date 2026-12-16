@@ -12,6 +12,7 @@ import {
 	shouldAutonomouslyContinue,
 	UNLIMITED_AUTONOMOUS_LIMIT,
 } from "../../src/core/autonomous.js";
+import * as childProcess from "../../src/utils/child-process.js";
 import { createHarness, getAssistantTexts, getMessageText, getUserTexts, type Harness } from "./harness.js";
 
 const CONTINUATION = `[autonomous-continuation]\n\n${DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT}`;
@@ -363,6 +364,136 @@ describe("AgentSession autonomous mode", () => {
 		expect(isUnlimitedAutonomousLimit(status.limits.maxContinuations)).toBe(true);
 		expect(status.continuationsUsed).toBe(6);
 	});
+
+	it("guards snapshot Git invocations before launch through the public gate entry (PAPI-201)", async () => {
+		const harness = await createHarness({
+			autonomous: {
+				enabled: true,
+				gates: {
+					commands: [
+						`"${process.execPath}" -e "console.log(process.env.GIT_ALLOW_PROTOCOL, process.env.GIT_NO_LAZY_FETCH); process.exit(1)"`,
+					],
+				},
+			},
+		});
+		harnesses.push(harness);
+		let guard: ReturnType<typeof vi.spyOn> | undefined;
+		try {
+			const home = join(harness.tempDir, "isolated-home");
+			mkdirSync(home);
+			vi.stubEnv("HOME", home);
+			vi.stubEnv("XDG_CONFIG_HOME", home);
+			vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+			vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, "absent-config"));
+			vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
+			vi.stubEnv("GIT_NO_LAZY_FETCH", "0");
+			initGitRepo(harness.tempDir, { commitFile: "file.txt" });
+			const git = (args: string[]) => execFileSync("git", args, { cwd: harness.tempDir });
+			writeFileSync(join(harness.tempDir, ".gitattributes"), "file.txt diff=marker\n");
+			git(["add", "--", ".gitattributes"]);
+			git(["-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-m", "attributes fixture"]);
+			const marker = join(harness.tempDir, ".git", "helper-invocations");
+			const program = join(harness.tempDir, ".git", "marker.cjs");
+			writeFileSync(program, `require("node:fs").appendFileSync(${JSON.stringify(marker)}, "invoked\\n");`);
+			const helper = `"${process.execPath}" "${program}"`;
+			git(["config", "core.fsmonitor", helper]);
+			git(["config", "diff.external", helper]);
+			git(["config", "diff.marker.command", helper]);
+			git(["config", "diff.marker.textconv", helper]);
+			writeFileSync(join(harness.tempDir, ".git", "hooks", "post-index-change"), `#!/bin/sh\nexec ${helper}\n`, {
+				mode: 0o755,
+			});
+			vi.stubEnv("GIT_EXTERNAL_DIFF", helper);
+			writeFileSync(join(harness.tempDir, "file.txt"), "changed\n");
+			const index = readFileSync(join(harness.tempDir, ".git", "index"));
+			const spawn = childProcess.spawnHidden;
+			const probes: string[] = [];
+			guard = vi.spyOn(childProcess, "spawnHidden").mockImplementation((command, args, options) => {
+				if (command === "git" && options?.cwd === harness.tempDir) {
+					// Reject an unsafe baseline before any configured helper can start.
+					expect(args).toContain("--no-optional-locks");
+					expect(args).toContain("core.fsmonitor=false");
+					expect(args).toContain("diff.autoRefreshIndex=false");
+					expect(options.env?.GIT_ALLOW_PROTOCOL).toBe("");
+					expect(options.env?.GIT_NO_LAZY_FETCH).toBe("1");
+					expect(args).toContain("--ignore-submodules=none");
+					if (args.includes("diff")) {
+						expect(args).toContain("--no-ext-diff");
+						expect(args).toContain("--no-textconv");
+						expect(args).toContain("--submodule=short");
+						probes.push("diff");
+					} else {
+						expect(args).toContain("status");
+						probes.push("status");
+					}
+				}
+				return spawn(command, args, options);
+			});
+			await harness.session.refreshAutonomousGates();
+			expect(harness.session.getAutonomousStatus().lastGateFailure?.output).toBe("file 0");
+			await harness.session.refreshAutonomousGates();
+			expect(probes).toContain("status");
+			expect(probes).toContain("diff");
+			expect(harness.session.getAutonomousStatus().lastGateFailure).toMatchObject({
+				attempt: 2,
+				exitText: "not rerun: workspace unchanged since previous failed gate",
+			});
+			expect(readFileSync(join(harness.tempDir, ".git", "index"))).toEqual(index);
+			expect(existsSync(marker)).toBe(false);
+		} finally {
+			guard?.mockRestore();
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it.each(["tracked", "untracked", "gitlink"] as const)(
+		"retries after an ignored submodule %s change (PAPI-201)",
+		async (change) => {
+			const harness = await createHarness({
+				autonomous: { enabled: true, gates: { commands: [`"${process.execPath}" -e "process.exit(1)"`] } },
+			});
+			harnesses.push(harness);
+			try {
+				const home = join(harness.tempDir, "isolated-home");
+				mkdirSync(home);
+				vi.stubEnv("HOME", home);
+				vi.stubEnv("XDG_CONFIG_HOME", home);
+				vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+				vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, "absent-config"));
+				initGitRepo(harness.tempDir, { commitFile: "file.txt" });
+				const submodule = join(harness.tempDir, "nested");
+				initGitRepo(submodule, { commitFile: "nested.txt" });
+				const git = (args: string[], cwd = harness.tempDir) =>
+					execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+				writeFileSync(
+					join(harness.tempDir, ".gitmodules"),
+					'[submodule "nested"]\n\tpath = nested\n\turl = ./nested\n\tignore = all\n',
+				);
+				git(["add", "--", ".gitmodules", "nested"]);
+				git(["-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-m", "nested fixture"]);
+				git(["config", "diff.ignoreSubmodules", "all"]);
+				git(["config", "diff.submodule", "diff"]);
+				git(["config", "submodule.nested.ignore", "all"]);
+				const index = readFileSync(join(harness.tempDir, ".git", "index"));
+				await harness.session.refreshAutonomousGates();
+				await harness.session.refreshAutonomousGates();
+				expect(harness.session.getAutonomousStatus().lastGateFailure?.exitText).toContain("not rerun");
+				writeFileSync(join(submodule, change === "untracked" ? "new.txt" : "nested.txt"), "changed\n");
+				if (change === "gitlink") {
+					git(["add", "--", "nested.txt"], submodule);
+					git(["-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-m", "advance nested"], submodule);
+				}
+				await harness.session.refreshAutonomousGates();
+				expect(harness.session.getAutonomousStatus().lastGateFailure).toMatchObject({
+					attempt: 3,
+					exitText: "exited 1",
+				});
+				expect(readFileSync(join(harness.tempDir, ".git", "index"))).toEqual(index);
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		},
+	);
 
 	it("runs autonomous gates before applying usage limits", async () => {
 		const state = createAutonomousRuntimeState({

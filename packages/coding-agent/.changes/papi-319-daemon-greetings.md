@@ -1,0 +1,1 @@
+- Changed daemon clients to wait up to 15 seconds for the greeting before sending requests.

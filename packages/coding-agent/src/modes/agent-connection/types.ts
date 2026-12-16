@@ -44,7 +44,6 @@ import type {
 import type { DeleteSessionFileResult } from "../../core/session-file-actions.js";
 import type { SessionStats } from "../../core/session-stats.js";
 import type { SessionUsageSummary } from "../../core/usage.js";
-import type { DaemonPersistentShell, DaemonPersistentShellInventory } from "../daemon/daemon-protocol.js";
 import type { SessionSummary } from "../daemon/daemon-session-list.js";
 
 /**
@@ -67,6 +66,21 @@ import type { SessionSummary } from "../daemon/daemon-session-list.js";
  * connection-owned/network DTOs before treating this surface as a remote wire
  * contract.
  */
+export interface AgentConnectionPersistentShell {
+	sessionId: string;
+	shellId: string;
+	state: "running" | "completed" | "unavailable";
+	ownership: "owned" | "orphan" | "unverified";
+	ownerSessionId?: string;
+	exitCode?: number;
+	duration?: number;
+}
+
+export interface AgentConnectionPersistentShellInventory {
+	shells: AgentConnectionPersistentShell[];
+	incomplete: boolean;
+}
+
 export type AgentConnectionQueueMode = "all" | "one-at-a-time";
 export type AgentConnectionModel = Model<Api>;
 export interface AgentConnectionModelCatalog {
@@ -370,6 +384,8 @@ export interface AgentConnectionState {
 	autoCompactionEnabled: boolean;
 	messageCount: number;
 	sessionActions: SessionActionSnapshot;
+	/** Fresh daemon metadata; absence is not evidence that next-turn context is empty. */
+	pendingNextTurnMessageCount?: number;
 	compactionCount: number;
 	goal: GoalState;
 	heartbeat?: AgentCronJob | null;
@@ -695,6 +711,10 @@ export interface AgentConnection {
 	onBeforeSessionInvalidate(listener: AgentConnectionBeforeSessionInvalidateListener): () => void;
 
 	getState(): Promise<AgentConnectionState>;
+	/** Fresh, fail-closed evidence for leaving an exact newly created ordinary root. */
+	isUntouchedEmptyDraft?(
+		expected: Required<Pick<AgentConnectionState, "sessionId" | "activeSessionId" | "sessionFile">>,
+	): Promise<boolean>;
 	getInitialSnapshot(): Promise<AgentConnectionSnapshot>;
 	/**
 	 * Replay session events the adapter deferred between attach and this call.
@@ -762,8 +782,8 @@ export interface AgentConnection {
 	respondToExtensionUiRequest(requestId: string, response: AgentConnectionExtensionUiResponse): Promise<void>;
 	subscribeAgentRoster?(listener: () => void): Promise<{ summaries(): SessionSummary[]; dispose(): Promise<void> }>;
 	/** Optional durable inventory; undefined means unsupported, not an empty inventory. */
-	listPersistentShells?(): Promise<DaemonPersistentShell[] | undefined>;
-	readPersistentShellInventory?(): Promise<DaemonPersistentShellInventory | undefined>;
+	listPersistentShells?(): Promise<AgentConnectionPersistentShell[] | undefined>;
+	readPersistentShellInventory?(): Promise<AgentConnectionPersistentShellInventory | undefined>;
 	supportsAcpMcpServers?(): boolean;
 	/** Whether optional tool-result interruption metadata may be used for presentation. */
 	supportsToolResultInterruption?(): boolean;
