@@ -17,6 +17,7 @@ import {
 } from "../src/cli/daemon-ps.js";
 import { APP_NAME } from "../src/config.js";
 import { getProcessStartId } from "../src/core/session-lease.js";
+import { acquireDaemonSupervisorOwnership } from "../src/modes/daemon/daemon-supervisor-ownership.js";
 import * as childProcess from "../src/utils/child-process.js";
 
 vi.mock("node:os", { spy: true });
@@ -26,6 +27,7 @@ vi.mock("../src/utils/child-process.js", { spy: true });
 const protocolBoundary = vi.hoisted(() => ({
 	connected: [] as string[],
 	requests: [] as string[],
+	daemons: new Map<string, { sessions: number[]; stopped: boolean }>(),
 }));
 
 vi.mock("../src/modes/daemon/daemon-client.js", () => ({
@@ -33,14 +35,26 @@ vi.mock("../src/modes/daemon/daemon-client.js", () => ({
 		constructor(private readonly socketPath: string) {}
 		async connect(): Promise<void> {
 			protocolBoundary.connected.push(this.socketPath);
+			if (protocolBoundary.daemons.size > 0) {
+				const daemon = protocolBoundary.daemons.get(this.socketPath);
+				if (!daemon || daemon.stopped) throw new Error("Fixture socket is not listening");
+			}
 		}
 		async waitForHello(): Promise<never> {
 			throw new Error("Fixture represents a reachable older daemon");
 		}
-		async request(command: { type: string }): Promise<unknown> {
+		async request(command: { type: string; force?: boolean }): Promise<unknown> {
 			protocolBoundary.requests.push(command.type);
+			const daemon = protocolBoundary.daemons.get(this.socketPath);
+			if (daemon && command.type === "shutdown") {
+				if (command.force !== false) throw new Error("Doctor must not force shutdown");
+				daemon.stopped = true;
+				return { success: true };
+			}
 			if (command.type !== "list") throw new Error(`Unexpected mutation: ${command.type}`);
-			return { success: true, data: { sessions: [] } };
+			const count = daemon?.sessions[0] ?? 0;
+			if (daemon && daemon.sessions.length > 1) daemon.sessions.shift();
+			return { success: true, data: { sessions: Array.from({ length: count }, () => ({ id: "live" })) } };
 		}
 		close(): void {}
 	},
@@ -296,5 +310,129 @@ describe("PAPI-198 Linux default daemon discovery", () => {
 		} finally {
 			fs.rmSync(cleanupDir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("PAPI-198 custom daemon discovery and doctor fixes", () => {
+	it.each([1000, 0])("scopes uid %i custom listeners and rechecks live sessions before fixing", async (uid) => {
+		const hostTmp = os.tmpdir();
+		const fixture = fs.mkdtempSync(join(hostTmp, "papi-198-custom-"));
+		const agentDir = join(fixture, "agent");
+		const otherAgentDir = join(fixture, "agent-other");
+		const registryDir = join(fixture, "registry");
+		const socketDir = join(fixture, `prime-agent-${uid}`);
+		const defaultSocket = join(socketDir, "daemon.sock");
+		const agentSocket = join(agentDir, "nested", "daemon.sock");
+		const registeredSocket = join(fixture, "external-custom.sock");
+		const busySocket = join(agentDir, "busy.sock");
+		const gainingSocket = join(agentDir, "gaining.sock");
+		const otherSocket = join(otherAgentDir, "daemon.sock");
+		const strangerSocket = join(fixture, "unregistered.sock");
+		const workerSocket = join(socketDir, "worker-fixture.sock");
+		const sockets = [
+			defaultSocket,
+			agentSocket,
+			registeredSocket,
+			busySocket,
+			gainingSocket,
+			otherSocket,
+			strangerSocket,
+			workerSocket,
+		];
+		const ownerships: Array<Awaited<ReturnType<typeof acquireDaemonSupervisorOwnership>>> = [];
+		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+		const getuid = Object.getOwnPropertyDescriptor(process, "getuid");
+		try {
+			fs.mkdirSync(agentDir);
+			fs.mkdirSync(otherAgentDir);
+			for (const [generation, ownerDir, socketPath] of [
+				["ours", agentDir, registeredSocket],
+				["theirs", otherAgentDir, otherSocket],
+			]) {
+				ownerships.push(
+					await acquireDaemonSupervisorOwnership({
+						agentDir: ownerDir!,
+						appVersion: "fixture",
+						descriptorDir: join(ownerDir!, "workers"),
+						generation: generation!,
+						registryDir,
+						socketPath: socketPath!,
+					}),
+				);
+			}
+			Object.defineProperty(process, "platform", { configurable: true, value: "linux" });
+			Object.defineProperty(process, "getuid", { configurable: true, value: () => uid });
+			vi.spyOn(os, "tmpdir").mockReturnValue(fixture);
+			vi.stubEnv("PRIME_AGENT_CODING_AGENT_DIR", agentDir);
+			vi.stubEnv("PRIME_AGENT_INTERNAL_DAEMON_SUPERVISOR_REGISTRY_DIR", registryDir);
+			const signal = vi.spyOn(process, "kill").mockImplementation(() => {
+				throw new Error("No process signal is permitted");
+			});
+			const census: (
+				command: string,
+				args: readonly string[],
+				options: SpawnSyncOptionsWithStringEncoding,
+			) => SpawnSyncReturns<string> = childProcess.spawnSyncHidden;
+			vi.mocked(census).mockImplementation((command) => {
+				const stdout =
+					command === "ss"
+						? sockets
+								.map(
+									(path, index) =>
+										`u_str LISTEN 0 128 ${path} 1 * 0 users:(("${APP_NAME}",pid=${900001 + index},fd=1))`,
+								)
+								.join("\n")
+						: command === "ps"
+							? sockets.map((_, index) => `${900001 + index} 42`).join("\n")
+							: undefined;
+				if (stdout === undefined) throw new Error(`Unexpected process census: ${command}`);
+				return { pid: 0, status: 0, signal: null, stdout, stderr: "", output: [null, stdout, ""] };
+			});
+			protocolBoundary.connected.length = 0;
+			protocolBoundary.requests.length = 0;
+			for (const path of sockets) protocolBoundary.daemons.set(path, { sessions: [0], stopped: false });
+			protocolBoundary.daemons.set(busySocket, { sessions: [1], stopped: false });
+			// Status sees idle; doctor discovery sees idle; the final probe sees a new live session.
+			protocolBoundary.daemons.set(gainingSocket, { sessions: [0, 0, 1], stopped: false });
+			const output = vi.spyOn(console, "log").mockImplementation(() => {});
+			await runPs(true);
+			const listed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+			expect(listed.map((daemon: DaemonInfo) => daemon.socketPath).sort()).toEqual(
+				[defaultSocket, agentSocket, registeredSocket, busySocket, gainingSocket].sort(),
+			);
+			expect(listed).toContainEqual(expect.objectContaining({ socketPath: defaultSocket, isDefault: true }));
+			expect(listed).toContainEqual(expect.objectContaining({ socketPath: busySocket, sessionCount: 1 }));
+
+			await runReap(true, false);
+			const fixed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+			expect(fixed.reaped.map((entry: { socketPath: string }) => entry.socketPath).sort()).toEqual(
+				[agentSocket, registeredSocket].sort(),
+			);
+			expect(fixed.skipped.map((entry: { socketPath: string }) => entry.socketPath).sort()).toEqual(
+				[defaultSocket, busySocket, gainingSocket].sort(),
+			);
+			expect(sockets.filter((path) => protocolBoundary.daemons.get(path)!.stopped).sort()).toEqual(
+				[agentSocket, registeredSocket].sort(),
+			);
+			for (const path of [otherSocket, strangerSocket, workerSocket]) {
+				expect(protocolBoundary.connected).not.toContain(path);
+			}
+			expect(signal).not.toHaveBeenCalled();
+		} finally {
+			protocolBoundary.daemons.clear();
+			vi.mocked(os.tmpdir).mockReset();
+			vi.mocked(childProcess.spawnSyncHidden).mockReset();
+			vi.restoreAllMocks();
+			vi.unstubAllEnvs();
+			Object.defineProperty(process, "platform", platform);
+			if (getuid) Object.defineProperty(process, "getuid", getuid);
+			else Reflect.deleteProperty(process, "getuid");
+			try {
+				for (const ownership of ownerships) await ownership.release();
+			} finally {
+				fs.rmSync(fixture, { recursive: true, force: true });
+			}
+		}
+		expect(os.tmpdir()).toBe(hostTmp);
 	});
 });
