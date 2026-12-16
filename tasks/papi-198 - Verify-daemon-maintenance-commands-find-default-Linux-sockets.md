@@ -1,10 +1,10 @@
 ---
 id: PAPI-198
 title: Verify daemon maintenance commands find default Linux sockets
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T07:32:00Z'
+updated_date: '2026-12-16T07:46:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -175,4 +175,10 @@ Accepted accumulated verification covers default Linux discovery for uid1000/roo
 Current-target integration 4c36b0e491a3451c503fa62775c9d3ef8e4301f5 retained all 24 PAPI-198 cases and main's PAPI-319 real delayed-greeting case, with narrowly scoped client passthrough/current valid HELLO fixture alignment. Final whole module: 25 passed directly and 25 each with shuffle seeds 1995/1996. Full check: 939 files/no fixes, test policy/typecheck/installer/31 push-guard/browser smoke and normal commit hooks passed. Earlier meaningful controls and independent Sol/MAX review of b4f6362e17c3ef54348519cd2f56517e16827419 remain accepted. Metadata candidate be76f0cad197e04d7098c0d798ac27a9c4736050 has exact parents 4c36b0e491a3451c503fa62775c9d3ef8e4301f5 and 3dbb540efd6f4070b8c2fc0c8a7c85037db1fb07; full tree 2daf317bc0344e92f1207cc3105c72843472c1ba is identical to qualified 4c, with no repeat tests needed and production exactly actual main.
 
 Failure history is preserved, not counted as passing evidence: the separate request-force control stalled on an unadvanced fake 50ms wait, timed out and then lost admission/returned early; it is excluded, not inferred as a product defect. Integration's first direct run failed 11 cases after formatting converted an anonymous mock constructor to an arrow, including P319 timeout/unhandled constructor error; a constructor-return correction failed lint. The final ordinary named function fixed only this fixture issue before all final 25-case runs and checks passed. Existing owned logs retain all failures. No main merge/push, Done, cleanup, activation, release or broader parity claim is made by this Ready transition.
+
+Terminal completion / Done (supersedes the preceding Ready state): The authorized integration tuple (PAPI-198, main, 3dbb540efd6f4070b8c2fc0c8a7c85037db1fb07, be76f0cad197e04d7098c0d798ac27a9c4736050) is now merged and published. Fresh direct main and the Episode branch both resolve to be76f0cad197e04d7098c0d798ac27a9c4736050; Root independently verified primary HEAD/upstream at the same commit. Exact qualified tree is 2daf317bc0344e92f1207cc3105c72843472c1ba. Main's change is the accepted single daemon-ps test module, 608 additions/10 deletions; all production and all other accepted main files are unchanged.
+
+All three original bounded offline criteria remain accepted and checked: already-safe Linux default/custom discovery, public maintenance routing and applicable safeguards/stale-file actions, with exact source/fixture evidence and no inferred repair. Accepted final whole module passed all 25 tests directly and with seeds 1995/1996; normal full checks and hooks passed. Earlier independent review/meaningful controls and all failed/excluded histories above remain retained. This task does not establish new real Unix-wire/live-host/hidden-worker termination guarantees or broader release qualification.
+
+Root verified GitHub run 49745577535 for exact be76f0cad197e04d7098c0d798ac27a9c4736050 completed successfully, with trust successful and release-context, standalone build, final-release and publish jobs skipped. No beta/production release or runtime activation occurred. Done records the published finite test-verification outcome, not a production repair, deployment or final product-parity claim. Keep this Done task active; cleanup is a separate canonical owned-resource action and is not claimed complete here.
 <!-- SECTION:FINAL_SUMMARY:END -->
