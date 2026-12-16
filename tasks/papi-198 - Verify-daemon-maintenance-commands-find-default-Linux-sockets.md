@@ -1,10 +1,10 @@
 ---
 id: PAPI-198
 title: Verify daemon maintenance commands find default Linux sockets
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T06:58:00Z'
+updated_date: '2026-12-16T07:32:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -38,9 +38,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Status, doctor and shutdown can discover the supported default daemon for Linux uid 1000 and root instead of excluding its default socket directory.
-- [ ] #2 Offline path/command-boundary fixtures for uid 1000/root and custom dirs identify the intended owned daemon, preserve foreign-socket rejection and exercise doctor-fix/shutdown routing without touching live services.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Status, doctor and shutdown can discover the supported default daemon for Linux uid 1000 and root instead of excluding its default socket directory.
+- [x] #2 Offline path/command-boundary fixtures for uid 1000/root and custom dirs identify the intended owned daemon, preserve foreign-socket rejection and exercise doctor-fix/shutdown routing without touching live services.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -167,4 +167,12 @@ Classification: successful public --force --json Linux uid1000/root default and 
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Test-only candidate b4f6362e17c3ef54348519cd2f56517e16827419: accepted earlier default/custom/doctor/refusal/stale-file/confirmed slices plus successful FORCED public shutdown for Linux uid1000/root default and busy agent-dir custom endpoints. Actual public routing/discovery/planner/executors and owned native admission; force:true modeled protocol/endpoint state, foreign-root daemon/worker excluded, fresh status empty, admission released, original global timers/Date restored. Not real wire/socket/live-service/hidden-process/tracked-worker termination proof. Direct24/shuffles1995+1996each24; meaningful production controls2/10/4 and timer-cleanup2 fail; exact restoration/full check/policy/normal hooks pass. Separate request-force timeout control excluded/disclosed. Production unchanged976 basis; tested behavior already safe/no inferred repair. Code/progress/validation tasks published nonforce/directremote verified. All3ACunchecked/In Progress for full owner review; stop, no Ready/Done/parity/release claim.
+
+Owner acceptance / Ready for Merge (supersedes the preceding pre-review stop): Original three acceptance criteria are accepted, without expanding their offline scope. Published validated tuple: (PAPI-198, main, 3dbb540efd6f4070b8c2fc0c8a7c85037db1fb07, be76f0cad197e04d7098c0d798ac27a9c4736050). Target is actual published main; candidate is the same owned Episode's published, tracked-clean ordinary non-squash ancestry merge. Original code base remains 976fe8c569a001ad87d6d524364a3345471fc927.
+
+Accepted accumulated verification covers default Linux discovery for uid1000/root under /tmp/custom TMPDIR, actual public status/doctor/shutdown routing, protected default/busy/newly-busy and foreign-root/worker refusal, applicable stale-file retention/removal with final recheck, real user confirmation, successful confirmed/forced modeled shutdown, owned admission release, and observable process/environment/timer/file cleanup. Tested behavior is already safe; this task adds tests, not a production repair. PAPI-198's modeled daemon replies and controlled socket file types do not establish real Unix-wire/live-host or hidden-process/tracked-worker termination guarantees.
+
+Current-target integration 4c36b0e491a3451c503fa62775c9d3ef8e4301f5 retained all 24 PAPI-198 cases and main's PAPI-319 real delayed-greeting case, with narrowly scoped client passthrough/current valid HELLO fixture alignment. Final whole module: 25 passed directly and 25 each with shuffle seeds 1995/1996. Full check: 939 files/no fixes, test policy/typecheck/installer/31 push-guard/browser smoke and normal commit hooks passed. Earlier meaningful controls and independent Sol/MAX review of b4f6362e17c3ef54348519cd2f56517e16827419 remain accepted. Metadata candidate be76f0cad197e04d7098c0d798ac27a9c4736050 has exact parents 4c36b0e491a3451c503fa62775c9d3ef8e4301f5 and 3dbb540efd6f4070b8c2fc0c8a7c85037db1fb07; full tree 2daf317bc0344e92f1207cc3105c72843472c1ba is identical to qualified 4c, with no repeat tests needed and production exactly actual main.
+
+Failure history is preserved, not counted as passing evidence: the separate request-force control stalled on an unadvanced fake 50ms wait, timed out and then lost admission/returned early; it is excluded, not inferred as a product defect. Integration's first direct run failed 11 cases after formatting converted an anonymous mock constructor to an arrow, including P319 timeout/unhandled constructor error; a constructor-return correction failed lint. The final ordinary named function fixed only this fixture issue before all final 25-case runs and checks passed. Existing owned logs retain all failures. No main merge/push, Done, cleanup, activation, release or broader parity claim is made by this Ready transition.
 <!-- SECTION:FINAL_SUMMARY:END -->
