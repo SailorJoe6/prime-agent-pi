@@ -4,7 +4,7 @@ title: Verify project settings enforce link and size boundaries
 status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T01:12:00Z'
+updated_date: '2026-12-16T01:43:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -50,3 +50,13 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 4. Put observable regressions in the existing settings-manager test suite. Run every modified test directly from packages/coding-agent with the documented tsx/Vitest command. Demonstrate meaningful production RED, exact restoration, then GREEN. Run full npm run check and standalone npm run check:test-policy with complete output. For concurrency/ordering changes, use concrete events or fake clocks and repeated shuffle seeds, stopping on the first failure. No npm test/build/dev, live providers, skipped/conditional CI, sleep/poll readiness or retry-to-green. Close resources in finally and report all failures/coverage limits.
 5. Update only necessary settings documentation and the coding-agent changelog fragment. Keep this native task's evidence and plan current through the short exact-task publication slot, preserving other task bytes/staging. Normally commit/push the isolated candidate for independent eligible GPT-6.1 review on the same openai-codex route; avoid all 6.2. Report exact basis/head, AC evidence and differences relevant to later integration into 68d. Keep Done held until actual evidence and review acceptance. Do not merge, install, activate, release, tag, clean up, or interfere with Builder's build/P35.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implementation admission: the owning Conversation has conditional authority for the isolated PAPI-200 assessment-first Episode from primary main 976fe8c, not Builder 68d. First slice is disposable benign fixture evidence only; publish the classification and finite necessary repair scope before any production patch. Already-correct/N/A needs evidence, not an unnecessary patch.
+
+Existing physical forecast is 1792 MiB within the 2-GiB task allowance, plus separate 128 MiB controls and 128 MiB host reserve. MiB allocation: checkout/COW/metadata 64; code Git/history/object growth 192; independent task clone/history 128; owned dependencies 512; tools/runtime 416; owned npm cache/unpack/TMP 288; fixtures/check artifacts/logs 192. Count all attributable physical bytes; use the Episode-owned project environment, dependencies, cache and TMP, with no borrowed environment, user state, kernel bootstrap, live providers or cleanup credits. Recheck actual cost before further allocation and report a genuine combined shortfall.
+
+The managed openai-codex/gpt-6.1-sol/MEDIUM implementation default is accepted; retain the selected provider/account and avoid 6.2. MAX is not a requirement. Obtain Root's short exact-task writer slot through the owning Conversation before later native task-content publications. No main merge, install, activation, release, tag, cleanup, P194/P27 option-field work, or interference with Builder/Source P35 is authorized.
+<!-- SECTION:NOTES:END -->
