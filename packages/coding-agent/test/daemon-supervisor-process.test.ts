@@ -369,7 +369,15 @@ async function waitForExit(child: ChildProcess): Promise<void> {
 		]);
 		if (state.error) throw state.error;
 		if (child.pid && gracefulSupervisorPids.has(child.pid) && (state.code !== 0 || state.signal !== null)) {
-			throw new Error(`Acknowledged fixture process exited with code ${state.code}, signal ${state.signal}`);
+			const endpoint = [...daemonChildren].find(
+				([socketPath, candidate]) => candidate === child && supervisorOwners.get(socketPath) === child.pid,
+			)?.[0];
+			const diagnostics = childDiagnostics.get(child);
+			throw new Error(
+				`Acknowledged fixture process exited with code ${state.code}, signal ${state.signal}; ` +
+					`pid ${child.pid}, endpoint ${endpoint ?? "unknown"}\n` +
+					`stdout:\n${diagnostics?.stdout ?? ""}\nstderr:\n${diagnostics?.stderr ?? ""}`,
+			);
 		}
 	} finally {
 		clearTimeout(timeout);
