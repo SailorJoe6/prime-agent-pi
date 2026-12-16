@@ -10,11 +10,9 @@ import {
 	planReap,
 	planShutdownAll,
 	planShutdownConfirmation,
-	runPs,
-	runReap,
-	runShutdownAll,
 	verifyHelloSupervisorPid,
 } from "../src/cli/daemon-ps.js";
+import { handlePublicCommand } from "../src/cli/public-command.js";
 import { APP_NAME } from "../src/config.js";
 import { getProcessStartId } from "../src/core/session-lease.js";
 import { acquireDaemonSupervisorOwnership } from "../src/modes/daemon/daemon-supervisor-ownership.js";
@@ -205,7 +203,7 @@ function makeDaemon(options: Partial<DaemonInfo> & { socketPath: string; status:
 // Literal Linux socket paths are data only: sweeps, unlinks, process census and
 // daemon transport are controlled. Root matching still uses realpathSync.native
 // on the fixture agent path; this is not filesystem confinement.
-describe("PAPI-198 Linux default daemon discovery", () => {
+describe("PAPI-198 Linux default daemon public commands", () => {
 	it.each([
 		{ uid: 1000, tmp: "/tmp" },
 		{ uid: 0, tmp: "/tmp" },
@@ -260,23 +258,30 @@ describe("PAPI-198 Linux default daemon discovery", () => {
 			protocolBoundary.connected.length = 0;
 			protocolBoundary.requests.length = 0;
 
-			await runPs(true);
+			expect((await handlePublicCommand(["status", "--json"])).handled).toBe(true);
 			const listed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
 			expect(listed).toEqual([
 				expect.objectContaining({ socketPath, isDefault: true, pid: 900001, sessionCount: 0 }),
 			]);
 			expect(protocolBoundary.connected).toEqual([socketPath]);
 
-			await runReap(true, false);
+			output.mockClear();
+			expect((await handlePublicCommand(["doctor", "--json"])).handled).toBe(true);
+			expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toEqual(listed);
+			expect(protocolBoundary.connected).toEqual([socketPath, socketPath]);
+
+			output.mockClear();
+			expect((await handlePublicCommand(["doctor", "--fix", "--json"])).handled).toBe(true);
 			const fixed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
 			expect(fixed).toEqual({ reaped: [], skipped: [{ socketPath, reason: expect.any(String) }] });
 
-			await runShutdownAll(true, false);
+			output.mockClear();
+			expect((await handlePublicCommand(["shutdown", "--json"])).handled).toBe(true);
 			const refused = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
 			expect(refused).toEqual({ stopped: [], failed: [{ socketPath, reason: expect.any(String) }] });
 			expect(process.exitCode).toBe(1);
-			expect(protocolBoundary.connected).toEqual([socketPath, socketPath, socketPath]);
-			expect(protocolBoundary.requests).toEqual(["list", "list", "list"]);
+			expect(protocolBoundary.connected).toEqual([socketPath, socketPath, socketPath, socketPath]);
+			expect(protocolBoundary.requests).toEqual(["list", "list", "list", "list"]);
 			expect(signal).not.toHaveBeenCalled();
 		} finally {
 			process.exitCode = previousExitCode;
@@ -395,7 +400,7 @@ describe("PAPI-198 custom daemon discovery and doctor fixes", () => {
 			// Status sees idle; doctor discovery sees idle; the final probe sees a new live session.
 			protocolBoundary.daemons.set(gainingSocket, { sessions: [0, 0, 1], stopped: false });
 			const output = vi.spyOn(console, "log").mockImplementation(() => {});
-			await runPs(true);
+			expect((await handlePublicCommand(["status", "--json"])).handled).toBe(true);
 			const listed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
 			expect(listed.map((daemon: DaemonInfo) => daemon.socketPath).sort()).toEqual(
 				[defaultSocket, agentSocket, registeredSocket, busySocket, gainingSocket].sort(),
@@ -403,7 +408,8 @@ describe("PAPI-198 custom daemon discovery and doctor fixes", () => {
 			expect(listed).toContainEqual(expect.objectContaining({ socketPath: defaultSocket, isDefault: true }));
 			expect(listed).toContainEqual(expect.objectContaining({ socketPath: busySocket, sessionCount: 1 }));
 
-			await runReap(true, false);
+			output.mockClear();
+			expect((await handlePublicCommand(["doctor", "--fix", "--json"])).handled).toBe(true);
 			const fixed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
 			expect(fixed.reaped.map((entry: { socketPath: string }) => entry.socketPath).sort()).toEqual(
 				[agentSocket, registeredSocket].sort(),
