@@ -4,7 +4,7 @@ title: Verify project settings enforce link and size boundaries
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T01:43:00Z'
+updated_date: '2026-12-16T02:09:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -17,9 +17,14 @@ references:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/e5c4410a5555fec75e1410d86511af48abe0cbdc/packages/coding-agent/src/core/settings-manager.ts
   - docs/product-contract.md
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/blob/dcdcbcaf1778963ba539dd0714b2de46eb5e9fbb/docs/project-settings-boundary-assessment.md
 documentation:
   - doc-2
   - docs/product-contract.md
+  - docs/project-settings-boundary-assessment.md
+modified_files:
+  - docs/project-settings-boundary-assessment.md
 type: spike
 ordinal: 200000
 ---
@@ -38,7 +43,7 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 <!-- AC:BEGIN -->
 - [ ] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
 - [ ] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -59,4 +64,14 @@ Implementation admission: the owning Conversation has conditional authority for 
 Existing physical forecast is 1792 MiB within the 2-GiB task allowance, plus separate 128 MiB controls and 128 MiB host reserve. MiB allocation: checkout/COW/metadata 64; code Git/history/object growth 192; independent task clone/history 128; owned dependencies 512; tools/runtime 416; owned npm cache/unpack/TMP 288; fixtures/check artifacts/logs 192. Count all attributable physical bytes; use the Episode-owned project environment, dependencies, cache and TMP, with no borrowed environment, user state, kernel bootstrap, live providers or cleanup credits. Recheck actual cost before further allocation and report a genuine combined shortfall.
 
 The managed openai-codex/gpt-6.1-sol/MEDIUM implementation default is accepted; retain the selected provider/account and avoid 6.2. MAX is not a requirement. Obtain Root's short exact-task writer slot through the owning Conversation before later native task-content publications. No main merge, install, activation, release, tag, cleanup, P194/P27 option-field work, or interference with Builder/Source P35 is authorized.
+
+Owner-relayed Root policy update (2026-12-16): no global writer slot is required for this same nonblocked Episode content-only publication in its verified independent clone. This supersedes earlier writer-slot mechanics only; lifecycle and scope limits remain unchanged. No same-task concurrent Conversation write is planned.
+
+Assessment-only slice (2026-12-16), unchanged production base 976fe8c569a001ad87d6d524364a3345471fc927. Classification: DEMONSTRATED DEFECT. Public SettingsManager.create/reload/setProjectExtensionPaths/flush/drainErrors ran against nine unique disposable benign fixtures on macOS ARM64, owned Node22.14.0 + own tsx4.23.1/proper-lockfile4.1.2. Ordinary creation worked. Internal parent link remained a link and updated its intended target. Internal file-link save replaced the link and left its target unchanged. Outside file and parent links loaded outside settings without errors; outside parent save changed outside target; outside file save replaced the link (outside bytes unchanged), not a refusal. Exact4,194,304-byte valid UTF-8 JSON read and save worked;4,194,305-byte read and save also succeeded without errors. No rejection occurred, so no claim of target-byte preservation on refusal or AC1/AC2 completion. Temporary fixture trees closed/removed in finally; no real user settings/providers/credentials/daemon used.
+
+Finite necessary repair scope for a later slice: project FileSettingsStorage only; resolve intended target under physical project root, reject outside before read/save, preserve internal file/parent-link write-through and missing ordinary creation, lock/read/write intended target, bound existing reads and serialized saves inclusively at4MiB before replacement, retain error reporting and previous bytes on refusal. Preserve global/custom/in-memory/public APIs and unrelated settings fields. Put observable refusal/link/size regressions in existing settings-manager suite with production RED/restoration/GREEN and full checks. No trust framework, P194 activation, P27 options or other production work in this slice.
+
+Evidence/reproduction and complete manual probe: docs/project-settings-boundary-assessment.md in assessment commit dcdcbcaf1778963ba539dd0714b2de46eb5e9fbb. Source blobs8347d7a44456221a55f7ba55318c0416109b1f09(settings-manager) and8b4076048541972093b9a1ed64865509284c7c85(atomic-file) match comparison68d4a501c8986806ddc662f95a7f7f5f8d4a0208. Basis differs:976fe8c includesPAPI-317;68d includesPAPI-318/PAPI-192/PAPI-316 seal; child-process utility differs. Later integration must validate its actual basis. Platform coverage limited to macOS ARM64; no Windows/Linux/concurrent-link-race claim.
+
+Validation: manual probe exit0(records observed defects, not safety success), standalone check:test-policy passed, git diff --check passed. No tracked production/test code changed; full npm run check and regression RED/GREEN not run in this documentation-only assessment. Environment and physical forecast rechecked before allocation:1792MiB plus separate128MiB controls+128MiB reserve; host free~67.8GiB. Post-run du -sk . =392320KiB(~383.1MiB) including task clone, retained owned runtime archives/tooling; no cleanup credits. Owned environment/cache/TMP under .npm/papi-200; no borrowed dependencies or user state. Recheck actual cost before later allocation. Status stays In Progress; this slice stops after assessment publication, with no production patch.
 <!-- SECTION:NOTES:END -->
