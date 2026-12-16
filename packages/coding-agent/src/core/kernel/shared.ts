@@ -70,6 +70,8 @@ export interface KernelStartOptions {
 }
 
 export interface ExecuteOptions {
+	/** Opt-in user-cell wall-time limit from dispatch, including host and shell awaits. */
+	cellTimeoutMs?: number;
 	/** @internal Opt-in advisory budget, not an execution timeout. */
 	cellAdvisoryMs?: number;
 	/** Opt in for the built-in Python tool; internal and raw cells do not end turns. */
@@ -144,6 +146,8 @@ export interface KernelBashCommands {
 }
 
 export interface ExecuteResult {
+	/** Deadline outcome; raw Python error and partial output remain available separately. */
+	cellTimeout?: { limitMs: number; elapsedMs: number; forced: boolean };
 	/** A successful cell requested an end to the enclosing tool batch. */
 	endTurn?: true;
 	stdout: string;

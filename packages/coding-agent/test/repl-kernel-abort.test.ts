@@ -8,7 +8,11 @@ import {
 	type KernelSentAgentMessage,
 	ReplKernelManager,
 } from "../src/core/kernel/index.js";
-import { createIpythonToolDefinition, type IpythonKernelProvisioner } from "../src/core/tools/ipython.js";
+import {
+	createIpythonToolDefinition,
+	type IpythonKernelProvisioner,
+	type IpythonToolInput,
+} from "../src/core/tools/ipython.js";
 
 type ExecuteResult = Awaited<ReturnType<ReplKernelManager["execute"]>>;
 
@@ -83,6 +87,182 @@ function abortOnlyExecuteInner() {
 }
 
 describe("ReplKernelManager abort handling", () => {
+	describe("PAPI-27 user-cell deadlines", () => {
+		it.each([
+			[undefined, 17],
+			[Number.NaN, 17],
+			["bad", 17],
+			[-5, 1000],
+			[0, 1000],
+			[2.9, 2000],
+			[999, 180000],
+		] as const)("normalizes timeout=%s through the tool to %s ms", async (timeout, expected) => {
+			vi.useFakeTimers();
+			const dispatched = createDeferred<void>();
+			let interrupted = false;
+			const { manager, internals } = runningManagerWith(async (request) => {
+				if (request.type === "execute") dispatched.resolve();
+				if (request.type === "interrupt") interrupted = true;
+			});
+			const provisioner = { ensure: async () => manager } as unknown as IpythonKernelProvisioner;
+			const tool = createIpythonToolDefinition(process.cwd(), { provisioner, cellTimeoutMs: 17 });
+			try {
+				const cell = tool.execute(
+					"normalize",
+					{ code: "work()", timeout } as IpythonToolInput,
+					undefined,
+					undefined,
+					{} as ExtensionContext,
+				);
+				void cell.catch(() => undefined);
+				await dispatched.promise;
+				await vi.advanceTimersByTimeAsync(expected - 1);
+				expect(interrupted).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(interrupted).toBe(true);
+				const id = requireExecution(internals).requestId;
+				internals.handleEvent({ event: "error", id, ename: "KeyboardInterrupt", traceback: [] });
+				internals.handleEvent({ event: "done", id, status: "error" });
+				expect((await cell).details.cellTimeout).toMatchObject({ limitMs: expected, forced: false });
+			} finally {
+				manager.disposeSync();
+			}
+		});
+
+		it.each(["disabled", "unconfigured", "internal"])("leaves %s execution unbounded", async (kind) => {
+			vi.useFakeTimers();
+			const dispatched = createDeferred<void>();
+			const interrupts: unknown[] = [];
+			const { manager, internals } = runningManagerWith(async (request) => {
+				if (request.type === "execute") dispatched.resolve();
+				if (request.type === "interrupt") interrupts.push(request);
+			});
+			try {
+				const tool = createIpythonToolDefinition(process.cwd(), {
+					provisioner: { ensure: async () => manager } as unknown as IpythonKernelProvisioner,
+					cellTimeoutMs: kind === "disabled" ? 0 : undefined,
+				});
+				const cell =
+					kind === "internal"
+						? manager.execute("boot", { internal: true, cellTimeoutMs: 10 })
+						: tool.execute(
+								"unbounded",
+								{ code: "work()", ...(kind === "disabled" ? { timeout: 1 } : {}) },
+								undefined,
+								undefined,
+								{} as ExtensionContext,
+							);
+				await dispatched.promise;
+				await vi.advanceTimersByTimeAsync(200000);
+				expect(interrupts).toEqual([]);
+				internals.handleEvent({ event: "done", id: requireExecution(internals).requestId, status: "ok" });
+				await cell;
+				expect(vi.getTimerCount()).toBe(0);
+			} finally {
+				manager.disposeSync();
+			}
+		});
+
+		it.each(["cooperative", "success at deadline", "ordinary error", "user abort", "blocked writes"])(
+			"keeps the correct outcome for %s",
+			async (kind) => {
+				vi.useFakeTimers();
+				const dispatched = createDeferred<void>();
+				let interruptCount = 0;
+				const blocked = new Promise<void>(() => {});
+				const { manager, internals } = runningManagerWith(async (request) => {
+					if (request.type === "execute") dispatched.resolve();
+					if (request.type === "interrupt") interruptCount++;
+					if (kind === "blocked writes") await blocked;
+				});
+				const controller = new AbortController();
+				try {
+					const cell = manager.execute("await work()", { cellTimeoutMs: 10, signal: controller.signal });
+					void cell.catch(() => undefined); // Teardown also consumes a still-pending cell on assertion failure.
+					await dispatched.promise;
+					const { requestId } = requireExecution(internals);
+					internals.handleEvent({ event: "stdout", id: requestId, text: "partial" });
+					await vi.advanceTimersByTimeAsync(10);
+					expect(interruptCount).toBe(1);
+					if (kind === "user abort") controller.abort();
+					if (kind === "blocked writes" || kind === "user abort") {
+						await vi.advanceTimersByTimeAsync(1000);
+					} else {
+						if (kind !== "success at deadline") {
+							internals.handleEvent({
+								event: "error",
+								id: requestId,
+								ename: kind === "ordinary error" ? "ValueError" : "KeyboardInterrupt",
+								evalue: "raw",
+								traceback: ["raw traceback"],
+							});
+						}
+						internals.handleEvent({
+							event: "done",
+							id: requestId,
+							status: kind === "success at deadline" ? "ok" : "error",
+						});
+					}
+					const result = await cell;
+					expect(result.stdout).toBe("partial");
+					expect(result.status).toBe(
+						kind === "user abort" ? "aborted" : kind === "success at deadline" ? "ok" : "error",
+					);
+					if (kind === "cooperative" || kind === "blocked writes") {
+						expect(result.cellTimeout).toMatchObject({ limitMs: 10, forced: kind === "blocked writes" });
+					} else {
+						expect(result).not.toHaveProperty("cellTimeout");
+					}
+					if (kind === "ordinary error") expect(result.error?.ename).toBe("ValueError");
+					expect(vi.getTimerCount()).toBe(0);
+				} finally {
+					manager.disposeSync();
+				}
+			},
+		);
+
+		it("excludes queue wait and ignores stale done after a completed deadline cell", async () => {
+			vi.useFakeTimers();
+			let dispatched = createDeferred<void>();
+			const interrupts: string[] = [];
+			const { manager, internals } = runningManagerWith(async (request) => {
+				if (request.type === "execute") dispatched.resolve();
+				if (request.type === "interrupt") interrupts.push(String(request.id));
+			});
+			try {
+				const first = manager.execute("first");
+				await dispatched.promise;
+				const firstId = requireExecution(internals).requestId;
+				const second = manager.execute("second", { cellTimeoutMs: 10 });
+				await vi.advanceTimersByTimeAsync(5000);
+				expect(interrupts).toEqual([]);
+				dispatched = createDeferred<void>();
+				internals.handleEvent({ event: "done", id: firstId, status: "ok" });
+				await first;
+				await dispatched.promise;
+				const secondId = requireExecution(internals).requestId;
+				internals.handleEvent({ event: "done", id: firstId, status: "error" });
+				await vi.advanceTimersByTimeAsync(9);
+				expect(interrupts).toEqual([]);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(interrupts).toEqual([secondId]);
+				internals.handleEvent({ event: "error", id: secondId, ename: "KeyboardInterrupt", traceback: [] });
+				internals.handleEvent({ event: "done", id: secondId, status: "error" });
+				expect((await second).cellTimeout).toMatchObject({ limitMs: 10, forced: false });
+				dispatched = createDeferred<void>();
+				const third = manager.execute("short", { cellTimeoutMs: 10 });
+				await dispatched.promise;
+				internals.handleEvent({ event: "done", id: requireExecution(internals).requestId, status: "ok" });
+				expect((await third).status).toBe("ok");
+				expect(vi.getTimerCount()).toBe(0);
+				await vi.advanceTimersByTimeAsync(10000);
+				expect(interrupts).toEqual([secondId]);
+			} finally {
+				manager.disposeSync();
+			}
+		});
+	});
+
 	afterEach(() => {
 		vi.useRealTimers();
 	});
