@@ -56,19 +56,25 @@ const workerPids = new Set<number>();
 const daemonSockets = new Set<string>();
 const daemonChildren = new Map<string, ChildProcess>();
 const supervisorPids = new Set<number>();
-const childCompletions = new WeakMap<ChildProcess, { closed: boolean; error?: Error; completion: Promise<void> }>();
+const supervisorOwners = new Map<string, number>();
+const joinedSupervisorOwners = new Map<string, number>();
+const gracefulSupervisorPids = new Set<number>();
+const childCompletions = new WeakMap<
+	ChildProcess,
+	{ closed: boolean; code?: number | null; signal?: NodeJS.Signals | null; error?: Error; completion: Promise<void> }
+>();
 const childDiagnostics = new WeakMap<ChildProcess, { stdout: string; stderr: string }>();
 const PROCESS_STRESS_WORKERS = Number.parseInt(process.env.PRIME_AGENT_STRESS_WORKERS ?? "10", 10);
 
 afterEach(async () => {
 	const failures: unknown[] = [];
 	for (const socketPath of daemonSockets) {
-		const supervisor = daemonChildren.get(socketPath);
-		if (supervisor && childCompletions.get(supervisor)?.closed) continue;
-		const client = new DaemonClient(socketPath);
+		const ownerPid = supervisorOwners.get(socketPath);
+		if (ownerPid !== undefined && joinedSupervisorOwners.get(socketPath) === ownerPid) continue;
+		const client = fixtureClient(socketPath);
 		try {
 			await client.connect(250);
-			const response = await client.request({ type: "shutdown" }, 2000);
+			const response = await requestFixtureShutdown(client, true, 2000);
 			if (!response.success) throw new Error(response.error);
 		} catch (error) {
 			failures.push(error);
@@ -105,17 +111,46 @@ afterEach(async () => {
 	children.clear();
 	workerPids.clear();
 	supervisorPids.clear();
+	supervisorOwners.clear();
+	joinedSupervisorOwners.clear();
+	gracefulSupervisorPids.clear();
 	daemonSockets.clear();
 	daemonChildren.clear();
 	tempDirs.length = 0;
 });
+
+function fixtureClient(socketPath: string): DaemonClient {
+	const client = new DaemonClient(socketPath);
+	client.onMessage((message) => {
+		if (message.type !== "daemon_hello" || message.supervisorPid === undefined) return;
+		supervisorOwners.set(resolve(socketPath), message.supervisorPid);
+		supervisorPids.add(message.supervisorPid);
+	});
+	return client;
+}
+
+async function requestFixtureShutdown(client: DaemonClient, force = false, timeoutMs?: number) {
+	const response = await client.request({ type: "shutdown", force }, timeoutMs);
+	if (response.success) {
+		const ownerPid = client.hello?.supervisorPid;
+		if (ownerPid === undefined) throw new Error("Missing acknowledged fixture supervisor identity");
+		gracefulSupervisorPids.add(ownerPid);
+	}
+	return response;
+}
 
 function daemonChildrenHas(child: ChildProcess): boolean {
 	return [...daemonChildren.values()].includes(child);
 }
 
 function ownChild(child: ChildProcess): ChildProcess {
-	const state: { closed: boolean; error?: Error; completion: Promise<void> } = {
+	const state: {
+		closed: boolean;
+		code?: number | null;
+		signal?: NodeJS.Signals | null;
+		error?: Error;
+		completion: Promise<void>;
+	} = {
 		closed: false,
 		completion: Promise.resolve(),
 	};
@@ -123,7 +158,9 @@ function ownChild(child: ChildProcess): ChildProcess {
 		child.on("error", (error) => {
 			state.error = error;
 		});
-		child.once("close", () => {
+		child.once("close", (code, signal) => {
+			state.code = code;
+			state.signal = signal;
 			state.closed = true;
 			resolveClose();
 		});
@@ -273,7 +310,7 @@ async function connectEventually(socketPath: string, child?: ChildProcess): Prom
 					`stdout:\n${diagnostics?.stdout ?? ""}\nstderr:\n${diagnostics?.stderr ?? ""}`,
 			);
 		}
-		const client = new DaemonClient(socketPath);
+		const client = fixtureClient(socketPath);
 		try {
 			await client.connect(250);
 			await client.waitForHello(1000);
@@ -289,21 +326,14 @@ async function connectEventually(socketPath: string, child?: ChildProcess): Prom
 }
 
 async function waitForSocketGone(socketPath: string): Promise<void> {
-	const deadline = Date.now() + 10_000;
-	while (Date.now() < deadline) {
-		const client = new DaemonClient(socketPath);
-		try {
-			await client.connect(100);
-		} catch {
-			client.close();
-			const supervisor = daemonChildren.get(resolve(socketPath));
-			if (supervisor) await waitForExit(supervisor);
-			return;
-		}
-		client.close();
-		await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
-	}
-	throw new Error("Daemon supervisor socket remained available after shutdown");
+	const canonical = resolve(socketPath);
+	const ownerPid = supervisorOwners.get(canonical);
+	if (ownerPid === undefined) throw new Error("Missing current fixture supervisor identity");
+	const child = [...children].find((candidate) => candidate.pid === ownerPid);
+	if (child) await waitForExit(child);
+	else await waitForProcessGone(ownerPid);
+	if (existsSync(canonical)) throw new Error("Daemon supervisor socket remained after owner completion");
+	joinedSupervisorOwners.set(canonical, ownerPid);
 }
 
 function requireSummary(responseData: unknown): SessionSummary {
@@ -338,6 +368,9 @@ async function waitForExit(child: ChildProcess): Promise<void> {
 			}),
 		]);
 		if (state.error) throw state.error;
+		if (child.pid && gracefulSupervisorPids.has(child.pid) && (state.code !== 0 || state.signal !== null)) {
+			throw new Error(`Acknowledged fixture process exited with code ${state.code}, signal ${state.signal}`);
+		}
 	} finally {
 		clearTimeout(timeout);
 	}
@@ -429,10 +462,13 @@ process.on("message", (message) => {
 		);
 		let released = false;
 		let removal: Promise<void> | undefined;
+		const failures: unknown[] = [];
 		try {
 			const acknowledged = once(writer, "message", { signal: AbortSignal.timeout(10_000) });
 			writer.send("shutdown");
 			expect((await acknowledged)[0]).toBe("ack");
+			if (!writer.pid) throw new Error("Missing acknowledged fixture writer pid");
+			gracefulSupervisorPids.add(writer.pid);
 			const written = once(writer, "message", { signal: AbortSignal.timeout(10_000) });
 			removal = removeFixtureRoots([writer], [root]);
 			released = true;
@@ -440,12 +476,16 @@ process.on("message", (message) => {
 			expect((await written)[0]).toEqual({ contents: "finished" });
 			await removal;
 			expect(existsSync(root)).toBe(false);
+		} catch (error) {
+			failures.push(error);
 		} finally {
 			if (!released && writer.connected) writer.send("release");
-			await waitForExit(writer);
-			await removal;
-			children.delete(writer);
+			const joined = await Promise.allSettled([waitForExit(writer), ...(removal ? [removal] : [])]);
+			for (const result of joined) if (result.status === "rejected") failures.push(result.reason);
+			if (failures.length === 0) children.delete(writer);
 		}
+		if (failures.length > 0)
+			throw new AggregateError(failures, "Acknowledged writer fixture failed; ownership retained");
 	});
 
 	it.each(["live", "completed while disconnected"])(
@@ -566,7 +606,7 @@ export default function (pi: ExtensionAPI) {
 						onData();
 					}),
 				);
-				const client = new DaemonClient(socketPath);
+				const client = fixtureClient(socketPath);
 				clients.push(client);
 				await client.connect();
 				try {
@@ -660,7 +700,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 					});
 				});
 				void completed.catch(() => undefined);
-				expect((await first.client.request({ type: "shutdown" })).success).toBe(true);
+				expect((await requestFixtureShutdown(first.client)).success).toBe(true);
 				first.client.close();
 				await waitForExit(first.supervisor);
 				expect(first.supervisor.exitCode).toBe(0);
@@ -724,7 +764,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 				for (const [index, client] of clients.entries()) {
 					try {
 						if (!childCompletions.get(supervisors[index]!)?.closed) {
-							const response = await client.request({ type: "shutdown", force: true });
+							const response = await requestFixtureShutdown(client, true);
 							if (!response.success) {
 								failures.push(new Error(response.error));
 								supervisors[index]?.kill("SIGTERM");
@@ -777,7 +817,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 
 		expect(response.success).toBe(true);
 		expect(requireSessionList(response.success ? response.data : undefined)).toHaveLength(0);
-		await client.request({ type: "shutdown", force: true });
+		await requestFixtureShutdown(client, true);
 		client.close();
 		await waitForSocketGone(socketPath);
 	}, 60_000);
@@ -804,7 +844,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		expect(summary).toMatchObject({ runtimeKind: "top-level", rlmDepth: 0 });
 		expect(await readSessionInfo(summary.sessionFile)).toMatchObject({ rlmDepth: 0, parentSessionPath: undefined });
 
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForProcessGone(summary.workerPid);
 		workerPids.delete(summary.workerPid);
@@ -1048,7 +1088,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		});
 		expect(countWorkerDescriptors(agentDir)).toBe(1);
 
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForSocketGone(socketPath);
 	}, 60_000);
@@ -1147,7 +1187,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		);
 		expect((await readSessionInfo(sessionFile))?.state?.status).not.toBe("archived");
 
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForSocketGone(socketPath);
 	}, 60_000);
@@ -1195,7 +1235,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 			"Adopted client-owned worker descriptor was not removed",
 		);
 		const replacementClient = await connectEventually(socketPath);
-		await replacementClient.request({ type: "shutdown" });
+		await requestFixtureShutdown(replacementClient);
 		replacementClient.close();
 		await waitForSocketGone(socketPath);
 	}, 60_000);
@@ -1244,7 +1284,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 				deliveryStatus: "queued",
 			},
 		});
-		const shutdown = await client.request({ type: "shutdown" }, 10_000);
+		const shutdown = await requestFixtureShutdown(client, false, 10_000);
 		expect(shutdown.success).toBe(true);
 		client.close();
 		await waitForSocketGone(socketPath);
@@ -1298,7 +1338,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		).toEqual([]);
 		expect((await readSessionInfo(sessionFile))?.state).toEqual({ status: "archived" });
 
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForSocketGone(socketPath);
 	});
@@ -1348,7 +1388,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 			),
 		).toEqual([]);
 
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForSocketGone(socketPath);
 	});
@@ -1376,7 +1416,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		expect(persistedConfig).toMatchObject({ defaultSessionConfig: { sessionDir } });
 		expect(persistedConfig.defaultSessionConfig).not.toHaveProperty("cwd");
 		expect(persistedConfig.defaultSessionConfig).not.toHaveProperty("noTools");
-		await replacementClient.request({ type: "shutdown" });
+		await requestFixtureShutdown(replacementClient);
 		replacementClient.close();
 		await waitForSocketGone(socketPath);
 	});
@@ -1402,7 +1442,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		expect(listed.success).toBe(true);
 		expect(requireSessionList(listed.success ? listed.data : undefined)).toEqual([]);
 
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForSocketGone(socketPath);
 	});
@@ -1453,7 +1493,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		const observer = await connectEventually(socketPath, supervisor);
 		const observerClosed = new Promise<Error>((resolveClose) => observer.onClose(resolveClose));
 
-		expect((await client.request({ type: "shutdown" })).success).toBe(true);
+		expect((await requestFixtureShutdown(client)).success).toBe(true);
 		client.close();
 		expect(getDaemonSocketCloseReason(await observerClosed)).toBe("shutdown");
 		observer.close();
@@ -1473,7 +1513,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 				(session) => session.activeSessionId || session.workerPid,
 			),
 		).toEqual([]);
-		await replacementClient.request({ type: "shutdown" });
+		await requestFixtureShutdown(replacementClient);
 		replacementClient.close();
 		await waitForSocketGone(socketPath);
 	}, 30_000);
@@ -1537,7 +1577,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 			20_000,
 		);
 
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForSocketGone(socketPath);
 	});
@@ -1614,7 +1654,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		});
 		expect(attached.success).toBe(true);
 
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForSocketGone(socketPath);
 		if (resumedSummary.workerPid) {
@@ -1701,7 +1741,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		expect((await readSessionInfo(sessionFile))?.state).toEqual({ status: "archived" });
 		expect(cronStore.list().find((job) => job.id === heartbeat.id)).toMatchObject({ status: "cancelled" });
 
-		await replacementClient.request({ type: "shutdown" });
+		await requestFixtureShutdown(replacementClient);
 		replacementClient.close();
 		await waitForSocketGone(socketPath);
 	});
@@ -1765,7 +1805,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		expect(
 			new Set(requireSessionList(adopted.success ? adopted.data : undefined).map((summary) => summary.workerPid)),
 		).toEqual(new Set(pids));
-		await replacementClient.request({ type: "shutdown" });
+		await requestFixtureShutdown(replacementClient);
 		replacementClient.close();
 		await waitForSocketGone(socketPath);
 		await Promise.all(
@@ -1902,7 +1942,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		expect(
 			new Set(requireSessionList(adopted.success ? adopted.data : undefined).map((summary) => summary.workerPid)),
 		).toEqual(new Set(pids));
-		await replacementClient.request({ type: "shutdown" });
+		await requestFixtureShutdown(replacementClient);
 		replacementClient.close();
 		await waitForSocketGone(socketPath);
 		await Promise.all(
@@ -2126,7 +2166,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		await expect(recoveredConnection.getState()).resolves.toMatchObject({ sessionId: createdSummary.sessionId });
 
 		await recoveredConnection.dispose();
-		await client.request({ type: "shutdown" });
+		await requestFixtureShutdown(client);
 		client.close();
 		await waitForSocketGone(socketPath);
 		await waitForProcessGone(recovered.workerPid);
@@ -2194,7 +2234,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		expect(store.list().find((candidate) => candidate.id === job.id)).toBeDefined();
 
 		const replacement = await connectEventually(socketPath);
-		await replacement.request({ type: "shutdown" });
+		await requestFixtureShutdown(replacement);
 		replacement.close();
 		await waitForSocketGone(socketPath);
 		await waitForProcessGone(summary.workerPid);
@@ -2234,7 +2274,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 					`Supervisor exited before becoming ready\nstdout:\n${diagnostics?.stdout ?? ""}\nstderr:\n${diagnostics?.stderr ?? ""}`,
 				);
 			}
-			const candidate = new DaemonClient(socketPath);
+			const candidate = fixtureClient(socketPath);
 			try {
 				await candidate.connect(250);
 				await candidate.waitForHello(1000);
@@ -2290,6 +2330,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 			chmodSync(socketDir, 0o755);
 		}
 		await waitForExit(supervisor);
+		joinedSupervisorOwners.set(resolve(socketPath), supervisorPid);
 		workerPids.delete(workerPid);
 	});
 });
