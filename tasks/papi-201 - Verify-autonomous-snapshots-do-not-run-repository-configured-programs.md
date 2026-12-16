@@ -4,7 +4,7 @@ title: Verify autonomous snapshots do not run repository-configured programs
 status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T01:22:00Z'
+updated_date: '2026-12-16T01:48:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -48,3 +48,13 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 4. Run each modified test directly from packages/coding-agent with the native tsx/Vitest runner; use the existing faux harness for suite work. Prove meaningful production RED -> exact restore -> GREEN without launching unsafe helpers; repeat process/order cases with distinct shuffle seeds, stopping on failure. Run full-output npm run check plus standalone npm run check:test-policy. Keep failures/limits. Add the package changelog fragment and concise scope/evidence documentation. Use only owned project dependencies/fixtures under the 2 GiB checkout/tools/deps + 128 MiB controls + 128 MiB host-free reserve; forecast the complete environment before Episode/resource/environment setup.
 5. Publish the exact task-only and Episode code evidence coherently, obtain independent openai-codex GPT-6.1 Sol/MAX review of the actual candidate, and report acceptance against the existing 3 AC. Hold Done until actual AC evidence and review are accepted. No main merge, activation, install, release, tag or cleanup. Root/Builder integrates the isolated patch into 68d or a successor and owns release qualification. Managed implementation may use the supported openai-codex/gpt-6.1-sol MEDIUM default accepted by Root; report the actual launch model/effort without changing globals or forcing a custom launcher.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Accepted Episode bounds: implementation is authorized for PAPI-201 only from primary main 976fe8c569a001ad87d6d524364a3345471fc927, not Builder 68d or a newer remote main. First assess benign offline disposable fixtures with inert markers/denied-invocation assertions; reject unsafe launches before any configured program runs. Publish exact source/fixture classification and finite necessary repair scope before a production patch. Already-safe/N/A needs evidence, not an unnecessary patch. Limit repair to named private snapshot protections, submodule-change visibility and documented clean/process-filter residuals; preserve ordinary user Git, public v0.9.8 APIs, Python-first behavior, Orca/Claw, state, provider/account and rollback.
+
+Complete high-water physical forecast: 1824 MiB within the 2048 MiB task cap: checkout/source COW 64; code/task Git history, metadata and object growth 288; owned locked npm workspace dependencies 640; private npm cache 192; install/extraction TMP peak 256; fixtures/test/transpile/log TMP 128; contingency 256. Separate controls 128 MiB plus untouched host-free reserve 128 MiB. Count all attributable tools/runtime/history/objects/COW/cache/logs/TMP honestly, including installation peaks; no borrowing, shared dependencies, deletion/reset credits or hidden allocations. Use owned npm ci, private cache/config and a short owned /tmp/p201-* TMPDIR. No unnecessary test-Python environment, kernel bootstrap/prewarm or catalog generation. Stop and report before exceeding the cap.
+
+Keep openai-codex/gpt-6.1-sol; the managed MEDIUM default is accepted and actual model/effort must be reported. No 6.2, provider fallback, shared global changes or custom launcher/model churn. Use direct modified-file Vitest runs and the faux suite harness, meaningful RED/exact restore/GREEN, deterministic process/order coverage with multiple shuffle seeds stopping on first failure, full npm run check and separate npm run check:test-policy. No attacker payload/reproduction, live/untrusted repositories, network targets, credentials or live/paid providers. Request Root's short exact-task content-publication slot through the owning Conversation before later task writes; preserve foreign bytes/staging. Keep all three original AC and hold Done until actual evidence plus independent eligible same-provider 6.1 review of the exact candidate are accepted. No main merge, install, activation, release, tag, cleanup or interference with Builder/Source P35.
+<!-- SECTION:NOTES:END -->
