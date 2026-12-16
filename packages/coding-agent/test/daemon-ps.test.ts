@@ -25,7 +25,7 @@ vi.mock("../src/utils/child-process.js", { spy: true });
 const protocolBoundary = vi.hoisted(() => ({
 	connected: [] as string[],
 	requests: [] as string[],
-	daemons: new Map<string, { sessions: number[]; stopped: boolean }>(),
+	daemons: new Map<string, { sessions: number[]; stopped: boolean; unreachableConnections?: number }>(),
 }));
 
 vi.mock("../src/modes/daemon/daemon-client.js", () => ({
@@ -35,6 +35,10 @@ vi.mock("../src/modes/daemon/daemon-client.js", () => ({
 			protocolBoundary.connected.push(this.socketPath);
 			if (protocolBoundary.daemons.size > 0) {
 				const daemon = protocolBoundary.daemons.get(this.socketPath);
+				if (daemon?.unreachableConnections) {
+					daemon.unreachableConnections--;
+					throw new Error("Fixture socket is not listening yet");
+				}
 				if (!daemon || daemon.stopped) throw new Error("Fixture socket is not listening");
 			}
 		}
@@ -440,5 +444,125 @@ describe("PAPI-198 custom daemon discovery and doctor fixes", () => {
 			}
 		}
 		expect(os.tmpdir()).toBe(hostTmp);
+	});
+});
+
+describe("PAPI-198 stale default socket files", () => {
+	it.each([1000, 0])("sweeps uid %i stale files and rechecks before unlinking", async (uid) => {
+		const hostTmp = os.tmpdir();
+		const fixture = fs.mkdtempSync(join(hostTmp, "papi-198-stale-"));
+		const agentDir = join(fixture, "agent");
+		const socketDir = join(fixture, `prime-agent-${uid}`);
+		const defaultSocket = join(socketDir, "daemon.sock");
+		const customSocket = join(socketDir, "custom.sock");
+		const recoveringSocket = join(socketDir, "recovering.sock");
+		const workerSocket = join(socketDir, "worker-fixture.sock");
+		const foreignSocket = join(`${socketDir}-other`, "daemon.sock");
+		const ordinaryFile = join(socketDir, "keep.txt");
+		const socketFiles = [defaultSocket, customSocket, recoveringSocket, workerSocket];
+		const previousExitCode = process.exitCode;
+		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+		const getuid = Object.getOwnPropertyDescriptor(process, "getuid");
+		try {
+			fs.mkdirSync(agentDir);
+			fs.mkdirSync(socketDir);
+			for (const path of [...socketFiles, ordinaryFile]) fs.writeFileSync(path, "fixture");
+			Object.defineProperty(process, "platform", { configurable: true, value: "linux" });
+			Object.defineProperty(process, "getuid", { configurable: true, value: () => uid });
+			vi.spyOn(os, "tmpdir").mockReturnValue(fixture);
+			vi.stubEnv("PRIME_AGENT_CODING_AGENT_DIR", agentDir);
+			vi.stubEnv("PRIME_AGENT_INTERNAL_DAEMON_SUPERVISOR_REGISTRY_DIR", join(fixture, "registry"));
+			// Real disposable files stand in for socket entries; only their type is controlled.
+			vi.mocked(fs.lstatSync).mockImplementation((path, options) => {
+				const stat = fs.statSync(path, options);
+				if (stat && socketFiles.includes(String(path))) stat.isSocket = () => true;
+				return stat;
+			});
+			const signal = vi.spyOn(process, "kill").mockImplementation(() => {
+				throw new Error("No process signal is permitted");
+			});
+			const census: (
+				command: string,
+				args: readonly string[],
+				options: SpawnSyncOptionsWithStringEncoding,
+			) => SpawnSyncReturns<string> = childProcess.spawnSyncHidden;
+			vi.mocked(census).mockImplementation((command) => {
+				const stdout =
+					command === "ss"
+						? `u_str LISTEN 0 128 ${foreignSocket} 1 * 0 users:(("${APP_NAME}",pid=900001,fd=1))`
+						: command === "ps"
+							? "900001 42\n"
+							: undefined;
+				if (stdout === undefined) throw new Error(`Unexpected process census: ${command}`);
+				return { pid: 0, status: 0, signal: null, stdout, stderr: "", output: [null, stdout, ""] };
+			});
+			protocolBoundary.connected.length = 0;
+			protocolBoundary.requests.length = 0;
+			for (const path of socketFiles) protocolBoundary.daemons.set(path, { sessions: [0], stopped: true });
+			// Status and doctor discovery fail; doctor's final unlink probe reaches a live session.
+			protocolBoundary.daemons.set(recoveringSocket, {
+				sessions: [1],
+				stopped: false,
+				unreachableConnections: 2,
+			});
+			const output = vi.spyOn(console, "log").mockImplementation(() => {});
+			expect((await handlePublicCommand(["status", "--json"])).handled).toBe(true);
+			const listed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+			expect(listed).toHaveLength(3);
+			expect(listed).toEqual(
+				expect.arrayContaining(
+					[defaultSocket, customSocket, recoveringSocket].map((socketPath) =>
+						expect.objectContaining({
+							socketPath,
+							status: "orphan-file",
+							isDefault: socketPath === defaultSocket,
+						}),
+					),
+				),
+			);
+			output.mockClear();
+			expect((await handlePublicCommand(["doctor", "--fix", "--json"])).handled).toBe(true);
+			const fixed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+			expect(fixed.reaped.map((entry: { socketPath: string }) => entry.socketPath).sort()).toEqual(
+				[defaultSocket, customSocket].sort(),
+			);
+			expect(fixed.skipped).toEqual([{ socketPath: recoveringSocket, reason: expect.any(String) }]);
+			expect(fs.existsSync(defaultSocket)).toBe(false);
+			expect(fs.existsSync(customSocket)).toBe(false);
+			for (const path of [recoveringSocket, workerSocket, ordinaryFile]) {
+				expect(fs.readFileSync(path, "utf8")).toBe("fixture");
+			}
+			for (const path of [foreignSocket, workerSocket, ordinaryFile]) {
+				expect(protocolBoundary.connected).not.toContain(path);
+			}
+			expect(protocolBoundary.requests).toEqual(["list"]);
+			expect(signal).not.toHaveBeenCalled();
+			expect(process.exitCode).toBe(previousExitCode);
+		} finally {
+			process.exitCode = previousExitCode;
+			protocolBoundary.daemons.clear();
+			vi.mocked(os.tmpdir).mockReset();
+			vi.mocked(fs.lstatSync).mockReset();
+			vi.mocked(childProcess.spawnSyncHidden).mockReset();
+			vi.restoreAllMocks();
+			vi.unstubAllEnvs();
+			Object.defineProperty(process, "platform", platform);
+			if (getuid) Object.defineProperty(process, "getuid", getuid);
+			else Reflect.deleteProperty(process, "getuid");
+			try {
+				expect(os.tmpdir()).toBe(hostTmp);
+				fs.writeFileSync(defaultSocket, "restored");
+				expect(fs.lstatSync(defaultSocket).isSocket()).toBe(false);
+				expect(fs.readFileSync(defaultSocket, "utf8")).toBe("restored");
+				const child = childProcess.spawnSyncHidden(process.execPath, ["-e", "process.stdout.write('restored')"], {
+					encoding: "utf8",
+					timeout: 5000,
+				});
+				expect(child.status).toBe(0);
+				expect(child.stdout).toBe("restored");
+			} finally {
+				fs.rmSync(fixture, { recursive: true, force: true });
+			}
+		}
 	});
 });
