@@ -4,7 +4,7 @@ title: Bound slow Python cells and report outcome
 status: In Planning
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-07T21:28:00Z'
+updated_date: '2026-12-16T01:15:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -62,3 +62,9 @@ Pi baseline inspected: fe5c8d6a9d07e5f2a330c0162bb85c09ccfa9ae8. The existing ip
 
 Planning is the current checkpoint. Root reviews this published plan before any later conditional isolated-Episode readiness; dependency isReady is not semantic readiness or allocation authority. No Episode or implementation is created by this plan.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Root accepted the published PAPI-27 plan and conditional isolated implementation. First demonstrate the real built-in ipython dispatch-limit gap in a disposable defensive fixture, then repair only the requested behavior using existing interrupt/recovery seams. Keep exactly the existing three AC; no runtime test evidence has been claimed yet. Use only this Episode’s dependencies, Python runtime, fixtures, caches and config. Do not use a shared live kernel/daemon, user state, another Episode, real provider credentials or paid/live-provider calls; use the offline faux provider for AgentSession tests. High-water task storage cap: 2 GiB, plus separate 128 MiB controls and untouched 128 MiB host reserve. Count Git/history/COW/cache/logs/TMP honestly; do not borrow dependencies or claim deletion credits. Forecast: 1744 MiB plus 100 MiB contingency = 1844 MiB. Stop and report before exceeding the cap. Use documented own locked npm/runtime environments, and openai-codex/gpt-6.1-sol/max or supported same-provider inheritance; no 6.2 or provider change. Retain the approved main/code basis 976fe8c569a001ad87d6d524364a3345471fc927; do not pull, switch, rebase or stack other work. No merge, main activation, installation, release, tag or cleanup, and no interaction with Builder run 49686234951. Preserve the current product contract, full v0.9.8 API, Python-first execution, Orca/Prime Claw integrations, state and rollback. Require ordinary independent 6.1 review of the actual candidate and report before completion. Use the three existing AC and the approved plan as the work scope; techniques remain revisable within that scope.
+<!-- SECTION:NOTES:END -->
