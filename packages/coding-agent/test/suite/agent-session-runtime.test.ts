@@ -1260,6 +1260,47 @@ describe("AgentSessionRuntime characterization", () => {
 		}
 	});
 
+	it.each([
+		{ userHold: true, empty: false },
+		{ userHold: true, empty: true },
+		{ userHold: false, empty: false },
+		{ userHold: false, empty: true },
+	])(
+		"PAPI-192: keeps user hold independent of destination restart (user=$userHold, empty=$empty)",
+		async ({ userHold, empty }) => {
+			const { runtime, faux } = await createRuntimeForTest(() => {});
+			await runtime.session.prompt("seed");
+			const source = runtime.session;
+			if (!empty) await source.restoreFollowUpMessage("independent held input");
+			if (userHold) source.requestAbort();
+			const snapshot = source.getSessionActionRecoverySnapshot();
+			expect(snapshot).toEqual({
+				...(userHold ? { formatVersion: 2, userQueueSuspended: true } : { formatVersion: 1 }),
+				actions: empty
+					? []
+					: [expect.objectContaining({ payload: expect.objectContaining({ text: "independent held input" }) })],
+			});
+			faux.setResponses([fauxAssistantMessage("held reply")]);
+			runtime.setRebindSession(async (session) => {
+				await session.bindExtensions({});
+				session.abortForUpdateRestart();
+			});
+			await runtime.fork(source.getUserMessagesForForking()[0]!.entryId);
+			expect(runtime.session.abortAndSendQueued()).toBe(false);
+			expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+			await runtime.session.waitForSessionInputIdle();
+			expect(conversationMessages(runtime.session).filter((message) => message.role === "user")).toHaveLength(0);
+			expect(runtime.session.resumeQueuedWork()).toBe(!empty);
+			await runtime.session.waitForSessionInputIdle();
+			expect(
+				conversationMessages(runtime.session)
+					.filter((message) => message.role === "user")
+					.map(getMessageText),
+			).toEqual(empty ? [] : ["independent held input"]);
+			expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual({ formatVersion: 1, actions: [] });
+		},
+	);
+
 	it("PAPI-318: retained prompt cancellation restores next-turn extension context for later delivery", async () => {
 		const entered = forkInputDeferred();
 		const release = forkInputDeferred();
@@ -1546,6 +1587,7 @@ describe("AgentSessionRuntime characterization", () => {
 				await entered.promise;
 				await source.steer("shutdown-held input", undefined, { resumeIfIdle: true });
 				const snapshot = source.getSessionActionRecoverySnapshot();
+				expect(snapshot.formatVersion).toBe(1);
 				release.resolve();
 				await shutdownEntered.promise;
 				if (restart) source.abortForUpdateRestart();
@@ -1557,7 +1599,10 @@ describe("AgentSessionRuntime characterization", () => {
 					failBuild = false;
 					await runtime.newSession();
 				}
-				expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+				expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual({
+					...(restart ? { formatVersion: 1 } : { formatVersion: 2, userQueueSuspended: true }),
+					actions: snapshot.actions,
+				});
 				expect(conversationMessages(runtime.session).filter((message) => message.role === "user")).toHaveLength(0);
 				if (restart) expect(runtime.session.abortAndSendQueued()).toBe(false);
 				expect(runtime.session.resumeQueuedWork()).toBe(true);
@@ -1649,6 +1694,7 @@ describe("AgentSessionRuntime characterization", () => {
 				await entered.promise;
 				await source.steer("refinement-drain held input", undefined, { resumeIfIdle: true });
 				const snapshot = source.getSessionActionRecoverySnapshot();
+				expect(snapshot.formatVersion).toBe(1);
 				release.resolve();
 				await disposalEntered.promise;
 				expect(runtime.session).toBe(source);
@@ -1665,7 +1711,10 @@ describe("AgentSessionRuntime characterization", () => {
 					failBuild = false;
 					await runtime.newSession();
 				}
-				expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+				expect(runtime.session.getSessionActionRecoverySnapshot()).toEqual({
+					...(restart ? { formatVersion: 1 } : { formatVersion: 2, userQueueSuspended: true }),
+					actions: snapshot.actions,
+				});
 				expect(conversationMessages(runtime.session).filter((message) => message.role === "user")).toHaveLength(0);
 				if (restart) expect(runtime.session.abortAndSendQueued()).toBe(false);
 				expect(runtime.session.resumeQueuedWork()).toBe(true);

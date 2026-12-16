@@ -1623,6 +1623,7 @@ export class AgentSession {
 	private _sessionInputArrivalEpoch = 0;
 	// Persists abort/restart suspension after the initiating call returns.
 	private _sessionInputPumpSuspended = false;
+	private _sessionInputUserQueueSuspended = false;
 	private _sessionInputSuspendedForUpdateRestart = false;
 	// Branch mutation pause leases can overlap and must all release before dispatch resumes.
 	private readonly _queuedWorkPauses = new Set<symbol>();
@@ -6600,6 +6601,7 @@ export class AgentSession {
 		const store = new ActionStore<QueuedSessionAction>();
 		const outcomes = new Map<string, AgentMessageOutcome>();
 		let suspended = false;
+		let userQueueSuspended = false;
 		let suspendedForUpdateRestart = false;
 		let owner: AgentSession | undefined;
 		const restorableContext: CustomMessage[] = [];
@@ -6648,6 +6650,7 @@ export class AgentSession {
 				}
 			}
 			suspended = session._sessionInputPumpSuspended;
+			userQueueSuspended = session._sessionInputUserQueueSuspended;
 			suspendedForUpdateRestart = session._sessionInputSuspendedForUpdateRestart;
 			restorableContext.push(...session._pendingNextTurnMessages.splice(0));
 			for (const [id, outcome] of outcomes) outcome.cancelQueued = (error) => cancel(id, error);
@@ -6676,6 +6679,7 @@ export class AgentSession {
 				}
 				outcomes.clear();
 				if (suspended) session._sessionInputPumpSuspended = true;
+				if (userQueueSuspended) session._sessionInputUserQueueSuspended = true;
 				if (suspendedForUpdateRestart) session._sessionInputSuspendedForUpdateRestart = true;
 				session._pendingNextTurnMessages.unshift(...restorableContext.splice(0));
 				if (rearmDigest) session._harnessDigestPending = true;
@@ -6688,6 +6692,7 @@ export class AgentSession {
 			retainSuspension: (session) => {
 				if (session._disposed || session._disposing) return;
 				suspended ||= session._sessionInputPumpSuspended;
+				userQueueSuspended ||= session._sessionInputUserQueueSuspended;
 				suspendedForUpdateRestart ||= session._sessionInputSuspendedForUpdateRestart;
 			},
 			cancel: () => {
@@ -6797,6 +6802,7 @@ export class AgentSession {
 			};
 		});
 		if (snapshot.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION) {
+			this._sessionInputUserQueueSuspended = true;
 			this._sessionInputPumpRequested = false;
 			this._sessionInputPumpEpoch++;
 			this._sessionInputPumpSuspended = true;
@@ -8213,7 +8219,7 @@ export class AgentSession {
 
 	getSessionActionRecoverySnapshot(): SessionActionRecoverySnapshot {
 		return {
-			...(this._sessionInputPumpSuspended && !this._sessionInputSuspendedForUpdateRestart
+			...(this._sessionInputUserQueueSuspended
 				? { formatVersion: SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION, userQueueSuspended: true as const }
 				: { formatVersion: SESSION_ACTION_RECOVERY_FORMAT_VERSION }),
 			actions: this._actionStore.snapshotActions().map((action) => ({
@@ -8490,6 +8496,7 @@ export class AgentSession {
 	private _resumeSessionInputAdmission(): void {
 		if (!this._sessionInputPumpSuspended) return;
 		this._sessionInputPumpSuspended = false;
+		this._sessionInputUserQueueSuspended = false;
 		this._sessionInputSuspendedForUpdateRestart = false;
 		this._sessionInputPumpEpoch++;
 		this._notifySessionInputCheckpointChange();
@@ -8630,6 +8637,7 @@ export class AgentSession {
 		this._sessionInputPumpRequested = false;
 		this._sessionInputPumpEpoch++;
 		this._sessionInputPumpSuspended = true;
+		this._sessionInputUserQueueSuspended = true;
 		this._sessionInputSuspendedForUpdateRestart = false;
 		this._demoteRlmTerminalNoticeActions();
 		this._cancelSessionActions(
