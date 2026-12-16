@@ -1,9 +1,12 @@
 import type { ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ReplKernelManager } from "../src/core/kernel/index.js";
+import { type HostRequestHandlers, ReplKernelManager } from "../src/core/kernel/index.js";
+import { buildRlmBootstrapCode } from "../src/core/tools/ipython.js";
+import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
+import { createHarness } from "./suite/harness.js";
 
 let tempDir = "";
 
@@ -152,6 +155,84 @@ function restoreCount(path: string): number {
 }
 
 describe("ReplKernelManager corrupt protocol repair", () => {
+	it("PAPI-197 retries one failed repair bootstrap with a valid snapshot and usable real bindings", async () => {
+		const python = await persistentShellTestPython(process.env.PRIME_AGENT_KERNEL_PYTHON);
+		const modulePath = join(tempDir, "p197_skill.py");
+		writeFileSync(modulePath, "def run(value):\n    return value * 7\n");
+		const initial = await createHarness();
+		const fault = join(tempDir, "fail-bootstrap");
+		const attempts = join(tempDir, "failed-attempts");
+		const snapshot = join(tempDir, "valid.dill");
+		const hostHandlers = Reflect.get(initial.session, "_createKernelHostHandlers").call(
+			initial.session,
+		) as HostRequestHandlers;
+		const bootstrapCode = [
+			"from pathlib import Path as _P197Path",
+			`if _P197Path(${JSON.stringify(fault)}).exists():`,
+			`    with _P197Path(${JSON.stringify(attempts)}).open('a') as _p197_attempt: _p197_attempt.write('1')`,
+			"    raise RuntimeError('PAPI-197 injected repair bootstrap failure')",
+			buildRlmBootstrapCode([
+				{
+					name: "p197-skill",
+					importName: "p197_skill",
+					packagePath: tempDir,
+					pyprojectPath: join(tempDir, "pyproject.toml"),
+				},
+			]),
+		].join("\n");
+		const manager = new ReplKernelManager({
+			python,
+			cwd: tempDir,
+			hostHandlers,
+			bootstrapCode,
+			env: {
+				PYTHONPATH: [tempDir, resolve(import.meta.dirname, "../../../prime-agent-runtime/src")].join(delimiter),
+			},
+			snapshot: { path: snapshot, manifestPath: join(tempDir, "valid.json"), debounceMs: 60_000 },
+		});
+		try {
+			expect(await manager.execute(bootstrapCode)).toMatchObject({ status: "ok" });
+			expect(await manager.execute("p197_last = 42")).toMatchObject({ status: "ok" });
+			expect(await manager.snapshotState()).toMatchObject({ saved: expect.arrayContaining(["p197_last"]) });
+			const valid = readFileSync(snapshot);
+			writeFileSync(fault, "one failure");
+			const child = Reflect.get(manager, "child") as ChildProcess;
+			expect(child.stdout).not.toBeNull();
+			child.stdout!.emit("data", Buffer.from("PAPI-197-CORRUPT\n"));
+			// Join the existing repair completion, rather than making a second user call fail too.
+			const repair = Reflect.get(manager, "protocolRepairPromise") as Promise<void>;
+			expect(repair).toBeInstanceOf(Promise);
+			await repair;
+			expect(manager.isRunning).toBe(false);
+			expect(readFileSync(attempts, "utf8")).toBe("1");
+			expect(readFileSync(snapshot)).toEqual(valid);
+			rmSync(fault);
+			const result = await manager.execute(
+				[
+					"import json",
+					"renamed = await rlm.rename('p197-restored-host')",
+					"shell = await bash('printf restored-bash; exit 7')",
+					"print(json.dumps({'value': p197_last, 'host': renamed, 'bash': shell.output, 'exit': shell.exit_code, 'skill': p197_skill.run(6), 'source': p197_skill.__file__}))",
+				].join("\n"),
+			);
+			expect(result.status).toBe("ok");
+			expect(JSON.parse(result.stdout.trim())).toEqual({
+				value: 42,
+				host: "p197-restored-host",
+				bash: "restored-bash",
+				exit: 7,
+				skill: 42,
+				source: modulePath,
+			});
+			expect(initial.session.sessionName).toBe("p197-restored-host");
+			expect(readFileSync(attempts, "utf8")).toBe("1");
+		} finally {
+			await manager.shutdown({ snapshot: false, drainHostRequests: true });
+			await initial.session.disposeAsync({ kernelSnapshot: false });
+			initial.cleanup();
+		}
+	});
+
 	beforeEach(() => {
 		tempDir = mkdtempSync(join(tmpdir(), "prime-agent-repl-corrupt-"));
 	});

@@ -3,26 +3,40 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { type AssistantMessage, type AssistantMessageEvent, EventStream, type Model } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.js";
-import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
+import {
+	AgentSessionRuntime,
+	type CreateAgentSessionRuntimeFactory,
+	createAgentSessionFromServices,
+	createAgentSessionServices,
+} from "../src/core/agent-session-runtime.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
+import * as kernelBootstrap from "../src/core/kernel/bootstrap.js";
+import { createDeferred, ReplKernelManager } from "../src/core/kernel/index.js";
+import type { SnapshotResult } from "../src/core/kernel/state-snapshot.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
-import { runRpcMode } from "../src/modes/rpc/rpc-mode.js";
+import { InProcessAgentConnection } from "../src/modes/agent-connection/in-process-agent-connection.js";
+import { runRpcMode, runRpcModeWithConnection } from "../src/modes/rpc/rpc-mode.js";
 import { getCodingAgentFixtureModel } from "./fixture-models.js";
+import { persistentShellTestPython } from "./fixtures/persistent-shell-runtime.js";
+import { createHarness } from "./suite/harness.js";
 import { createTestResourceLoader } from "./utilities.js";
 
 const rpcIo = vi.hoisted(() => ({
 	outputLines: [] as string[],
 	lineHandler: undefined as ((line: string) => void) | undefined,
+	onInputReady: undefined as (() => void) | undefined,
+	onOutput: undefined as ((line: string) => void) | undefined,
 }));
 
 vi.mock("../src/core/output-guard.js", () => ({
 	takeOverStdout: vi.fn(),
 	writeRawStdout: (line: string) => {
 		rpcIo.outputLines.push(line);
+		rpcIo.onOutput?.(line);
 	},
 }));
 
@@ -31,6 +45,7 @@ vi.mock("../src/modes/interactive/theme/theme.js", () => ({ theme: {} }));
 vi.mock("../src/modes/rpc/jsonl.js", () => ({
 	attachJsonlLineReader: vi.fn((_stream: NodeJS.ReadableStream, onLine: (line: string) => void) => {
 		rpcIo.lineHandler = onLine;
+		rpcIo.onInputReady?.();
 		return () => {};
 	}),
 	serializeJsonLine: (value: unknown) => `${JSON.stringify(value)}\n`,
@@ -181,6 +196,133 @@ async function startRpcMode(options: { withAuth: boolean; responseDelayMs: numbe
 }
 
 describe("RPC prompt response semantics", () => {
+	describe("PAPI-197 final namespace RPC reopen", () => {
+		it("waits for the active same-file final snapshot before restoring the latest variable", async () => {
+			const python = await persistentShellTestPython(process.env.PRIME_AGENT_KERNEL_PYTHON);
+			const selectPython = vi.spyOn(kernelBootstrap, "ensureKernelPython").mockResolvedValue(python);
+			const initial = await createHarness({ persistSession: true });
+			const inputReady = createDeferred<void>();
+			const snapshotEntered = createDeferred<void>();
+			const snapshotRelease = createDeferred<void>();
+			onTestFinished(() => snapshotRelease.resolve());
+			const responses = new Map<string, ReturnType<typeof createDeferred<ParsedOutputLine>>>();
+			const signals = ["SIGTERM", "SIGHUP"] as const;
+			const originalSignals = new Map(signals.map((signal) => [signal, process.listeners(signal)]));
+			const originalEnd = process.stdin.listeners("end");
+			const services = await createAgentSessionServices({
+				cwd: initial.tempDir,
+				agentDir: initial.tempDir,
+				authStorage: initial.authStorage,
+				telemetryDisabled: true,
+				resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true },
+			});
+			const build: CreateAgentSessionRuntimeFactory = async (options) => {
+				const created = await createAgentSessionFromServices({
+					services,
+					sessionManager: options.sessionManager,
+					model: initial.getModel(),
+					tools: ["ipython"],
+					prewarmIpythonKernel: false,
+				});
+				return { ...created, services, diagnostics: [] };
+			};
+			const runtime = new AgentSessionRuntime(initial.session, services, build);
+			const connection = new InProcessAgentConnection(runtime);
+			let released = false;
+			let prematureRestore = false;
+			let reopen: Promise<ParsedOutputLine> | undefined;
+			let sourceManager: ReplKernelManager | undefined;
+			const execute = async (code: string) => {
+				const tool = runtime.session.agent.state.tools.find((tool) => tool.name === "ipython");
+				if (!tool) throw new Error("Missing real ipython tool");
+				const result = await tool.execute("p197-rpc", { code });
+				expect(result).not.toHaveProperty("isError", true);
+				return result.content;
+			};
+			try {
+				initial.sessionManager.flushNow();
+				const file = initial.session.sessionFile!;
+				expect(existsSync(file)).toBe(true);
+				await execute("p197_last = 41");
+				const manager = Reflect.get(initial.session, "_ipythonKernelProvisioner").manager as ReplKernelManager;
+				sourceManager = manager;
+				await manager.snapshotState();
+				const captureOwner = manager as unknown as {
+					captureSnapshot(options?: { executionTimeoutMs?: number }): Promise<SnapshotResult | null>;
+				};
+				const capture = captureOwner.captureSnapshot.bind(manager);
+				vi.spyOn(captureOwner, "captureSnapshot").mockImplementation(async (options) => {
+					if (options?.executionTimeoutMs !== undefined) {
+						snapshotEntered.resolve();
+						await snapshotRelease.promise;
+					}
+					return capture(options);
+				});
+				const restore = ReplKernelManager.prototype.restoreState;
+				vi.spyOn(ReplKernelManager.prototype, "restoreState").mockImplementation(function (
+					this: ReplKernelManager,
+					...args
+				) {
+					if (this !== manager && !released) prematureRestore = true;
+					return restore.apply(this, args);
+				});
+				rpcIo.onInputReady = () => inputReady.resolve();
+				rpcIo.onOutput = (line) => {
+					const value = JSON.parse(line) as ParsedOutputLine;
+					if (typeof value.id === "string" && value.type === "response") responses.get(value.id)?.resolve(value);
+				};
+				for (const signal of signals) originalSignals.set(signal, process.listeners(signal));
+				void runRpcModeWithConnection(connection);
+				await inputReady.promise;
+				const request = (id: string, command: object) => {
+					const done = createDeferred<ParsedOutputLine>();
+					responses.set(id, done);
+					rpcIo.lineHandler!(JSON.stringify({ id, ...command }));
+					return done.promise;
+				};
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				await execute("p197_last = 42");
+				reopen = request("reopen", { type: "switch_session", sessionPath: file });
+				await snapshotEntered.promise;
+				const heldState = await request("held-state", { type: "get_state" });
+				expect(heldState).toMatchObject({ success: true, data: { sessionFile: file } });
+				expect(parseOutputLines(rpcIo.outputLines).some((line) => line.id === "reopen")).toBe(false);
+				expect(prematureRestore).toBe(false);
+				released = true;
+				snapshotRelease.resolve();
+				expect(await reopen).toMatchObject({
+					command: "switch_session",
+					success: true,
+					data: { cancelled: false },
+				});
+				expect(runtime.session).not.toBe(initial.session);
+				expect(runtime.session.sessionFile).toBe(file);
+				expect(await execute("print(p197_last)")).toEqual([{ type: "text", text: "42\n" }]);
+				expect(prematureRestore).toBe(false);
+			} finally {
+				released = true;
+				snapshotRelease.resolve();
+				await reopen?.catch(() => undefined);
+				await sourceManager?.shutdown({ snapshot: false, drainHostRequests: true });
+				await connection.dispose();
+				for (const signal of signals) {
+					for (const listener of process.listeners(signal)) {
+						if (!originalSignals.get(signal)!.includes(listener)) process.off(signal, listener as () => void);
+					}
+				}
+				for (const listener of process.stdin.listeners("end")) {
+					if (!originalEnd.includes(listener)) process.stdin.off("end", listener as () => void);
+				}
+				rpcIo.onInputReady = undefined;
+				rpcIo.onOutput = undefined;
+				vi.useRealTimers();
+				vi.restoreAllMocks();
+				selectPython.mockRestore();
+				initial.cleanup();
+			}
+		});
+	});
+
 	afterEach(() => {
 		rpcIo.outputLines = [];
 		rpcIo.lineHandler = undefined;
