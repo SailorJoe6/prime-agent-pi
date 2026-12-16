@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
 	type DaemonInfo,
 	evaluateShutdownQuietPeriod,
@@ -6,9 +10,41 @@ import {
 	planReap,
 	planShutdownAll,
 	planShutdownConfirmation,
+	runPs,
+	runReap,
+	runShutdownAll,
 	verifyHelloSupervisorPid,
 } from "../src/cli/daemon-ps.js";
+import { APP_NAME } from "../src/config.js";
 import { getProcessStartId } from "../src/core/session-lease.js";
+import * as childProcess from "../src/utils/child-process.js";
+
+vi.mock("node:os", { spy: true });
+vi.mock("node:fs", { spy: true });
+vi.mock("../src/utils/child-process.js", { spy: true });
+
+const protocolBoundary = vi.hoisted(() => ({
+	connected: [] as string[],
+	requests: [] as string[],
+}));
+
+vi.mock("../src/modes/daemon/daemon-client.js", () => ({
+	DaemonClient: class {
+		constructor(private readonly socketPath: string) {}
+		async connect(): Promise<void> {
+			protocolBoundary.connected.push(this.socketPath);
+		}
+		async waitForHello(): Promise<never> {
+			throw new Error("Fixture represents a reachable older daemon");
+		}
+		async request(command: { type: string }): Promise<unknown> {
+			protocolBoundary.requests.push(command.type);
+			if (command.type !== "list") throw new Error(`Unexpected mutation: ${command.type}`);
+			return { success: true, data: { sessions: [] } };
+		}
+		close(): void {}
+	},
+}));
 
 it("recognizes Windows worker named pipes on every platform", () => {
 	expect(isWorkerSocketPath("\\\\.\\pipe\\prime-agent-worker-98ed5cb228d2-5b1d3aeb91ee")).toBe(true);
@@ -151,3 +187,88 @@ function makeDaemon(options: Partial<DaemonInfo> & { socketPath: string; status:
 		...options,
 	};
 }
+
+// Literal Linux paths are data only. Filesystem, process census and daemon
+// transport boundaries cannot reach the host; discovery and executors are real.
+describe("PAPI-198 Linux default daemon discovery", () => {
+	it.each([
+		{ uid: 1000, tmp: "/tmp" },
+		{ uid: 0, tmp: "/tmp" },
+		{ uid: 1000, tmp: "/tmp/mission-tmp" },
+		{ uid: 0, tmp: "/tmp/mission-tmp" },
+	])("keeps uid $uid under $tmp visible and protected", async ({ uid, tmp }) => {
+		const agentDir = "/fixture/agent";
+		const socketDir = join(tmp, `prime-agent-${uid}`);
+		const socketPath = join(socketDir, "daemon.sock");
+		const foreignSocket = join(`${socketDir}-other`, "daemon.sock");
+		const workerSocket = join(socketDir, "worker-fixture.sock");
+		const previousExitCode = process.exitCode;
+		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+		const getuid = Object.getOwnPropertyDescriptor(process, "getuid");
+		try {
+			Object.defineProperty(process, "platform", { configurable: true, value: "linux" });
+			Object.defineProperty(process, "getuid", { configurable: true, value: () => uid });
+			vi.spyOn(os, "tmpdir").mockReturnValue(tmp);
+			vi.stubEnv("PRIME_AGENT_CODING_AGENT_DIR", agentDir);
+			vi.spyOn(fs, "existsSync").mockReturnValue(false);
+			vi.spyOn(fs, "readdirSync").mockImplementation(() => {
+				throw new Error("No real filesystem sweep is permitted");
+			});
+			vi.spyOn(fs, "unlinkSync").mockImplementation(() => {
+				throw new Error("No socket unlink is permitted");
+			});
+			const signal = vi.spyOn(process, "kill").mockImplementation(() => {
+				throw new Error("No process signal is permitted");
+			});
+			const census: (
+				command: string,
+				args: readonly string[],
+				options: SpawnSyncOptionsWithStringEncoding,
+			) => SpawnSyncReturns<string> = childProcess.spawnSyncHidden;
+			vi.mocked(census).mockImplementation((command) => {
+				const stdout =
+					command === "ss"
+						? [socketPath, foreignSocket, workerSocket]
+								.map(
+									(path, index) =>
+										`u_str LISTEN 0 128 ${path} 1 * 0 users:(("${APP_NAME}",pid=${900001 + index},fd=1))`,
+								)
+								.join("\n")
+						: command === "ps"
+							? "900001 42\n"
+							: undefined;
+				if (stdout === undefined) throw new Error(`Unexpected process census: ${command}`);
+				return { pid: 0, status: 0, signal: null, stdout, stderr: "", output: [null, stdout, ""] };
+			});
+			const output = vi.spyOn(console, "log").mockImplementation(() => {});
+			protocolBoundary.connected.length = 0;
+			protocolBoundary.requests.length = 0;
+
+			await runPs(true);
+			const listed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+			expect(listed).toEqual([
+				expect.objectContaining({ socketPath, isDefault: true, pid: 900001, sessionCount: 0 }),
+			]);
+			expect(protocolBoundary.connected).toEqual([socketPath]);
+
+			await runReap(true, false);
+			const fixed = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+			expect(fixed).toEqual({ reaped: [], skipped: [{ socketPath, reason: expect.any(String) }] });
+
+			await runShutdownAll(true, false);
+			const refused = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+			expect(refused).toEqual({ stopped: [], failed: [{ socketPath, reason: expect.any(String) }] });
+			expect(process.exitCode).toBe(1);
+			expect(protocolBoundary.connected).toEqual([socketPath, socketPath, socketPath]);
+			expect(protocolBoundary.requests).toEqual(["list", "list", "list"]);
+			expect(signal).not.toHaveBeenCalled();
+		} finally {
+			process.exitCode = previousExitCode;
+			vi.restoreAllMocks();
+			vi.unstubAllEnvs();
+			Object.defineProperty(process, "platform", platform);
+			if (getuid) Object.defineProperty(process, "getuid", getuid);
+			else Reflect.deleteProperty(process, "getuid");
+		}
+	});
+});
