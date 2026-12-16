@@ -1,9 +1,10 @@
 ---
 id: PAPI-197
 title: Verify kernel reopen and repair restore the final namespace
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-16T09:04:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -43,3 +44,21 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Deferred final snapshot/reopen plus failed-repair-then-success fixtures preserve last variable values and usable rlm/bash/skill bindings without starting a bare or permanently memoized failed kernel.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Planning only. No fixture execution, production repair, Episode allocation, host repair, activation or release is authorized by this plan. Follow docs/product-contract.md and retain the original Description and all three unchecked acceptance criteria.
+
+1. Reconcile the implementation baseline with source 0de0712014683e950e752dc0a9aac86f008194ef. The existing teardown/readyGate, snapshot-before-bootstrap and rejected-start memo clearing support part of the outcome; provisioner gating and fake-bootstrap tests do not prove either complete cross-path outcome. The earlier protocol-corruption result predates the P201 manager changes. No defect is established.
+2. After separate execution authorization, extend the existing RPC/session-runtime owning suite using its harness and faux provider, with the real provisioner/kernel path. Start one ACTIVE session with a saved session file, set a variable, then change it immediately before reopening that SAME file over RPC. Hold the replaced kernel's final snapshot with an explicit event/deferred gate. Observe that replacement restore/read cannot begin before release; release the gate, await concrete completion and read the latest pre-close value. Do not substitute a new-file resume or a sleep-based readiness test.
+3. Extend the existing repair/protocol-corruption owning suite around a known VALID saved snapshot. Inject one fixture-only repair/rebootstrap failure without corrupting or discarding that snapshot; record the failure, remove the injected failure and retry through the existing repair interface. Read the last saved variable and exercise the restored actual RLM host binding through an offline host operation, a real Bash command/result, and a selected local Python skill call. Verify usable returned results and correct selected skill source, not object presence or a fake boot marker. Do not require retry of a suspect/corrupt snapshot or assume a production cause.
+4. Keep both fixtures offline, disposable and self-contained. Use the existing owning suites/native interfaces, unique private state paths and event-driven ordering; close kernels, child processes, sockets and other fixture-owned resources in finally. No paid API, live provider/account fallback, live owner state, P200 resources, P192 fourth runtime grant, P199 bypass, new public API or platform fleet is part of this work. Preserve Python callers, extensibility, saved state and selected provider/account.
+5. For each added/changed test, prove it fails when the covered ordering or restoration behavior is temporarily broken, then restore production bytes. Run each modified file directly from packages/coding-agent with the documented tsx/vitest command; repeat the focused concurrency/order suite with multiple shuffle seeds, stopping on first failure. Run npm run check with full output and npm run check:test-policy after code/test changes. Record source, fixtures, actual commands/results and coverage limits in this task's native notes. Classify any failure as fixture/environment/established behavior/actual defect before proposing a finite separately reviewable production repair; resemblance alone is not repair scope. Update user documentation/changelog only if a subsequently authorized repair changes documented behavior.
+
+Proposed future placement and whole-phase capacity (estimates, not allocation or execution approval): use this Builder's existing papi-316-accepted-main-candidate checkout and owned locked prime-agent-runtime/.venv (CPython 3.12.11, lock SHA256 9f1c9bd7c6597a9ebe78d1be524853fbfd70842800b63cfc5894c19591dc5457). Read-only inspection found the interpreter/config/lock and editable runtime source still at the Builder path; no interpreter, imports or fixtures were run now. This is a plausible DIRECT feature-work placement without another Episode or dependency installation, subject to separately authorized feature-branch work preserving the integration branch commit, current resource ownership and environment route. Do not retarget another owner's environment. The old listener/profile failures remain evidence: runtime viability is not freshly proven and no host repair or permission widening is authorized. If this route cannot host the two fixtures, stop and report the exact isolated-placement/capacity need rather than silently allocating or borrowing resources.
+
+Retain every old hold/high-water/missing-root charge. Planning/report forecast is 1 MiB beyond held controls 113489280: 114537856/117440512 bytes. Propose an ADDITIONAL whole future-fixture allowance of 2 MiB controls (both direct runs, negative controls, shuffled runs, checks, native reporting and publication), 128 MiB tooling/runtime scratch (both sequential cases, temporary snapshots/skill inputs, sockets, caches and allocation margin), and 8 MiB source/Git/test growth. Combined estimates: controls 116635008/117440512; tooling 2127583048/2147483648 from retained 1993365320; source 8591863264/8992587776 from full aggregate 8583474656 with other forecasts held. Keep the 128 MiB host-free reserve (planning observation: 52532051968 bytes free). These are unmeasured future bounds, not credits from closed tasks; remeasure and fit the whole phase before any authorized allocation, stop on overrun or a missing prerequisite, and obtain an explicit revised placement/bound if needed. No copied evidence packet or separate receipt store is proposed.
+
+Planning publication changes only this Implementation Plan and canonical In Planning status. Preserve all original fields/history and live ownership; no AC is checked and no Ready/Done status is claimed. Root reviews the published plan before separately deciding whether to authorize either fixture or any implementation.
+<!-- SECTION:PLAN:END -->
