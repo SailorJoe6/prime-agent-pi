@@ -4,7 +4,7 @@ title: Verify daemon maintenance commands find default Linux sockets
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T04:35:00Z'
+updated_date: '2026-12-16T04:40:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -65,6 +65,10 @@ Execution progress: slice 1 covers Linux default listener discovery, shared-pref
 Next accepted bounded revision supersedes the prior immediate follow-up order: correct autospy cleanup and overbroad fixture-isolation claims in daemon-ps.test.ts only, with observable broken-cleanup control and required checks. Remaining original coverage waits for a later owner-accepted continuation.
 
 Accepted fixture-cleanup/claim-correction revision complete at 13afc55343440f01d9369528c19d70a4a8717cd3. Direct/shuffled tests, five broken-cleanup controls and required checks recorded. Stop for owner review; remaining original coverage is not part of this revision.
+
+Owner accepted cleanup correction code 13afc55343440f01d9369528c19d70a4a8717cd3 / task bdc4a684c6e51ba277023cd3fe81b813a5c1760e. The test-validity defect is closed, not original PAPI-198. Root reconfirmed delegated authority for ALL remaining original three-AC verification; no new Root/product gate per practical slice. Continue the same Episode/resources/basis, eligible 6.1 same Codex. Next coherent original scope: controlled custom registry/agent-directory/other-root discovery and public maintenance-command routing; eligible doctor-fix actions/live-session protection, successful shutdown and existing confirmation/force semantics as applicable. Choose practical coherent test-only slices, publish/report and stop for ordinary owner review; owner may advance later original-scope slices without a new Root ritual. Use existing suites and actual supported discovery/executors with owned disposable fixtures/faux endpoints and controlled path inputs, not mocked discovery or answer-only assertions. Preserve explicit autospy cleanup, meaningful production-break/negative controls, exact restoration, direct modified tests/applicable shuffles/full npm check/test-policy/normal hooks/exact-task nonforce publication and direct remote proof. Keep tested 976 basis distinct from 68d/bf719. No inferred production patch; demonstrated finite production defect needing repair scope, product choice, identity/transport uncertainty, resource no-fit or unsupported necessary evidence is a real stop. Original AC/Ready/Done require full actual reviewed evidence, never slice success.
+
+Literal host Linux default socket paths remain strings only: no inspect/connect/unlink/signal; no unrelated services/users, root/chown, provider/credentials, borrowed environment, new launcher/framework, main sync/merge, CI/build/release/tag/activation/host install or retained-resource cleanup. Network-only sandbox is not filesystem confinement; preserve primary/commonGit/kernel guards and own dependencies/cache/TMP. No install needed. Owner measured worktree626264KiB (private retained cache/controls/TMP included), TMP2604KiB subset, commonGit140416KiB, controls92KiB, hostavailable64253040KiB; root reconfirmed old full reservations/aggregate fit. Preserve full2GiB code and128MiB controls envelopes, conservative1776MiB forecast/272MiB slack, old reservations and128MiB host reserve; remeasure combined positive growth before added install/artifact exposure and stop before no-fit, no deletion/sharing/packing credit or zero-drift assumption.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
