@@ -17,9 +17,9 @@ export function getEmojiToken(
 
 	let openFence: string | undefined;
 	for (const prior of lines.slice(0, cursorLine)) {
-		const marker = prior.trimStart().match(/^(```|~~~)/)?.[0];
+		const marker = prior.trimStart().match(/^(`{3,}|~{3,})/)?.[0];
 		if (!openFence) openFence = marker;
-		else if (marker === openFence) openFence = undefined;
+		else if (marker && marker[0] === openFence[0] && marker.length >= openFence.length) openFence = undefined;
 	}
 	if (openFence || /^\s*(```|~~~)/.test(line)) return null;
 	let inlineTicks = 0;

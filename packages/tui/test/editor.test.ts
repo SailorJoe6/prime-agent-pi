@@ -1226,6 +1226,43 @@ describe("Editor component", () => {
 			});
 		}
 
+		for (const marker of ["`", "~"]) {
+			const opening = marker.repeat(4);
+			const shorter = marker.repeat(3);
+			const prefix = `${opening}\n${shorter}\n`;
+			it(`PAPI-35 suppresses suggestions inside a longer ${marker} fence`, async () => {
+				const editor = emojiEditor();
+				runSteps(editor, [typed(`${prefix}:he`)]);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+				assert.strictEqual(editor.getText(), `${prefix}:he`);
+			});
+
+			it(`PAPI-35 keeps explicit acceptance literal inside a longer ${marker} fence`, async () => {
+				const editor = emojiEditor();
+				runSteps(editor, [typed(`${prefix}:he`)]);
+				await flushAutocomplete();
+				editor.handleInput(K.tab);
+				await flushAutocomplete();
+				editor.handleInput(K.tab);
+				await flushAutocomplete();
+				assert.strictEqual(editor.getText(), `${prefix}:he`);
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+			});
+
+			for (const closingLength of [4, 5]) {
+				it(`PAPI-35 resumes completion after a ${closingLength}-character ${marker} fence closure`, async () => {
+					const editor = emojiEditor();
+					const text = `${prefix}${marker.repeat(closingLength)}\n:he`;
+					runSteps(editor, [typed(text)]);
+					await flushAutocomplete();
+					assert.strictEqual(editor.isShowingAutocomplete(), true);
+					editor.handleInput(K.enter);
+					assert.strictEqual(editor.getText(), `${text.slice(0, -3)}🌿`);
+				});
+			}
+		}
+
 		for (const accept of [K.enter, K.tab]) {
 			it(`PAPI-35 explicitly accepts ${JSON.stringify(accept)} with suffix and one-step undo`, async () => {
 				const editor = emojiEditor();
