@@ -1,10 +1,10 @@
 ---
 id: PAPI-201
 title: Verify autonomous snapshots do not run repository-configured programs
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T02:50:00Z'
+updated_date: '2026-12-16T07:04:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -98,5 +98,8 @@ Owner acceptance (2026-12-16): the owning Conversation accepted exact reviewed c
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Owner accepted exact published private autonomous snapshot repair b50fbf06f6e586d417986b4e794e12fb27f3516a and all three original acceptance criteria within the recorded limits; their wording is unchanged and all three are checked. Full42, two seeded4-case focused runs, standalone policy and clean full checks/normal hooks passed previously. Independent openai-codex/gpt-6.1-sol MAX review found no material defect and ran4/4 focused once. Ordinary gate/user Git behavior is preserved. Clean/process filters remain residual; transport/lazy-fetch evidence is boundary-only, with no missing-object/helper reproduction. Evidence is macOS Apple Git2.54.0, not sandbox, cross-platform or release qualification. This closure changes native task content only; code remains unchanged, status remains In Progress and integration/lifecycle/publication decisions remain with the owner. No new code, tests/checks, merge, install, activation, release, tag or Episode cleanup.
+Owner accepted the original three acceptance criteria and published snapshot repair b50fbf06f6e586d417986b4e794e12fb27f3516a within the recorded limits. PAPI-201 is Ready for Merge with all three original criteria checked and their wording unchanged.
+Actual readiness tuple: (PAPI-201, main, targetHead 2d9b0e1deff39a1643b45c55fc8d8e52a3f92f14, candidateHead 3dbb540efd6f4070b8c2fc0c8a7c85037db1fb07).
+Candidate 3dbb540 is the normal non-squash ancestry merge of accepted source b50fbf06f6e586d417986b4e794e12fb27f3516a and qualified main 2d9b0e1deff39a1643b45c55fc8d8e52a3f92f14. Its entire tree is b1a3d0c7761c9c177f107ac630e71cd486ccd9f5, with a full empty diff against that main; all accepted main outcomes and the four reviewed PAPI-201 blobs are preserved. Both parents are proven ancestors. Normal commit hooks passed full check939 with no fixes, policy, TypeScript, installer,31 push-guard cases and browser smoke; the existing own branch was nonforce-published. The exact message includes Legacy-Publication: skip.
+This metadata-only reconciliation adds no behavior or release qualification. Original full42, focused seeds201/2011, negative controls and independent Sol/MAX no-material-defect review remain recorded with historical failures. Ordinary gate/user Git behavior is preserved. Clean/process filters remain residual; transport/lazy-fetch evidence is boundary-only without missing-object/helper reproduction. Evidence is macOS Apple Git2.54.0, not a sandbox, all-program, platform or release guarantee. Status publication does not merge main or authorize Done, cleanup, release, build, tag, install, activation or restart.
 <!-- SECTION:FINAL_SUMMARY:END -->
