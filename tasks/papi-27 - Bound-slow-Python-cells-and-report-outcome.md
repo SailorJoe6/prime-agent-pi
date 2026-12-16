@@ -4,7 +4,7 @@ title: Bound slow Python cells and report outcome
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-16T01:17:00Z'
+updated_date: '2026-12-16T01:21:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -67,4 +67,6 @@ Planning is the current checkpoint. Root reviews this published plan before any 
 
 <!-- SECTION:NOTES:BEGIN -->
 Root accepted the published PAPI-27 plan and conditional isolated implementation. First demonstrate the real built-in ipython dispatch-limit gap in a disposable defensive fixture, then repair only the requested behavior using existing interrupt/recovery seams. Keep exactly the existing three AC; no runtime test evidence has been claimed yet. Use only this Episode’s dependencies, Python runtime, fixtures, caches and config. Do not use a shared live kernel/daemon, user state, another Episode, real provider credentials or paid/live-provider calls; use the offline faux provider for AgentSession tests. High-water task storage cap: 2 GiB, plus separate 128 MiB controls and untouched 128 MiB host reserve. Count Git/history/COW/cache/logs/TMP honestly; do not borrow dependencies or claim deletion credits. Forecast: 1744 MiB plus 100 MiB contingency = 1844 MiB. Stop and report before exceeding the cap. Use documented own locked npm/runtime environments, and openai-codex/gpt-6.1-sol/max or supported same-provider inheritance; no 6.2 or provider change. Retain the approved main/code basis 976fe8c569a001ad87d6d524364a3345471fc927; do not pull, switch, rebase or stack other work. No merge, main activation, installation, release, tag or cleanup, and no interaction with Builder run 49686234951. Preserve the current product contract, full v0.9.8 API, Python-first execution, Orca/Prime Claw integrations, state and rollback. Require ordinary independent 6.1 review of the actual candidate and report before completion. Use the three existing AC and the approved plan as the work scope; techniques remain revisable within that scope.
+
+Slice 1 (Episode 2026-12-16): own npm ci and uv sync --locked succeeded. Initial real built-in tool/runtime regression with timeout: 1 and an event-gated host wait failed: Built-in ipython did not enforce its per-call limit (.prime/papi-27/red-tool.log). This is production RED, not a claimed passing test. Implementing explicit per-call deadlines plus cooperative/forced outcomes using existing manager/provisioner seams. Session default/settings/AgentSession integration and wider persistent-shell/transcript evidence remain subsequent slice work; all three AC remain unchanged. Initial tsx launch hit macOS Unix socket path limits; fixed with an owned short /tmp/p27-* TMPDIR. Approximate current allocated Episode tree 691 MiB plus separate owned TMPDIR; no code-basis change or shared dependency borrowing.
 <!-- SECTION:NOTES:END -->
