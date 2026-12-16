@@ -4,7 +4,7 @@ title: Verify autonomous snapshots do not run repository-configured programs
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T02:20:00Z'
+updated_date: '2026-12-16T02:29:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -17,6 +17,8 @@ references:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/e5c4410a5555fec75e1410d86511af48abe0cbdc/packages/coding-agent/src/core/autonomous.ts
   - docs/product-contract.md
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/commit/b50fbf06f6e586d417986b4e794e12fb27f3516a
 documentation:
   - doc-2
   - docs/product-contract.md
@@ -83,10 +85,16 @@ Verification: green-corrected.log passed all4 focused cases; original production
 Acceptance evidence pending review: AC1 is supported by exact command-boundary controls, real no-marker/index invariance and three real submodule retry cases; no exploit/lazy-fetch reproduction is claimed. AC2 has benign named-helper marker fixture, public AgentSession.refreshAutonomousGates entry, isolated configuration and explicit filter residual. AC3 has the assessment published at fd62ba434d10798dddc269399e00d7c5df719923 before production changes, exact source classification and this finite repair. All three original AC remain unchanged/unchecked pending independent eligible same-provider6.1 review and owner acceptance; task remains In Progress. This is macOS Apple Git2.54.0 evidence only, not cross-platform or release qualification. No separate public API/Python/Orca/Claw behavior was changed or independently requalified by this private-boundary slice.
 
 Current allocated checkout505008KiB plus private TMP/cache141424KiB, with common code Git history conservatively counted in forecast1824MiB under2048MiB and separate controls128/reserve128. Own locked npm environment only; no catalog assets, test Python environment, borrowed dependencies or removal credits. Same owner/operation/base976fe8c/branch/worktree/integrationmain and actual openai-codex/gpt-6.1-sol medium. Final clean check and exact-candidate independent inherited6.1 Sol/MAX review follow; no merge/install/activation/release/tag/cleanup or lifecycle change.
+
+Independent exact-candidate review complete (2026-12-16): expert-review-papi201-snapshot, child sub-7ca3b9d5, durable reviewer session01a27ca8-5e7b-77a8-9b44-a805b095ffae; actual openai-codex/gpt-6.1-sol, thinking max confirmed by reviewer native model/thinking records. Reviewed exact nonforce-published code b50fbf06f6e586d417986b4e794e12fb27f3516a against recorded main basis976fe8c569a001ad87d6d524364a3345471fc927 and complete immutable independent task83647ef761176c3e60807b548a9b3d9e34df0714 plus assessment diff fromfd62ba434d10798dddc269399e00d7c5df719923. Found no material defect within requested PAPI-201 scope. Traced public AgentSession.refreshAutonomousGates -> private probes, fsmonitor/index-write/extdiff/textconv/visible-short-submodule/probe-only transport controls and ordinary gate environment. Confirmed meaningful real-Git public-path tests and accurate clean/process-filter/unavailable-snapshot limits; no public interface or trust-policy expansion.
+
+Reviewer independently ran the permitted focused test once:4/4 passed exit0 (/tmp/p201-kkjamftm/review-focused-01a27ca8.log). Inspected, not reran, corrected RED, full-file42/42, both seeded focused passes, standalone policy, clean final check and normal commit-hook logs. Candidate source/test hashes match recorded final bytes. No unsafe helper, network target, missing-object/lazy-fetch reproduction or live provider test. Transport remains boundary evidence; platform remains macOS Apple Git2.54.0, not cross-platform/release qualification. Reviewer verified exact clone identity/regular literal committed blobs/header id:PAPI-201; parent supplied separate full-byte/native-view/publication proof, not an independently repeated immutable native-parser or remote check. The review made no code/task/ownership/lifecycle edits and leaves acceptance to the owner.
+
+Candidate code b50fbf06f6e586d417986b4e794e12fb27f3516a is separately published on JLanders/prime-agent-papi-201-episode-88dd596d, exact remote branch ref verified; normal commit hook completed full check with no fixes (commit.log). Assessment/task publications remain separate from code; full selected bytes/native fields verified. All three original AC remain unchanged/unchecked and status In Progress pending owner acceptance. No further implementation slice or repair is started; no merge/install/activation/release/tag/Episode cleanup. This checkpoint completes the admitted bounded repair/report phase, not a lifecycle transition.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Implemented the bounded private autonomous snapshot Git repair, retaining ordinary gate/user Git behavior. Four new public-path regressions pass, all42 modified-file tests pass, two seeded focused repeats pass, and repository/standalone policy checks pass. Named-helper markers remain absent; index bytes stay unchanged; ignored tracked/untracked/gitlink changes trigger gate retries. Clean/process filters remain a documented limitation. Independent exact-candidate6.1 review and owner acceptance are pending; all three original AC remain unchecked and PAPI-201 stays In Progress. No release, merge, activation or lifecycle transition.
+Published bounded private autonomous snapshot repair b50fbf06f6e586d417986b4e794e12fb27f3516a. All42 modified-file tests, two seeded4-case focused repeats, standalone policy and clean full checks/normal commit hook pass. Independent openai-codex/gpt-6.1-sol MAX review found no material defect and separately ran4/4 focused tests successfully. Ordinary gate/user Git behavior is preserved; clean/process filters remain a documented residual and transport proof is command-boundary only. Evidence is macOS Apple Git2.54.0, not cross-platform/release qualification. All three original AC remain unchanged/unchecked; PAPI-201 remains In Progress for owner acceptance. No new slice, lifecycle transition, merge, release or activation.
 <!-- SECTION:FINAL_SUMMARY:END -->
