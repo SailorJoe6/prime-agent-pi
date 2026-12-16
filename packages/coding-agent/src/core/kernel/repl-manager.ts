@@ -164,6 +164,8 @@ interface InternalExecuteResult extends ExecuteResult {
 }
 
 interface ActiveExecution {
+	deadlineDispatchedAt?: number;
+	deadlineExpired?: boolean;
 	advisoryDispatchedAt?: number;
 	advisoryElapsedMs?: number;
 	requestId: string;
@@ -1274,6 +1276,7 @@ export class ReplKernelManager {
 		};
 		this.pendingBackgroundOutput = "";
 		this.pendingBackgroundOutputTruncated = false;
+		let deadlineTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
 		let abortTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
 		const clearAbortTimer = () => {
 			if (abortTimer) {
@@ -1285,18 +1288,30 @@ export class ReplKernelManager {
 			if (this.activeExecution !== execution) {
 				return;
 			}
-			execution.status = "aborted";
+			execution.status = opts.signal?.aborted || !execution.deadlineExpired ? "aborted" : "error";
 			// The execution stays active until its done event arrives; clearing it
 			// early would let a new cell race the interrupted one (see busy-after-interrupt).
 			this.resolveExecution(execution, { clearActive: false });
 		};
-		const onAbort = () => {
-			void this.interrupt().catch(() => undefined);
+		const beginInterrupt = () => {
+			// Arm grace independently of a blocked stdin/interrupt write.
 			clearAbortTimer();
 			abortTimer = globalThis.setTimeout(forceAbort, KERNEL_ABORT_GRACE_MS);
-			if (abortTimer && typeof abortTimer === "object" && "unref" in abortTimer) {
-				abortTimer.unref();
+			abortTimer.unref?.();
+			void this.interrupt().catch(() => undefined);
+		};
+		const onAbort = () => beginInterrupt();
+		const limit = opts.cellTimeoutMs;
+		const armDeadline = () => {
+			if (this.activeExecution !== execution || execution.settled || opts.signal?.aborted) return;
+			const remaining = limit! - (performance.now() - execution.deadlineDispatchedAt!);
+			if (remaining > 0) {
+				deadlineTimer = globalThis.setTimeout(armDeadline, Math.min(remaining, 2_147_483_647));
+				deadlineTimer.unref?.();
+				return;
 			}
+			execution.deadlineExpired = true;
+			beginInterrupt();
 		};
 
 		try {
@@ -1312,10 +1327,20 @@ export class ReplKernelManager {
 				if (requestFields.type === "execute" && !opts.internal && (opts.cellAdvisoryMs ?? 0) > 0) {
 					execution.advisoryDispatchedAt = performance.now();
 				}
+				if (
+					requestFields.type === "execute" &&
+					!opts.internal &&
+					limit !== undefined &&
+					Number.isFinite(limit) &&
+					limit > 0
+				) {
+					execution.deadlineDispatchedAt = performance.now();
+					armDeadline();
+				}
 				const sendPromise = this.writeLine({ ...requestFields, id: requestId });
 				sendPromise.catch(() => undefined);
 				await Promise.race([sendPromise, result.promise.then(() => undefined)]);
-				if (this.activeExecution === execution && execution.status !== "aborted") {
+				if (this.activeExecution === execution && !execution.settled) {
 					await sendPromise;
 				}
 			} catch (error) {
@@ -1326,6 +1351,7 @@ export class ReplKernelManager {
 			}
 			return await result.promise;
 		} finally {
+			if (deadlineTimer) globalThis.clearTimeout(deadlineTimer);
 			clearAbortTimer();
 			opts.signal?.removeEventListener("abort", onAbort);
 		}
@@ -1391,6 +1417,18 @@ export class ReplKernelManager {
 			}
 
 			if (execution.opts.signal?.aborted) status = "aborted";
+			const timedOut =
+				execution.deadlineExpired &&
+				status !== "aborted" &&
+				(!options.clearActive || execution.error?.ename === "KeyboardInterrupt");
+			const cellTimeout = timedOut
+				? {
+						limitMs: execution.opts.cellTimeoutMs!,
+						elapsedMs: performance.now() - execution.deadlineDispatchedAt!,
+						forced: !options.clearActive,
+					}
+				: undefined;
+			if (cellTimeout) status = "error";
 
 			const budget = execution.opts.cellAdvisoryMs;
 			const elapsed = execution.advisoryElapsedMs;
@@ -1405,6 +1443,7 @@ export class ReplKernelManager {
 			}
 
 			execution.resolve({
+				...(cellTimeout ? { cellTimeout } : {}),
 				stdout,
 				stderr,
 				result,

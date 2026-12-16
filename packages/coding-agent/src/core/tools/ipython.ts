@@ -205,6 +205,12 @@ if _PRIME_AGENT_SKILL_IMPORT_ERRORS:
 }
 
 const ipythonSchema = Type.Object({
+	timeout: Type.Optional(
+		Type.Integer({
+			description:
+				"Per-call Python cell limit in seconds (1–180). Includes shell and host waits; interruption does not roll back effects.",
+		}),
+	),
 	code: Type.String({
 		description:
 			"Python code to execute in the persistent Python REPL. Use the target project's own environment for project imports, tests, scripts, CLIs, and dependency checks instead of direct kernel imports.",
@@ -310,6 +316,7 @@ function setWorkingMessage(ctx: ExtensionContext | undefined, message?: string):
 export type IpythonToolInput = Static<typeof ipythonSchema>;
 
 export interface IpythonToolDetails {
+	cellTimeout?: ExecuteResult["cellTimeout"];
 	durationMs?: number;
 	status?: "ok" | "error" | "aborted" | "starting";
 	errorEname?: string;
@@ -335,6 +342,8 @@ export interface IpythonToolDetails {
 }
 
 export interface IpythonToolOptions {
+	/** User-cell limit in milliseconds. Omitted leaves code-only calls unbounded; 0 disables overrides too. */
+	cellTimeoutMs?: number;
 	/** @internal Success-only advisory budget for daemon-owned tools. */
 	cellAdvisoryMs?: number;
 	/** Python override. Must have prime-agent-runtime installed. */
@@ -367,7 +376,7 @@ export interface IpythonToolOptions {
 	/** Fires when the kernel's last live background bash() handle settles, so owed continuations can resume. */
 	onBackgroundWorkSettled?: () => void;
 	onLateSentAgentMessage?: (toolCallId: string, message: KernelSentAgentMessage) => void;
-	/** Shared provisioner owning the kernel lifecycle. When provided, the remaining options are ignored. */
+	/** Shared provisioner owning the kernel lifecycle. When provided, kernel-construction options are ignored. */
 	provisioner?: IpythonKernelProvisioner;
 }
 
@@ -678,23 +687,27 @@ async function executeWithBusyKernelChoice(
 	onLateSentAgentMessage: ((toolCallId: string, message: KernelSentAgentMessage) => void) | undefined,
 	ctx: ExtensionContext | undefined,
 	cellAdvisoryMs: number | undefined,
+	cellTimeoutMs: number | undefined,
 ): Promise<{ result: ExecuteResult; kernelRestarted: boolean }> {
 	let kernelRestarted = false;
 	while (true) {
 		const m = await provisioner.ensure(reportStartupProgress, signal);
 		try {
-			return {
-				result: await m.execute(code, {
-					allowEndTurn: true,
-					cellAdvisoryMs,
-					signal,
-					onStream,
-					onLateSentAgentMessage: onLateSentAgentMessage
-						? (message) => onLateSentAgentMessage(toolCallId, message)
-						: undefined,
-				}),
-				kernelRestarted,
-			};
+			const result = await m.execute(code, {
+				allowEndTurn: true,
+				cellAdvisoryMs,
+				cellTimeoutMs,
+				signal,
+				onStream,
+				onLateSentAgentMessage: onLateSentAgentMessage
+					? (message) => onLateSentAgentMessage(toolCallId, message)
+					: undefined,
+			});
+			if (result.cellTimeout?.forced && !signal?.aborted) {
+				await provisioner.kill();
+				kernelRestarted = true;
+			}
+			return { result, kernelRestarted };
 		} catch (error) {
 			if (!(error instanceof KernelBusyAfterInterruptError) || signal?.aborted) {
 				throw error;
@@ -769,18 +782,34 @@ export function createIpythonToolDefinition(
 					options?.onLateSentAgentMessage,
 					ctx,
 					options?.cellAdvisoryMs,
+					options?.cellTimeoutMs === 0
+						? undefined
+						: typeof params.timeout === "number" && Number.isFinite(params.timeout)
+							? Math.max(1, Math.min(180, Math.trunc(params.timeout))) * 1000
+							: options?.cellTimeoutMs,
 				);
 
 				let text = r.stdout;
 				if (r.stderr) text += (text ? "\n" : "") + r.stderr;
 				if (r.result) text += (text ? "\n" : "") + r.result;
-				if (r.status === "error" && r.error) {
+				if (r.cellTimeout) {
+					const timeout = r.cellTimeout;
+					text +=
+						(text ? "\n" : "") +
+						`Python cell exceeded its ${timeout.limitMs} ms wall-time limit (elapsed ${Math.round(timeout.elapsedMs)} ms). ` +
+						"Use short cells, asyncio tasks or asyncio.to_thread for suitable Python work, and bash() handles for shell work. " +
+						"Set timeout to a larger per-call limit (up to 180 seconds) when needed. " +
+						"Partial Python changes and external effects are not rolled back. An admitted host operation may still finish; inspect its outcome before retrying. " +
+						(timeout.forced
+							? "The unresponsive kernel was killed; live variables and tasks were lost. The next call starts a fresh kernel with best-effort saved-state restore, if available. The timed-out cell is not replayed."
+							: "The kernel remains available with earlier variables and partial changes.");
+				} else if (r.status === "error" && r.error) {
 					text += (text ? "\n" : "") + r.error.traceback.join("\n");
 				}
 				if (r.backgroundOutput) {
 					text += `${text ? "\n" : ""}[background output (unattributed)]\n${r.backgroundOutput}`;
 				}
-				if (kernelRestarted) {
+				if (kernelRestarted && !r.cellTimeout?.forced) {
 					text = text ? `${KERNEL_RESTART_NOTICE}\n\n${text}` : KERNEL_RESTART_NOTICE;
 				}
 
@@ -792,6 +821,7 @@ export function createIpythonToolDefinition(
 				const result = {
 					content,
 					details: {
+						...(r.cellTimeout ? { cellTimeout: r.cellTimeout } : {}),
 						durationMs: r.durationMs,
 						status: r.status,
 						errorEname: r.error?.ename,

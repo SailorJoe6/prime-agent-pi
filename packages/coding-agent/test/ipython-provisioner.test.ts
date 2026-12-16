@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -11,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionFromServices,
@@ -192,6 +193,131 @@ input.on("line", (line) => {
 }
 
 describe("IpythonKernelProvisioner", () => {
+	it("PAPI-27 kills an uncooperative runtime and starts the next cell without replay", {
+		tags: ["kernel-heavy"],
+	}, async () => {
+		const python = await persistentShellTestPython();
+		const entered = createDeferred<void>();
+		const release = createDeferred<void>();
+		const provisioner = new IpythonKernelProvisioner(tempDir, {
+			python,
+			env: { PYTHONPATH: resolve(import.meta.dirname, "../../../prime-agent-runtime/src") },
+			hostHandlers: {
+				test_barrier: async () => {
+					entered.resolve();
+					await release.promise;
+					return {};
+				},
+			},
+		});
+		onTestFinished(async () => {
+			release.resolve();
+			await provisioner.kill();
+		});
+		const tool = createIpythonToolDefinition(tempDir, { provisioner });
+		try {
+			await tool.execute("seed", { code: "x = 41" }, undefined, undefined, {} as ExtensionContext);
+			const oldManager = provisioner.manager!;
+			const child = (oldManager as unknown as { child: ChildProcess }).child;
+			const exited = new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));
+			const attempts = join(tempDir, "attempts");
+			const code = [
+				"from pathlib import Path",
+				"from rlm import host_request",
+				`with Path(${JSON.stringify(attempts)}).open('a') as attempt: attempt.write('1')`,
+				"print('before forced')",
+				"while True:",
+				"    try:",
+				"        await host_request('test_barrier')",
+				"    except BaseException:",
+				"        print('ignored interrupt')",
+			].join("\n");
+			const cell = tool.execute("forced", { code, timeout: 1 }, undefined, undefined, {} as ExtensionContext);
+			await entered.promise;
+			const result = await cell;
+			await exited;
+			expect(result).toHaveProperty("isError", true);
+			expect(result.details).toMatchObject({
+				status: "error",
+				kernelRestarted: true,
+				cellTimeout: { limitMs: 1000, forced: true },
+			});
+			expect(result.details.stdout).toContain("ignored interrupt");
+			expect(oldManager.isDefunct).toBe(true);
+			const next = await tool.execute(
+				"recovered",
+				{ code: "assert 'x' not in globals()\n40 + 2" },
+				undefined,
+				undefined,
+				{} as ExtensionContext,
+			);
+			expect(next.content).toEqual([{ type: "text", text: "42" }]);
+			expect(provisioner.manager).not.toBe(oldManager);
+			expect(readFileSync(attempts, "utf8")).toBe("1");
+		} finally {
+			release.resolve();
+			await provisioner.kill();
+		}
+	});
+
+	it("PAPI-27 bounds a real tool cell and preserves prior variables after cooperative interrupt", {
+		tags: ["kernel-heavy"],
+	}, async () => {
+		const python = await persistentShellTestPython();
+		const entered = createDeferred<void>();
+		const release = createDeferred<void>();
+		const provisioner = new IpythonKernelProvisioner(tempDir, {
+			python,
+			env: { PYTHONPATH: resolve(import.meta.dirname, "../../../prime-agent-runtime/src") },
+			hostHandlers: {
+				test_barrier: async () => {
+					entered.resolve();
+					await release.promise;
+					return {};
+				},
+			},
+		});
+		onTestFinished(async () => {
+			release.resolve();
+			await provisioner.kill();
+		});
+		const tool = createIpythonToolDefinition(tempDir, { provisioner });
+		const controller = new AbortController();
+		let cell: ReturnType<typeof tool.execute> | undefined;
+		try {
+			const short = await tool.execute(
+				"short",
+				{ code: "x = 41\nx + 1" },
+				undefined,
+				undefined,
+				{} as ExtensionContext,
+			);
+			expect(short.content).toEqual([{ type: "text", text: "42" }]);
+			const input = {
+				code: "from rlm import host_request\nprint('before limit')\nawait host_request('test_barrier')",
+				timeout: 1,
+			};
+			cell = tool.execute("limited", input, controller.signal, undefined, {} as ExtensionContext);
+			await entered.promise;
+			const result = await cell;
+			expect(result).toHaveProperty("isError", true);
+			expect(result.details).toMatchObject({
+				status: "error",
+				stdout: "before limit\n",
+				errorEname: "KeyboardInterrupt",
+			});
+			expect(result.content).toEqual([{ type: "text", text: expect.stringMatching(/1000 ms.*limit/s) }]);
+			expect(result.details.kernelRestarted).toBe(false);
+			const next = await tool.execute("next", { code: "x + 1" }, undefined, undefined, {} as ExtensionContext);
+			expect(next.content).toEqual([{ type: "text", text: "42" }]);
+		} finally {
+			controller.abort();
+			release.resolve();
+			await cell;
+			await provisioner.dispose({ snapshot: false });
+		}
+	});
+
 	beforeEach(() => {
 		tempDir = mkdtempSync(join(tmpdir(), "prime-agent-provisioner-"));
 	});

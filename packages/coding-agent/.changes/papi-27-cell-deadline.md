@@ -1,0 +1,1 @@
+- Added explicit per-call Python cell limits with cooperative interruption and unresponsive-kernel recovery.
