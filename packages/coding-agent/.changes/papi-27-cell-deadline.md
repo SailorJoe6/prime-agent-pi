@@ -1,1 +1,2 @@
 - Added explicit per-call Python cell limits with cooperative interruption and unresponsive-kernel recovery.
+- Fixed Python cell cards and replay hiding timeout guidance and kernel-reset state loss.
