@@ -1,9 +1,10 @@
 ---
 id: PAPI-201
 title: Verify autonomous snapshots do not run repository-configured programs
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-16T01:22:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -37,3 +38,13 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Benign disposable program markers cover named helper paths and submodules; record supported filter limitations without executing attacker payloads or silently expanding trust/product policy.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Bind released evidence: v0.10.3 at efb25e2be62507f8a13a157545d031da213abac9 contains a3e261c27232591fee999b87d0d61e1954f1a2a5. Its final snapshot contract blocks fsmonitor, index-write hooks, external diff/textconv and promisor transports, preserves dirty submodule/gitlink visibility, and documents clean/process-filter residuals. At primary main 976fe8c569a001ad87d6d524364a3345471fc927 and comparison candidate 68d4a501c8986806ddc662f95a7f7f5f8d4a0208, autonomous.ts has the identical blob 012a297a36d63108fbf0255985d591915417b325. Actual AgentSession public gate/continuation paths reach captureGitWorktreeSnapshot and spawnHidden inherits the child environment; there is no intervening safety layer. --no-ext-diff already protects the top-level external diff path. Other named protections and forced submodule visibility are absent in the exact snapshot invocation. This is a confirmed command-boundary hardening gap, not a claim that every helper runs or an exploit was reproduced.
+2. In one native isolated Episode based only on main 976fe8c, first add safe regression evidence through the existing autonomous module/process boundary. Use hermetic disposable repositories and inert markers/denied-invocation expectations; unsafe baseline invocations must be rejected before launching a configured program. Exercise the real public gate entry, index unchanged behavior and dirty submodule/gitlink retry visibility under repository ignore/diff settings. Record which named paths are guarded, already safe, unsupported/N/A or residual; publish the finite repair evidence before a production change. Do not execute attacker payloads, use live/untrusted repositories, network targets, credentials or live model providers.
+3. Repair only the confirmed private snapshot Git boundary with command-scoped controls equivalent to the released outcome: disable fsmonitor and index-refresh writes on both probes, disable external diff/textconv, force short submodule diff plus visibility, deny all transport protocols and lazy fetch only for these probes. Preserve gate command behavior, existing snapshot exclusions/hash/failure handling, cancellation/time/output limits and all public v0.9.8/Python/Orca/Claw/state/rollback behavior. Keep normal user Git commands unchanged. Document the released clean/process-filter limitation instead of inventing a sandbox or trust policy. Techniques are revisable; any real unavoidable compatibility choice returns to Root/Joe.
+4. Run each modified test directly from packages/coding-agent with the native tsx/Vitest runner; use the existing faux harness for suite work. Prove meaningful production RED -> exact restore -> GREEN without launching unsafe helpers; repeat process/order cases with distinct shuffle seeds, stopping on failure. Run full-output npm run check plus standalone npm run check:test-policy. Keep failures/limits. Add the package changelog fragment and concise scope/evidence documentation. Use only owned project dependencies/fixtures under the 2 GiB checkout/tools/deps + 128 MiB controls + 128 MiB host-free reserve; forecast the complete environment before Episode/resource/environment setup.
+5. Publish the exact task-only and Episode code evidence coherently, obtain independent openai-codex GPT-6.1 Sol/MAX review of the actual candidate, and report acceptance against the existing 3 AC. Hold Done until actual AC evidence and review are accepted. No main merge, activation, install, release, tag or cleanup. Root/Builder integrates the isolated patch into 68d or a successor and owns release qualification. Managed implementation may use the supported openai-codex/gpt-6.1-sol MEDIUM default accepted by Root; report the actual launch model/effort without changing globals or forcing a custom launcher.
+<!-- SECTION:PLAN:END -->

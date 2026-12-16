@@ -1,10 +1,10 @@
 ---
 id: PAPI-199
 title: Verify directory locks protect replacement owners and bound reads
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T01:10:00Z'
+updated_date: '2026-12-16T01:32:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -54,3 +54,9 @@ Use benign offline disposable fixtures to demonstrate and classify already safe 
 4. Run each modified test file directly from packages/coding-agent using npx tsx ../../node_modules/vitest/dist/cli.js --run test/atomic-persistence.test.ts (and any other modified existing caller suite). Prove meaningful RED by restoring/stubbing the exact production behavior, then restore the candidate and prove GREEN. Run the focused concurrency/ordering coverage with multiple shuffle seeds, stopping on the first failure; fix rather than retry to green. Run npm run check:test-policy and full npm run check from the Episode root, retaining complete output. Do not run npm test, npm run build or npm run dev. Use the Episode's owned dependencies/cache/TMP; no live providers, credentials or shared runtime state.
 5. Add a concise coding-agent changelog fragment for any user-visible repair. Publish the code candidate and exact source/fixture, RED/GREEN, shuffle and check evidence through native task notes; keep the three AC unchanged and do not mark Done until their evidence and an independent eligible same-provider review of that actual candidate are accepted. Preserve existing public integrations and platform limits. Hold merge, activation, packaging and release for their separate operator authority.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Episode constraints from accepted readiness: own physical footprint forecast 1920 MiB within 2048 MiB (192 checkout/all attributed code Git history and growth; 1024 owned Node dependencies/binaries; 384 dedicated npm cache/download expansion; 128 owned TMP/fixtures/check artifacts; 192 independent task clone/objects/history), plus separate 128 MiB controls/logs/transcripts/review and 128 MiB untouched host free reserve. Count all physical/COW/history/runtime-tool use; no borrowed/shared dependencies or deletion/reset credits. Use the Episode's own Node/npm environment, cache and TMP; npm ci --ignore-scripts avoids unrelated Python bootstrap, then use normal project hooks. No live providers, credentials, shared locks/daemons/user state or global configuration changes. First demonstrate and classify benign disposable fixtures as already safe, architecture-specific N/A or demonstrated defect, and publish finite repair scope before production changes. Preserve existing identity-aware reclaim/API/platform behavior. Keep the openai-codex provider and gpt-6.1-sol model; actual managed MEDIUM default is accepted, MAX is not a gate. Obtain independent eligible 6.1 review of the actual candidate. No main merge, activation, installation, release, tag or Episode cleanup authority.
+<!-- SECTION:NOTES:END -->
