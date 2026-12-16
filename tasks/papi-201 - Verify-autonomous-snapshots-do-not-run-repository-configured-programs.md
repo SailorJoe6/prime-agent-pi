@@ -1,10 +1,10 @@
 ---
 id: PAPI-201
 title: Verify autonomous snapshots do not run repository-configured programs
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T01:48:00Z'
+updated_date: '2026-12-16T01:49:00Z'
 labels: []
 milestone: m-3
 dependencies: []
