@@ -118,9 +118,11 @@ output. An unresponsive kernel is killed before the next tool call provisions
 a replacement. Live state is lost; saved namespace restoration is best-effort
 when configured. The timed-out cell is never replayed. Raw Python errors remain
 in result details, alongside the limit, elapsed time and forced-settlement flag.
-The interactive cell card and replay show timeout/reset status in the collapsed
-summary. Expand the card for the limit, recovery consequences and next-step
-guidance, alongside partial output and raw Python errors.
+The interactive cell card and replay place timeout/reset status before the code
+preview and optional counts/duration in the collapsed summary. Long previews are
+truncated after this status; very narrow panes can still truncate the summary.
+Expand the card for the limit, recovery consequences and next-step guidance,
+alongside partial output and raw Python errors.
 
 Interruption does not roll back Python changes or external effects. An admitted
 host operation may still finish: inspect its outcome before retrying. User

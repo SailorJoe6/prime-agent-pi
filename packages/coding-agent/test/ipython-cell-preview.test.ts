@@ -1,6 +1,8 @@
+import type { TUI } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { IPythonCellComponent } from "../src/modes/interactive/components/ipython-cell.js";
+import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.js";
 import { initTheme, preloadCodeHighlighter, theme } from "../src/modes/interactive/theme/theme.js";
 
 type CellState = ConstructorParameters<typeof IPythonCellComponent>[0];
@@ -112,6 +114,60 @@ describe("IPythonCellComponent collapsed preview styling", () => {
 		expect(raw).toContain(theme.fg("bashMode", "!git status --short"));
 	});
 	describe("PAPI-27 timeout outcomes", () => {
+		it.each(
+			[80, 100].flatMap((width) =>
+				[false, true].flatMap((executionStarted) =>
+					["cooperative", "forced", "reset"].map((outcome) => ({ width, executionStarted, outcome })),
+				),
+			),
+		)(
+			"PAPI-27 keeps $outcome visible before long previews at $width columns, live=$executionStarted",
+			({ width, executionStarted, outcome }) => {
+				useTruecolor();
+				const code = "await process_dataset_in_python(dataframe, columns=selected_columns, normalize=True)";
+				const timeout = outcome !== "reset";
+				const forced = outcome === "forced";
+				const tool = new ToolExecutionComponent(
+					"ipython",
+					"cell-27",
+					{ code },
+					{},
+					undefined,
+					{ requestRender: () => {} } as unknown as TUI,
+					"/tmp",
+				);
+				tool.setArgsComplete();
+				if (executionStarted) tool.markExecutionStarted();
+				tool.updateResult({
+					content: [{ type: "text", text: timeout ? "Python cell exceeded its wall-time limit." : "42" }],
+					isError: timeout,
+					details: {
+						status: timeout ? "error" : "ok",
+						durationMs: 1023,
+						stdout: "processed first batch",
+						stderr: "dataset warning",
+						result: timeout ? undefined : "42",
+						kernelRestarted: forced || !timeout,
+						...(timeout ? { cellTimeout: { limitMs: 1000, elapsedMs: 1023, forced } } : {}),
+						...(outcome === "cooperative"
+							? { error: { ename: "KeyboardInterrupt", evalue: "", traceback: ["KeyboardInterrupt"] } }
+							: {}),
+					},
+				});
+				const collapsed = stripAnsi(tool.render(width).join("\n"));
+				expect(collapsed).toContain(timeout ? "✗" : "✓");
+				expect(collapsed).toContain(timeout ? "timeout" : "kernel reset");
+				if (forced) expect(collapsed).toContain("state lost");
+				expect(collapsed).toContain("process_dataset");
+				tool.setExpanded(true);
+				const expanded = stripAnsi(tool.render(width).join("\n")).replace(/\s+/g, " ");
+				expect(expanded).toContain("processed first batch");
+				expect(expanded).toContain("dataset warning");
+				if (outcome === "cooperative") expect(expanded).toContain("KeyboardInterrupt");
+				if (!timeout) expect(expanded).toContain("42");
+			},
+		);
+
 		it.each([
 			{ forced: false, stdout: "partial stdout", stderr: "partial stderr" },
 			{ forced: false, stdout: "", stderr: "" },

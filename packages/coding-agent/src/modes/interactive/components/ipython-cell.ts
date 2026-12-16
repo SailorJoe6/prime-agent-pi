@@ -470,6 +470,12 @@ export class IPythonCellComponent implements Component {
 				: preview.language;
 		const parts = [`${this.marker(details)} ${theme.fg("muted", languageLabel)}`];
 		if (timingStatus) parts.push(theme.fg("dim", timingStatus));
+		if (details.cellTimeout) {
+			parts.push(theme.fg("error", details.cellTimeout.forced ? "timeout · state lost" : "timeout"));
+		}
+		if (details.kernelRestarted && !details.cellTimeout?.forced) {
+			parts.push(theme.fg("warning", "kernel reset"));
+		}
 
 		if (preview.text) {
 			// Collapsed preview stays plain and dim so the one-line summary reads as
@@ -494,13 +500,8 @@ export class IPythonCellComponent implements Component {
 		}
 
 		const errorName = !this.state.isPartial ? (details.error?.ename ?? details.errorEname) : undefined;
-		if (details.cellTimeout) {
-			parts.push(theme.fg("error", details.cellTimeout.forced ? "timeout · state lost" : "timeout"));
-		} else if (errorName) {
+		if (!details.cellTimeout && errorName) {
 			parts.push(theme.fg("error", errorName));
-		}
-		if (details.kernelRestarted && !details.cellTimeout?.forced) {
-			parts.push(theme.fg("warning", "kernel reset"));
 		}
 
 		if (this.state.shellCompletionAmbiguous) parts.push(theme.fg("dim", "completion unmatched"));
