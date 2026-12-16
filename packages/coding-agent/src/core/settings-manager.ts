@@ -1,12 +1,13 @@
 import type { ServiceTier, Transport } from "@earendil-works/pi-ai";
-import { existsSync, lstatSync, mkdirSync, readFileSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "fs";
 import { homedir } from "os";
-import { dirname, join, resolve } from "path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import lockfile from "proper-lockfile";
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.js";
 import { writeFileAtomicSync } from "../utils/atomic-file.js";
 import { MAX_PROVIDER_PAUSE_MS, type ProviderWaitPolicy } from "./provider-retry.js";
 
+const MAX_PROJECT_SETTINGS_BYTES = 4 * 1024 * 1024;
 const RECENT_MODELS_LIMIT = 20;
 export const DEFAULT_IDLE_EVICTION_MINUTES = 90;
 
@@ -350,15 +351,58 @@ export interface SettingsError {
 
 export class FileSettingsStorage implements SettingsStorage {
 	private readonly globalSettingsPath: string;
-	private projectSettingsPath: string;
+	private readonly projectSettingsPath: string;
+	private readonly projectRoot: string;
 
 	constructor(cwd: string, agentDir: string) {
 		this.globalSettingsPath = resolve(agentDir, "settings.json");
-		this.projectSettingsPath = join(cwd, CONFIG_DIR_NAME, "settings.json");
+		this.projectRoot = resolve(cwd);
+		this.projectSettingsPath = join(this.projectRoot, CONFIG_DIR_NAME, "settings.json");
 	}
 
 	getGlobalSettingsPath(): string {
 		return this.globalSettingsPath;
+	}
+
+	// Resolve missing descendants too, including dangling links, before any project I/O.
+	private resolveProjectPath(path: string, remainingLinks = 32): string {
+		try {
+			return realpathSync(path);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			const parent = dirname(path);
+			if (parent === path) throw error;
+			const physicalParent = this.resolveProjectPath(parent, remainingLinks);
+			if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+				if (remainingLinks === 0) throw new Error(`Too many symlink hops resolving project settings: ${path}`);
+				return this.resolveProjectPath(resolve(physicalParent, readlinkSync(path)), remainingLinks - 1);
+			}
+			return join(physicalParent, basename(path));
+		}
+	}
+
+	private getProjectTarget(): string {
+		const root = this.resolveProjectPath(this.projectRoot);
+		const target = this.resolveProjectPath(this.projectSettingsPath);
+		const path = relative(root, target);
+		if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+			throw new Error(`Project settings must stay inside the project: ${this.projectSettingsPath}`);
+		}
+		return target;
+	}
+
+	private checkProjectSize(scope: SettingsScope, size: number): void {
+		if (scope === "project" && size > MAX_PROJECT_SETTINGS_BYTES) {
+			throw new Error("Project settings exceed the 4 MiB limit");
+		}
+	}
+
+	private readSettings(scope: SettingsScope, path: string): string {
+		if (scope === "global") return readFileSync(path, "utf-8");
+		this.checkProjectSize(scope, statSync(path).size);
+		const content = readFileSync(path);
+		this.checkProjectSize(scope, content.length);
+		return content.toString("utf-8");
 	}
 
 	private acquireLockSyncWithRetry(path: string): () => void {
@@ -401,7 +445,7 @@ export class FileSettingsStorage implements SettingsStorage {
 	}
 
 	withLock(scope: SettingsScope, fn: (current: string | undefined) => string | undefined, durable = false): void {
-		const path = scope === "global" ? this.globalSettingsPath : this.projectSettingsPath;
+		const path = scope === "global" ? this.globalSettingsPath : this.getProjectTarget();
 		const dir = dirname(path);
 
 		let release: (() => void) | undefined;
@@ -412,9 +456,10 @@ export class FileSettingsStorage implements SettingsStorage {
 			if (fileExists) {
 				release = this.acquireLockSyncWithRetry(path);
 			}
-			const current = fileExists ? readFileSync(path, "utf-8") : undefined;
+			const current = fileExists ? this.readSettings(scope, path) : undefined;
 			let next = fn(current);
 			if (next !== undefined) {
+				this.checkProjectSize(scope, Buffer.byteLength(next, "utf-8"));
 				if (!existsSync(dir)) {
 					mkdirSync(dir, { recursive: true });
 				}
@@ -422,10 +467,11 @@ export class FileSettingsStorage implements SettingsStorage {
 					release = this.acquireLockSyncWithRetry(path);
 					// The first-write read ran unlocked; a racing first writer may have landed since.
 					if (existsSync(path)) {
-						next = fn(readFileSync(path, "utf-8"));
+						next = fn(this.readSettings(scope, path));
 					}
 				}
 				if (next !== undefined) {
+					this.checkProjectSize(scope, Buffer.byteLength(next, "utf-8"));
 					writeFileAtomicSync(path, next, { mode: 0o600, fsync: durable, fsyncDir: durable });
 				}
 			}

@@ -1,0 +1,1 @@
+- Fixed project settings to reject external links and files over 4 MiB while saving through supported internal links.

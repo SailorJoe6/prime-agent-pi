@@ -2,7 +2,7 @@
 
 ## Classification
 
-**Demonstrated defect**, assessed on 2026-12-16. This slice changes documentation only. It does not fix project storage or establish upstream parity.
+**Demonstrated defect**, assessed on 2026-12-16. The original assessment slice changed documentation only. Its results below describe the unfixed source, not the repair candidate or established upstream parity. See the repair validation section for later evidence.
 
 The public `SettingsManager.create`, `reload`, `setProjectExtensionPaths`, `flush`, and `drainErrors` paths were exercised against disposable benign files. No provider, credential, daemon, or real user settings were used.
 
@@ -155,8 +155,82 @@ try {
 }
 ```
 
-## Validation for this slice
+## Validation for the assessment slice
 
 - Manual assessment: exit 0, nine fixture outcomes above.
 - `node .npm/papi-200/npm-tool/node_modules/npm/bin/npm-cli.js run check:test-policy`: passed against the Episode base.
 - No tracked production or test code changed. Full `npm run check`, the existing regression suite and production RED/GREEN were not run in this documentation-only assessment; they remain required for a repair.
+
+## Repair candidate validation
+
+The later repair stays inside project `FileSettingsStorage`. It resolves the
+physical project root and intended target on each operation, including missing
+paths and internal dangling file links. Containment uses path components, not a
+text prefix. The target receives the lock, reads and atomic writes. Supported
+internal links remain links. Existing project reads are checked before reading
+and again against the returned byte count; serialized saves are checked before
+replacement, including the late first-write reread. The limit is inclusive at
+4,194,304 UTF-8 bytes. Public signatures and global/custom/in-memory behavior
+are unchanged.
+
+The existing `settings-manager.test.ts` now includes 17 boundary cases. They cover
+internal file/parent links and missing internal file targets; outside file/parent
+links at create, reload and save; a dangling outside target; a symlinked project
+root; exact-limit and one-byte-over reads/saves with non-ASCII UTF-8; preservation
+of unrelated fields and target bytes on refusal; a deterministic rival first
+write; and unrestricted global/custom storage. Existing ordinary missing-directory
+creation coverage also passes. No mocks, real credentials or provider calls are
+used. Temporary fixture trees are removed by the existing test teardown.
+
+Failure sensitivity was checked against real production source:
+
+- Restored the original source exactly (SHA-256
+  `00700c3db9b9f32e4a3ba2d3793b24b912280f52494b2866273f2e35696b76e5`).
+  The modified full file produced 13 failures and 98 passes. Failures exposed
+  actual link, outside-path and size behavior, not import or environment errors.
+- Restored the candidate exactly (SHA-256
+  `427d1442da7d11660557e9b87b4a580f2ec15634a6360adef551e56132def810`).
+  Both focused files passed, 116 tests total.
+- The four already-working controls also failed when project storage was
+  deliberately made to throw. The candidate was then restored byte-for-byte.
+- Strengthened the oversized-reload assertion to check retention of a prior
+  value. Both focused files passed with shuffle seeds 17 and 29, stopping after
+  each run to inspect its result. A final direct run after the style correction
+  passed all 116 tests. No failing run was retried to obtain green.
+
+From `packages/coding-agent`:
+
+```sh
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts --sequence.shuffle --sequence.seed=17
+npx tsx ../../node_modules/vitest/dist/cli.js --run test/settings-manager.test.ts test/settings-manager-bug.test.ts --sequence.shuffle --sequence.seed=29
+```
+
+From the root, using the owned npm 11.19.0 CLI:
+
+```sh
+node .npm/papi-200/npm-tool/node_modules/npm/bin/npm-cli.js run check
+node .npm/papi-200/npm-tool/node_modules/npm/bin/npm-cli.js run check:test-policy
+```
+
+Both checks passed with complete output retained locally under
+`.npm/papi-200/validation`. The first full check exited 0 but reported one
+`useTemplate` info in the test; it was corrected, then the full check passed with
+no diagnostics. Type checking, test policy, installer, 31 push-guard cases and
+browser smoke all completed. The local RED logs are not required to reproduce
+the test behavior and are not committed.
+
+The repair validation used the same owned Node 22.14.0 and a full `npm ci`
+installation from the unchanged repository lockfile. npm reported a deprecated
+`@types/diff` stub and six unapproved install-script notices; installation and
+required checks still completed. No dependency version or allowlist was changed.
+The full owned tree measured 943,784 KiB (921.7 MiB), including 394,544 KiB of
+root dependencies and 442,148 KiB under `.npm/papi-200`. The forecast remains
+1,792 MiB plus separate 128-MiB controls and 128-MiB reserve; no deletion credit
+or borrowed environment was used.
+
+Executed coverage remains macOS ARM64 only. Linux, Windows link privileges and
+Android were not exercised. Path resolution and size checks are not a claim of
+an OS sandbox or protection against hostile concurrent symlink replacement.
+Independent candidate review and actual-basis integration validation remain
+outstanding; this report does not establish whole-release upstream parity.

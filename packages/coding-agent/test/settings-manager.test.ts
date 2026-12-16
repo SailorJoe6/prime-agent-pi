@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { SettingsManager as PublicSettingsManager } from "@earendil-works/pi-coding-agent";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
-import { join } from "path";
+import { dirname, join, relative } from "path";
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
-import { InMemorySettingsStorage, SettingsManager } from "../src/core/settings-manager.js";
+import { FileSettingsStorage, InMemorySettingsStorage, SettingsManager } from "../src/core/settings-manager.js";
 
 describe("SettingsManager", () => {
 	const testDir = join(tmpdir(), `prime-settings-${randomUUID()}`);
@@ -147,6 +147,169 @@ describe("SettingsManager", () => {
 			await manager.flush();
 
 			expect(existsSync(projectPath)).toBe(true);
+		});
+	});
+
+	describe("PAPI-200 project settings boundaries", () => {
+		const limit = 4 * 1024 * 1024;
+
+		it.each(["file", "parent", "missing-file"])("writes through an internal %s link", async (kind) => {
+			const target = join(projectDir, "internal", kind === "parent" ? "settings.json" : "target.json");
+			mkdirSync(dirname(target), { recursive: true });
+			if (kind !== "missing-file") writeSettings(target, { theme: "kept", prompts: ["before"] });
+			const link = kind === "parent" ? dirname(projectPath) : projectPath;
+			rmSync(link, { recursive: true, force: true });
+			const linkTarget = relative(dirname(link), kind === "parent" ? dirname(target) : target);
+			symlinkSync(linkTarget, link, kind === "parent" ? "dir" : "file");
+
+			const manager = SettingsManager.create(projectDir, agentDir);
+			if (kind !== "missing-file") {
+				writeSettings(target, { theme: "kept", prompts: ["external"] });
+			}
+			manager.setProjectExtensionPaths(["./updated.ts"]);
+			await manager.flush();
+
+			expect(manager.drainErrors()).toEqual([]);
+			expect(lstatSync(link).isSymbolicLink()).toBe(true);
+			expect(readlinkSync(link)).toBe(linkTarget);
+			expect(readSettings(target)).toEqual(
+				kind === "missing-file"
+					? { extensions: ["./updated.ts"] }
+					: { theme: "kept", prompts: ["external"], extensions: ["./updated.ts"] },
+			);
+			expect(SettingsManager.create(projectDir, agentDir).getExtensionPaths()).toEqual(["./updated.ts"]);
+		});
+
+		it.each([
+			["file", "load"],
+			["parent", "load"],
+			["file", "reload"],
+			["parent", "reload"],
+			["file", "save"],
+			["parent", "save"],
+		])("refuses an outside %s link on %s without changing its target", async (kind, phase) => {
+			writeSettings(projectPath, { theme: "local" });
+			let manager = SettingsManager.create(projectDir, agentDir);
+			// A prefix-sharing sibling is still outside the physical project root.
+			const outsideDir = `${projectDir}-outside`;
+			mkdirSync(outsideDir, { recursive: true });
+			const target = join(outsideDir, "settings.json");
+			writeSettings(target, { theme: "outside", extensions: ["outside.ts"] });
+			const before = readFileSync(target);
+			const link = kind === "parent" ? dirname(projectPath) : projectPath;
+			rmSync(link, { recursive: true, force: true });
+			const linkTarget = relative(dirname(link), kind === "parent" ? outsideDir : target);
+			symlinkSync(linkTarget, link, kind === "parent" ? "dir" : "file");
+
+			if (phase === "load") manager = SettingsManager.create(projectDir, agentDir);
+			if (phase === "reload") await manager.reload();
+			expect(manager.getTheme()).toBe(phase === "load" ? undefined : "local");
+			manager.setProjectExtensionPaths(["./refused.ts"]);
+			await manager.flush();
+
+			const errors = manager.drainErrors();
+			expect(errors.length).toBeGreaterThan(0);
+			expect(errors.every((entry) => entry.scope === "project")).toBe(true);
+			expect(readFileSync(target)).toEqual(before);
+			expect(lstatSync(link).isSymbolicLink()).toBe(true);
+			expect(readlinkSync(link)).toBe(linkTarget);
+		});
+
+		it("refuses a dangling outside link without creating its target", async () => {
+			const outside = join(`${projectDir}-missing`, "settings.json");
+			symlinkSync(outside, projectPath, "file");
+			const manager = SettingsManager.create(projectDir, agentDir);
+			manager.setProjectExtensionPaths(["./refused.ts"]);
+			await manager.flush();
+			expect(manager.drainErrors().length).toBeGreaterThan(0);
+			expect(existsSync(dirname(outside))).toBe(false);
+			expect(lstatSync(projectPath).isSymbolicLink()).toBe(true);
+		});
+
+		it("uses the physical project root when cwd itself is a link", async () => {
+			const alias = join(testDir, "project-alias");
+			symlinkSync(projectDir, alias, "dir");
+			const manager = SettingsManager.create(alias, agentDir);
+			manager.setProjectExtensionPaths(["./inside.ts"]);
+			await manager.flush();
+			expect(manager.drainErrors()).toEqual([]);
+			expect(readSettings(projectPath)).toEqual({ extensions: ["./inside.ts"] });
+		});
+
+		it.each([limit, limit + 1])("bounds project reads at %i UTF-8 bytes and retains reload values", async (size) => {
+			writeSettings(projectPath, { theme: "previous" });
+			const manager = SettingsManager.create(projectDir, agentDir);
+			const json = JSON.stringify({ theme: "é" });
+			const content = json + " ".repeat(size - Buffer.byteLength(json));
+			writeFileSync(projectPath, content);
+			const loaded = SettingsManager.create(projectDir, agentDir);
+			await manager.reload();
+			if (size === limit) {
+				expect(loaded.getTheme()).toBe("é");
+				expect(manager.getTheme()).toBe("é");
+				expect(loaded.drainErrors()).toEqual([]);
+				expect(manager.drainErrors()).toEqual([]);
+			} else {
+				expect(loaded.getProjectSettings()).toEqual({});
+				expect(manager.getProjectSettings()).toEqual({ theme: "previous" });
+				expect(loaded.drainErrors("project")).toHaveLength(1);
+				expect(manager.drainErrors("project")).toHaveLength(1);
+				loaded.setProjectExtensionPaths(["./refused.ts"]);
+				await loaded.flush();
+				expect(loaded.drainErrors("project")).toHaveLength(1);
+			}
+			expect(readFileSync(projectPath, "utf-8")).toBe(content);
+		});
+
+		it.each([limit, limit + 1])("bounds serialized project saves at %i UTF-8 bytes", async (size) => {
+			const target = join(projectDir, "target.json");
+			writeSettings(target, { theme: "kept" });
+			const before = readFileSync(target);
+			symlinkSync(target, projectPath, "file");
+			const manager = SettingsManager.create(projectDir, agentDir);
+			const overhead = Buffer.byteLength(JSON.stringify({ theme: "kept", extensions: [""] }, null, 2));
+			const value = `é${"x".repeat(size - overhead - Buffer.byteLength("é"))}`;
+			manager.setProjectExtensionPaths([value]);
+			await manager.flush();
+			if (size === limit) {
+				expect(manager.drainErrors()).toEqual([]);
+				expect(readFileSync(target)).toHaveLength(limit);
+				expect(readSettings(target)).toEqual({ theme: "kept", extensions: [value] });
+			} else {
+				expect(manager.drainErrors("project")).toHaveLength(1);
+				expect(readFileSync(target)).toEqual(before);
+			}
+			expect(lstatSync(projectPath).isSymbolicLink()).toBe(true);
+		});
+
+		it("checks a rival first write under the project lock before replacing it", () => {
+			const storage = new FileSettingsStorage(projectDir, agentDir);
+			const oversized = " ".repeat(limit + 1);
+			expect(() =>
+				storage.withLock("project", () => {
+					writeFileSync(projectPath, oversized);
+					return "{}";
+				}),
+			).toThrow();
+			expect(readFileSync(projectPath, "utf-8")).toBe(oversized);
+		});
+
+		it("does not impose the project limit on global or custom storage", async () => {
+			const value = "x".repeat(limit + 1);
+			writeSettings(globalPath, { theme: value });
+			const manager = SettingsManager.create(projectDir, agentDir);
+			expect(manager.getTheme()).toBe(value);
+			manager.setExtensionPaths([value]);
+			await manager.flush();
+			expect(manager.drainErrors()).toEqual([]);
+			expect(readSettings(globalPath)).toEqual({ theme: value, extensions: [value] });
+
+			const storage = new InMemorySettingsStorage();
+			const custom = SettingsManager.fromStorage(storage);
+			custom.setProjectExtensionPaths([value]);
+			await custom.flush();
+			expect(custom.drainErrors()).toEqual([]);
+			expect(SettingsManager.fromStorage(storage).getExtensionPaths()).toEqual([value]);
 		});
 	});
 
