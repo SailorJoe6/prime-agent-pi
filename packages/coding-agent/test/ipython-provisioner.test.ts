@@ -260,63 +260,85 @@ describe("IpythonKernelProvisioner", () => {
 		}
 	});
 
-	it("PAPI-27 bounds a real tool cell and preserves prior variables after cooperative interrupt", {
-		tags: ["kernel-heavy"],
-	}, async () => {
-		const python = await persistentShellTestPython();
-		const entered = createDeferred<void>();
-		const release = createDeferred<void>();
-		const provisioner = new IpythonKernelProvisioner(tempDir, {
-			python,
-			env: { PYTHONPATH: resolve(import.meta.dirname, "../../../prime-agent-runtime/src") },
-			hostHandlers: {
-				test_barrier: async () => {
-					entered.resolve();
-					await release.promise;
-					return {};
+	it.each([1000, 180000, 240001])(
+		"PAPI-27 bounds a real tool cell at %i ms with truthful per-call advice and preserved variables",
+		{
+			tags: ["kernel-heavy"],
+		},
+		async (limitMs) => {
+			const python = await persistentShellTestPython();
+			const entered = createDeferred<void>();
+			const release = createDeferred<void>();
+			const provisioner = new IpythonKernelProvisioner(tempDir, {
+				python,
+				env: { PYTHONPATH: resolve(import.meta.dirname, "../../../prime-agent-runtime/src") },
+				hostHandlers: {
+					test_barrier: async () => {
+						entered.resolve();
+						await release.promise;
+						return {};
+					},
 				},
-			},
-		});
-		onTestFinished(async () => {
-			release.resolve();
-			await provisioner.kill();
-		});
-		const tool = createIpythonToolDefinition(tempDir, { provisioner });
-		const controller = new AbortController();
-		let cell: ReturnType<typeof tool.execute> | undefined;
-		try {
-			const short = await tool.execute(
-				"short",
-				{ code: "x = 41\nx + 1" },
-				undefined,
-				undefined,
-				{} as ExtensionContext,
-			);
-			expect(short.content).toEqual([{ type: "text", text: "42" }]);
-			const input = {
-				code: "from rlm import host_request\nprint('before limit')\nawait host_request('test_barrier')",
-				timeout: 1,
-			};
-			cell = tool.execute("limited", input, controller.signal, undefined, {} as ExtensionContext);
-			await entered.promise;
-			const result = await cell;
-			expect(result).toHaveProperty("isError", true);
-			expect(result.details).toMatchObject({
-				status: "error",
-				stdout: "before limit\n",
-				errorEname: "KeyboardInterrupt",
 			});
-			expect(result.content).toEqual([{ type: "text", text: expect.stringMatching(/1000 ms.*limit/s) }]);
-			expect(result.details.kernelRestarted).toBe(false);
-			const next = await tool.execute("next", { code: "x + 1" }, undefined, undefined, {} as ExtensionContext);
-			expect(next.content).toEqual([{ type: "text", text: "42" }]);
-		} finally {
-			controller.abort();
-			release.resolve();
-			await cell;
-			await provisioner.dispose({ snapshot: false });
-		}
-	});
+			onTestFinished(async () => {
+				release.resolve();
+				await provisioner.kill();
+			});
+			const tool = createIpythonToolDefinition(tempDir, { provisioner, cellTimeoutMs: limitMs });
+			const controller = new AbortController();
+			let cell: ReturnType<typeof tool.execute> | undefined;
+			try {
+				const short = await tool.execute(
+					"short",
+					{ code: "x = 41\nx + 1" },
+					undefined,
+					undefined,
+					{} as ExtensionContext,
+				);
+				expect(short.content).toEqual([{ type: "text", text: "42" }]);
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+				const input = {
+					code: "from rlm import host_request\nprint('before limit')\nawait host_request('test_barrier')",
+					...(limitMs === 1000 ? { timeout: 1 } : {}),
+				};
+				cell = tool.execute("limited", input, controller.signal, undefined, {} as ExtensionContext);
+				await Promise.race([
+					entered.promise,
+					cell.then(() => {
+						throw new Error("Cell settled before the host barrier");
+					}),
+				]);
+				await vi.advanceTimersByTimeAsync(limitMs);
+				const result = await cell;
+				vi.useRealTimers();
+				expect(result).toHaveProperty("isError", true);
+				expect(result.details).toMatchObject({
+					status: "error",
+					stdout: "before limit\n",
+					errorEname: "KeyboardInterrupt",
+				});
+				expect(result.content).toEqual([
+					{ type: "text", text: expect.stringMatching(new RegExp(`${limitMs} ms.*limit`, "s")) },
+				]);
+				const text = result.content
+					.filter((part) => part.type === "text")
+					.map((part) => part.text)
+					.join("\n");
+				expect(/larger per-call limit/i.test(text)).toBe(limitMs < 180000);
+				expect(text).toMatch(/short cells.*asyncio.*to_thread.*bash\(\)/s);
+				expect(text).toMatch(/not rolled back.*host operation may still finish.*before retrying/s);
+				expect(result.details.kernelRestarted).toBe(false);
+				const next = await tool.execute("next", { code: "x + 1" }, undefined, undefined, {} as ExtensionContext);
+				expect(next.content).toEqual([{ type: "text", text: "42" }]);
+			} finally {
+				vi.useRealTimers();
+				controller.abort();
+				release.resolve();
+				await cell;
+				await provisioner.dispose({ snapshot: false });
+			}
+		},
+	);
 
 	beforeEach(() => {
 		tempDir = mkdtempSync(join(tmpdir(), "prime-agent-provisioner-"));

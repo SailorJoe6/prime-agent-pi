@@ -109,8 +109,13 @@ Each `bash()` call is its own process, while Python state, `os.chdir(...)`, and 
 The built-in `ipython` tool accepts an optional `timeout` in seconds. Explicit
 numeric inputs are truncated and clamped to 1–180 seconds. The clock starts at
 cell dispatch, excluding kernel startup and queue wait, and counts Python,
-host-request and shell awaits. Code-only calls retain their current behavior;
-session-default settings are not wired yet.
+host-request and shell awaits. AgentSession-built tools use the existing
+`pythonCellTimeoutMs` setting (default `60000` milliseconds) for code-only calls.
+`0` disables deadlines, including explicit per-call overrides. Positive settings
+are truncated and clamped to 1–2147483647 milliseconds, without the per-call
+180-second ceiling; invalid, negative or non-finite settings use the default.
+Settings follow the existing new-session and `/reload` lifecycle, not a new
+hot-reload mechanism.
 
 On expiry, the tool sends a targeted interrupt and allows one second for the
 cell to finish. Cooperative interruption keeps earlier variables and partial

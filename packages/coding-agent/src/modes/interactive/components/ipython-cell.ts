@@ -670,7 +670,8 @@ export class IPythonCellComponent implements Component {
 						? "The unresponsive kernel was killed; live variables and tasks were lost. The next call starts a fresh kernel with best-effort saved-state restore, if available. The timed-out cell is not replayed."
 						: "The kernel remains available with earlier variables and partial changes.",
 					"Partial Python changes and external effects are not rolled back. An admitted host operation may still finish; inspect its outcome before retrying.",
-					"Use short cells, asyncio tasks or asyncio.to_thread for suitable Python work, and bash() handles for shell work. Set a larger per-call timeout (up to 180 seconds) when needed.",
+					"Use short cells, asyncio tasks or asyncio.to_thread for suitable Python work, and bash() handles for shell work." +
+						(timeout.limitMs < 180000 ? " Set a larger per-call timeout (up to 180 seconds) when needed." : ""),
 				].join("\n"),
 				"err",
 				outputPrefix,

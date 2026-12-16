@@ -197,69 +197,74 @@ describe("IPythonCellComponent collapsed preview styling", () => {
 			},
 		);
 
-		it.each([
-			{ forced: false, stdout: "partial stdout", stderr: "partial stderr" },
-			{ forced: false, stdout: "", stderr: "" },
-			{ forced: true, stdout: "partial stdout", stderr: "partial stderr" },
-			{ forced: true, stdout: "", stderr: "" },
-		])("renders actionable structured timeout cards: $forced / '$stdout'", ({ forced, stdout, stderr }) => {
-			useTruecolor();
-			const details = {
-				status: "error",
-				stdout,
-				stderr,
-				cellTimeout: { limitMs: 1000, elapsedMs: 1023, forced },
-				kernelRestarted: forced,
-				...(forced
-					? {}
-					: {
-							error: {
-								ename: "KeyboardInterrupt",
-								evalue: "",
-								traceback: ["Traceback (most recent call last):", "KeyboardInterrupt"],
-							},
-						}),
-			};
-			const state: CellState = {
-				code: "await work()",
-				content: [{ type: "text", text: `${stdout}\n${stderr}\nPython cell exceeded its wall-time limit.` }],
-				details,
-				isError: true,
-				argsComplete: true,
-			};
-			// Replay has no live execution-start signal; both paths must show the same outcome.
-			for (const executionStarted of [false, true]) {
-				const cell = new IPythonCellComponent({ ...state, executionStarted });
-				const collapsed = stripAnsi(cell.render(100).join("\n"));
-				expect(collapsed).toMatch(/timeout/i);
-				if (forced) expect(collapsed).toMatch(/state lost/i);
-				cell.update({ ...state, executionStarted, expanded: true });
-				const expanded = stripAnsi(cell.render(100).join("\n")).replace(/\s+/g, " ");
-				expect(expanded).toMatch(/1000 ms.*limit/i);
-				expect(expanded).toContain("1023 ms");
-				expect(expanded).toContain("asyncio");
-				expect(expanded).toContain("bash()");
-				expect(expanded).toMatch(/larger.*timeout/i);
-				expect(expanded).toMatch(/not rolled back/i);
-				expect(expanded).toMatch(/host operation may still finish/i);
-				expect(expanded).toMatch(/before retrying/i);
-				expect(expanded).not.toContain("no output");
-				if (forced) {
-					expect(expanded).toMatch(/kernel was killed/i);
-					expect(expanded).toMatch(/live variables and tasks were lost/i);
-					expect(expanded).toMatch(/best-effort saved-state restore/i);
-					expect(expanded).toMatch(/not replayed/i);
-				} else {
-					expect(expanded).toMatch(/kernel remains available/i);
-					expect(expanded).toMatch(/earlier variables and partial changes/i);
-					expect(expanded).toContain("Traceback (most recent call last):");
-					expect(expanded).toContain("KeyboardInterrupt");
-					expect(expanded).not.toMatch(/state lost|kernel was killed/i);
+		it.each(
+			[1000, 180000, 240001].flatMap((limitMs) => [
+				{ limitMs, forced: false, stdout: "partial stdout", stderr: "partial stderr" },
+				{ limitMs, forced: false, stdout: "", stderr: "" },
+				{ limitMs, forced: true, stdout: "partial stdout", stderr: "partial stderr" },
+				{ limitMs, forced: true, stdout: "", stderr: "" },
+			]),
+		)(
+			"PAPI-27 renders actionable timeout cards at $limitMs ms: $forced / '$stdout'",
+			({ limitMs, forced, stdout, stderr }) => {
+				useTruecolor();
+				const details = {
+					status: "error",
+					stdout,
+					stderr,
+					cellTimeout: { limitMs, elapsedMs: limitMs + 23, forced },
+					kernelRestarted: forced,
+					...(forced
+						? {}
+						: {
+								error: {
+									ename: "KeyboardInterrupt",
+									evalue: "",
+									traceback: ["Traceback (most recent call last):", "KeyboardInterrupt"],
+								},
+							}),
+				};
+				const state: CellState = {
+					code: "await work()",
+					content: [{ type: "text", text: `${stdout}\n${stderr}\nPython cell exceeded its wall-time limit.` }],
+					details,
+					isError: true,
+					argsComplete: true,
+				};
+				// Replay has no live execution-start signal; both paths must show the same outcome.
+				for (const executionStarted of [false, true]) {
+					const cell = new IPythonCellComponent({ ...state, executionStarted });
+					const collapsed = stripAnsi(cell.render(100).join("\n"));
+					expect(collapsed).toMatch(/timeout/i);
+					if (forced) expect(collapsed).toMatch(/state lost/i);
+					cell.update({ ...state, executionStarted, expanded: true });
+					const expanded = stripAnsi(cell.render(100).join("\n")).replace(/\s+/g, " ");
+					expect(expanded).toMatch(new RegExp(`${limitMs} ms.*limit`, "i"));
+					expect(expanded).toContain(`${limitMs + 23} ms`);
+					expect(expanded).toContain("asyncio");
+					expect(expanded).toContain("bash()");
+					expect(/larger per-call timeout/i.test(expanded)).toBe(limitMs < 180000);
+					expect(expanded).toMatch(/not rolled back/i);
+					expect(expanded).toMatch(/host operation may still finish/i);
+					expect(expanded).toMatch(/before retrying/i);
+					expect(expanded).not.toContain("no output");
+					if (forced) {
+						expect(expanded).toMatch(/kernel was killed/i);
+						expect(expanded).toMatch(/live variables and tasks were lost/i);
+						expect(expanded).toMatch(/best-effort saved-state restore/i);
+						expect(expanded).toMatch(/not replayed/i);
+					} else {
+						expect(expanded).toMatch(/kernel remains available/i);
+						expect(expanded).toMatch(/earlier variables and partial changes/i);
+						expect(expanded).toContain("Traceback (most recent call last):");
+						expect(expanded).toContain("KeyboardInterrupt");
+						expect(expanded).not.toMatch(/state lost|kernel was killed/i);
+					}
+					if (stdout) expect(expanded).toContain(stdout);
+					if (stderr) expect(expanded).toContain(stderr);
 				}
-				if (stdout) expect(expanded).toContain(stdout);
-				if (stderr) expect(expanded).toContain(stderr);
-			}
-		});
+			},
+		);
 
 		it("discloses an existing kernel restart without suppressing normal result or message details", () => {
 			useTruecolor();

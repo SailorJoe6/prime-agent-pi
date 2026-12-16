@@ -798,7 +798,9 @@ export function createIpythonToolDefinition(
 						(text ? "\n" : "") +
 						`Python cell exceeded its ${timeout.limitMs} ms wall-time limit (elapsed ${Math.round(timeout.elapsedMs)} ms). ` +
 						"Use short cells, asyncio tasks or asyncio.to_thread for suitable Python work, and bash() handles for shell work. " +
-						"Set timeout to a larger per-call limit (up to 180 seconds) when needed. " +
+						(timeout.limitMs < 180000
+							? "Set timeout to a larger per-call limit (up to 180 seconds) when needed. "
+							: "") +
 						"Partial Python changes and external effects are not rolled back. An admitted host operation may still finish; inspect its outcome before retrying. " +
 						(timeout.forced
 							? "The unresponsive kernel was killed; live variables and tasks were lost. The next call starts a fresh kernel with best-effort saved-state restore, if available. The timed-out cell is not replayed."

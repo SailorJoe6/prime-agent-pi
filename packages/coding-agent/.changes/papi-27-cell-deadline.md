@@ -1,2 +1,4 @@
 - Added explicit per-call Python cell limits with cooperative interruption and unresponsive-kernel recovery.
 - Fixed Python cell cards and replay hiding timeout guidance and kernel-reset state loss, including collapsed status after long code previews.
+- Added session-default Python cell deadlines through the existing timeout setting, including zero-disable and per-call overrides.
+- Fixed Python timeout guidance recommending a larger per-call limit when the current limit already meets or exceeds its cap.

@@ -398,7 +398,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		agent,
 		sessionManager,
 		settingsManager,
-		pythonCellAdvisoryMs: options.daemonPythonCellAdvisory ? settingsManager.getPythonCellTimeoutMs() : undefined,
 		validateBuiltInModel: validateModel ? (candidate) => validateModel(settingsManager, candidate) : undefined,
 		serviceTierPreference,
 		cwd,
