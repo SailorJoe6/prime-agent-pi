@@ -233,7 +233,9 @@ describe("SettingsManager", () => {
 			expect(readFileSync(unrelated)).toEqual(unrelatedBefore);
 			await manager.reload();
 			expect(manager.getProjectSettings()).toEqual(
-				sameRoot ? { theme: "native", prompts: ["kept"], extensions: ["./updated.ts"] } : {},
+				sameRoot
+					? { theme: "native", prompts: ["kept"], extensions: ["./updated.ts"] }
+					: { extensions: ["./updated.ts"] },
 			);
 			expect(manager.drainErrors().map((entry) => entry.scope)).toEqual(sameRoot ? [] : ["project"]);
 		});
@@ -308,6 +310,13 @@ describe("SettingsManager", () => {
 			const errors = manager.drainErrors();
 			expect(errors.length).toBeGreaterThan(0);
 			expect(errors.every((entry) => entry.scope === "project")).toBe(true);
+			const retained = manager.getProjectSettings();
+			expect(retained).toEqual(
+				phase === "load" ? { extensions: ["./refused.ts"] } : { theme: "local", extensions: ["./refused.ts"] },
+			);
+			await manager.reload();
+			expect(manager.getProjectSettings()).toEqual(retained);
+			expect(manager.drainErrors().map((entry) => entry.scope)).toEqual(["project"]);
 			expect(readFileSync(target)).toEqual(before);
 			expect(lstatSync(link).isSymbolicLink()).toBe(true);
 			expect(readlinkSync(link)).toBe(linkTarget);

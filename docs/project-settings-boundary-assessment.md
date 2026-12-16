@@ -390,3 +390,59 @@ output retained. Check inspected 939 files, formatted the new test import, and
 completed type checking, installer, 31 push-guard cases and browser smoke with
 no diagnostics. The final post-format focused run passed all 120 tests;
 `git diff --check` passed. These runs do not establish independent acceptance.
+
+
+## Refusal-state test correction
+
+The owner accepted one **test/evidence-only** correction after review of
+`e47fb36df06a13f16c5ba7281b3964ee7cba48c0`. The first clean review conclusion
+was superseded for a test defect, not a production defect. In the two
+case-equivalence cases, the distinct-directory (`sameRoot=false`) branch
+incorrectly expected empty project settings after a setter, flush and refused
+reload. `saveProjectSettings` stores the extensions in memory before returning
+on a load error; a failed reload retains that state. The correct expectation is
+`{ extensions: ["./updated.ts"] }`, not `{}`. No production behavior was changed
+or in-memory state cleared to satisfy the old assertion.
+
+The six existing outside-file/parent-link cases now also check the retained
+pre-/post-reload state, project errors, unchanged outside bytes and retained
+link spelling. Their load cases exercise the relevant outside-state behavior
+on this actual Mac without requiring a case-sensitive filesystem. Reload/save
+cases additionally retain the previously loaded local theme. The positive
+case-equivalence expectation and earlier link-before-`..` tests are unchanged.
+No new test file, platform resource, source skip or conditional return was added.
+
+A targeted check temporarily applied the old empty-state expectation to the two
+actual outside-load fixtures after reload. Both failed with the concrete retained
+`extensions` value; four other selected outside cases passed and 109 cases were
+CLI-deselected. The corrected test bytes were restored exactly, and both focused
+files passed 120 tests. This demonstrates the false assertion on real outside
+fixtures, **not** a production RED or execution of the case-sensitive branch.
+Valid earlier production RED/restoration/GREEN evidence remains above; no
+production mutations were repeated. Production SHA-256 remains
+`044415f6e7d69cda265653de8d9056af9b47903df89a7da999cbde760b4ba9c6`.
+
+Validation with the same owned Node 22.14.0/npm 11.19.0 environment:
+
+- Direct modified file: 115 passed.
+- Both focused files: 120 passed.
+- Serial shuffle seeds 17 and 29: 120 passed each, inspected in order.
+- Full repository `check` and standalone `check:test-policy`: passed with complete
+  output retained. Check formatted only the new ternary layout, inspected 939
+  files with no diagnostics, and completed type checking, installer, 31 push-guard
+  cases and browser smoke. A final post-format direct run passed all 115 tests.
+- `git diff --check`: passed. No full test-suite run is claimed.
+
+Use the direct/focused/serial commands in the previous section. The targeted
+assertion check used the same direct command with `-t "refuses an outside"`.
+Complete local logs use `test-state-` under `.npm/papi-200/validation`.
+Before allocation the owned tree measured 944,352 KiB and host free space
+53,145 MiB. The retained forecast is 1,792 MiB task plus separate 128-MiB
+controls and 128-MiB reserve; no reinstall, borrowing or deletion credit.
+
+Coverage remains actual macOS ARM64, case-insensitive filesystem. Real outside
+fixtures ran, but the `sameRoot=false` case-equivalence branch itself did not;
+no Linux, Windows, Android, case-sensitive-filesystem, full-suite, sandbox or
+hostile-race coverage is claimed. Production remains on the original `976fe8c`
+basis. Independent candidate acceptance and actual-current-main integration
+validation remain outstanding; lifecycle stays In Progress.
