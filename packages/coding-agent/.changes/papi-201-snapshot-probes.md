@@ -1,0 +1,1 @@
+- Fixed autonomous workspace probes to suppress configured Git helpers and transport fetching while detecting ignored submodule changes.
