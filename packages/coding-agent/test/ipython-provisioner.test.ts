@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import {
 	chmodSync,
 	existsSync,
@@ -9,6 +10,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
@@ -96,7 +98,7 @@ function createBusyKernelContext(
 function writeFakeReplRuntime(
 	markerPath: string,
 	options: {
-		gatedExecute?: { startedPath: string; gatePath: string };
+		gatedExecute?: boolean;
 		factoryReply?: "legacy" | "failed" | "malformed";
 		factoryAction?: boolean;
 	} = {},
@@ -109,12 +111,9 @@ function writeFakeReplRuntime(
 		...(options.factoryAction ? ["factory_action"] : []),
 	];
 	const executeBranch = options.gatedExecute
-		? `fs.writeFileSync(${JSON.stringify(options.gatedExecute.startedPath)}, "1");
-		const gate = setInterval(() => {
-			if (!fs.existsSync(${JSON.stringify(options.gatedExecute.gatePath)})) return;
-			clearInterval(gate);
-			${refuse}
-		}, 10);`
+		? `waitingCellId = request.id;
+		waitingCellFails = true;
+		emit({ event: "host_request", id: "fixture-barrier", data: { type: "test_barrier" } });`
 		: options.factoryReply || options.factoryAction
 			? `emit({ event: "done", id: request.id, status: "ok" });`
 			: refuse;
@@ -339,6 +338,189 @@ describe("IpythonKernelProvisioner", () => {
 			}
 		},
 	);
+
+	it("PAPI-27 preserves a durable wait and its saved identity across deadline recovery", {
+		tags: ["kernel-heavy"],
+	}, async () => {
+		const python = await persistentShellTestPython();
+		const connected = createDeferred<Socket>();
+		const server = createServer((socket) => connected.resolve(socket));
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		const address = server.address();
+		if (!address || typeof address === "string") throw new Error("Missing worker gate address");
+		const selectPython = vi.spyOn(kernelBootstrap, "ensureKernelPython").mockResolvedValue(python);
+		vi.stubEnv("PYTHONPATH", resolve(import.meta.dirname, "../../../prime-agent-runtime/src"));
+		const sessions = join(tempDir, "deadline-catalog");
+		const manager = SessionManager.create(tempDir, sessions);
+		manager.flushNow();
+		let created: Awaited<ReturnType<typeof createAgentSession>> | undefined;
+		let gate: Socket | undefined;
+		let shellId = "";
+		try {
+			created = await createAgentSession({
+				cwd: tempDir,
+				agentDir: tempDir,
+				model: getCodingAgentFixtureModel("anthropic", "claude-sonnet-4-5")!,
+				sessionManager: manager,
+				tools: ["ipython"],
+				prewarmIpythonKernel: false,
+			});
+			const tool = created.session.agent.state.tools.find((candidate) => candidate.name === "ipython");
+			if (!tool) throw new Error("Missing ipython");
+			const worker = `import socket; s = socket.create_connection(('127.0.0.1', ${address.port})); s.recv(1); s.close(); print('survived'); exit(19)`;
+			const seed = await tool.execute("durable-start", {
+				code: `import shlex, sys
+x = 41
+h = bash(shlex.join([sys.executable, '-c', ${JSON.stringify(worker)}]), persistent=True)
+print(h.shell_id)`,
+			});
+			expect(seed).not.toHaveProperty("isError", true);
+			shellId = seed.content
+				.filter((part) => part.type === "text")
+				.map((part) => part.text)
+				.join("")
+				.trim();
+			expect(shellId).toMatch(/^[0-9a-f]{32}$/);
+			gate = await connected.promise;
+			const record = join(manager.getSessionArtifactDir()!, "persistent-shells", manager.getSessionId(), shellId);
+			const request = readFileSync(join(record, "request.json"));
+			expect(JSON.parse(request.toString()).creatingCatalog).toBe(realpathSync(sessions));
+			const waited = await tool.execute("durable-wait", { code: "await h", timeout: 1 });
+			expect(waited).toMatchObject({
+				isError: true,
+				details: { kernelRestarted: false, cellTimeout: { forced: false } },
+			});
+			const alive = await tool.execute("durable-after-interrupt", {
+				code: `from rlm import recover_shell
+assert x == 41
+assert recover_shell(${JSON.stringify(shellId)}).poll() is None
+x + 1`,
+			});
+			expect(alive.content).toEqual([{ type: "text", text: "42" }]);
+			const attempts = join(tempDir, "durable-timeout-attempts");
+			const forced = await tool.execute("durable-force", {
+				code: [
+					"import asyncio",
+					"from pathlib import Path",
+					`with Path(${JSON.stringify(attempts)}).open('a') as attempt: attempt.write('1')`,
+					"while True:",
+					"    try:",
+					"        await asyncio.Event().wait()",
+					"    except BaseException:",
+					"        pass",
+				].join("\n"),
+				timeout: 1,
+			});
+			expect(forced).toMatchObject({
+				isError: true,
+				details: { kernelRestarted: true, cellTimeout: { forced: true } },
+			});
+			const rebound = await tool.execute("durable-rebind", {
+				code: `from rlm import recover_shell
+recovered = recover_shell(${JSON.stringify(shellId)})
+assert recovered.shell_id == ${JSON.stringify(shellId)}
+assert recovered.poll() is None
+assert 'x' not in globals()
+print('rebound')`,
+			});
+			expect(rebound.content).toEqual([{ type: "text", text: "rebound\n" }]);
+			expect(readFileSync(join(record, "request.json"))).toEqual(request);
+			gate.end("x");
+			const completed = await tool.execute("durable-complete", {
+				code: "r = await recovered\nassert r.exit_code == 19\nassert r.output == 'survived\\n'\nprint(recovered.shell_id)",
+			});
+			expect(completed.content).toEqual([{ type: "text", text: `${shellId}\n` }]);
+			expect(readFileSync(attempts, "utf8")).toBe("1");
+		} finally {
+			if (gate && !gate.writableEnded) gate.end("x");
+			try {
+				const tool = created?.session.agent.state.tools.find((candidate) => candidate.name === "ipython");
+				if (tool && shellId)
+					await tool.execute("durable-cleanup", {
+						code: `from rlm import recover_shell
+await recover_shell(${JSON.stringify(shellId)})`,
+					});
+			} finally {
+				gate?.destroy();
+				selectPython.mockRestore();
+				vi.unstubAllEnvs();
+				await Promise.all([
+					created?.session.disposeAsync({ kernelSnapshot: false }),
+					new Promise<void>((resolveClose) => server.close(() => resolveClose())),
+				]);
+			}
+		}
+	});
+
+	it("PAPI-27 preserves first-owned Bash kill and reap on a user-cell deadline", {
+		tags: ["kernel-heavy"],
+	}, async () => {
+		const python = await persistentShellTestPython();
+		const connected = createDeferred<Socket>();
+		const pidReceived = createDeferred<number>();
+		const server = createServer((socket) => {
+			connected.resolve(socket);
+			let received = "";
+			socket.on("data", (data) => {
+				received += data.toString();
+				if (received.includes("\n")) pidReceived.resolve(Number(received.trim()));
+			});
+		});
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		const address = server.address();
+		if (!address || typeof address === "string") throw new Error("Missing worker gate address");
+		const provisioner = new IpythonKernelProvisioner(tempDir, {
+			python,
+			env: { PYTHONPATH: resolve(import.meta.dirname, "../../../prime-agent-runtime/src") },
+		});
+		const tool = createIpythonToolDefinition(tempDir, { provisioner });
+		let gate: Socket | undefined;
+		let cell: ReturnType<typeof tool.execute> | undefined;
+		try {
+			const worker = `import os, socket; s = socket.create_connection(('127.0.0.1', ${address.port})); s.sendall((str(os.getpid()) + "\\n").encode()); s.recv(1); s.close(); print('unexpected completion')`;
+			cell = tool.execute(
+				"owned-wait",
+				{
+					code: `import shlex, sys
+await bash(shlex.join([sys.executable, '-c', ${JSON.stringify(worker)}]))`,
+					timeout: 1,
+				},
+				undefined,
+				undefined,
+				{} as ExtensionContext,
+			);
+			gate = await connected.promise;
+			const pid = await pidReceived.promise;
+			expect(Number.isInteger(pid) && pid > 0).toBe(true);
+			const result = await cell;
+			expect(result).toMatchObject({
+				isError: true,
+				details: { kernelRestarted: false, cellTimeout: { forced: false } },
+			});
+			expect(() => process.kill(pid, 0)).toThrowError(expect.objectContaining({ code: "ESRCH" }));
+			const next = await tool.execute(
+				"owned-next",
+				{ code: "40 + 2" },
+				undefined,
+				undefined,
+				{} as ExtensionContext,
+			);
+			expect(next.content).toEqual([{ type: "text", text: "42" }]);
+		} finally {
+			if (gate && !gate.writableEnded) gate.end("x");
+			try {
+				await cell;
+			} finally {
+				gate?.destroy();
+				await Promise.all([
+					provisioner.dispose({ snapshot: false }),
+					new Promise<void>((resolveClose) => server.close(() => resolveClose())),
+				]);
+			}
+		}
+	});
 
 	beforeEach(() => {
 		tempDir = mkdtempSync(join(tmpdir(), "prime-agent-provisioner-"));
@@ -1061,21 +1243,39 @@ await host_request("test_barrier")
 
 	it("skips the snapshot when dispose({ snapshot: false }) aborts a startup in flight", async () => {
 		const marker = join(tempDir, "snapshot-flushed");
-		const executeStarted = join(tempDir, "execute-started");
-		const executeGate = join(tempDir, "execute-gate");
 		const snapshotDir = join(tempDir, "snapshots");
 		mkdirSync(snapshotDir, { recursive: true });
-		const python = writeFakeReplRuntime(marker, {
-			gatedExecute: { startedPath: executeStarted, gatePath: executeGate },
+		const python = writeFakeReplRuntime(marker, { gatedExecute: true });
+		const entered = createDeferred<void>();
+		const release = createDeferred<void>();
+		const provisioner = new IpythonKernelProvisioner(tempDir, {
+			python,
+			snapshotDir,
+			hostHandlers: {
+				test_barrier: async () => {
+					entered.resolve();
+					await release.promise;
+					return {};
+				},
+			},
 		});
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python, snapshotDir });
-
 		const started = provisioner.ensure().catch(() => undefined);
-		await vi.waitFor(() => expect(existsSync(executeStarted)).toBe(true));
-		const disposed = provisioner.dispose({ snapshot: false });
-		writeFileSync(executeGate, "1");
-		await Promise.all([disposed, started]);
-		expect(existsSync(marker)).toBe(false);
+		try {
+			await Promise.race([
+				entered.promise,
+				started.then(() => {
+					throw new Error("Startup settled before its bootstrap barrier");
+				}),
+			]);
+			const disposed = provisioner.dispose({ snapshot: false });
+			release.resolve();
+			await Promise.all([disposed, started]);
+			expect(existsSync(marker)).toBe(false);
+		} finally {
+			release.resolve();
+			await provisioner.dispose({ snapshot: false });
+			await started;
+		}
 	});
 
 	it("dispose({ snapshot: false }) skips the kernel's final snapshot flush", async () => {
