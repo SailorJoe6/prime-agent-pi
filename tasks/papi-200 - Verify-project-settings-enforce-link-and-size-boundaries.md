@@ -1,7 +1,7 @@
 ---
 id: PAPI-200
 title: Verify project settings enforce link and size boundaries
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
 updated_date: '2026-12-16T01:43:00Z'
