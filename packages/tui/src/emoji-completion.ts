@@ -56,8 +56,8 @@ export function applyEmojiCompletion(
 	cursorLine: number,
 	cursorCol: number,
 	item: AutocompleteItem,
+	token = getEmojiToken(lines, cursorLine, cursorCol),
 ): { lines: string[]; cursorLine: number; cursorCol: number } {
-	const token = getEmojiToken(lines, cursorLine, cursorCol);
 	if (!token) return { lines, cursorLine, cursorCol };
 	const result = [...lines];
 	const line = lines[cursorLine] ?? "";

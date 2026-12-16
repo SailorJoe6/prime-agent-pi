@@ -1299,6 +1299,146 @@ describe("Editor component", () => {
 			}
 		}
 
+		for (const marker of shuffled(["`", "~"])) {
+			for (const size of shuffled(["lines", "chars"] as const)) {
+				const fence = marker.repeat(4);
+				const body = size === "lines" ? Array(9).fill("body").join("\n") : "x".repeat(1001);
+				const pasted = `${fence}markdown\n${fence}js\n${body}`;
+				it(`PAPI-35 suppresses collapsed-paste ${marker}/${size} fence suggestions`, async () => {
+					const editor = emojiEditor();
+					editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+					assert.match(editor.getText(), /^\[paste #1 /);
+					editor.handleInput("\n");
+					runSteps(editor, [typed(":he")]);
+					await flushAutocomplete();
+					assert.strictEqual(editor.getExpandedText(), `${pasted}\n:he`);
+					assert.strictEqual(editor.isShowingAutocomplete(), false);
+				});
+
+				it(`PAPI-35 keeps collapsed-paste ${marker}/${size} acceptance literal until closure`, async () => {
+					const editor = emojiEditor();
+					const submissions: string[] = [];
+					editor.onSubmit = (value) => submissions.push(value);
+					editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+					const stored = editor.getText();
+					assert.match(stored, /^\[paste #1 /);
+					editor.handleInput("\n");
+					runSteps(editor, [typed(":he")]);
+					await flushAutocomplete();
+					editor.handleInput(K.tab);
+					await flushAutocomplete();
+					editor.handleInput(K.tab);
+					await flushAutocomplete();
+					assert.strictEqual(editor.getText(), `${stored}\n:he`);
+					assert.strictEqual(editor.getExpandedText(), `${pasted}\n:he`);
+					assert.strictEqual(editor.isShowingAutocomplete(), false);
+					const closing = `\n${fence}  \n`;
+					runSteps(editor, [typed(closing), typed(":he")]);
+					await flushAutocomplete();
+					assert.strictEqual(editor.isShowingAutocomplete(), true);
+					editor.handleInput(K.enter);
+					assert.strictEqual(editor.getText(), `${stored}\n:he${closing}🌿`);
+					assert.strictEqual(editor.getExpandedText(), `${pasted}\n:he${closing}🌿`);
+					assert.deepStrictEqual(submissions, []);
+					editor.handleInput(K.undo);
+					assert.strictEqual(editor.getExpandedText(), `${pasted}\n:he${closing}:he`);
+				});
+			}
+		}
+
+		for (const marker of shuffled(["`", "~"])) {
+			it(`PAPI-35 checks collapsed-paste ${marker} content on the cursor line`, async () => {
+				const editor = emojiEditor();
+				const pasted = `${marker.repeat(4)}markdown\n${"x".repeat(1001)}`;
+				editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+				const stored = editor.getText();
+				runSteps(editor, [typed(" :he")]);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+				editor.handleInput(K.tab);
+				await flushAutocomplete();
+				editor.handleInput(K.tab);
+				await flushAutocomplete();
+				assert.strictEqual(editor.getText(), `${stored} :he`);
+				assert.strictEqual(editor.getExpandedText(), `${pasted} :he`);
+			});
+
+			for (const accept of shuffled([K.tab, K.enter])) {
+				it(`PAPI-35 accepts after a collapsed-paste ${marker} closer with stored coordinates ${JSON.stringify(accept)}`, async () => {
+					const editor = emojiEditor();
+					const submissions: string[] = [];
+					editor.onSubmit = (value) => submissions.push(value);
+					const fence = marker.repeat(4);
+					const opening = `${fence}markdown\n`;
+					runSteps(editor, [typed(opening)]);
+					const pasted = `${"x".repeat(1001)}\n${fence}  \n😀 `;
+					editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+					const stored = editor.getText();
+					assert.match(stored, /\[paste #1 /);
+					editor.insertTextAtCursor(" tail");
+					for (let i = 0; i < " tail".length; i++) editor.handleInput(K.left);
+					runSteps(editor, [typed(":hear")]);
+					await flushAutocomplete();
+					assert.strictEqual(editor.isShowingAutocomplete(), true);
+					editor.handleInput(accept);
+					assert.strictEqual(editor.getText(), `${stored}❤️ tail`);
+					assert.strictEqual(editor.getExpandedText(), `${opening}${pasted}❤️ tail`);
+					assert.deepStrictEqual(editor.getCursor(), { line: 1, col: stored.split("\n")[1].length + "❤️".length });
+					assert.deepStrictEqual(submissions, []);
+					editor.handleInput(K.undo);
+					assert.strictEqual(editor.getText(), `${stored}:hear tail`);
+					assert.strictEqual(editor.getExpandedText(), `${opening}${pasted}:hear tail`);
+				});
+			}
+		}
+
+		it("PAPI-35 retains extension priority and stored provider coordinates after collapsed-paste", async () => {
+			const editor = emojiEditor({
+				getSuggestions: async (lines, row, col) => {
+					assert.match(lines[0], /^\[paste #1 /);
+					assert.strictEqual(row, 1);
+					return {
+						items: [
+							{ value: "extension", label: "extension" },
+							{ value: "other", label: "other" },
+						],
+						prefix: lines[row].slice(0, col),
+					};
+				},
+				applyCompletion,
+			});
+			const pasted = `~~~~markdown\n${"x".repeat(1001)}`;
+			editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+			const stored = editor.getText();
+			editor.handleInput("\n");
+			runSteps(editor, [typed(":he")]);
+			editor.handleInput(K.tab);
+			await flushAutocomplete();
+			assert.strictEqual(editor.isShowingAutocomplete(), true);
+			editor.handleInput(K.enter);
+			assert.strictEqual(editor.getText(), `${stored}\nextension`);
+			assert.strictEqual(editor.getExpandedText(), `${pasted}\nextension`);
+		});
+
+		for (const ending of shuffled([":h", ":hear"])) {
+			it(`PAPI-35 never replaces a token inside collapsed-paste ending ${ending}`, async () => {
+				const editor = emojiEditor();
+				const pasted = `${"x".repeat(1001)} ${ending}`;
+				editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+				const stored = editor.getText();
+				const appended = ending === ":h" ? "e" : "t";
+				editor.handleInput(appended);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+				editor.handleInput(K.tab);
+				await flushAutocomplete();
+				editor.handleInput(K.tab);
+				await flushAutocomplete();
+				assert.strictEqual(editor.getText(), `${stored}${appended}`);
+				assert.strictEqual(editor.getExpandedText(), `${pasted}${appended}`);
+			});
+		}
+
 		for (const accept of [K.enter, K.tab]) {
 			it(`PAPI-35 explicitly accepts ${JSON.stringify(accept)} with suffix and one-step undo`, async () => {
 				const editor = emojiEditor();

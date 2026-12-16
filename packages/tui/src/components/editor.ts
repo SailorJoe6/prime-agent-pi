@@ -840,11 +840,8 @@ export class Editor implements Component, Focusable {
 				(kb.matches(data, "tui.input.tab") || kb.matches(data, "tui.select.confirm"))
 			) {
 				const selected = this.autocompleteList.getSelectedItem();
-				if (
-					selected &&
-					this.emojiShortcodes &&
-					getEmojiToken(this.state.lines, this.state.cursorLine, this.state.cursorCol)
-				) {
+				const token = this.emojiShortcodes ? getEmojiToken(...this.getEmojiContext()) : null;
+				if (selected && token) {
 					this.pushUndoSnapshot();
 					this.lastAction = null;
 					const result = applyEmojiCompletion(
@@ -852,6 +849,7 @@ export class Editor implements Component, Focusable {
 						this.state.cursorLine,
 						this.state.cursorCol,
 						selected,
+						{ start: this.state.cursorCol - token.name.length - 1, name: token.name },
 					);
 					this.state.lines = result.lines;
 					this.state.cursorLine = result.cursorLine;
@@ -1284,9 +1282,19 @@ export class Editor implements Component, Focusable {
 		}
 	}
 
+	private getEmojiContext(): [lines: string[], cursorLine: number, cursorCol: number] {
+		const before = (this.state.lines[this.state.cursorLine] ?? "").slice(0, this.state.cursorCol);
+		const start = before.lastIndexOf(":");
+		if (start < 0) return [this.state.lines, this.state.cursorLine, this.state.cursorCol];
+		const prefix = this.state.lines.slice(0, this.state.cursorLine);
+		prefix.push(before.slice(0, start));
+		// Expand eligibility context, never the stored token that acceptance replaces.
+		const lines = (this.expandPasteMarkers(prefix.join("\n")) + before.slice(start)).split("\n");
+		return [lines, lines.length - 1, lines[lines.length - 1]!.length];
+	}
+
 	private insertCharacter(char: string, skipUndoCoalescing?: boolean): void {
-		const wasEmojiContext =
-			this.emojiShortcodes && getEmojiToken(this.state.lines, this.state.cursorLine, this.state.cursorCol) !== null;
+		const wasEmojiContext = this.emojiShortcodes && getEmojiToken(...this.getEmojiContext()) !== null;
 		this.historyIndex = -1; // Exit history browsing mode
 
 		// Undo coalescing (fish-style):
@@ -1324,10 +1332,7 @@ export class Editor implements Component, Focusable {
 
 		if (!this.autocompleteState) {
 			const slashContext = this.getCurrentSlashCommandContext();
-			if (
-				this.emojiShortcodes &&
-				getEmojiSuggestions(this.state.lines, this.state.cursorLine, this.state.cursorCol)
-			) {
+			if (this.emojiShortcodes && getEmojiSuggestions(...this.getEmojiContext())) {
 				this.tryTriggerAutocomplete();
 			} else if (char === "/" && slashContext?.kind === "name") {
 				this.tryTriggerAutocomplete();
@@ -2440,7 +2445,7 @@ export class Editor implements Component, Focusable {
 		this.autocompleteAbort = undefined;
 		this.autocompleteIsEmoji = false;
 		if (!suggestions?.items?.length && this.emojiShortcodes) {
-			suggestions = getEmojiSuggestions(this.state.lines, this.state.cursorLine, this.state.cursorCol);
+			suggestions = getEmojiSuggestions(...this.getEmojiContext());
 			this.autocompleteIsEmoji = suggestions !== null;
 		}
 
@@ -2553,8 +2558,7 @@ export class Editor implements Component, Focusable {
 		const hasCompletionContext =
 			this.getCurrentSlashCommandContext() !== null ||
 			/(?:^|[\s])[@#][^\s]*$/.test(textBeforeCursor) ||
-			(this.emojiShortcodes &&
-				getEmojiSuggestions(this.state.lines, this.state.cursorLine, this.state.cursorCol) !== null);
+			(this.emojiShortcodes && getEmojiSuggestions(...this.getEmojiContext()) !== null);
 
 		if (this.autocompleteState) {
 			if (this.getText().trim().length === 0 || (this.autocompleteState === "regular" && !hasCompletionContext)) {
