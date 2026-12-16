@@ -64,7 +64,7 @@ afterEach(async () => {
 	const failures: unknown[] = [];
 	for (const socketPath of daemonSockets) {
 		const supervisor = daemonChildren.get(socketPath);
-		if (supervisor && childCompletions.get(supervisor)?.closed && !existsSync(socketPath)) continue;
+		if (supervisor && childCompletions.get(supervisor)?.closed) continue;
 		const client = new DaemonClient(socketPath);
 		try {
 			await client.connect(250);
@@ -159,7 +159,7 @@ function spawnSupervisor(
 			throw new Error(`Daemon test runner is not isolated: ${key} must be ${value}`);
 		}
 	}
-	daemonSockets.add(socketPath);
+	daemonSockets.add(resolve(cwd, socketPath));
 	const child = spawn(
 		process.execPath,
 		["--import", tsxLoader, cliPath, "--mode", "daemon", "--daemon-socket", socketPath, "--offline", ...extraArgs],
@@ -184,7 +184,7 @@ function spawnSupervisor(
 		},
 	);
 	ownChild(child);
-	daemonChildren.set(socketPath, child);
+	daemonChildren.set(resolve(cwd, socketPath), child);
 	const diagnostics = { stdout: "", stderr: "" };
 	childDiagnostics.set(child, diagnostics);
 	child.stdout?.on("data", (chunk: Buffer) => {
@@ -296,7 +296,7 @@ async function waitForSocketGone(socketPath: string): Promise<void> {
 			await client.connect(100);
 		} catch {
 			client.close();
-			const supervisor = daemonChildren.get(socketPath);
+			const supervisor = daemonChildren.get(resolve(socketPath));
 			if (supervisor) await waitForExit(supervisor);
 			return;
 		}
@@ -2289,6 +2289,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 		} finally {
 			chmodSync(socketDir, 0o755);
 		}
+		await waitForExit(supervisor);
 		workerPids.delete(workerPid);
 	});
 });
