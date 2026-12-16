@@ -4,7 +4,7 @@ title: Verify project settings enforce link and size boundaries
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T06:26:00Z'
+updated_date: '2026-12-16T06:32:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -21,6 +21,8 @@ references:
     https://github.com/SailorJoe6/prime-agent-pi/blob/dcdcbcaf1778963ba539dd0714b2de46eb5e9fbb/docs/project-settings-boundary-assessment.md
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/commit/1f482117f3cb1992cdb51f0111d6e7245123158f
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/commit/4e6b35baaf97b784a3bda8b1e07e3449ba3007c2
 documentation:
   - doc-2
   - docs/product-contract.md
@@ -48,8 +50,8 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
-- [ ] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
+- [x] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
+- [x] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
 - [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
@@ -62,7 +64,7 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 4. Put observable regressions in the existing settings-manager test suite. Run every modified test directly from packages/coding-agent with the documented tsx/Vitest command. Demonstrate meaningful production RED, exact restoration, then GREEN. Run full npm run check and standalone npm run check:test-policy with complete output. For concurrency/ordering changes, use concrete events or fake clocks and repeated shuffle seeds, stopping on the first failure. No npm test/build/dev, live providers, skipped/conditional CI, sleep/poll readiness or retry-to-green. Close resources in finally and report all failures/coverage limits.
 5. Update only necessary settings documentation and the coding-agent changelog fragment. Keep this native task's evidence and plan current through the short exact-task publication slot, preserving other task bytes/staging. Normally commit/push the isolated candidate for independent eligible GPT-6.1 review on the same openai-codex route; avoid all 6.2. Report exact basis/head, AC evidence and differences relevant to later integration into 68d. Keep Done held until actual evidence and review acceptance. Do not merge, install, activate, release, tag, clean up, or interfere with Builder's build/P35.
 
-Revision checkpoint: published candidate 1f482117f3cb1992cdb51f0111d6e7245123158f has an owner-accepted material wrong-internal-target defect. Its complete-candidate conclusion is superseded. Complete ONE bounded intended-target correction with a new public-path regression and RED/restoration/GREEN, then required focused/shuffled/full checks and publish one revised candidate. Status remains In Progress for owner review. No global writer slot is needed for this same nonblocked Episode content-only publication.
+Revision checkpoint: one intended-target correction is complete for review in 4e6b35baaf97b784a3bda8b1e07e3449ba3007c2. The two new public-path cases fail on the reviewed bad source, pass after exact restoration, and preserve unrelated bytes. Direct/focused/serial-shuffle tests, full check, standalone policy and normal commit hook passed. Publish this revised candidate, then stop for independent owner review. Status remains In Progress; prior candidate completion claim is superseded. No global writer slot needed for this same nonblocked content-only publication.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -101,10 +103,18 @@ Independent review of published candidate 1f482117f3cb1992cdb51f0111d6e724512315
 Verify actual target semantics without freezing a line-specific diagnosis. Choose the least necessary project-storage correction (correct resolution or safe refusal where support is unnecessary), retaining genuine internal-file/parent write-through and ordinary/missing creation. Add deterministic benign public-path regression in existing suite; meaningful RED against reviewed candidate, exact restoration, GREEN; direct/focused/serial-shuffle tests and full check plus standalone test-policy. No repeated unrelated historical mutation proof. Preserve original scope/APIs/containment/inclusive 4194304-byte read/save/late-first-write/errors and unrelated bytes. Owner retains review/lifecycle authority.
 
 Before allocation: owned tree 943584KiB (~921.5MiB), .npm441668KiB, dependencies394544KiB, .backlog67120KiB; host available49634MiB. Reuse owned Node22.14/npm11.19 and installed dependencies/cache/TMP. Retain1792MiB forecast plus separate128MiB controls and128MiB reserve; no borrowing or deletion credit.
+
+Intended-target revision candidate 4e6b35baaf97b784a3bda8b1e07e3449ba3007c2 is prepared with normal pre-commit checks passing, on the original 976fe8c basis and same isolated branch/operation/provider route. It supersedes 1f482117f3cb1992cdb51f0111d6e7245123158f for review; no independent acceptance or lifecycle completion claimed. The private project resolver now resolves parents before interpreting each next component and follows raw link contents without premature lexical normalization. Existing directory traversal is required for dot components; ordinary missing descendants remain supported. No public API, global/custom/in-memory storage, lock/atomic-write, 4-MiB check or unrelated utility changes.
+
+Two new deterministic benign public-path cases cover intended target missing/existing through the reviewed directory-link-plus-dotdot fixture. Native read-through establishes the intended location. SettingsManager.create/setProjectExtensionPaths/flush/reload then proves correct target data, unchanged unrelated file bytes and retained link spelling with no errors. Exact reviewed source SHA256427d1442da7d11660557e9b87b4a580f2ec15634a6360adef551e56132def810 produced2 substantive wrong-theme failures/111passes in the entire changed file. A second sensitivity check of just the2newcases on those exact bytes failed identically (111othercases deselected byCLI, no source skip). Corrected source exactly restored SHA2565cf5fc5b71abbe76034d4ad33652e0f5b4ed3e649411490758dc90042abe1c8d. Direct changed file GREEN113; both focused files GREEN118; serial shuffle17/29 each118; final post-format focused118. Reused earlier valid historical RED evidence; no unrelated mutation repeated.
+
+Full npm run check and standalone check:test-policy passed with complete output retained. Check formatted only new test layout, no diagnostics; final normal commit hook repeated all checks with no fixes:939files, typecheck, installer,31push-guard cases, browser smoke. git diff --check passed. Complete reproduction/rationale/limits: docs/project-settings-boundary-assessment.md#intended-target-revision; owned logs .npm/papi-200/validation/revision-*. Source and tests remain bounded to project settings; no framework/runtime/transport/P194/P27 work. Settings docs/changelog updated proportionately.
+
+AC1/2 checked again on revised deterministic evidence, not on the superseded completion claim; prior candidate's unqualified completion conclusion stays superseded. MacOS ARM64 only; no Linux/Windows/Android/full-suite/live-provider/sandbox/hostile-link-swap claim. Original basis retained, so later actual-basis integration validation still required. Final owned tree943728KiB(~921.6MiB), .npm441720KiB and .backlog67208KiB, forecast1792MiB plus separate128controls+128reserve; same owned Node22.14/npm11.19/dependencies/cache/TMP reused, no reinstall/borrowing/deletion credit. Status remains In Progress. Candidate code-branch publication follows this independent task checkpoint; stop for owner independent review afterward. No merge/install/activation/release/tag/cleanup.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Candidate 1f482117f3cb1992cdb51f0111d6e7245123158f is superseded pending one owner-authorized intended-target revision. Prior 116 passing focused tests/checks missed an actual wrong-internal-document read/write. AC1/2 reopened; new public-path regression and bounded correction/validation/publication pending. Status remains In Progress; no merge or lifecycle acceptance.
+Implemented one owner-authorized intended-target revision: project settings links follow directory links before dotdot, reading/creating/updating the intended internal file rather than unrelated JSON. Two new public-path cases proved RED on reviewed candidate and GREEN after exact corrected-source restoration. Direct113, focused118, serial shuffle17/29 each118, fullcheck, standalonepolicy and normalhook passed. Existing required internal-link/missing-path/containment/UTF8limits/error/publicAPI/global/custom behavior retained. Revised candidate 4e6b35baaf97b784a3bda8b1e07e3449ba3007c2 supersedes first candidate for review. macOS ARM64 only; status In Progress; no lifecycle acceptance, merge, activation or cleanup.
 <!-- SECTION:FINAL_SUMMARY:END -->
