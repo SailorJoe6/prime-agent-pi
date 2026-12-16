@@ -1,0 +1,1 @@
+- Fixed daemon shutdown failing when a worker disconnects while its stop request is pending.

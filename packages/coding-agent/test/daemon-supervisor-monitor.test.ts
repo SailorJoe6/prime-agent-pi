@@ -1,7 +1,7 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { Socket } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -31,10 +31,11 @@ import {
 	DAEMON_WORKER_STARTUP_GATE_COMMIT,
 	DAEMON_WORKER_SUPERVISOR_SOCKET_ENV,
 	type DaemonWorkerFrameHeader,
+	isDaemonWorkerFrameHeader,
 } from "../src/modes/daemon/daemon-worker-protocol.js";
 import { MutationDrainLatch } from "../src/modes/daemon/mutation-drain-latch.js";
 import { WorkerRecoveryJournal } from "../src/modes/daemon/worker-recovery-journal.js";
-import type { PrivateFrame } from "../src/modes/session-worker/private-framing.js";
+import { type PrivateFrame, PrivateFramedChannel } from "../src/modes/session-worker/private-framing.js";
 import * as childProcessModule from "../src/utils/child-process.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 import { createDeferred } from "./suite/scheduling.js";
@@ -1007,6 +1008,137 @@ describe("daemon worker supervisor monitoring", () => {
 		expect(existsSync(existing.descriptorPath)).toBe(false);
 		expect(deferWorkerRecovery).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		{ archive: false, replacement: false },
+		{ archive: true, replacement: false },
+		{ archive: false, replacement: true },
+		{ archive: true, replacement: true },
+	])(
+		"PAPI-321 retains the stopping client across disconnect (archive: $archive, replacement: $replacement)",
+		async ({ archive, replacement }) => {
+			const root = mkdtempSync(join(tmpdir(), "p321-client-"));
+			const descriptorDir = join(root, "workers");
+			mkdirSync(descriptorDir);
+			const worker = Object.assign(createExistingLaunchWorker(root, descriptorDir), {
+				client: undefined as DaemonWorkerClient | undefined,
+			});
+			const peers = new Set<Socket>();
+			const request = createDeferred<{ peer: Socket; type: string }>();
+			const server = createServer((peer) => {
+				peers.add(peer);
+				const channel = new PrivateFramedChannel(peer, isDaemonWorkerFrameHeader);
+				peer.on("error", request.reject);
+				channel.onFrame(({ header }) => {
+					if (header.kind !== "command") return;
+					if (header.commandType === "get_commands") {
+						void channel
+							.send(
+								{ kind: "outbound", outboundType: "response", requestId: header.requestId },
+								Buffer.from(JSON.stringify(success(header.requestId, "get_commands"))),
+							)
+							.catch(request.reject);
+					} else {
+						request.resolve({ peer, type: header.commandType });
+					}
+				});
+			});
+			const child = childProcessModule.spawnHidden(
+				process.execPath,
+				["--eval", 'process.stdin.resume(); process.stdout.write("ready");'],
+				{
+					stdio: ["pipe", "pipe", "pipe"],
+				},
+			);
+			const childClosed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+				(resolveClose, reject) => {
+					child.once("error", reject);
+					child.once("close", (code, signal) => resolveClose({ code, signal }));
+				},
+			);
+			const client = new DaemonWorkerClient(worker.descriptor.socketPath);
+			const successor = replacement ? new DaemonWorkerClient(worker.descriptor.socketPath) : undefined;
+			let stopping: Promise<unknown> | undefined;
+			try {
+				if (!child.pid || !child.stdout || !child.stdin) throw new Error("Missing owned worker process streams");
+				await once(child.stdout, "data");
+				worker.descriptor.pid = child.pid;
+				await new Promise<void>((resolveListen, reject) => {
+					server.once("error", reject);
+					server.listen(worker.descriptor.socketPath, resolveListen);
+				});
+				await client.connect();
+				if (successor) await successor.connect();
+				worker.client = client;
+				const supervisor = Object.assign(
+					Object.create(DaemonSupervisor.prototype),
+					createSupervisorSnapshotState(),
+					{
+						workers: new Map([[worker.descriptor.workerId, worker]]),
+						shuttingDown: true,
+					},
+				) as {
+					workers: Map<string, typeof worker>;
+					stopWorker(
+						target: typeof worker,
+						removeDescriptor: boolean,
+						force: boolean,
+						archiveSession: boolean,
+						recoveryCleanup: boolean,
+						directChild: { child: ChildProcess; closed: Promise<void> },
+					): Promise<void>;
+					handleWorkerClose(target: typeof worker, closed: DaemonWorkerClient, error: Error): Promise<void>;
+				};
+				const disconnected = createDeferred<void>();
+				client.onClose((error) => {
+					const handled = supervisor.handleWorkerClose(worker, client, error);
+					if (successor) worker.client = successor;
+					void handled.then(disconnected.resolve, disconnected.reject);
+				});
+				stopping = supervisor
+					.stopWorker(worker, true, false, archive, false, {
+						child,
+						closed: childClosed.then(() => undefined),
+					})
+					.then(
+						() => undefined,
+						(error: unknown) => error,
+					);
+				const received = await request.promise;
+				expect(received.type).toBe(archive ? "worker_archive_and_shutdown" : "shutdown");
+				expect(JSON.parse(readFileSync(worker.descriptorPath, "utf8")).stopRequestedAt).toBeTruthy();
+				expect(supervisor.workers.has(worker.descriptor.workerId)).toBe(true);
+				child.stdin.end();
+				expect(await childClosed).toEqual({ code: 0, signal: null });
+				received.peer.destroy();
+				await disconnected.promise;
+				expect(await stopping).toBeUndefined();
+				expect(existsSync(worker.descriptorPath)).toBe(false);
+				expect(supervisor.workers.has(worker.descriptor.workerId)).toBe(false);
+				if (successor) {
+					expect(worker.client).toBe(successor);
+					const response = await successor.request({
+						type: "get_commands",
+						activeSessionId: worker.descriptor.rootActiveSessionId,
+					});
+					expect(response.success).toBe(true);
+				}
+			} finally {
+				client.close();
+				successor?.close();
+				for (const peer of peers) peer.destroy();
+				if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+				await childClosed;
+				await stopping;
+				if (server.listening) {
+					await new Promise<void>((resolveClose, reject) =>
+						server.close((error) => (error ? reject(error) : resolveClose())),
+					);
+				}
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
 
 	it("attempts every shutdown cleanup step before exiting", async () => {
 		const cleanupSocket = vi.fn(() => {
