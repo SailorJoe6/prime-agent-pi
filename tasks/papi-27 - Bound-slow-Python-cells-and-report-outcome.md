@@ -4,7 +4,7 @@ title: Bound slow Python cells and report outcome
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-16T01:21:00Z'
+updated_date: '2026-12-16T01:30:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -18,6 +18,14 @@ references:
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+modified_files:
+  - packages/coding-agent/src/core/kernel/repl-manager.ts
+  - packages/coding-agent/src/core/kernel/shared.ts
+  - packages/coding-agent/src/core/tools/ipython.ts
+  - packages/coding-agent/test/repl-kernel-abort.test.ts
+  - packages/coding-agent/test/ipython-provisioner.test.ts
+  - packages/coding-agent/docs/rlm.md
+  - packages/coding-agent/.changes/papi-27-cell-deadline.md
 type: feature
 ordinal: 27000
 ---
@@ -61,6 +69,9 @@ Pi baseline inspected: fe5c8d6a9d07e5f2a330c0162bb85c09ccfa9ae8. The existing ip
 10. Update the existing RLM/tool/settings guidance and packages/coding-agent/.changes fragment for default/override/disable, interrupt versus user abort, partial effects and forced reset/recovery. Keep timeout guidance consistent with P21/P25/P26; no automatic end-turn/background-cell policy. Record actual validation/compatibility evidence and unresolved gaps in this native task during later authorized implementation. No P28, P133/P134/P135/P136, P83, residency redesign, environment fleet, release/version bump, installation/activation/restart, merge, abandonment or cleanup work. Implementation techniques above remain revisable means, not added ACs.
 
 Planning is the current checkpoint. Root reviews this published plan before any later conditional isolated-Episode readiness; dependency isReady is not semantic readiness or allocation authority. No Episode or implementation is created by this plan.
+
+## Slice 1 checkpoint (2026-12-16)
+Implemented explicit per-call deadlines and cooperative/forced tool outcomes. Session defaults and AgentSession integration remain for a later bounded slice; do not treat the earlier planning-only footer as current lifecycle state. The Episode remains In Progress. See current notes for exact candidate and validation. No global activation or merge is authorized.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -69,4 +80,8 @@ Planning is the current checkpoint. Root reviews this published plan before any 
 Root accepted the published PAPI-27 plan and conditional isolated implementation. First demonstrate the real built-in ipython dispatch-limit gap in a disposable defensive fixture, then repair only the requested behavior using existing interrupt/recovery seams. Keep exactly the existing three AC; no runtime test evidence has been claimed yet. Use only this Episode’s dependencies, Python runtime, fixtures, caches and config. Do not use a shared live kernel/daemon, user state, another Episode, real provider credentials or paid/live-provider calls; use the offline faux provider for AgentSession tests. High-water task storage cap: 2 GiB, plus separate 128 MiB controls and untouched 128 MiB host reserve. Count Git/history/COW/cache/logs/TMP honestly; do not borrow dependencies or claim deletion credits. Forecast: 1744 MiB plus 100 MiB contingency = 1844 MiB. Stop and report before exceeding the cap. Use documented own locked npm/runtime environments, and openai-codex/gpt-6.1-sol/max or supported same-provider inheritance; no 6.2 or provider change. Retain the approved main/code basis 976fe8c569a001ad87d6d524364a3345471fc927; do not pull, switch, rebase or stack other work. No merge, main activation, installation, release, tag or cleanup, and no interaction with Builder run 49686234951. Preserve the current product contract, full v0.9.8 API, Python-first execution, Orca/Prime Claw integrations, state and rollback. Require ordinary independent 6.1 review of the actual candidate and report before completion. Use the three existing AC and the approved plan as the work scope; techniques remain revisable within that scope.
 
 Slice 1 (Episode 2026-12-16): own npm ci and uv sync --locked succeeded. Initial real built-in tool/runtime regression with timeout: 1 and an event-gated host wait failed: Built-in ipython did not enforce its per-call limit (.prime/papi-27/red-tool.log). This is production RED, not a claimed passing test. Implementing explicit per-call deadlines plus cooperative/forced outcomes using existing manager/provisioner seams. Session default/settings/AgentSession integration and wider persistent-shell/transcript evidence remain subsequent slice work; all three AC remain unchanged. Initial tsx launch hit macOS Unix socket path limits; fixed with an owned short /tmp/p27-* TMPDIR. Approximate current allocated Episode tree 691 MiB plus separate owned TMPDIR; no code-basis change or shared dependency borrowing.
+
+Slice 1 candidate 3b384c39b8d01cb50e7de3d395b0c9ca78a14a6d (base 976fe8c569a001ad87d6d524364a3345471fc927): explicit timeout seconds now reaches a dispatch-clock deadline; normal code-only exported calls remain unbounded. Targeted interrupt and existing 1000ms grace preserve partial output/raw error details. Cooperative interrupt preserves prior variables; forced settlement kills through the existing provisioner and the next call bootstraps lazily without replay. User abort during grace wins; ordinary Python errors/success stay ordinary. No daemon wire changes. Added opt-in tool cellTimeoutMs for subsequent session wiring; zero disables overrides.
+Evidence: real process regression initially failed at the explicit gap watchdog (.prime/papi-27/red-tool.log); restored behavior passed (.prime/papi-27/green-tool.log). Disabling the production deadline caused five ordering regressions to fail (.prime/papi-27/red-order.log), then the mutation was restored. Full exact modified files passed 68 tests initially; final expanded files passed all 78 tests with independent shuffle seeds 27 and 271 (shuffle-27.log, shuffle-271.log). This includes real Python cooperative state preservation, an interrupt-ignoring process killed with observed exit, next-cell 42 and one durable attempt marker (no replay), and fake-clock normalization/queue/stale-done/blocked-write/cancel cases. Full npm run check (including check:test-policy) passed on final source (check-final.log). Node/Python installs use this Episode's own locked environments. No release/catalog qualification is claimed.
+Remaining: SettingsManager pythonCellTimeoutMs default 60000/validation and AgentSession wiring, offline faux-provider transcript/default-path proof, broader persistent-shell/ordinary-Bash compatibility and saved-state recovery evidence. These are not completed by slice 1. Existing PAPI-26 process tests passed as part of the modified suite, but they are not the complete new timeout compatibility matrix. All three original AC are retained; no overall task-completion claim. Independent same-provider 6.1 review is pending. Storage currently approximately 692 MiB allocated tree plus 7 MiB owned TMPDIR and small new Git/control records, under the 2 GiB cap; no deletion credit used.
 <!-- SECTION:NOTES:END -->
