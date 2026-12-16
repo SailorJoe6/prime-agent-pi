@@ -4,7 +4,7 @@ title: Bound slow Python cells and report outcome
 status: In Progress
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-16T01:30:00Z'
+updated_date: '2026-12-16T02:13:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -15,9 +15,12 @@ references:
     https://github.com/PrimeIntellect-ai/prime-agent/commit/29ab2a32f1f8f2663f51ea7cb108256cc131b2bc
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/6cd28f90e2391441850485c94b3ff099f579ef7a/packages/coding-agent/src/core/tools/ipython.ts
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/commit/cd4a8549f223e1b6e3050f128b530488cad5e49b
 documentation:
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dfba53a40c277c8341930024b014ffbdaf7e1e68/docs/upstream-feature-inventory.md#python-shell-and-durable-session-control
+  - packages/coding-agent/docs/rlm.md
 modified_files:
   - packages/coding-agent/src/core/kernel/repl-manager.ts
   - packages/coding-agent/src/core/kernel/shared.ts
@@ -26,6 +29,8 @@ modified_files:
   - packages/coding-agent/test/ipython-provisioner.test.ts
   - packages/coding-agent/docs/rlm.md
   - packages/coding-agent/.changes/papi-27-cell-deadline.md
+  - packages/coding-agent/src/modes/interactive/components/ipython-cell.ts
+  - packages/coding-agent/test/ipython-cell-preview.test.ts
 type: feature
 ordinal: 27000
 ---
@@ -72,6 +77,9 @@ Planning is the current checkpoint. Root reviews this published plan before any 
 
 ## Slice 1 checkpoint (2026-12-16)
 Implemented explicit per-call deadlines and cooperative/forced tool outcomes. Session defaults and AgentSession integration remain for a later bounded slice; do not treat the earlier planning-only footer as current lifecycle state. The Episode remains In Progress. See current notes for exact candidate and validation. No global activation or merge is authorized.
+
+## UI outcome checkpoint (2026-12-16)
+Original AC2 repair now covers expanded timeout/recovery teaching and critical collapsed outcome ordering. Published renderer candidate 66ab9b71800ecf166f6af8ae7f96562da459486b was independently reviewed; its remaining long-preview truncation finding was accepted by the owner. The bounded ordering repair is published as cd4a8549f223e1b6e3050f128b530488cad5e49b, pending owner review. Keep timeout/state-loss/reset before optional preview/counts/duration; no arbitrary-width visibility guarantee or new width framework. Preserve the remaining session-default/settings/AgentSession and compatibility evidence work for a separately authorized slice. The task remains In Progress with the original three unchecked AC; these renderer candidates do not complete the task.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -84,4 +92,16 @@ Slice 1 (Episode 2026-12-16): own npm ci and uv sync --locked succeeded. Initial
 Slice 1 candidate 3b384c39b8d01cb50e7de3d395b0c9ca78a14a6d (base 976fe8c569a001ad87d6d524364a3345471fc927): explicit timeout seconds now reaches a dispatch-clock deadline; normal code-only exported calls remain unbounded. Targeted interrupt and existing 1000ms grace preserve partial output/raw error details. Cooperative interrupt preserves prior variables; forced settlement kills through the existing provisioner and the next call bootstraps lazily without replay. User abort during grace wins; ordinary Python errors/success stay ordinary. No daemon wire changes. Added opt-in tool cellTimeoutMs for subsequent session wiring; zero disables overrides.
 Evidence: real process regression initially failed at the explicit gap watchdog (.prime/papi-27/red-tool.log); restored behavior passed (.prime/papi-27/green-tool.log). Disabling the production deadline caused five ordering regressions to fail (.prime/papi-27/red-order.log), then the mutation was restored. Full exact modified files passed 68 tests initially; final expanded files passed all 78 tests with independent shuffle seeds 27 and 271 (shuffle-27.log, shuffle-271.log). This includes real Python cooperative state preservation, an interrupt-ignoring process killed with observed exit, next-cell 42 and one durable attempt marker (no replay), and fake-clock normalization/queue/stale-done/blocked-write/cancel cases. Full npm run check (including check:test-policy) passed on final source (check-final.log). Node/Python installs use this Episode's own locked environments. No release/catalog qualification is claimed.
 Remaining: SettingsManager pythonCellTimeoutMs default 60000/validation and AgentSession wiring, offline faux-provider transcript/default-path proof, broader persistent-shell/ordinary-Bash compatibility and saved-state recovery evidence. These are not completed by slice 1. Existing PAPI-26 process tests passed as part of the modified suite, but they are not the complete new timeout compatibility matrix. All three original AC are retained; no overall task-completion claim. Independent same-provider 6.1 review is pending. Storage currently approximately 692 MiB allocated tree plus 7 MiB owned TMPDIR and small new Git/control records, under the 2 GiB cap; no deletion credit used.
+
+UI repair and review checkpoint (2026-12-16): the ordinary independent review of slice 1 found that supported interactive/replay cards suppressed timeout teaching/reset consequences. Owner accepted that repair under original AC2. Published candidate 66ab9b71800ecf166f6af8ae7f96562da459486b consumes existing cellTimeout/kernelRestarted details, adds collapsed outcomes and expanded limits/recovery/next-step teaching, preserves partial stdout/stderr, raw Python errors, results and sent-message details, and updates RLM docs/fragment. No defaults/settings/AgentSession/shell/transcript implementation or daemon wire changes.
+Prior renderer attempts are retained, not one-total-attempt success: .prime/papi-27/red-renderer.log unchanged production failed 5 cases; green-renderer.log initial repaired suite failed 4 assertions because wrapping split phrases; normalized rendered-whitespace assertions then passed 13 (green-renderer-normalized.log). A diagnostic-body-only production mutation with summary badges intact failed 4 cases (red-renderer-body.log). Exact repaired renderer restore SHA-256 11f7281724b6ceca4371ef4a08efd5a5c283516a88129e3c20893689c9b92ff0; final 13 passed (green-renderer-final.log), standalone policy and full check passed (policy-renderer.log/check-renderer.log). Initial tsx socket-path setup failure remains recorded above; all actual failed attempts remain evidence.
+Independent renderer reviewer expert-review-papi27-renderer (inherited openai-codex/gpt-6.1-sol; MAX requested) bound 66ab9b7 and committed task a167e217, traced producer -> ToolExecutionComponent -> renderer, reviewed supplied test logs and ran a separate render-only probe exit0. It confirmed expanded guidance/reset consequences/raw errors/partial output work but found a material collapsed visibility defect: realistic long process_dataset preview/counts/duration precede timeout/state-loss/reset and rightward truncation hides these outcomes at widths80/100 in live/replay-shaped states. It did not rerun the supplied suite or qualify live TUI/full saved-session transcripts. Source/task/lifecycle unchanged by review. Reviewer delivered final findings, was observed idle and deleted; saved explicit parentSession points to this exact Episode. Owner accepted ONLY the remaining long-preview outcome-ordering repair under original AC2, not every proposed technique or universal visibility.
+Bounded repair candidate cd4a8549f223e1b6e3050f128b530488cad5e49b is now nonforce-published on the same Episode branch from 66ab9b7, original basis976fe8c569a001ad87d6d524364a3345471fc927. Reordered existing timeout/state-loss/reset labels before optional preview/counts/duration; ordinary error metadata and expanded output paths stay unchanged. No width-reservation framework, header redesign or unrelated hardening. Docs explicitly retain very-narrow-pane truncation limits. Existing ipython-cell-preview.test.ts adds 12 supported ToolExecutionComponent rendered-path cases: widths80/100 x live/replay-shaped starts x cooperative/forced/reset outcomes, with realistic long code, outcome markers, partial output/raw error/result preservation. Prior production failed all12 new cases while13 existing passed (red-long-preview.log). Prior renderer bytes and exact repaired restore were verified: repaired SHA-25616d336ee18186dff394e5ec4abc66feb9e5c42dac96782edcbcb855b1552a451. Final direct file run passed25 (green-long-preview.log); standalone policy passed (policy-long-preview.log); full-output npm run check passed with no fixes/warnings, including policy, TypeScript, installer,31 push-guard cases and browser smoke (check-long-preview.log). Direct command from packages/coding-agent: npx tsx ../../node_modules/vitest/dist/cli.js --run test/ipython-cell-preview.test.ts. Renderer-level evidence only; no live TUI, full saved-transcript/faux-provider/default-path or additional shell compatibility qualification is claimed. No independent review of cd4a8549f223e1b6e3050f128b530488cad5e49b has yet completed; submitted to owner for review, not overall completion.
+Root removed the former global writer-slot requirement for this same nonblocked Episode content publication; no same-task Conversation write is pending. This checkpoint uses only this Episode's verified independent .backlog clone, supported CLI and selected literal task path, retaining all foreign fields/index/history and compatible P199/P200/P201 history. Earlier task push rejection/reconciliation remains in history; no force/automatic retry or code main pull/rebase/stack. Own locked npm/uv/faux resources remain; allocated tree708704KiB plus owned short TMPDIR13824KiB before this small revision, below the2GiB high-water cap with separate128MiB controls/128MiB reserve; no deletion credit. Same owner/provider/task/operation/session/host/worktree/branch/integration main. No release/install/activation/merge/tag/cleanup/Builder interaction. All three original AC remain unchecked, status In Progress; remaining requested defaults/settings/AgentSession and wider compatibility work needs a later admitted slice.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Partial implementation only: explicit per-call deadlines and timeout/reset UI disclosure are published through cd4a8549f223e1b6e3050f128b530488cad5e49b; the long-preview ordering repair is submitted for owner review. Session defaults, AgentSession wiring and broader compatibility/transcript evidence remain. PAPI-27 stays In Progress with its original three unchecked acceptance criteria.
+<!-- SECTION:FINAL_SUMMARY:END -->
