@@ -4,7 +4,7 @@ title: Verify project settings enforce link and size boundaries
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T07:00:00Z'
+updated_date: '2026-12-16T07:06:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -23,6 +23,8 @@ references:
     https://github.com/SailorJoe6/prime-agent-pi/commit/1f482117f3cb1992cdb51f0111d6e7245123158f
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/commit/4e6b35baaf97b784a3bda8b1e07e3449ba3007c2
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/commit/e47fb36df06a13f16c5ba7281b3964ee7cba48c0
 documentation:
   - doc-2
   - docs/product-contract.md
@@ -50,8 +52,8 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
-- [ ] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
+- [x] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
+- [x] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
 - [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
@@ -64,7 +66,7 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 4. Put observable regressions in the existing settings-manager test suite. Run every modified test directly from packages/coding-agent with the documented tsx/Vitest command. Demonstrate meaningful production RED, exact restoration, then GREEN. Run full npm run check and standalone npm run check:test-policy with complete output. For concurrency/ordering changes, use concrete events or fake clocks and repeated shuffle seeds, stopping on the first failure. No npm test/build/dev, live providers, skipped/conditional CI, sleep/poll readiness or retry-to-green. Close resources in finally and report all failures/coverage limits.
 5. Update only necessary settings documentation and the coding-agent changelog fragment. Keep this native task's evidence and plan current through the short exact-task publication slot, preserving other task bytes/staging. Normally commit/push the isolated candidate for independent eligible GPT-6.1 review on the same openai-codex route; avoid all 6.2. Report exact basis/head, AC evidence and differences relevant to later integration into 68d. Keep Done held until actual evidence and review acceptance. Do not merge, install, activate, release, tag, clean up, or interfere with Builder's build/P35.
 
-Current revision: the prior directory-link-plus-dotdot correction is resolved, but the newly accepted filesystem case-equivalence defect supersedes unqualified completion/AC1/2 claims. Correct only that supported-path defect using actual filesystem semantics, preserve outside refusal and previous fixes, prove public-path RED/restoration/GREEN, run required focused/serial/full checks, then publish one bounded candidate/task evidence and stop for independent owner review. In Progress; no global writer slot needed for same nonblocked content-only publication.
+Current revision: the owner-authorized filesystem case-equivalence correction is implemented in e47fb36df06a13f16c5ba7281b3964ee7cba48c0. Public-path reviewed-source RED/exact restoration/GREEN, direct/focused/serial shuffle verification, full check, standalone policy and normal commit hook passed. The previous link-before-dotdot fix and required outside/size/link/error/API behavior remain covered on macOS ARM64. Publish this bounded candidate and task evidence, then stop for independent owner review. Lifecycle stays In Progress; no independent acceptance or actual-current-main integration validation claimed.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -117,10 +119,20 @@ Owner accepted ONE NEW bounded correction after completed-candidate review. On t
 Choose the least necessary project-only correction respecting actual filesystem path equivalence, retaining genuinely outside refusals and link-before-dotdot semantics. No blanket lowercasing or generalized trust/resolver framework. Add benign public create/write/flush/reload regression in the existing suite with substantive reviewed-source RED, exact restoration and GREEN; direct/focused/applicable serial ordering checks, full check and standalone policy, complete output. Reuse valid historical proof; preserve original APIs/global/custom/in-memory/error/link/creation/UTF8-size behavior and unrelated bytes. Same Episode/original976 basis/integrationmain/provider/account/environment; stop after one corrected published candidate/task evidence for independent review. No merge/install/activation/release/tag/cleanup/transport or runtime repair.
 
 Before allocation: owned tree944152KiB, .backlog67628KiB, .npm441724KiB, host free53044MiB. Retained1792MiB forecast plus separate128MiB controls+128MiB reserve fits. Reuse own Node22.14/npm11.19/dependencies/cache/TMP; no reinstall/borrowing/deletion credit.
+
+Filesystem case-equivalence correction prepared for independent owner review in code candidate e47fb36df06a13f16c5ba7281b3964ee7cba48c0, with normal pre-commit checks passing. The project containment guard retains its component check and additionally recognizes the physical root by matching dev+inode to an existing resolved target ancestor when spellings compare outside. No lowercasing or resolver/trust framework. The component resolver/link-before-dotdot behavior, lock/read/write paths, inclusive4194304-byte existing reads/serialized saves/late-first-write checks, public signatures and global/custom/in-memory behavior are unchanged.
+
+Two benign public-path cases in the existing settings-manager suite cover file and parent-directory links through MixedProject/mixedproject. Native read-through/file identity succeeds before create/write/flush/reload. On this actual case-insensitive host they prove correct load/write/reload, retained link spelling, unrelated bytes/fields and empty errors. On a case-sensitive filesystem the test requires refusal for the distinct outside directory, not unconditional case folding; that branch was not executed here. Existing six outside link cases, dangling outside target, missing creation, UTF8 boundaries and link-before-dotdot tests remain GREEN.
+
+Exact reviewed production SHA2565cf5fc5b71abbe76034d4ad33652e0f5b4ed3e649411490758dc90042abe1c8d produced2 substantive missing-theme failures/113passes in the full changed file. After authoring the correction, restoring those exact bytes and selecting the2newcases reproduced both failures (113othercases CLI-deselected, no source skip). Corrected source restored exactly SHA256044415f6e7d69cda265653de8d9056af9b47903df89a7da999cbde760b4ba9c6. Direct115GREEN, focused120GREEN, serial shuffle17/29each120GREEN, final post-format focused120GREEN. Reused valid historical RED/control evidence; no unrelated mutations. No failed run retried to obtain green.
+
+Full npm run check and standalone check:test-policy passed with complete output retained. Check formatted the new test import only; final normal pre-commit hook checked939files with no fixes/diagnostics and passed typecheck, installer,31push-guard cases and browser smoke. git diff --check passed. Reproduction/rationale/limits: docs/project-settings-boundary-assessment.md#filesystem-case-equivalence-revision. Complete local logs .npm/papi-200/validation/case-*. Settings docs and existing changelog updated proportionately.
+
+AC1/2 checked against this revised evidence, not the superseded prior completion claims. macOS ARM64 case-insensitive filesystem only; case-sensitive branch/Linux/Windows/Android/full-suite/live-provider/sandbox/hostile-link-swap coverage NOT claimed. Original976basis retained; currentmain contains later unrelated work and still requires actual-basis integration validation. Owned tree944272KiB, .backlog67684KiB, .npm441780KiB fits retained1792MiB forecast plus separate128controls+128reserve. Same own Node22.14/npm11.19/dependencies/cache/TMP; no reinstall/borrowing/deletion credit. Status remains In Progress. Code-branch publication follows this task checkpoint, then stop for independent owner review. No merge/install/activation/release/tag/cleanup or P194/P27/transport/runtime work.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Prior intended-target revision 4e6b35baaf97b784a3bda8b1e07e3449ba3007c2 remains published, but its unqualified complete/AC1/2 conclusion is superseded by the owner-accepted case-equivalence defect. One bounded correction and regression evidence are pending in this same Episode. Lifecycle remains In Progress; no independent acceptance or merge/activation/cleanup.
+Implemented the one owner-authorized filesystem case-equivalence correction in e47fb36df06a13f16c5ba7281b3964ee7cba48c0. Valid internal file/parent links load and save through native-equivalent project spellings; no blanket lowercasing. Prior link-before-dotdot correction, outside refusals and project-only size/API/error behavior retained. Two reviewed-source RED failures, exact restoration, direct115/focused120/serial shuffle17 and29each120/final120GREEN, fullcheck, standalonepolicy and normalhook passed. Evidence: docs/project-settings-boundary-assessment.md#filesystem-case-equivalence-revision. macOS ARM64 case-insensitive coverage only; actual-main integration and independent acceptance outstanding. In Progress, not lifecycle completion; no merge/activation/cleanup.
 <!-- SECTION:FINAL_SUMMARY:END -->
