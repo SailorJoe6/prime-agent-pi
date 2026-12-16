@@ -26,7 +26,10 @@ vi.mock("../src/utils/child-process.js", { spy: true });
 const protocolBoundary = vi.hoisted(() => ({
 	connected: [] as string[],
 	requests: [] as string[],
-	daemons: new Map<string, { sessions: number[]; stopped: boolean; unreachableConnections?: number }>(),
+	daemons: new Map<
+		string,
+		{ sessions: number[]; stopped: boolean; unreachableConnections?: number; force?: boolean }
+	>(),
 }));
 
 vi.mock("../src/modes/daemon/daemon-client.js", () => ({
@@ -50,7 +53,7 @@ vi.mock("../src/modes/daemon/daemon-client.js", () => ({
 			protocolBoundary.requests.push(command.type);
 			const daemon = protocolBoundary.daemons.get(this.socketPath);
 			if (daemon && command.type === "shutdown") {
-				if (command.force !== false) throw new Error("Doctor must not force shutdown");
+				if (command.force !== (daemon.force ?? false)) throw new Error("Unexpected fixture shutdown force");
 				daemon.stopped = true;
 				return { success: true };
 			}
@@ -493,6 +496,121 @@ describe("PAPI-198 custom daemon discovery and confirmed shutdown", () => {
 		}
 		expect(process.stdin).toBe(hostInput);
 		expect(process.stdout).toBe(hostOutput);
+		expect(os.tmpdir()).toBe(hostTmp);
+	});
+});
+
+describe("PAPI-198 forced public shutdown", () => {
+	it.each([1000, 0])("forces uid %i default and busy custom listeners through the public command", async (uid) => {
+		const hostTmp = os.tmpdir();
+		const realKill = process.kill.bind(process);
+		const hostDate = Date;
+		const hostSetTimeout = globalThis.setTimeout;
+		const hostClearTimeout = globalThis.clearTimeout;
+		const fixture = fs.mkdtempSync(join(hostTmp, "papi-198-force-"));
+		const agentDir = join(fixture, "agent");
+		const registryDir = join(fixture, "registry");
+		const defaultSocket = join(fixture, `prime-agent-${uid}`, "daemon.sock");
+		const customSocket = join(agentDir, "custom.sock");
+		const foreignSocket = join(`${agentDir}-other`, "daemon.sock");
+		const foreignWorker = join(fixture, `prime-agent-${uid}-other`, "worker-fixture.sock");
+		const sockets = [defaultSocket, customSocket, foreignSocket, foreignWorker];
+		const previousExitCode = process.exitCode;
+		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+		const getuid = Object.getOwnPropertyDescriptor(process, "getuid");
+		try {
+			fs.mkdirSync(agentDir);
+			Object.defineProperty(process, "platform", { configurable: true, value: "linux" });
+			Object.defineProperty(process, "getuid", { configurable: true, value: () => uid });
+			vi.spyOn(os, "tmpdir").mockReturnValue(fixture);
+			vi.stubEnv("PRIME_AGENT_CODING_AGENT_DIR", agentDir);
+			vi.stubEnv("PRIME_AGENT_INTERNAL_DAEMON_SUPERVISOR_REGISTRY_DIR", registryDir);
+			const signal = vi.spyOn(process, "kill").mockImplementation((pid, requestedSignal) => {
+				if (pid === process.pid && requestedSignal === 0) return realKill(pid, requestedSignal);
+				throw new Error("Only the fixture process's own identity check is permitted");
+			});
+			const census: (
+				command: string,
+				args: readonly string[],
+				options: SpawnSyncOptionsWithStringEncoding,
+			) => SpawnSyncReturns<string> = childProcess.spawnSyncHidden;
+			vi.mocked(census).mockImplementation((command) => {
+				const stdout =
+					command === "ss"
+						? sockets
+								.filter((path) => !protocolBoundary.daemons.get(path)!.stopped)
+								.map(
+									(path) =>
+										`u_str LISTEN 0 128 ${path} 1 * 0 users:(("${APP_NAME}",pid=${900001 + sockets.indexOf(path)},fd=1))`,
+								)
+								.join("\n")
+						: command === "ps"
+							? sockets.map((_, index) => `${900001 + index} 42`).join("\n")
+							: undefined;
+				if (stdout === undefined) throw new Error(`Unexpected process census: ${command}`);
+				return { pid: 0, status: 0, signal: null, stdout, stderr: "", output: [null, stdout, ""] };
+			});
+			protocolBoundary.connected.length = 0;
+			protocolBoundary.requests.length = 0;
+			for (const path of sockets) {
+				protocolBoundary.daemons.set(path, { sessions: [1], stopped: false, force: true });
+			}
+			const output = vi.spyOn(console, "log").mockImplementation(() => {});
+			vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+			let notifyQuiet!: () => void;
+			const quietScheduled = new Promise<void>((resolve) => {
+				notifyQuiet = resolve;
+			});
+			const fakeSetTimeout = globalThis.setTimeout;
+			vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, ms, ...args) => {
+				const timer = fakeSetTimeout(callback, ms, ...args);
+				if (ms === 100) notifyQuiet();
+				return timer;
+			});
+			const shutdown = handlePublicCommand(["shutdown", "--force", "--json"]);
+			// Await the actual convergence timer, then move its clock past the quiet period.
+			await Promise.race([
+				quietScheduled,
+				shutdown.then(() => {
+					throw new Error("Forced shutdown returned before its convergence wait");
+				}),
+			]);
+			vi.setSystemTime(Date.now() + 1000);
+			await vi.advanceTimersByTimeAsync(100);
+			expect((await shutdown).handled).toBe(true);
+			const result = JSON.parse(String(output.mock.calls.at(-1)?.[0]));
+			expect(result.failed).toEqual([]);
+			expect(result.stopped.map((entry: { socketPath: string }) => entry.socketPath).sort()).toEqual(
+				[defaultSocket, customSocket].sort(),
+			);
+			expect(sockets.filter((path) => protocolBoundary.daemons.get(path)!.stopped).sort()).toEqual(
+				[defaultSocket, customSocket].sort(),
+			);
+			output.mockClear();
+			expect((await handlePublicCommand(["status", "--json"])).handled).toBe(true);
+			expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toEqual([]);
+			for (const path of [foreignSocket, foreignWorker]) expect(protocolBoundary.connected).not.toContain(path);
+			expect(signal.mock.calls.every(([pid, requestedSignal]) => pid === process.pid && requestedSignal === 0)).toBe(
+				true,
+			);
+			expect(process.exitCode).toBe(previousExitCode);
+			expect(fs.existsSync(join(registryDir, "shutdown-admission.json"))).toBe(false);
+		} finally {
+			process.exitCode = previousExitCode;
+			protocolBoundary.daemons.clear();
+			vi.mocked(os.tmpdir).mockReset();
+			vi.mocked(childProcess.spawnSyncHidden).mockReset();
+			vi.restoreAllMocks();
+			vi.useRealTimers();
+			vi.unstubAllEnvs();
+			Object.defineProperty(process, "platform", platform);
+			if (getuid) Object.defineProperty(process, "getuid", getuid);
+			else Reflect.deleteProperty(process, "getuid");
+			fs.rmSync(fixture, { recursive: true, force: true });
+		}
+		expect(Date).toBe(hostDate);
+		expect(globalThis.setTimeout).toBe(hostSetTimeout);
+		expect(globalThis.clearTimeout).toBe(hostClearTimeout);
 		expect(os.tmpdir()).toBe(hostTmp);
 	});
 });
