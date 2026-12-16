@@ -1,10 +1,10 @@
 ---
 id: PAPI-200
 title: Verify project settings enforce link and size boundaries
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T08:04:00Z'
+updated_date: '2026-12-16T08:35:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -162,5 +162,11 @@ Direct own-branch remote ref verified at 16bf9a9b784bba3aa0081f5d80e8a33994045b0
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Published actual combined private candidate 16bf9a9b784bba3aa0081f5d80e8a33994045b0a, tree 75337790491a343dcd62116b4dc88ad5915fcfba; non-squash parents576f1bce324c80abdcc0a136dc5d6b10478060ba andbe76f0cad197e04d7098c0d798ac27a9c4736050. Retained accepted P200 storage/test behavior and ALL incoming main outcomes; only text-adjacent P27/P200 test groups needed alignment, neither behavior changed. Direct136/focused141/serial17and29each141/fullcheck/standalonepolicy/normalhooks/diffcheck passed. Whole tree clean and own branch directly published. Evidence docs/project-settings-boundary-assessment.md#combined-main-readiness-validation; actualmacOSARM64case-insensitiveonly, no unexecutedplatform/fullsuite claims. Native InProgress and existingACstates unchanged. Stop for owner review; no product-main merge/publication/activation/cleanup.
+Ready for Merge after owner acceptance of the demonstrated project-storage boundary repair and its combined-main validation. Original Episode base remains 976fe8c569a001ad87d6d524364a3345471fc927. Actual integration tuple: (PAPI-200, main, be76f0cad197e04d7098c0d798ac27a9c4736050, 0de0712014683e950e752dc0a9aac86f008194ef).
+
+Candidate 0de0712014683e950e752dc0a9aac86f008194ef is a normally committed and nonforce-published empty guard with sole parent 16bf9a9b784bba3aa0081f5d80e8a33994045b0a and unchanged accepted tree 75337790491a343dcd62116b4dc88ad5915fcfba. Its exact standalone `Legacy-Publication: skip` line uses the existing supported opt-out; no workflow or product bytes changed. Combined parent 16bf retains the accepted P200 storage repair/test correction and all incoming be76 main outcomes, including P27. Original owner, operation, durable Episode, host, branch/worktree, provider/account and resource bindings remain unchanged.
+
+Assessment preceded repair. Accepted evidence demonstrates physical-project containment before content I/O, inclusive 4,194,304-byte UTF-8 reads/serialized saves including first-write reads, supported internal link retention/intended-target write-through, ordinary creation and refusal-state preservation within the bounded project-storage scope. The accepted e47 production and 576 test-only correction retain their actual eligible GPT-6.1 Sol/MAX independent review; combined integration was separately owner-reviewed, not a new independent review. Combined validation passed 136 direct settings cases and 141 focused cases, with 141 each under serial shuffle seeds 17 and 29, plus full check/test policy/normal hooks. The empty guard's normal hooks passed (939 files, no fixes or diagnostics; typecheck, installer, 31 push-guard cases and browser smoke); no repeated focused tests, RED, probes or reviewers were needed for unchanged bytes.
+
+Runtime evidence is macOS ARM64 on the actual case-insensitive filesystem with real outside-link fixtures. No executed case-sensitive-filesystem, Linux/Windows/Android, full-suite, live-provider, sandbox or hostile-race claim is made. This is demonstrated-defect repair and combined-candidate readiness, not release parity or publication qualification. Existing three checked AC and all assessment/repair history remain intact. No main merge/push, Done, install, activation, release/tag/build, host repair or cleanup has been performed by this Ready transition.
 <!-- SECTION:FINAL_SUMMARY:END -->
