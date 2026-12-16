@@ -4,7 +4,7 @@ title: Verify autonomous snapshots do not run repository-configured programs
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T02:29:00Z'
+updated_date: '2026-12-16T02:50:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -42,9 +42,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Autonomous-gate workspace inspection does not launch repo-configured fsmonitor/hooks/external diff/textconv or lazy-fetch helpers while still detecting submodule changes.
-- [ ] #2 Benign disposable program markers cover named helper paths and submodules; record supported filter limitations without executing attacker payloads or silently expanding trust/product policy.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Autonomous-gate workspace inspection does not launch repo-configured fsmonitor/hooks/external diff/textconv or lazy-fetch helpers while still detecting submodule changes.
+- [x] #2 Benign disposable program markers cover named helper paths and submodules; record supported filter limitations without executing attacker payloads or silently expanding trust/product policy.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -91,10 +91,12 @@ Independent exact-candidate review complete (2026-12-16): expert-review-papi201-
 Reviewer independently ran the permitted focused test once:4/4 passed exit0 (/tmp/p201-kkjamftm/review-focused-01a27ca8.log). Inspected, not reran, corrected RED, full-file42/42, both seeded focused passes, standalone policy, clean final check and normal commit-hook logs. Candidate source/test hashes match recorded final bytes. No unsafe helper, network target, missing-object/lazy-fetch reproduction or live provider test. Transport remains boundary evidence; platform remains macOS Apple Git2.54.0, not cross-platform/release qualification. Reviewer verified exact clone identity/regular literal committed blobs/header id:PAPI-201; parent supplied separate full-byte/native-view/publication proof, not an independently repeated immutable native-parser or remote check. The review made no code/task/ownership/lifecycle edits and leaves acceptance to the owner.
 
 Candidate code b50fbf06f6e586d417986b4e794e12fb27f3516a is separately published on JLanders/prime-agent-papi-201-episode-88dd596d, exact remote branch ref verified; normal commit hook completed full check with no fixes (commit.log). Assessment/task publications remain separate from code; full selected bytes/native fields verified. All three original AC remain unchanged/unchecked and status In Progress pending owner acceptance. No further implementation slice or repair is started; no merge/install/activation/release/tag/Episode cleanup. This checkpoint completes the admitted bounded repair/report phase, not a lifecycle transition.
+
+Owner acceptance (2026-12-16): the owning Conversation accepted exact reviewed code b50fbf06f6e586d417986b4e794e12fb27f3516a and the three original acceptance criteria within the recorded evidence limits. AC1/2 are supported by protected real Git probes, absent benign named-helper markers, index-byte invariance and three public-entry ignored-submodule retry cases; AC3 by the published pre-production assessment fd62ba434d10798dddc269399e00d7c5df719923 and finite repair classification. Repair evidence83647ef761176c3e60807b548a9b3d9e34df0714 and independent review23139343c158a776efc1e96e55b11017c5644318 remain published. Existing corrected RED/GREEN, full42, seeded4/4 twice, policy/check/hook evidence and independent Sol/MAX no-material-defect review are retained above; no tests or checks were repeated for this content-only acceptance closure. This supersedes historical pending-acceptance statements, not their failures, review provenance or limits. Transport/lazy-fetch proof remains boundary-only without missing-object/helper reproduction; macOS Apple Git2.54.0 only, with clean/process filters residual, no sandbox/all-program/platform/release qualification. Only the original three criteria are checked, wording unchanged. Status stays In Progress; acceptance authorizes no lifecycle transition, integration, install, activation, release, tag or Episode cleanup.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Published bounded private autonomous snapshot repair b50fbf06f6e586d417986b4e794e12fb27f3516a. All42 modified-file tests, two seeded4-case focused repeats, standalone policy and clean full checks/normal commit hook pass. Independent openai-codex/gpt-6.1-sol MAX review found no material defect and separately ran4/4 focused tests successfully. Ordinary gate/user Git behavior is preserved; clean/process filters remain a documented residual and transport proof is command-boundary only. Evidence is macOS Apple Git2.54.0, not cross-platform/release qualification. All three original AC remain unchanged/unchecked; PAPI-201 remains In Progress for owner acceptance. No new slice, lifecycle transition, merge, release or activation.
+Owner accepted exact published private autonomous snapshot repair b50fbf06f6e586d417986b4e794e12fb27f3516a and all three original acceptance criteria within the recorded limits; their wording is unchanged and all three are checked. Full42, two seeded4-case focused runs, standalone policy and clean full checks/normal hooks passed previously. Independent openai-codex/gpt-6.1-sol MAX review found no material defect and ran4/4 focused once. Ordinary gate/user Git behavior is preserved. Clean/process filters remain residual; transport/lazy-fetch evidence is boundary-only, with no missing-object/helper reproduction. Evidence is macOS Apple Git2.54.0, not sandbox, cross-platform or release qualification. This closure changes native task content only; code remains unchanged, status remains In Progress and integration/lifecycle/publication decisions remain with the owner. No new code, tests/checks, merge, install, activation, release, tag or Episode cleanup.
 <!-- SECTION:FINAL_SUMMARY:END -->
