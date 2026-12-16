@@ -4,7 +4,7 @@ title: Verify project settings enforce link and size boundaries
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T05:59:00Z'
+updated_date: '2026-12-16T06:03:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -19,12 +19,19 @@ references:
   - docs/product-contract.md
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/blob/dcdcbcaf1778963ba539dd0714b2de46eb5e9fbb/docs/project-settings-boundary-assessment.md
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/commit/1f482117f3cb1992cdb51f0111d6e7245123158f
 documentation:
   - doc-2
   - docs/product-contract.md
   - docs/project-settings-boundary-assessment.md
+  - packages/coding-agent/docs/settings.md
 modified_files:
   - docs/project-settings-boundary-assessment.md
+  - packages/coding-agent/docs/settings.md
+  - packages/coding-agent/src/core/settings-manager.ts
+  - packages/coding-agent/test/settings-manager.test.ts
+  - packages/coding-agent/.changes/papi-200-project-settings-boundaries.md
 type: spike
 ordinal: 200000
 ---
@@ -41,8 +48,8 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
-- [ ] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
+- [x] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
+- [x] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
 - [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
@@ -54,6 +61,8 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 3. For a demonstrated defect only, make the least project-scoped storage change that resolves the intended internal target, enforces project containment and the 4-MiB document boundary, and locks/reads/writes that target without replacing supported links. Preserve ordinary/missing-path creation, unrelated fields, global/custom/in-memory behavior, public API and existing save/error semantics. The proposed storage technique is revisable; no trust framework, P194 work or P27 option edits. Coordinate the shared settings-manager.ts integration through Root/Builder.
 4. Put observable regressions in the existing settings-manager test suite. Run every modified test directly from packages/coding-agent with the documented tsx/Vitest command. Demonstrate meaningful production RED, exact restoration, then GREEN. Run full npm run check and standalone npm run check:test-policy with complete output. For concurrency/ordering changes, use concrete events or fake clocks and repeated shuffle seeds, stopping on the first failure. No npm test/build/dev, live providers, skipped/conditional CI, sleep/poll readiness or retry-to-green. Close resources in finally and report all failures/coverage limits.
 5. Update only necessary settings documentation and the coding-agent changelog fragment. Keep this native task's evidence and plan current through the short exact-task publication slot, preserving other task bytes/staging. Normally commit/push the isolated candidate for independent eligible GPT-6.1 review on the same openai-codex route; avoid all 6.2. Report exact basis/head, AC evidence and differences relevant to later integration into 68d. Keep Done held until actual evidence and review acceptance. Do not merge, install, activate, release, tag, clean up, or interfere with Builder's build/P35.
+
+Repair checkpoint: assessment and minimum storage repair completed; focused regressions/RED/restoration/GREEN, shuffled runs and full checks passed. Candidate publication and independent owner review remain; lifecycle status stays In Progress. No global writer slot is needed for this same nonblocked Episode content-only publication.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -78,4 +87,18 @@ Validation: manual probe exit0(records observed defects, not safety success), st
 Repair slice admitted by the same owning Conversation after assessment acceptance. Implemented project-only physical-root/target resolution (including missing descendants/internal dangling targets), containment refusal, inclusive 4-MiB existing-read/serialized-save checks, and lock/atomic-write through the resolved internal target. No public signatures, global/custom/in-memory storage rules, lifecycle status, P194/P27 fields or runtime/transport settings changed. Candidate is not yet published or independently accepted.
 
 Validation checkpoint: owned Node22.14.0 + npm11.19 npm ci completed (429 packages); install reported deprecated @types/diff and six install-script approval warnings, no install failure. Actual owned tree 939484KiB (~917.5MiB), owned dependencies394544KiB, owned .npm437856KiB; retained forecast1792MiB + separate128controls+128reserve fits host free53855MiB; no borrowed environment or deletion credit. Existing settings-manager suite extended with17 project-boundary cases. Exact original source SHA256 00700c3db9b9f32e4a3ba2d3793b24b912280f52494b2866273f2e35696b76e5 produced13 real regression failures (98passed), then candidate restored byte-for-byte (SHA256427d1442da7d11660557e9b87b4a580f2ec15634a6360adef551e56132def810). Four already-working control cases also failed under a deliberate project-storage exception, followed by exact candidate restoration. Initial GREEN of both settings-manager.test.ts and settings-manager-bug.test.ts:116/116 passed. Strengthened reload-value assertion afterward; final GREEN/shuffled runs and required full checks are pending. RED logs under owned .npm/papi-200/validation (not committed); deterministic benign temporary fixtures, no live provider. Coverage so far macOS ARM64 only; no adversarial concurrent-link-swap or untested-platform claim. AC1/2 remain unchecked until final evidence; Done held for independent review.
+
+Repair candidate complete for owner review, not lifecycle completion. Project FileSettingsStorage alone now resolves the physical project root and intended internal target before I/O, refuses outside file/parent/dangling targets, retains supported internal links while locking/reading/atomically replacing their target, and enforces inclusive4194304-byte UTF-8 existing-read/serialized-save bounds (including late first-write reread). Missing ordinary creation, unrelated settings fields, existing error reporting, public v0.9.8 signatures and global/custom/in-memory behavior remain covered/unchanged. No atomic-file utility, options/trust activation, transport/runtime, integration branch or other product code changed.
+
+Final proof:17 added boundary cases in existing settings-manager.test.ts. Exact original production source yielded13 real failures; four already-working controls failed under a deliberate project-storage exception; each mutation was exactly restored before GREEN. Both focused files (settings-manager.test.ts/settings-manager-bug.test.ts) passed116/116; shuffle seeds17 and29 each passed116/116, inspected sequentially with no retry; final direct run after the stronger reload assertion and style correction passed116/116. Full npm run check passed, complete output inspected:939files, no diagnostics, test-policy, tsgo, installer,31push-guard cases and browser smoke. Standalone npm run check:test-policy passed. First check exited0 with one useTemplate info; corrected before final clean check. git diff --check passed. Commands and failure sensitivity, exact source hashes, environment and limitations are in docs/project-settings-boundary-assessment.md#repair-candidate-validation; uncommitted local logs .npm/papi-200/validation. No full test-suite or live-provider claim.
+
+AC1/2 now have actual deterministic public-path/refusal/link-retention/UTF-8-boundary proof on macOS ARM64. This is not Linux/Windows/Android validation, an OS sandbox, or hostile concurrent symlink-replacement protection. Existing basis remains976fe8c plus accepted assessmentdcdcbcaf; later integration into Builder68d or newer main requires actual-basis checks. Actual owned tree943784KiB(~921.7MiB), owned dependencies394544KiB and .npm442148KiB; retained1792MiB forecast plus separate128controls+128reserve; no borrowed environment, dependency edits, deletion credit, installed runtime activation or cleanup. Done remains held for independent eligibleGPT6.1 same-route review; no merge/install/activation/release/tag/cleanup performed.
+
+Prepared single-purpose code candidate 1f482117f3cb1992cdb51f0111d6e7245123158f with normal pre-commit checks passing. Code-branch publication follows this independent task checkpoint; the assessment documentation and all required reproduction commands are included in that candidate.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented the bounded PAPI-200 project-storage repair after the published defect assessment. Internal settings links write through to their contained target; external links and project documents above4MiB are refused without replacing target bytes. Added17 cases to the existing suite, retained working settings/error/API behavior, and updated settings docs/changelog and the assessment report. ProductionRED/exact-restoration/GREEN,116focused tests, shuffle seeds17/29, fullcheck and standalone testpolicy passed as documented. AC1/2/3 evidence recorded; status intentionally remains In Progress for independent review. macOS ARM64 coverage only; no whole-release parity, adversarial symlink-race or untested-platform claim.
+<!-- SECTION:FINAL_SUMMARY:END -->
