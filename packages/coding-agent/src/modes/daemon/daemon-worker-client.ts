@@ -3,6 +3,7 @@ import { serializeJsonLine } from "../rpc/jsonl.js";
 import { type PrivateFrame, PrivateFramedChannel } from "../session-worker/private-framing.js";
 import {
 	awaitSocketConnect,
+	DAEMON_HELLO_TIMEOUT_MS,
 	type DaemonClientMessageListener,
 	type DaemonClientRequestOptions,
 	DaemonSocketClosedError,
@@ -99,7 +100,7 @@ export class DaemonWorkerClient {
 		);
 	}
 
-	waitForHello(timeoutMs = 3000): Promise<DaemonHello> {
+	waitForHello(timeoutMs = DAEMON_HELLO_TIMEOUT_MS): Promise<DaemonHello> {
 		if (this.helloMessage) {
 			return Promise.resolve(this.helloMessage);
 		}

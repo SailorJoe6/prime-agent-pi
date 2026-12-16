@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-tui";
 import stripAnsi from "strip-ansi";
 import { formatAgentMessageParticipant } from "../../../core/agent-messages.js";
-import type { KernelBashCommands } from "../../../core/kernel/index.js";
+import type { ExecuteResult, KernelBashCommands } from "../../../core/kernel/index.js";
 import { previewBashCommand, previewIpythonCode, pythonStatementLines } from "../../../core/tools/code-preview.js";
 import { generateDiffString } from "../../../core/tools/edit-diff.js";
 import { parseIpythonBashCell } from "../../../core/tools/ipython-cell-code.js";
@@ -36,6 +36,7 @@ export interface IPythonCellState {
 	isPartial?: boolean;
 	isError?: boolean;
 	expanded?: boolean;
+	sentAgentMessagesExpanded?: boolean;
 	editDiffsExpanded?: boolean;
 	showExpandHint?: boolean;
 	executionStarted?: boolean;
@@ -67,6 +68,8 @@ interface SentAgentMessageDisplay {
 }
 
 interface IpythonDetails {
+	cellTimeout?: ExecuteResult["cellTimeout"];
+	kernelRestarted?: boolean;
 	durationMs?: number;
 	status?: string;
 	errorEname?: string;
@@ -149,6 +152,8 @@ function readDetails(details: unknown): IpythonDetails {
 	const record = details as Record<string, unknown>;
 	const error = readErrorDetails(record.error);
 	return {
+		cellTimeout: readCellTimeout(record.cellTimeout),
+		kernelRestarted: record.kernelRestarted === true,
 		durationMs: typeof record.durationMs === "number" ? record.durationMs : undefined,
 		status: typeof record.status === "string" ? record.status : undefined,
 		errorEname: error?.ename ?? (typeof record.errorEname === "string" ? record.errorEname : undefined),
@@ -161,6 +166,22 @@ function readDetails(details: unknown): IpythonDetails {
 		bashCommands: readBashCommands(record.bashCommands),
 		error,
 	};
+}
+
+function readCellTimeout(value: unknown): ExecuteResult["cellTimeout"] {
+	if (!value || typeof value !== "object") return undefined;
+	const { limitMs, elapsedMs, forced } = value as Partial<NonNullable<ExecuteResult["cellTimeout"]>>;
+	if (
+		typeof limitMs !== "number" ||
+		!Number.isFinite(limitMs) ||
+		limitMs <= 0 ||
+		typeof elapsedMs !== "number" ||
+		!Number.isFinite(elapsedMs) ||
+		elapsedMs < 0 ||
+		typeof forced !== "boolean"
+	)
+		return undefined;
+	return { limitMs, elapsedMs, forced };
 }
 
 function readBashCommands(value: unknown): KernelBashCommands | undefined {
@@ -450,6 +471,12 @@ export class IPythonCellComponent implements Component {
 				: preview.language;
 		const parts = [`${this.marker(details)} ${theme.fg("muted", languageLabel)}`];
 		if (timingStatus) parts.push(theme.fg("dim", timingStatus));
+		if (details.cellTimeout) {
+			parts.push(theme.fg("error", details.cellTimeout.forced ? "timeout · state lost" : "timeout"));
+		}
+		if (details.kernelRestarted && !details.cellTimeout?.forced) {
+			parts.push(theme.fg("warning", "kernel reset"));
+		}
 
 		if (preview.text) {
 			// Collapsed preview stays plain and dim so the one-line summary reads as
@@ -474,7 +501,7 @@ export class IPythonCellComponent implements Component {
 		}
 
 		const errorName = !this.state.isPartial ? (details.error?.ename ?? details.errorEname) : undefined;
-		if (errorName) {
+		if (!details.cellTimeout && errorName) {
 			parts.push(theme.fg("error", errorName));
 		}
 
@@ -630,6 +657,38 @@ export class IPythonCellComponent implements Component {
 			}
 		};
 
+		if (details.cellTimeout) {
+			const timeout = details.cellTimeout;
+			startOutput();
+			renderedTextOutput = true;
+			this.renderOutputText(
+				lines,
+				width,
+				[
+					`Python cell exceeded its ${timeout.limitMs} ms wall-time limit (elapsed ${Math.round(timeout.elapsedMs)} ms).`,
+					timeout.forced
+						? "The unresponsive kernel was killed; live variables and tasks were lost. The next call starts a fresh kernel with best-effort saved-state restore, if available. The timed-out cell is not replayed."
+						: "The kernel remains available with earlier variables and partial changes.",
+					"Partial Python changes and external effects are not rolled back. An admitted host operation may still finish; inspect its outcome before retrying.",
+					"Use short cells, asyncio tasks or asyncio.to_thread for suitable Python work, and bash() handles for shell work." +
+						(timeout.limitMs < 180000 ? " Set a larger per-call timeout (up to 180 seconds) when needed." : ""),
+				].join("\n"),
+				"err",
+				outputPrefix,
+			);
+		}
+		if (details.kernelRestarted && !details.cellTimeout?.forced) {
+			startOutput();
+			renderedTextOutput = true;
+			this.renderOutputText(
+				lines,
+				width,
+				"Kernel reset: variables, imports, async tasks, and open resources from before the restart are no longer available; recreate them before using them.",
+				"err",
+				outputPrefix,
+			);
+		}
+
 		if (hasStructuredOutput) {
 			if (details.stdout?.trim() && !isEditConfirmation(details.stdout, diffs)) {
 				startOutput();
@@ -729,7 +788,7 @@ export class IPythonCellComponent implements Component {
 			const recipient = formatAgentMessageParticipant("sent", message.receiverRole, message.target);
 			if (this.state.expanded) this.addBlank(lines, width);
 			this.addPlain(lines, truncateToWidth(agentMessageSummaryLine(label, recipient), Math.max(1, width - 1), "…"));
-			if (this.state.expanded) {
+			if (this.state.sentAgentMessagesExpanded ?? this.state.expanded) {
 				for (const line of agentMessageBodyLines(message.message, width)) lines.push(line);
 			}
 		}

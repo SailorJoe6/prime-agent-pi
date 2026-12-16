@@ -1,0 +1,1 @@
+- Fixed user-parked queues resuming automatically after a negotiated daemon update restart.

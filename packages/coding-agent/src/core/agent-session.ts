@@ -318,7 +318,6 @@ import {
 } from "./rlm-runtime.js";
 import {
 	modelRequestHeaders,
-	preserveSemanticEdgeStreamUnwrap,
 	SemanticEdgeRecorder,
 	semanticEdgeLedgerPath,
 	wrapStreamFnWithSemanticEdges,
@@ -795,6 +794,7 @@ interface RestoredPromptInput {
 }
 
 export const SESSION_ACTION_RECOVERY_FORMAT_VERSION = 1;
+export const SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION = 2;
 
 export interface SessionActionRecoveryRecord {
 	id: string;
@@ -836,10 +836,17 @@ export interface SessionActionRecoveryAction {
 	suppressAutonomousContinuation?: boolean;
 }
 
-export interface SessionActionRecoverySnapshot {
-	formatVersion: typeof SESSION_ACTION_RECOVERY_FORMAT_VERSION;
-	actions: SessionActionRecoveryAction[];
+export interface ForkQueuedInput {
+	adopt(session: AgentSession): void;
+	detach(): void;
+	retainSuspension(session: AgentSession): void;
+	cancel(): void;
 }
+
+export type SessionActionRecoverySnapshot = { actions: SessionActionRecoveryAction[] } & (
+	| { formatVersion: typeof SESSION_ACTION_RECOVERY_FORMAT_VERSION; userQueueSuspended?: never }
+	| { formatVersion: typeof SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION; userQueueSuspended: true }
+);
 
 function cloneCustomMessage(message: CustomMessage): CustomMessage {
 	return {
@@ -1011,6 +1018,7 @@ interface AgentMessageDeferred {
 }
 
 interface AgentMessageOutcome {
+	cancelQueued?: (error: Error) => void;
 	delivery?: AgentMessageDeferred;
 	completion?: AgentMessageDeferred;
 }
@@ -1615,6 +1623,7 @@ export class AgentSession {
 	private _sessionInputArrivalEpoch = 0;
 	// Persists abort/restart suspension after the initiating call returns.
 	private _sessionInputPumpSuspended = false;
+	private _sessionInputUserQueueSuspended = false;
 	private _sessionInputSuspendedForUpdateRestart = false;
 	// Branch mutation pause leases can overlap and must all release before dispatch resumes.
 	private readonly _queuedWorkPauses = new Set<symbol>();
@@ -1925,7 +1934,7 @@ export class AgentSession {
 			parentSessionId: config.semanticParentSessionId,
 			spawnedByRequestId: config.semanticSpawnedByRequestId,
 		});
-		const streamWithSemanticEdges = wrapStreamFnWithSemanticEdges(
+		this.agent.streamFn = wrapStreamFnWithSemanticEdges(
 			this.agent.streamFn,
 			this._semanticEdges,
 			(context) => {
@@ -1934,18 +1943,10 @@ export class AgentSession {
 					this.settingsManager.getProviderFailoverRoutes().length > 0 &&
 					context.messages.some(messageCarriesImages);
 			},
-		);
-		this.agent.streamFn = preserveSemanticEdgeStreamUnwrap(
-			(model, context, options) =>
-				streamWithSemanticEdges(
-					model,
-					{
-						...context,
-						systemPrompt: this._systemPromptForServingModel(context.systemPrompt, model),
-					},
-					options,
-				),
-			streamWithSemanticEdges,
+			(model, context) => ({
+				...context,
+				systemPrompt: this._systemPromptForServingModel(context.systemPrompt, model),
+			}),
 		);
 		// A resumed child may have replied before this process started; false would
 		// claim knowledge that is not present in the session transcript.
@@ -2162,9 +2163,10 @@ export class AgentSession {
 		};
 
 		this.agent.afterToolCall = async ({ toolCall, args, result, isError }) => {
+			isError ||= toolCall.name === "ipython" && "isError" in result && result.isError === true;
 			const runner = this._extensionRunner;
 			if (!runner.hasHandlers("tool_result")) {
-				return undefined;
+				return isError ? { isError } : undefined;
 			}
 
 			const hookResult = await runner.emitToolResult({
@@ -2178,7 +2180,7 @@ export class AgentSession {
 			});
 
 			if (!hookResult) {
-				return undefined;
+				return isError ? { isError } : undefined;
 			}
 
 			return {
@@ -5156,7 +5158,7 @@ export class AgentSession {
 	 * (which flushes a final namespace snapshot) before the synchronous dispose, so
 	 * the latest state reaches disk instead of racing process exit.
 	 */
-	async disposeAsync(options?: { kernelSnapshot?: boolean }): Promise<void> {
+	async disposeAsync(options?: { kernelSnapshot?: boolean; beforeInvalidate?: () => void }): Promise<void> {
 		if (this._disposed) {
 			return this._disposeCallbacksPromise;
 		}
@@ -5173,6 +5175,7 @@ export class AgentSession {
 			if (this._disposed) {
 				return this._disposeCallbacksPromise;
 			}
+			options?.beforeInvalidate?.();
 			this._disposing = true;
 			this._sessionActionCommitDisposeAbortController.abort();
 			await this._disposeAsyncOnce(kernelSnapshot);
@@ -5912,6 +5915,7 @@ export class AgentSession {
 		}
 		const outcome = this._agentMessageOutcome(agentMessageId);
 		outcome.completion = createAgentMessageDeferred();
+		this._bindQueuedPromptCancellation(agentMessageId, outcome);
 		const completion = outcome.completion.promise;
 		const signal = options?.signal;
 		let cancelQueuedPrompt: (() => void) | undefined;
@@ -5920,13 +5924,7 @@ export class AgentSession {
 			if (signal) {
 				cancelQueuedPrompt = () => {
 					const error = new Error("Prompt was cancelled before it started.");
-					const cancelled = this._cancelSessionActions(
-						(action) => action.agentMessageId === agentMessageId && action.payload.kind === "turn",
-						error,
-					);
-					if (cancelled.length > 0) {
-						this._settleAgentMessage(agentMessageId, "completion", error);
-					}
+					outcome.cancelQueued?.(error);
 				};
 				signal.addEventListener("abort", cancelQueuedPrompt, { once: true });
 				if (signal.aborted) cancelQueuedPrompt();
@@ -6586,9 +6584,141 @@ export class AgentSession {
 		});
 	}
 
+	private _bindQueuedPromptCancellation(id: string, outcome: AgentMessageOutcome): void {
+		outcome.cancelQueued = (error) => {
+			const cancelled = this._cancelSessionActions(
+				(action) => action.agentMessageId === id && action.payload.kind === "turn",
+				error,
+			);
+			if (cancelled.length > 0) this._settleAgentMessage(id, "completion", error);
+		};
+	}
+
+	isQueuedInputLineageValid(sessionId: string): boolean {
+		return !this._disposed && !this._disposing && this.sessionManager.getSessionId() === sessionId;
+	}
+
+	detachForkQueuedInput(): ForkQueuedInput {
+		const store = new ActionStore<QueuedSessionAction>();
+		const outcomes = new Map<string, AgentMessageOutcome>();
+		let suspended = false;
+		let userQueueSuspended = false;
+		let suspendedForUpdateRestart = false;
+		let owner: AgentSession | undefined;
+		const restorableContext: CustomMessage[] = [];
+		let rearmDigest = false;
+		const cancel = (id: string | undefined, error: Error) => {
+			const restored: CustomMessage[] = [];
+			for (const action of store.remove((action) => id === undefined || action.agentMessageId === id)) {
+				const ticket = store.ticketFor(action);
+				if (action.payload.kind === "turn") {
+					if (action.payload.acceptedAgentMessage) ticket.rejectDelivered(error);
+					else ticket.settleDelivered({ status: "not_applicable" });
+					if (id !== undefined) {
+						for (const record of action.payload.records) {
+							if (record.message.role !== "custom") continue;
+							if (record.message.customType === HARNESS_DIGEST_CUSTOM_TYPE) rearmDigest = true;
+							else if ((record.role === "prefix" || record.role === "next_turn") && !record.durable) {
+								restored.push(cloneCustomMessage(record.message));
+							}
+						}
+					}
+				}
+				ticket.settleCompleted(error);
+				if (action.agentMessageId) {
+					const outcome = outcomes.get(action.agentMessageId);
+					outcome?.delivery?.reject(error);
+					outcome?.completion?.reject(error);
+					outcomes.delete(action.agentMessageId);
+				}
+				store.releaseTerminal(action);
+			}
+			restorableContext.unshift(...restored);
+		};
+		const extract = (session: AgentSession) => {
+			// Fork-held visible turns move; active work and session commands keep their existing owner.
+			session._actionStore.transferQueuedTo(
+				store,
+				(action) =>
+					action.payload.kind === "turn" && (action.payload.queueVisible || action.payload.acceptedAgentMessage),
+			);
+			for (const action of store.queuedActions()) {
+				const id = action.agentMessageId;
+				const outcome = id ? session._agentMessageOutcomes.get(id) : undefined;
+				if (id && outcome) {
+					outcomes.set(id, outcome);
+					session._agentMessageOutcomes.delete(id);
+				}
+			}
+			suspended = session._sessionInputPumpSuspended;
+			userQueueSuspended = session._sessionInputUserQueueSuspended;
+			suspendedForUpdateRestart = session._sessionInputSuspendedForUpdateRestart;
+			restorableContext.push(...session._pendingNextTurnMessages.splice(0));
+			for (const [id, outcome] of outcomes) outcome.cancelQueued = (error) => cancel(id, error);
+			session._emitQueueUpdate();
+		};
+		extract(this);
+		const detach = () => {
+			if (!owner) return;
+			extract(owner);
+			owner = undefined;
+		};
+		return {
+			adopt: (session) => {
+				if (owner) throw new Error("Fork input already has a bound owner");
+				if (session._disposed || session._disposing)
+					throw new Error("Cannot transfer queued input to a disposed session");
+				for (const id of outcomes.keys()) {
+					if (session._agentMessageOutcomes.has(id)) throw new Error(`Duplicate queued prompt outcome: ${id}`);
+				}
+				const actions = store.queuedActions();
+				store.transferQueuedTo(session._actionStore);
+				for (const action of actions) if (action.payload.kind === "turn") action.payload.prepared = undefined;
+				for (const [id, outcome] of outcomes) {
+					session._agentMessageOutcomes.set(id, outcome);
+					session._bindQueuedPromptCancellation(id, outcome);
+				}
+				outcomes.clear();
+				if (suspended) session._sessionInputPumpSuspended = true;
+				if (userQueueSuspended) session._sessionInputUserQueueSuspended = true;
+				if (suspendedForUpdateRestart) session._sessionInputSuspendedForUpdateRestart = true;
+				session._pendingNextTurnMessages.unshift(...restorableContext.splice(0));
+				if (rearmDigest) session._harnessDigestPending = true;
+				rearmDigest = false;
+				owner = session;
+				session._notifySessionInputCheckpointChange();
+				session._emitQueueUpdate();
+			},
+			detach,
+			retainSuspension: (session) => {
+				if (session._disposed || session._disposing) return;
+				suspended ||= session._sessionInputPumpSuspended;
+				userQueueSuspended ||= session._sessionInputUserQueueSuspended;
+				suspendedForUpdateRestart ||= session._sessionInputSuspendedForUpdateRestart;
+			},
+			cancel: () => {
+				detach();
+				cancel(undefined, new Error("Session disposed before prompt delivery."));
+				restorableContext.length = 0;
+			},
+		};
+	}
+
 	async restoreSessionActions(snapshot: SessionActionRecoverySnapshot): Promise<number> {
-		if (snapshot.formatVersion !== SESSION_ACTION_RECOVERY_FORMAT_VERSION) {
-			throw new Error(`Unsupported session action recovery format version: ${snapshot.formatVersion}`);
+		const formatVersion = snapshot.formatVersion;
+		if (
+			snapshot.formatVersion !== SESSION_ACTION_RECOVERY_FORMAT_VERSION &&
+			snapshot.formatVersion !== SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION
+		) {
+			throw new Error(`Unsupported session action recovery format version: ${formatVersion}`);
+		}
+		if (
+			(snapshot.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION &&
+				snapshot.userQueueSuspended !== true) ||
+			(snapshot.formatVersion === SESSION_ACTION_RECOVERY_FORMAT_VERSION &&
+				snapshot.userQueueSuspended !== undefined)
+		) {
+			throw new Error("Invalid session action recovery suspension");
 		}
 		const actionIds = new Set(this._actionStore.ownedActions().map((action) => action.id));
 		const actions = snapshot.actions.map((recovered): QueuedSessionAction => {
@@ -6672,6 +6802,13 @@ export class AgentSession {
 				...(recovered.suppressAutonomousContinuation ? { suppressAutonomousContinuation: true } : {}),
 			};
 		});
+		if (snapshot.formatVersion === SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION) {
+			this._sessionInputUserQueueSuspended = true;
+			this._sessionInputPumpRequested = false;
+			this._sessionInputPumpEpoch++;
+			this._sessionInputPumpSuspended = true;
+			this._notifySessionInputCheckpointChange();
+		}
 		for (const action of actions) {
 			const durableTerminalNotice = this._isRlmTerminalNoticeAction(action);
 			if (durableTerminalNotice) this._durableRlmTerminalNoticeActionIds.add(action.id);
@@ -6987,7 +7124,7 @@ export class AgentSession {
 			);
 	}
 
-	private _assertSessionActionAdmissionAvailable(): void {
+	private _assertSessionInputAdmissionOpen(): void {
 		if (this._disposed || this._disposing) {
 			throw new Error("Cannot admit a session action because the session is disposing or disposed.");
 		}
@@ -6996,6 +7133,10 @@ export class AgentSession {
 				"Cannot admit a session action while session input admission is paused.",
 			);
 		}
+	}
+
+	private _assertSessionActionAdmissionAvailable(): void {
+		this._assertSessionInputAdmissionOpen();
 		if (this._sessionInputPumpSuspended) {
 			throw new Error("Cannot admit a session action while queued session input is suspended.");
 		}
@@ -7728,6 +7869,7 @@ export class AgentSession {
 			timestamp: Date.now(),
 		} satisfies CustomMessage<T>;
 		if (options?.deliverAs === "nextTurn") {
+			this._assertSessionInputAdmissionOpen();
 			this._pendingNextTurnMessages.push(appMessage);
 		} else if (this.isStreaming) {
 			const normalized = normalizeMessageContent(message.content);
@@ -8078,7 +8220,9 @@ export class AgentSession {
 
 	getSessionActionRecoverySnapshot(): SessionActionRecoverySnapshot {
 		return {
-			formatVersion: SESSION_ACTION_RECOVERY_FORMAT_VERSION,
+			...(this._sessionInputUserQueueSuspended
+				? { formatVersion: SESSION_ACTION_SUSPENDED_RECOVERY_FORMAT_VERSION, userQueueSuspended: true as const }
+				: { formatVersion: SESSION_ACTION_RECOVERY_FORMAT_VERSION }),
 			actions: this._actionStore.snapshotActions().map((action) => ({
 				id: action.id,
 				source: action.source,
@@ -8353,6 +8497,7 @@ export class AgentSession {
 	private _resumeSessionInputAdmission(): void {
 		if (!this._sessionInputPumpSuspended) return;
 		this._sessionInputPumpSuspended = false;
+		this._sessionInputUserQueueSuspended = false;
 		this._sessionInputSuspendedForUpdateRestart = false;
 		this._sessionInputPumpEpoch++;
 		this._notifySessionInputCheckpointChange();
@@ -8493,6 +8638,7 @@ export class AgentSession {
 		this._sessionInputPumpRequested = false;
 		this._sessionInputPumpEpoch++;
 		this._sessionInputPumpSuspended = true;
+		this._sessionInputUserQueueSuspended = true;
 		this._sessionInputSuspendedForUpdateRestart = false;
 		this._demoteRlmTerminalNoticeActions();
 		this._cancelSessionActions(
@@ -11207,6 +11353,7 @@ export class AgentSession {
 			});
 			configuredBaseToolDefinitions = createAllToolDefinitions(this._cwd, {
 				ipython: {
+					cellTimeoutMs: this.settingsManager.getPythonCellTimeoutMs(),
 					cellAdvisoryMs: this._pythonCellAdvisoryMs,
 					provisioner: this._ipythonKernelProvisioner,
 					commandPrefix: this.settingsManager.getShellCommandPrefix(),

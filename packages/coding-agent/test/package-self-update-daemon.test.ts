@@ -1,6 +1,9 @@
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as DaemonUpdateRestartModule from "../src/cli/daemon-update-restart.js";
 import {
@@ -21,6 +24,7 @@ import {
 	VERSION,
 } from "../src/config.js";
 import type { AgentSessionRuntimeMetadata } from "../src/core/agent-session-runtime.js";
+import type * as DaemonClientModule from "../src/modes/daemon/daemon-client.js";
 import { DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID } from "../src/modes/daemon/daemon-protocol.js";
 import type * as DaemonSocketModule from "../src/modes/daemon/daemon-socket.js";
 import {
@@ -69,7 +73,7 @@ interface MockUpdateRestartSession {
 	config: Record<string, unknown>;
 	runtimeMetadata?: AgentSessionRuntimeMetadata;
 	queue: {
-		actions: { formatVersion: 1; actions: MockRecoveryAction[] };
+		actions: { formatVersion: 1 | 2; userQueueSuspended?: true; actions: MockRecoveryAction[] };
 		nextTurn: MockCustomMessage[];
 	};
 	shouldResume: boolean;
@@ -130,6 +134,8 @@ const mockState = vi.hoisted(() => ({
 	hello: { protocol: { version: 0 } } as {
 		protocol: { version: number };
 		schemaId?: string;
+		schemaRevision?: number;
+		serverCapabilities?: string[];
 		supervisorGeneration?: string;
 		supervisorOwnerToken?: string;
 		supervisorPid?: number;
@@ -137,6 +143,7 @@ const mockState = vi.hoisted(() => ({
 		supervisorSocketPath?: string;
 	},
 	helloCount: 0,
+	realClientSocket: undefined as string | undefined,
 	lastCoordinatorStatus: undefined as DaemonUpdateRestartStatus | undefined,
 	listResponse: undefined as MockDaemonResponse | undefined,
 	noticeError: undefined as string | undefined,
@@ -280,8 +287,9 @@ vi.mock("../src/cli/daemon-launch.js", () => ({
 	}),
 }));
 
-vi.mock("../src/modes/daemon/daemon-client.js", () => ({
-	DaemonClient: class {
+vi.mock("../src/modes/daemon/daemon-client.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof DaemonClientModule>();
+	class MockDaemonClient {
 		private connected = false;
 		private observedHello: typeof mockState.hello | undefined;
 
@@ -324,6 +332,8 @@ vi.mock("../src/modes/daemon/daemon-client.js", () => ({
 					: {
 							protocol: { version: DAEMON_PROTOCOL_VERSION },
 							schemaId: DAEMON_SCHEMA_ID,
+							schemaRevision: mockState.hello.schemaRevision,
+							serverCapabilities: mockState.hello.serverCapabilities,
 							appVersion: VERSION,
 							supervisorPid: 1002,
 							supervisorGeneration: "replacement-generation",
@@ -393,8 +403,14 @@ vi.mock("../src/modes/daemon/daemon-client.js", () => ({
 		close(): void {
 			this.connected = false;
 		}
-	},
-}));
+	}
+	function TestDaemonClient(socketPath: string) {
+		return socketPath === mockState.realClientSocket
+			? new actual.DaemonClient(socketPath)
+			: new MockDaemonClient(socketPath);
+	}
+	return { ...actual, DaemonClient: TestDaemonClient };
+});
 
 describe("self-update daemon restart", () => {
 	let tempDir: string;
@@ -693,6 +709,87 @@ describe("self-update daemon restart", () => {
 			"cleanup-installer",
 		]);
 		expect(mockState.calls.some((call) => call.startsWith("launch-coordinator:"))).toBe(false);
+	});
+
+	it("PAPI-319 prepares an update after a delayed predecessor greeting", async () => {
+		const socketPath = join(tempDir, "delayed.sock");
+		const frames: Array<{ id: string; command: { type: string; commandId?: string } }> = [];
+		const peerErrors: unknown[] = [];
+		let receivedBeforeHello = false;
+		let sentHello = false;
+		const peers = new Set<Socket>();
+		let accept!: (peer: { socket: Socket; closed: Promise<void> }) => void;
+		const accepted = new Promise<{ socket: Socket; closed: Promise<void> }>((resolve) => {
+			accept = resolve;
+		});
+		const server = createServer((socket) => {
+			peers.add(socket);
+			const closed = new Promise<void>((resolve) => {
+				socket.once("close", () => {
+					peers.delete(socket);
+					resolve();
+				});
+			});
+			socket.on("error", (error) => peerErrors.push(error));
+			socket.setEncoding("utf8");
+			let pending = "";
+			socket.on("data", (data) => {
+				receivedBeforeHello ||= !sentHello;
+				pending += data;
+				let newline = pending.indexOf("\n");
+				while (newline >= 0) {
+					const line = pending.slice(0, newline);
+					pending = pending.slice(newline + 1);
+					try {
+						const frame = JSON.parse(line);
+						frames.push(frame);
+						if (frame.command.type === "prepare_update_restart") {
+							socket.write(
+								`${JSON.stringify({ type: "response", id: frame.id, command: frame.command.type, success: false, error: "faux preparation refusal" })}\n`,
+							);
+						}
+					} catch (error) {
+						peerErrors.push(error);
+						socket.destroy();
+					}
+					newline = pending.indexOf("\n");
+				}
+			});
+			accept({ socket, closed });
+		});
+		mockState.realClientSocket = socketPath;
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		try {
+			server.listen(socketPath);
+			await once(server, "listening");
+			const result = runDaemonUpdateRestartCoordinator({
+				socketPath,
+				agentDir,
+				statusPath: join(agentDir, "delayed-status.json"),
+			});
+			const { socket, closed } = await accepted;
+			await nextImmediate();
+			await vi.advanceTimersByTimeAsync(3_500);
+			expect(frames).toEqual([]);
+			sentHello = true;
+			if (!socket.destroyed && !socket.readableEnded && socket.writable)
+				socket.write(
+					`${JSON.stringify({ type: "daemon_hello", socketPath, protocol: { name: "prime-agent.daemon", version: DAEMON_PROTOCOL_VERSION }, schemaId: DAEMON_SCHEMA_ID, appVersion: VERSION, clientId: "p319" })}\n`,
+				);
+			const status = await result;
+			await closed;
+			expect(status.message).toContain("faux preparation refusal");
+			expect(receivedBeforeHello).toBe(false);
+			expect(peerErrors).toEqual([]);
+			expect(frames.map((frame) => frame.command.type)).toEqual(["prepare_update_restart", "ack_result"]);
+			expect(frames[1]?.command.commandId).toBe(frames[0]?.id);
+			expect(status.phase).toBe("failed");
+		} finally {
+			mockState.realClientSocket = undefined;
+			vi.useRealTimers();
+			for (const socket of peers) socket.destroy();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		}
 	});
 
 	it("serializes coordinators per exact socket", async () => {
@@ -1124,6 +1221,88 @@ describe("self-update daemon restart", () => {
 			errorSpy.mockRestore();
 			logSpy.mockRestore();
 		}
+	});
+
+	it.each([
+		{ empty: false, fails: false },
+		{ empty: true, fails: false },
+		{ empty: false, fails: true },
+	])("PAPI-192 preserves held payload and failed checkpoints (%j)", async ({ empty, fails }) => {
+		mockState.hello.schemaRevision = 47;
+		mockState.hello.serverCapabilities = ["queued_action_suspension"];
+		const manifest = createAcceptedRecoveryManifest([
+			{ role: "custom", customType: "papi192-context", content: "pending context", display: false, timestamp: 1 },
+		]);
+		const session = manifest.sessions[0]!;
+		for (const action of session.queue.actions.actions) {
+			action.payload.queueVisible = true;
+			action.payload.acceptedBeforeCompletion = false;
+		}
+		session.queue.actions = {
+			formatVersion: 2,
+			userQueueSuspended: true,
+			actions: empty ? [] : session.queue.actions.actions,
+		};
+		session.shouldResume = false;
+		session.hadAcceptedPromptInFlight = false;
+		mockState.prepareManifest = manifest;
+		mockState.restoreActionFailures = fails ? 1 : 0;
+		await performUpdateAndRunCoordinator();
+		expect(mockState.requestPayloads).toContainEqual({
+			type: "prepare_update_restart",
+			preserveQueuedSuspension: true,
+		});
+		expect(mockState.requestPayloads).toContainEqual({
+			type: "restore_actions",
+			activeSessionId: "restored-active",
+			snapshot: session.queue.actions,
+		});
+		expect(
+			mockState.requestPayloads.filter((request) => request.type === "prompt" || request.type === "resume_queue"),
+		).toEqual([]);
+		expect(
+			mockState.requestPayloads
+				.filter((request) => request.type === "restore_actions" || request.type === "restore_next_turn")
+				.map((request) => request.type),
+		).toEqual(fails ? ["restore_actions"] : ["restore_actions", "restore_next_turn"]);
+		const status = JSON.parse(readFileSync(join(agentDir, "update-restarts", "test-status.json"), "utf8"));
+		expect(status.phase).toBe(fails ? "failed" : "complete");
+		expect(status.counts).toEqual({ total: 1, restored: fails ? 0 : 1, resumed: 0, failed: fails ? 1 : 0 });
+		expect(existsSync(mockState.preparedManifestPath)).toBe(fails);
+	});
+
+	it.each([false, true])("PAPI-192 never downgrades failed opted preparation (negotiated=%s)", async (negotiated) => {
+		mockState.hello.schemaRevision = 47;
+		mockState.hello.serverCapabilities = negotiated ? ["queued_action_suspension"] : [];
+		mockState.prepareError = "Unknown daemon command: prepare_update_restart";
+		await performUpdateAndRunCoordinator();
+		expect(mockState.lastCoordinatorStatus!.phase).toBe(negotiated ? "failed" : "complete");
+		expect(mockState.calls.includes("shutdown-daemon")).toBe(!negotiated);
+		expect(mockState.requestPayloads.filter((request) => request.type === "prepare_update_restart")).toEqual([
+			{ type: "prepare_update_restart", ...(negotiated ? { preserveQueuedSuspension: true } : {}) },
+		]);
+	});
+
+	it("PAPI-192 keeps ordinary legacy prepare shape and rejects malformed held snapshots on disk", async () => {
+		await prepareDaemonUpdateRestart(mockState.socketPath, agentDir);
+		expect(mockState.requestPayloads).toContainEqual({ type: "prepare_update_restart" });
+		const manifest = createAcceptedRecoveryManifest();
+		const malformed = JSON.stringify({
+			...manifest,
+			sessions: [
+				{
+					...manifest.sessions[0],
+					queue: { ...manifest.sessions[0]!.queue, actions: { formatVersion: 2, actions: [] } },
+				},
+			],
+		});
+		writeFileSync(mockState.preparedManifestPath, malformed);
+		const previousRequestCount = mockState.requestPayloads.length;
+		await expect(prepareDaemonUpdateRestart(mockState.socketPath, agentDir)).rejects.toThrow(
+			"Invalid session action recovery suspension",
+		);
+		expect(readFileSync(mockState.preparedManifestPath, "utf8")).toBe(malformed);
+		expect(mockState.requestPayloads).toHaveLength(previousRequestCount);
 	});
 
 	it("still resumes accepted prompts when accepted context restore fails", async () => {

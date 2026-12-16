@@ -6,6 +6,8 @@ import { AgentCronJobStore, type AgentCronScheduler } from "../../../src/core/cr
 import type { CustomMessage } from "../../../src/core/messages.js";
 import type { ActiveSessionState, DaemonSocketClient } from "../../../src/modes/daemon/active-session-state.js";
 import { AgentDaemon } from "../../../src/modes/daemon/daemon-mode.js";
+import type { DaemonUpdateRestartManifest } from "../../../src/modes/daemon/daemon-protocol.js";
+import type { DaemonWorkerCommand } from "../../../src/modes/daemon/daemon-worker-protocol.js";
 import { createHarness, getUserTexts, type Harness } from "../harness.js";
 
 type AgentDaemonRestoreInternals = {
@@ -15,6 +17,7 @@ type AgentDaemonRestoreInternals = {
 	registerCronStoreForState(state: ActiveSessionState): void;
 	rebindCronJobsToState(state: ActiveSessionState): void;
 	handleLine(client: DaemonSocketClient, line: string): Promise<void>;
+	handleWorkerCommand(client: DaemonSocketClient, command: DaemonWorkerCommand): Promise<void>;
 };
 
 const TOP_LEVEL = { kind: "top-level", createdAt: 0 } as const;
@@ -121,8 +124,8 @@ describe("update restart queue recovery over the daemon RPC boundary (issue #425
 		}
 	});
 
-	async function newHarness(): Promise<Harness> {
-		const harness = await createHarness({ persistSession: true });
+	async function newHarness(persistSession = true): Promise<Harness> {
+		const harness = await createHarness({ persistSession });
 		harnesses.push(harness);
 		return harness;
 	}
@@ -142,10 +145,86 @@ describe("update restart queue recovery over the daemon RPC boundary (issue #425
 		expect(target.session.getFollowUpMessages()).toEqual(["follow-up one"]);
 		await expect(
 			target.session.restoreSessionActions({
-				formatVersion: 2,
+				formatVersion: 3,
 				actions: [],
 			} as unknown as SessionActionRecoverySnapshot),
-		).rejects.toThrow("Unsupported session action recovery format version: 2");
+		).rejects.toThrow("Unsupported session action recovery format version: 3");
+	});
+
+	it("PAPI-192 restores a user-parked queue without dispatching it when a transient pause releases", async () => {
+		const source = await newHarness();
+		const target = await newHarness();
+		await source.session.restoreFollowUpMessage("parked input");
+		source.session.requestAbort();
+		const snapshot: SessionActionRecoverySnapshot = JSON.parse(
+			JSON.stringify(source.session.getSessionActionRecoverySnapshot()),
+		);
+		expect(snapshot).toMatchObject({ formatVersion: 2, userQueueSuspended: true });
+
+		target.setResponses([fauxAssistantMessage("handled parked input")]);
+		const pause = target.session.acquireQueuedWorkPause();
+		try {
+			await target.session.restoreSessionActions(snapshot);
+		} finally {
+			pause.release();
+		}
+		await target.session.waitForSessionInputIdle();
+		expect(target.session.getFollowUpMessages()).toEqual(["parked input"]);
+		expect(getUserTexts(target)).toEqual([]);
+		expect(target.getPendingResponseCount()).toBe(1);
+		expect(target.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+		await target.session.restoreSessionActions({ formatVersion: 1, actions: [] });
+		expect(target.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+
+		const daemon = attachDaemon(target);
+		await daemon.send({ id: "resume-parked", type: "resume_queue" });
+		await target.session.waitForSessionInputIdle();
+		expect(getUserTexts(target)).toEqual(["parked input"]);
+		expect(target.session.getFollowUpMessages()).toEqual([]);
+		expect(target.getPendingResponseCount()).toBe(0);
+	});
+
+	it.each([
+		{ empty: false, opted: true },
+		{ empty: true, opted: true },
+		{ empty: false, opted: false },
+	])("PAPI-192 worker checkpoints preserve user holds or refuse before closing (%j)", async ({ empty, opted }) => {
+		const source = await newHarness(!empty);
+		if (!empty) await source.session.restoreFollowUpMessage("parked input");
+		source.session.requestAbort();
+		const snapshot = source.session.getSessionActionRecoverySnapshot();
+		const daemon = createDaemonInternals(source, { worker: { restoreActiveSessionId: "held" } });
+		daemon.sessions.set("held", createState(source, "held"));
+		const writes: string[] = [];
+		const client = createWriteClient(writes, ["held"]);
+		try {
+			// Exercise the post-auth worker command boundary, without a kernel or a spawned worker.
+			await daemon.handleWorkerCommand(client, {
+				id: "prepare-held",
+				type: "worker_prepare_update",
+				...(opted ? { preserveQueuedSuspension: true } : {}),
+			});
+			const response = JSON.parse(writes.join("").trim()) as {
+				id: string;
+				success: boolean;
+				data: DaemonUpdateRestartManifest;
+			};
+			expect(response.id).toBe("prepare-held");
+			expect(response.success).toBe(opted);
+			if (opted) {
+				expect(response.data.sessions).toHaveLength(1);
+				expect(response.data.sessions[0]!.queue.actions).toEqual(snapshot);
+				expect(response.data.sessions[0]!.shouldResume).toBe(false);
+			}
+			expect(daemon.sessions.has("held")).toBe(true);
+			expect(source.session.getSessionActionRecoverySnapshot()).toEqual(snapshot);
+		} finally {
+			await daemon.handleWorkerCommand(client, { id: "cancel-held", type: "worker_cancel_update" });
+			daemon.cronScheduler.stop();
+		}
+		await source.session.waitForSessionInputIdle();
+		expect(source.session.getFollowUpMessages()).toEqual(empty ? [] : ["parked input"]);
+		expect(getUserTexts(source)).toEqual([]);
 	});
 
 	it("rejects duplicate recovered action ids without partial admission", async () => {

@@ -1372,6 +1372,101 @@ describe("InteractiveMode Fast mode concurrency", () => {
 	});
 });
 
+describe("PAPI-316 ordinary-root Back", () => {
+	test.each([
+		"untouched",
+		"edited",
+		"pasted",
+		"stashed",
+		"queued stash",
+		"submitted stash",
+		"editor stash",
+		"submitting",
+		"pending release",
+		"startup pending",
+		"pending draft",
+		"missing evidence",
+		"rejected evidence",
+		"stale editor",
+		"replaced connection",
+		"replaced identity",
+		"scoped New",
+	] as const)("PAPI-316 returns observable navigation only for fresh empty client/server state (%s)", async (kind) => {
+		const expected = { sessionId: "new-root", sessionFile: "/tmp/new-root.jsonl", activeSessionId: "new-active" };
+		const probeStarted = createDeferred();
+		const probeRelease = createDeferred();
+		const racing = kind === "stale editor" || kind === "replaced connection" || kind === "replaced identity";
+		let editorText = "";
+		const images = new Map<string, object>();
+		const connection = {
+			isUntouchedEmptyDraft: async () => {
+				probeStarted.resolve();
+				if (racing) await probeRelease.promise;
+				if (kind === "rejected evidence") throw new Error("state unavailable");
+				return kind !== "pending draft";
+			},
+			dispose: vi.fn(async () => {}),
+		};
+		const state: Record<string, unknown> = {
+			options: { newOrdinaryRoot: expected, agentsViewOwnsStartupNotices: true },
+			connectionState: createConnectionState(expected),
+			agentConnection: connection,
+			editor: { getText: () => editorText },
+			pastedImages: images,
+			promptStashState: {},
+			inputSubmissionsPending: 0,
+			pendingPromptStashReleases: [],
+			isShuttingDown: false,
+			isReturningToAgentsView: false,
+			init: async () => {},
+			restorePromptStashOnOpen: () => {},
+			startShellActivity: () => {},
+			modelRegistry: { getError: () => undefined },
+			runStartupOnboarding: async () => {},
+			getModelFallbackWarningAction: () => "none",
+			maybeWarnAboutAnthropicSubscriptionAuth: async () => {},
+			stashDraftForAgentsView: () => {},
+			unregisterSignalHandlers: () => {},
+			teardownSessionUi: async () => {},
+			getUserInput: async () => {
+				if (kind === "startup pending") state.admitPendingStartupPrompts = async () => {};
+				const leave = Reflect.get(InteractiveMode.prototype, "returnToAgentsView") as (
+					request: string,
+				) => Promise<void>;
+				await leave.call(state, kind === "scoped New" ? "scoped_agents_view" : "agents_view");
+			},
+		};
+		if (kind === "edited") editorText = "keep this draft";
+		if (kind === "pasted") images.set("image", {});
+		if (kind === "stashed") state.promptStashState = { stash: {} };
+		if (kind === "queued stash") state.promptStashState = { queuedStashes: [{}] };
+		if (kind === "submitted stash") state.pendingSubmittedPromptStash = {};
+		if (kind === "editor stash") state.latestEditorPromptStash = {};
+		if (kind === "submitting") state.inputSubmissionsPending = 1;
+		if (kind === "pending release") state.pendingPromptStashReleases = [{}];
+		if (kind === "missing evidence") state.agentConnection = { dispose: connection.dispose };
+		Object.setPrototypeOf(state, InteractiveMode.prototype);
+		const run = (state as unknown as InteractiveMode).run();
+		try {
+			if (racing) {
+				await probeStarted.promise;
+				if (kind === "stale editor") editorText = "arrived during state read";
+				if (kind === "replaced connection") state.agentConnection = { ...connection };
+				if (kind === "replaced identity")
+					state.connectionState = createConnectionState({ ...expected, sessionId: "replacement" });
+				probeRelease.resolve();
+			}
+			const result = await run;
+			expect(result.type).toBe(kind === "scoped New" ? "scoped_agents_view" : "agents_view");
+			expect(result.source.sessionId).toBe(kind === "replaced identity" ? "replacement" : expected.sessionId);
+			expect(result.abandonedOrdinaryRoot === true).toBe(kind === "untouched");
+		} finally {
+			probeRelease.resolve();
+			await run;
+		}
+	});
+});
+
 describe("PAPI-66 factory activity dock", () => {
 	beforeAll(() => initTheme("dark"));
 

@@ -1,0 +1,1 @@
+- Fixed normal daemon shutdown hanging on peers that keep their sending side open.

@@ -1,0 +1,1 @@
+- Fixed queued steering and follow-up input to follow a fork once while preserving selected ancestry and caller completion.

@@ -150,6 +150,65 @@ describe("SettingsManager", () => {
 		});
 	});
 
+	describe("PAPI-27 Python cell timeout settings", () => {
+		it.each<[unknown, number]>([
+			[undefined, 60_000],
+			[null, 60_000],
+			["1000", 60_000],
+			[true, 60_000],
+			[{}, 60_000],
+			[[], 60_000],
+			[-1, 60_000],
+			[-0.5, 60_000],
+			[Number.NaN, 60_000],
+			[Infinity, 60_000],
+			[-Infinity, 60_000],
+			[0, 0],
+			[Number.MIN_VALUE, 1],
+			[0.5, 1],
+			[1, 1],
+			[1500.9, 1500],
+			[180_001, 180_001],
+			[2_147_483_647, 2_147_483_647],
+			[2_147_483_648, 2_147_483_647],
+			[Number.MAX_VALUE, 2_147_483_647],
+		])("normalizes %j to %s through settings loading and runtime overrides", (value, expected) => {
+			const settings = { pythonCellTimeoutMs: value as number };
+			writeSettings(globalPath, settings);
+			expect(SettingsManager.create(projectDir, agentDir).getPythonCellTimeoutMs()).toBe(expected);
+			expect(SettingsManager.inMemory(settings).getPythonCellTimeoutMs()).toBe(expected);
+			// Runtime overrides retain non-finite numbers instead of JSON encoding them as null.
+			const manager = SettingsManager.inMemory();
+			manager.applyOverrides(settings);
+			expect(manager.getPythonCellTimeoutMs()).toBe(expected);
+		});
+
+		it("preserves timeout persistence, scope precedence and reload behavior", async () => {
+			writeSettings(globalPath, { pythonCellTimeoutMs: 300_000.9, theme: "dark" });
+			const manager = SettingsManager.create(projectDir, agentDir);
+			expect(manager.getPythonCellTimeoutMs()).toBe(300_000);
+			manager.setTheme("light");
+			await manager.flush();
+			expect(readSettings(globalPath)).toEqual({ pythonCellTimeoutMs: 300_000.9, theme: "light" });
+			expect(SettingsManager.create(projectDir, agentDir).getPythonCellTimeoutMs()).toBe(300_000);
+
+			writeSettings(projectPath, { pythonCellTimeoutMs: 0 });
+			await manager.reload();
+			expect(manager.getPythonCellTimeoutMs()).toBe(0);
+			manager.applyOverrides({ pythonCellTimeoutMs: 0.25 });
+			expect(manager.getPythonCellTimeoutMs()).toBe(1);
+			expect(readSettings(projectPath)).toEqual({ pythonCellTimeoutMs: 0 });
+
+			writeSettings(projectPath, { pythonCellTimeoutMs: 2_147_483_648 });
+			await manager.reload();
+			expect(manager.getPythonCellTimeoutMs()).toBe(2_147_483_647);
+			rmSync(projectPath);
+			writeSettings(globalPath, { pythonCellTimeoutMs: -1 });
+			await manager.reload();
+			expect(manager.getPythonCellTimeoutMs()).toBe(60_000);
+		});
+	});
+
 	describe("PAPI-15 compaction threshold settings", () => {
 		it.each([1, 100, 72.5, 95])("preserves valid threshold %s and project precedence", (thresholdPercent) => {
 			writeSettings(globalPath, { compaction: { thresholdPercent, reserveTokens: 2048 } });

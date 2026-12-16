@@ -155,7 +155,11 @@ import {
 	SESSION_SLASH_COMMAND_CUSTOM_TYPE,
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../core/messages.js";
-import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
+import {
+	findExactModelReferenceMatch,
+	PRIME_INFERENCE_DEFAULT_MODEL_ID,
+	resolveModelScopeFromModels,
+} from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { PRIME_INFERENCE_PROVIDER_ID, resolvePrimeAgentTracesBaseUrl } from "../../core/prime-inference-auth.js";
 import { setPrimeModelServing } from "../../core/prime-inference-model-catalog.js";
@@ -1146,6 +1150,7 @@ export interface InteractiveModeOptions {
 	onShutdown?: () => void | Promise<void>;
 	/** Allow returning from a full session to the agents view without stopping the daemon-owned agent. */
 	returnToAgentsView?: boolean;
+	newOrdinaryRoot?: Required<Pick<AgentConnectionState, "sessionId" | "activeSessionId" | "sessionFile">>;
 	/** Enter fullscreen regardless of the persisted fullscreen preference. */
 	forceFullscreen?: boolean;
 	/**
@@ -1176,6 +1181,7 @@ export interface FactorySessionHandoff {
 
 export interface InteractiveModeRunResult {
 	type: "agents_view" | "scoped_agents_view";
+	abandonedOrdinaryRoot?: boolean;
 	factoryHandoff?: FactorySessionHandoff;
 	source: Pick<AgentConnectionState, "activeSessionId" | "sessionFile" | "sessionId" | "sessionName" | "cwd">;
 }
@@ -1277,6 +1283,7 @@ export class InteractiveMode {
 	private admitPendingStartupPrompts: (() => Promise<StartupPromptBarrierOutcome>) | undefined;
 	private agentsViewRequest: InteractiveModeRunResult["type"] | undefined;
 	private isReturningToAgentsView = false;
+	private abandonedOrdinaryRoot = false;
 	private loadingAnimation: Loader | undefined = undefined;
 	private workingMessage: string | undefined = undefined;
 	private workingVisible = true;
@@ -2166,6 +2173,7 @@ export class InteractiveMode {
 
 		return {
 			type: this.agentsViewRequest ?? "agents_view",
+			...(this.abandonedOrdinaryRoot ? { abandonedOrdinaryRoot: true } : {}),
 			source: this.getNavigationSource(),
 			...(this.factoryHandoff ? { factoryHandoff: this.factoryHandoff } : {}),
 		};
@@ -2343,6 +2351,19 @@ export class InteractiveMode {
 				label: option.name,
 				...(this.modelRegistry.getProviderAuthStatus(option.id).configured ? { connected: true } : {}),
 			}));
+			const currentModel = this.getCurrentModel();
+			let prompt = "Connect other providers, or continue.";
+			if (
+				currentModel?.provider &&
+				currentModel.id &&
+				!(currentModel.provider === "unknown" && currentModel.id === "unknown")
+			) {
+				prompt =
+					currentModel.provider === PRIME_INFERENCE_PROVIDER_ID &&
+					currentModel.id === PRIME_INFERENCE_DEFAULT_MODEL_ID
+						? "Prime Inference is your default model route. Connect other providers, or continue."
+						: "Connect other providers, or continue with your current model.";
+			}
 			const picked = await new Promise<string | undefined>((resolve) => {
 				let settled = false;
 				let close: (() => void) | undefined;
@@ -2360,7 +2381,7 @@ export class InteractiveMode {
 					() => settle(undefined),
 					() => settle(undefined),
 					{
-						prompt: "Connect other providers, or continue.",
+						prompt,
 						searchPlaceholder: "Search providers",
 						note: "You can add providers anytime with /login.",
 						onExit: () => void this.shutdown(),
@@ -7730,6 +7751,26 @@ export class InteractiveMode {
 		// Keep startup's connection alive without blocking an explicit shutdown.
 		await this.initializationPromise?.catch(() => undefined);
 		if (this.isShuttingDown) return;
+		const expected = this.options.newOrdinaryRoot;
+		const connection = this.agentConnection;
+		const emptyClient = () =>
+			this.agentConnection === connection &&
+			this.connectionState?.sessionId === expected?.sessionId &&
+			this.connectionState?.activeSessionId === expected?.activeSessionId &&
+			this.connectionState?.sessionFile === expected?.sessionFile &&
+			this.editor.getText().length === 0 &&
+			this.pastedImages.size === 0 &&
+			!this.promptStashState.stash &&
+			!this.promptStashState.queuedStashes?.length &&
+			!this.pendingSubmittedPromptStash &&
+			!this.latestEditorPromptStash &&
+			this.inputSubmissionsPending === 0 &&
+			this.pendingPromptStashReleases.length === 0 &&
+			!this.admitPendingStartupPrompts;
+		if (request === "agents_view" && expected && connection.isUntouchedEmptyDraft && emptyClient()) {
+			this.abandonedOrdinaryRoot =
+				(await connection.isUntouchedEmptyDraft(expected).catch(() => false)) && emptyClient();
+		}
 		this.isShuttingDown = true;
 		this.stashDraftForAgentsView();
 		this.unregisterSignalHandlers();
@@ -7825,6 +7866,9 @@ export class InteractiveMode {
 		const ignoreSigint = () => {};
 		process.on("SIGINT", ignoreSigint);
 
+		const scroll = this.fullscreenEnabled ? this.ui.getScrollInfo() : null;
+		const transcriptScrollTop = scroll?.following === false ? scroll.linesAbove : undefined;
+
 		// Set up handler to restore TUI when resumed
 		process.once("SIGCONT", () => {
 			clearInterval(suspendKeepAlive);
@@ -7832,7 +7876,7 @@ export class InteractiveMode {
 			this.ui.start();
 			// ui.stop() left the alt screen before suspending; re-enter it
 			if (this.fullscreenEnabled) {
-				this.applyFullscreen(true);
+				this.applyFullscreen(true, transcriptScrollTop);
 			}
 			this.ui.requestRender(true);
 		});
@@ -8111,7 +8155,7 @@ export class InteractiveMode {
 	}
 
 	/** Enter or leave fullscreen rendering without touching the persisted setting. */
-	private applyFullscreen(enabled: boolean): void {
+	private applyFullscreen(enabled: boolean, transcriptScrollTop?: number): void {
 		if (enabled) {
 			if (!process.stdout.isTTY) return;
 			this.ui.enterFullscreen({
@@ -8125,6 +8169,7 @@ export class InteractiveMode {
 				dock: this.promptDock,
 				pin: this.topBar,
 				mouse: this.settingsManager.getFullscreenMouse(),
+				transcriptScrollTop,
 			});
 		} else {
 			this.ui.exitFullscreen();
