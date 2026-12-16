@@ -1,10 +1,10 @@
 ---
 id: PAPI-198
 title: Verify daemon maintenance commands find default Linux sockets
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T04:12:00Z'
+updated_date: '2026-12-16T04:13:00Z'
 labels: []
 milestone: m-3
 dependencies: []
