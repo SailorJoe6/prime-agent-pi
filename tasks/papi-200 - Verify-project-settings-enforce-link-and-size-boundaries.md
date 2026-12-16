@@ -4,7 +4,7 @@ title: Verify project settings enforce link and size boundaries
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T08:00:00Z'
+updated_date: '2026-12-16T08:04:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -27,6 +27,8 @@ references:
     https://github.com/SailorJoe6/prime-agent-pi/commit/e47fb36df06a13f16c5ba7281b3964ee7cba48c0
   - >-
     https://github.com/SailorJoe6/prime-agent-pi/commit/576f1bce324c80abdcc0a136dc5d6b10478060ba
+  - >-
+    https://github.com/SailorJoe6/prime-agent-pi/commit/16bf9a9b784bba3aa0081f5d80e8a33994045b0a
 documentation:
   - doc-2
   - docs/product-contract.md
@@ -67,6 +69,8 @@ Owner/Root accepted test-only candidate 576f1bce324c80abdcc0a136dc5d6b10478060ba
 2. Retain ALL incoming main outcomes, including P27 Python-timeout getter/test group/docs/runtime fields, contract/ledger/version metadata, and accepted P200 project containment, link-before-dotdot, native case equivalence, inclusive 4-MiB read/save/late-first-write and refusal-state behavior. Text-only adjacent test additions may be aligned proportionately; propose before any actual semantic conflict or broader delta. No whole-file old-source restoration or new product repair.
 3. Run the actual combined whole settings test file directly, both focused files, serial shuffle17 and29, full npm run check and standalone check:test-policy with complete output, normal hooks and diff check. Reuse accepted historical RED/manual case+dotdot/false-assertion proof; no repeat mutations/probes/reviewer when accepted behavior is unchanged.
 4. Publish own branch and exact selected native evidence; report actual merge/final parents/tree, target ancestry, be76-relative paths/production delta, preserved main outcomes, direct publication/clean facts and exact executed platform limits, then stop. Status In Progress and all existing AC states remain unchanged. No Ready/Done, main merge/push, release/tag/install/activation/cleanup or new allocation/provider/account change.
+
+Completed this slice: actual combined candidate 16bf9a9b784bba3aa0081f5d80e8a33994045b0a is published with be76 as its second parent. Required combined tests/checks and normal hooks passed; see current notes/final summary. Stop for owner review; no further implementation or lifecycle action admitted.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -145,10 +149,18 @@ Executed coverage actual macOS ARM64 case-insensitive filesystem and real outsid
 Finding publication encountered one definitive rejection from compatible PAPI-201-only task descendant7ae4f82c4, with no selected PAPI-200 change. Inspected/rebased only own unpublished finding6965dd220 onto that descendant, proved selected ticket identical, then one informed non-force republish succeeded asf82dc302ea1246950655f6f83d402a9d8087f429. No reset/force/cross-checkout copy; no global writer lock needed. Code-branch candidate publication follows this final native checkpoint, then stop.
 
 New qualified private-intake slice admitted by canonical execute. Read exact owner observation e3d54ea2/hash/bindings and native PAPI-200; current published task c4df7829a has only compatible P198 descendants beyond 7d2826df4 and no selected-ticket change. Direct main be76f0cad197e04d7098c0d798ac27a9c4736050 and own code576f1bce3 verified; primary remains main. Earlier owner-review wait is superseded by owner/Root acceptance and this bounded intake authority, not a product repair. Rechecked actual owned tree944708KiB, .backlog68072KiB, dependencies394544KiB, owned .npm441824KiB, hostfree54474744KiB; retained1792MiB taskforecast+128MiBcontrols+128MiBhostreserve/all old holds fit. Reuse owned Node22.14/npm11.19/deps/cache/TMP; no borrowing/reinstall/deletion credit. No task lifecycle or AC writes.
+
+Qualified combined-main readiness candidate published as 16bf9a9b784bba3aa0081f5d80e8a33994045b0a; tree 75337790491a343dcd62116b4dc88ad5915fcfba. Ordinary non-squash merge/final parents: 576f1bce324c80abdcc0a136dc5d6b10478060ba and be76f0cad197e04d7098c0d798ac27a9c4736050. git merge-base --is-ancestor be76 HEAD succeeded. Original baseRef976fe8c569a001ad87d6d524364a3345471fc927/integrationmain/operationdd6f7af0-16f4-4647-8ca8-99dc933cc4f1/durableEpisode01a27c85-8c5f-7509-aae8-ec8221da2bf2/branch/worktree/setup/provider/account retained. This is private-branch intake only, not product-main merge/publication.
+
+One text-only conflict joined adjacent existing P200 and incoming P27 test groups with their proper closing delimiters; full existing P200 body and full incoming59-line P27 group are unchanged. Source/docs auto-merged. Only source delta from accepted576/e47 is incoming P27 getter normalization/truncation/clamp. Accepted project-storage code remains unchanged: physical containment, link-before-dotdot, nativecaseequivalence, inclusive4194304-byte read/save/latefirstwrite and refusalstate. No whole-file restoration/new product repair. Target-relative paths are exactly docs/project-settings-boundary-assessment.md, packages/coding-agent/.changes/papi-200-project-settings-boundaries.md, packages/coding-agent/docs/settings.md, packages/coding-agent/src/core/settings-manager.ts and packages/coding-agent/test/settings-manager.test.ts. Production delta relativebe76 is ONLY the accepted project-boundary storage change in settings-manager.ts. All OTHER be76 file bytes are identical, including runtime/daemon/UI/auth/session outcomes, P27 runtime/default-timeout fields, contract, ledger, publicVersion0.10.2.6/test:kernel metadata. P27 getter/fullgroup/docs preserved; atomic-file and lockfile unchanged.
+
+Actual combined whole settings file136GREEN; focused141GREEN; serial --no-file-parallelism shuffle17and29each141GREEN, inspected in order. Full npmcheck and standalone testpolicy passed with complete output; check939files/no fixes/diagnostics, typecheck/installer/31pushguard/browsersmoke. Normal merge commit hooks repeated full check successfully, no fixes. git diff --check passed; code tree/index clean after commit and publication. Complete owned logs .npm/papi-200/validation/intake-direct.log/intake-focused.log/intake-seed17.log/intake-seed29.log/intake-policy.log/intake-check.log/intake-commit.log. Report/reproduction docs/project-settings-boundary-assessment.md#combined-main-readiness-validation. Historical accepted functionalRED/manualcase+dotdot/falseassertion evidence reused, no production mutations/probes/reviewer repeated. No failed test/check attempt in this intake slice; merge initially reported the one expected adjacency conflict and was resolved preserving both groups.
+
+Direct own-branch remote ref verified at 16bf9a9b784bba3aa0081f5d80e8a33994045b0a; direct main remains be76 and was not written. Demonstrated-defect repair remains accepted; this slice adds actual combined-candidate readiness evidence, not independent combined-candidate acceptance or release parity. Executed actual macOSARM64/case-insensitivefilesystem and realoutsidefixtures only; no case-sensitivebranch/Linux/Windows/Android/fullsuite/liveprovider/sandbox/hostilerace claims. Same ownedNode22.14/npm11.19/deps/cache/TMP reused; after checks945076KiBownedtree including441848KiB.npm/68116KiBtaskclone. Retain1792MiBforecastwithin2GiB+separate128controls+128hostreserve/alloldholds, no borrowing/reinstall/deletioncredit. Status InProgress/all3existingACchecked unchanged, no Ready/Done/ACwrites. No main merge/push/release/tag/install/activation/cleanup. Stop for owner review after this native evidence publication.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Corrected only the PAPI-200 test/evidence defect in 576f1bce324c80abdcc0a136dc5d6b10478060ba: outside refusal retains setter state through failed reload, so the false empty-state assertion is fixed. Six existing real outside fixtures additionally prove retained state/bytes/link spelling/errors. Production e47fb36df remains byte-identical; valid historical production RED/restoration/GREEN retained. Direct115/focused120/serial17and29each120/finaldirect115/fullcheck/standalonepolicy/normalhook passed. Actual macOS ARM64 only; no executed case-sensitive branch or other-platform/full-suite claim. Evidence: docs/project-settings-boundary-assessment.md#refusal-state-test-correction. Await independent owner review and actual-main integration validation. In Progress; no merge/activation/cleanup.
+Published actual combined private candidate 16bf9a9b784bba3aa0081f5d80e8a33994045b0a, tree 75337790491a343dcd62116b4dc88ad5915fcfba; non-squash parents576f1bce324c80abdcc0a136dc5d6b10478060ba andbe76f0cad197e04d7098c0d798ac27a9c4736050. Retained accepted P200 storage/test behavior and ALL incoming main outcomes; only text-adjacent P27/P200 test groups needed alignment, neither behavior changed. Direct136/focused141/serial17and29each141/fullcheck/standalonepolicy/normalhooks/diffcheck passed. Whole tree clean and own branch directly published. Evidence docs/project-settings-boundary-assessment.md#combined-main-readiness-validation; actualmacOSARM64case-insensitiveonly, no unexecutedplatform/fullsuite claims. Native InProgress and existingACstates unchanged. Stop for owner review; no product-main merge/publication/activation/cleanup.
 <!-- SECTION:FINAL_SUMMARY:END -->
