@@ -30,9 +30,11 @@ suppresses pending emoji fallback without cancelling an extension lookup.
 
 Code spans, backtick/tilde fences, embedded word colons, times and URL-path
 colons do not offer emoji suggestions. Only the same marker with at least the
-opening fence's length closes an open fence; shorter embedded marker runs leave
-code literal. Acceptance finds the token again at the current cursor; a stale menu
-without a valid token does not edit or submit text.
+opening fence's length and only spaces or tabs after the marker closes an open
+fence. Shorter runs and marker lines with non-whitespace suffixes leave code
+literal; opening fences may still carry info strings. Acceptance finds the token
+again at the current cursor; a stale menu without a valid token does not edit or
+submit text.
 
 ## Catalog provenance
 
