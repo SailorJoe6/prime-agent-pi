@@ -1,10 +1,10 @@
 ---
 id: PAPI-197
 title: Verify kernel reopen and repair restore the final namespace
-status: In Progress
+status: Ready for Merge
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T09:38:00Z'
+updated_date: '2026-12-16T09:55:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -40,9 +40,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Same-file RPC reopen waits for the replaced kernel snapshot, and a failed discard/rebootstrap can be retried with runtime and selected skill bindings restored.
-- [ ] #2 Deferred final snapshot/reopen plus failed-repair-then-success fixtures preserve last variable values and usable rlm/bash/skill bindings without starting a bare or permanently memoized failed kernel.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Same-file RPC reopen waits for the replaced kernel snapshot, and a failed discard/rebootstrap can be retried with runtime and selected skill bindings restored.
+- [x] #2 Deferred final snapshot/reopen plus failed-repair-then-success fixtures preserve last variable values and usable rlm/bash/skill bindings without starting a bare or permanently memoized failed kernel.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -88,3 +88,9 @@ Evidence remains in the existing canonical Conversation log /Users/jlanders/.pri
 
 Waiting for Root review of this ACTUAL completed candidate/evidence. Preserve original Description/Plan/history/references and all three AC words/UNCHECKED; status remains In Progress, no Ready/Done/main integration/release/activation/cleanup authority. Original integration ref remains G. Four Done Episodes/resources and unanswered host repair untouched.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Ready for Merge: Root accepted actual test-only candidate 00494910dc2ca8ab501a14434450f3b6c0c4bd2c, sole parent 0de0712014683e950e752dc0a9aac86f008194ef, tree cacfec431f1f69124b90925ff3eec7ecdde95a2a, after independent read-only 6.1 Sol MAX full candidate/task/source/helper/retained-command review with no material defect. The original two requested outcomes are ALREADY SAFE on G and now covered by the two real offline fixtures, not architecture-specific N/A or production repair. Direct full files32/32, shuffled17/83 each32/32, full check939/policy and normal commit hooks passed. Ordering await-to-void control failed actual RPC reopen with KernelExitedBeforeReady; no claim that the premature-restore assertion fired. pendingRestore control failed actual retry status; full production bytes restored. Actual RLM host rename, Bash result/exit7, selected local Python skill/correct source and final variable42 verified. Runtime evidence is Darwin arm64/owned CPython3.12.11 only; no cross-platform/release qualification claimed. Original3AC checked against this accepted evidence. Main integration remains conditional on exact Ready publication/fresh G bindings; Done requires Root's later actual main-publication review. No production edit/new functional matrix/release/runtime activation/host repair/old Episode cleanup.
+<!-- SECTION:FINAL_SUMMARY:END -->
