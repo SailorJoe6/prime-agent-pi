@@ -16,6 +16,7 @@ import {
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -40,7 +41,7 @@ import {
 import { encodePrivateFrame, PrivateFrameDecoder } from "../src/modes/session-worker/private-framing.js";
 
 const cliPath = resolve(__dirname, "../src/cli.ts");
-const tsxPath = resolve(__dirname, "../../../node_modules/tsx/dist/cli.mjs");
+const tsxLoader = pathToFileURL(resolve(__dirname, "../../../node_modules/tsx/dist/loader.mjs")).href;
 const blockingProcessPath = resolve(__dirname, "fixtures/blocking-process.mjs");
 const kernelVenv = resolve(__dirname, "../../../prime-agent-runtime/.kernel-venv");
 const kernelEnv = {
@@ -53,52 +54,92 @@ const tempDirs: string[] = [];
 const children = new Set<ChildProcess>();
 const workerPids = new Set<number>();
 const daemonSockets = new Set<string>();
+const daemonChildren = new Map<string, ChildProcess>();
+const supervisorPids = new Set<number>();
+const childCompletions = new WeakMap<ChildProcess, { closed: boolean; error?: Error; completion: Promise<void> }>();
 const childDiagnostics = new WeakMap<ChildProcess, { stdout: string; stderr: string }>();
 const PROCESS_STRESS_WORKERS = Number.parseInt(process.env.PRIME_AGENT_STRESS_WORKERS ?? "10", 10);
 
 afterEach(async () => {
+	const failures: unknown[] = [];
 	for (const socketPath of daemonSockets) {
+		const supervisor = daemonChildren.get(socketPath);
+		if (supervisor && childCompletions.get(supervisor)?.closed && !existsSync(socketPath)) continue;
 		const client = new DaemonClient(socketPath);
 		try {
 			await client.connect(250);
-			await client.request({ type: "shutdown" }, 2000);
-		} catch {
-			// Already gone.
+			const response = await client.request({ type: "shutdown" }, 2000);
+			if (!response.success) throw new Error(response.error);
+		} catch (error) {
+			failures.push(error);
 		} finally {
 			client.close();
 		}
 	}
-	daemonSockets.clear();
 	for (const child of children) {
-		if (child.exitCode === null && child.signalCode === null) {
+		if ((!daemonChildrenHas(child) || failures.length > 0) && !childCompletions.get(child)?.closed) {
 			child.kill("SIGTERM");
 		}
 	}
-	// Await owned exits before rmSync: a dying worker's log writer otherwise races it into ENOTEMPTY.
-	await Promise.all([...children].map((child) => waitForExit(child).catch(() => undefined)));
-	children.clear();
 	for (const pid of workerPids) {
 		try {
 			process.kill(pid, "SIGCONT");
-		} catch {
-			// Already gone.
-		}
-		try {
-			process.kill(-pid, "SIGTERM");
-		} catch {
 			try {
+				process.kill(-pid, "SIGTERM");
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
 				process.kill(pid, "SIGTERM");
-			} catch {
-				// Already gone.
 			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ESRCH") failures.push(error);
 		}
 	}
-	await Promise.all([...workerPids].map((pid) => waitForProcessGone(pid).catch(() => undefined)));
-	workerPids.clear();
-	for (const directory of tempDirs.splice(0)) {
-		rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+	const workers = await Promise.allSettled([...workerPids, ...supervisorPids].map((pid) => waitForProcessGone(pid)));
+	for (const result of workers) if (result.status === "rejected") failures.push(result.reason);
+	if (failures.length > 0) {
+		const direct = await Promise.allSettled([...children].map((child) => waitForExit(child)));
+		for (const result of direct) if (result.status === "rejected") failures.push(result.reason);
+		throw new AggregateError(failures, "Owned fixture cleanup failed; roots retained");
 	}
+	await removeFixtureRoots(children, tempDirs);
+	children.clear();
+	workerPids.clear();
+	supervisorPids.clear();
+	daemonSockets.clear();
+	daemonChildren.clear();
+	tempDirs.length = 0;
 });
+
+function daemonChildrenHas(child: ChildProcess): boolean {
+	return [...daemonChildren.values()].includes(child);
+}
+
+function ownChild(child: ChildProcess): ChildProcess {
+	const state: { closed: boolean; error?: Error; completion: Promise<void> } = {
+		closed: false,
+		completion: Promise.resolve(),
+	};
+	state.completion = new Promise<void>((resolveClose) => {
+		child.on("error", (error) => {
+			state.error = error;
+		});
+		child.once("close", () => {
+			state.closed = true;
+			resolveClose();
+		});
+	});
+	childCompletions.set(child, state);
+	children.add(child);
+	return child;
+}
+
+async function removeFixtureRoots(
+	ownedChildren: Iterable<ChildProcess>,
+	directories: readonly string[],
+): Promise<void> {
+	await Promise.all([...ownedChildren].map((child) => waitForExit(child)));
+	for (const directory of directories) rmSync(directory, { recursive: true, force: true });
+}
 
 function tempDir(): string {
 	const directory = mkdtempSync(join(tmpdir(), "prime-daemon-supervisor-test-"));
@@ -121,7 +162,7 @@ function spawnSupervisor(
 	daemonSockets.add(socketPath);
 	const child = spawn(
 		process.execPath,
-		[tsxPath, cliPath, "--mode", "daemon", "--daemon-socket", socketPath, "--offline", ...extraArgs],
+		["--import", tsxLoader, cliPath, "--mode", "daemon", "--daemon-socket", socketPath, "--offline", ...extraArgs],
 		{
 			cwd,
 			env: {
@@ -142,7 +183,8 @@ function spawnSupervisor(
 			stdio: ["ignore", "pipe", "pipe"],
 		},
 	);
-	children.add(child);
+	ownChild(child);
+	daemonChildren.set(socketPath, child);
 	const diagnostics = { stdout: "", stderr: "" };
 	childDiagnostics.set(child, diagnostics);
 	child.stdout?.on("data", (chunk: Buffer) => {
@@ -235,6 +277,7 @@ async function connectEventually(socketPath: string, child?: ChildProcess): Prom
 		try {
 			await client.connect(250);
 			await client.waitForHello(1000);
+			if (client.hello?.supervisorPid) supervisorPids.add(client.hello.supervisorPid);
 			return client;
 		} catch (error) {
 			lastError = error;
@@ -253,6 +296,8 @@ async function waitForSocketGone(socketPath: string): Promise<void> {
 			await client.connect(100);
 		} catch {
 			client.close();
+			const supervisor = daemonChildren.get(socketPath);
+			if (supervisor) await waitForExit(supervisor);
 			return;
 		}
 		client.close();
@@ -265,7 +310,9 @@ function requireSummary(responseData: unknown): SessionSummary {
 	if (!responseData || typeof responseData !== "object") {
 		throw new Error("Missing daemon session summary");
 	}
-	return responseData as SessionSummary;
+	const summary = responseData as SessionSummary;
+	if (summary.workerPid) workerPids.add(summary.workerPid);
+	return summary;
 }
 
 function requireSessionList(responseData: unknown): SessionSummary[] {
@@ -280,16 +327,20 @@ function requireSessionList(responseData: unknown): SessionSummary[] {
 }
 
 async function waitForExit(child: ChildProcess): Promise<void> {
-	if (child.exitCode !== null || child.signalCode !== null) {
-		return;
+	const state = childCompletions.get(child);
+	if (!state) throw new Error("Unregistered fixture child");
+	let timeout: NodeJS.Timeout | undefined;
+	try {
+		await Promise.race([
+			state.completion,
+			new Promise<never>((_resolve, reject) => {
+				timeout = setTimeout(() => reject(new Error("Timed out waiting for process close")), 10_000);
+			}),
+		]);
+		if (state.error) throw state.error;
+	} finally {
+		clearTimeout(timeout);
 	}
-	await new Promise<void>((resolveExit, reject) => {
-		const timeout = setTimeout(() => reject(new Error("Timed out waiting for process exit")), 10_000);
-		child.once("exit", () => {
-			clearTimeout(timeout);
-			resolveExit();
-		});
-	});
 }
 
 async function waitForProcessGone(pid: number): Promise<void> {
@@ -336,14 +387,66 @@ describe("daemon supervisor resident workers", () => {
 		for (const [key, value] of Object.entries(kernelEnv)) vi.stubEnv(key, value);
 		if (!existsSync(kernelEnv.PYTHONPATH)) throw new Error("Missing checkout-local Python runtime source");
 		// Only the preparation child may bootstrap; the test runner stays fully pinned.
-		await execFileAsync(process.execPath, [tsxPath, resolve(__dirname, "../src/core/kernel/bootstrap-cli.ts")], {
-			cwd: resolve(__dirname, ".."),
-			env: { ...process.env, ...kernelEnv, PRIME_AGENT_KERNEL_PYTHON: "" },
-			timeout: 110_000,
-		});
+		await execFileAsync(
+			process.execPath,
+			["--import", tsxLoader, resolve(__dirname, "../src/core/kernel/bootstrap-cli.ts")],
+			{
+				cwd: resolve(__dirname, ".."),
+				env: { ...process.env, ...kernelEnv, PRIME_AGENT_KERNEL_PYTHON: "" },
+				timeout: 110_000,
+			},
+		);
 	}, 120_000);
 
 	afterAll(() => vi.unstubAllEnvs());
+
+	it("PAPI-321 joins an acknowledged writer before removing its fixture root", async () => {
+		const root = tempDir();
+		const finalPath = join(root, "final-write");
+		const writer = ownChild(
+			spawn(
+				process.execPath,
+				[
+					"-e",
+					`
+const fs = require("node:fs");
+process.on("message", (message) => {
+ if (message === "shutdown") process.send("ack");
+ if (message === "release") {
+  let receipt;
+  try {
+   fs.writeFileSync(${JSON.stringify(finalPath)}, "finished");
+   receipt = { contents: fs.readFileSync(${JSON.stringify(finalPath)}, "utf8") };
+  } catch (error) { receipt = { error: error.code }; }
+  process.removeAllListeners("message");
+  process.send(receipt, () => process.disconnect());
+ }
+});
+`,
+				],
+				{ stdio: ["ignore", "ignore", "ignore", "ipc"] },
+			),
+		);
+		let released = false;
+		let removal: Promise<void> | undefined;
+		try {
+			const acknowledged = once(writer, "message", { signal: AbortSignal.timeout(10_000) });
+			writer.send("shutdown");
+			expect((await acknowledged)[0]).toBe("ack");
+			const written = once(writer, "message", { signal: AbortSignal.timeout(10_000) });
+			removal = removeFixtureRoots([writer], [root]);
+			released = true;
+			writer.send("release");
+			expect((await written)[0]).toEqual({ contents: "finished" });
+			await removal;
+			expect(existsSync(root)).toBe(false);
+		} finally {
+			if (!released && writer.connected) writer.send("release");
+			await waitForExit(writer);
+			await removal;
+			children.delete(writer);
+		}
+	});
 
 	it.each(["live", "completed while disconnected"])(
 		"PAPI-25 recovers a persistent shell after daemon stop/start: %s",
@@ -401,6 +504,7 @@ export default function (pi: ExtensionAPI) {
 				telemetryDisabled: true as const,
 			};
 			const supervisors: ChildProcess[] = [];
+			const recoveryWorkers = new Set<number>();
 			const clients: DaemonClient[] = [];
 			const sockets = new Set<Socket>();
 			const gate = createServer();
@@ -478,6 +582,8 @@ export default function (pi: ExtensionAPI) {
 				const response = await client.request({ type: "create", sessionPath: sessionFile, config });
 				if (!response.success) throw new Error(response.error);
 				const summary = requireSummary(response.data);
+				if (!summary.workerPid) throw new Error("Recovery worker did not expose its pid");
+				recoveryWorkers.add(summary.workerPid);
 				expect(summary.sessionId).toBe(manager.getSessionId());
 				expect(summary.sessionFile).toBe(sessionFile);
 				return summary.activeSessionId ?? summary.id;
@@ -500,6 +606,7 @@ export default function (pi: ExtensionAPI) {
 					details: { status: "ok" },
 				});
 			};
+			const failures: unknown[] = [];
 			try {
 				await new Promise<void>((resolveListen) => gate.listen(0, "127.0.0.1", resolveListen));
 				await new Promise<void>((resolveListen) => transientGate.listen(0, "127.0.0.1", resolveListen));
@@ -601,33 +708,58 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 					output: "before\nafter\n",
 				});
 				expect(readFileSync(countPath, "utf8")).toBe("launch\n");
+			} catch (error) {
+				failures.push(error);
 			} finally {
 				for (const socket of sockets) socket.end("release");
-				if (completed) await bounded(completed).catch(() => undefined);
+				if (completed) {
+					try {
+						await bounded(completed);
+					} catch (error) {
+						failures.push(error);
+					}
+				}
 				cancellation.abort();
 				resultWatcher?.close();
-				for (const client of clients) {
+				for (const [index, client] of clients.entries()) {
 					try {
-						await client.request({ type: "shutdown", force: true });
-					} catch {
-						/* Already stopped. */
+						if (!childCompletions.get(supervisors[index]!)?.closed) {
+							const response = await client.request({ type: "shutdown", force: true });
+							if (!response.success) {
+								failures.push(new Error(response.error));
+								supervisors[index]?.kill("SIGTERM");
+							}
+						}
+					} catch (error) {
+						failures.push(error);
+						supervisors[index]?.kill("SIGTERM");
+					} finally {
+						client.close();
 					}
-					client.close();
 				}
-				for (const supervisor of supervisors) {
-					if (supervisor.exitCode === null && supervisor.signalCode === null) supervisor.kill("SIGTERM");
-					await waitForExit(supervisor);
-					children.delete(supervisor);
+				const closed = await Promise.allSettled(supervisors.map((supervisor) => waitForExit(supervisor)));
+				const stopped = await Promise.allSettled([...recoveryWorkers].map((pid) => waitForProcessGone(pid)));
+				for (const result of [...closed, ...stopped]) {
+					if (result.status === "rejected") failures.push(result.reason);
 				}
 				for (const socket of sockets) socket.destroy();
-				await new Promise<void>((resolveClose, reject) =>
-					gate.close((error) => (error ? reject(error) : resolveClose())),
-				);
-				await new Promise<void>((resolveClose, reject) =>
-					transientGate.close((error) => (error ? reject(error) : resolveClose())),
-				);
-				daemonSockets.delete(socketPath);
+				for (const server of [gate, transientGate]) {
+					if (!server.listening) continue;
+					try {
+						await new Promise<void>((resolveClose, reject) =>
+							server.close((error) => (error ? reject(error) : resolveClose())),
+						);
+					} catch (error) {
+						failures.push(error);
+					}
+				}
+				if (failures.length === 0) {
+					for (const supervisor of supervisors) children.delete(supervisor);
+					for (const pid of recoveryWorkers) workerPids.delete(pid);
+					daemonSockets.delete(socketPath);
+				}
 			}
+			if (failures.length > 0) throw new AggregateError(failures, "Recovery fixture failed; ownership retained");
 		},
 	);
 
@@ -694,7 +826,7 @@ gate.once("data", () => { process.stdout.write("after\\n", () => process.exit(7)
 
 		// A long-lived stand-in process plays the pre-roster worker's pid.
 		const legacyProcess = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], { stdio: "ignore" });
-		children.add(legacyProcess);
+		ownChild(legacyProcess);
 		if (!legacyProcess.pid) throw new Error("Missing legacy process pid");
 
 		// A fake worker socket that authenticates without advertising the roster capability.
