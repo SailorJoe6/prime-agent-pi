@@ -1,10 +1,10 @@
 ---
 id: PAPI-27
 title: Bound slow Python cells and report outcome
-status: Ready for Merge
+status: Done
 assignee: []
 created_date: '2026-11-22T22:18:00Z'
-updated_date: '2026-12-16T05:41:00Z'
+updated_date: '2026-12-16T06:44:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -195,4 +195,12 @@ Root independently accepted this exact combined candidate and its complete sourc
 Fresh supported native Episode observations and a report-only refresh establish completed known work and the final owner-side idle/not-active/queue-zero observation. The seven known descendants were rechecked through explicit canonical parent-session edges and retained deleted records; the current parent-owned child list is empty. Unexposed action/tool/Bash arrays and unavailable removed-child live state remain unknown, not invented empty values. These endpoint observations do not claim continuous runtime availability or universal absence.
 
 Prospective merge tuple: (PAPI-27, main, 3a0ff42c61554a3f0e9ea5479bf62924bd36b780, c7af14c7cd1fc21ea957408340775b6b301e3dfc). Ready for Merge is not merge, Done, release qualification, installation or activation. All-eight release-archive evidence still belongs to the older 68d basis; no new release/build/tag/cleanup action is claimed.
+
+### Merged completion
+
+PAPI-27 is complete after the operator-authorized merge was actually published. Actual merge tuple: (PAPI-27, main, 3a0ff42c61554a3f0e9ea5479bf62924bd36b780, 2d9b0e1deff39a1643b45c55fc8d8e52a3f92f14). Fresh direct main, canonical primary HEAD/upstream and the same Episode branch all identify 2d9. Its entire b1a3d0c7761c9c177f107ac630e71cd486ccd9f5 code tree is the previously qualified c7af tree; the final envelope changed metadata only. All three original acceptance criteria remain accepted and checked.
+
+Root verified both approved fast-forwards and one normal non-force main-only push. The Builder's later local origin/main.lock denial was a tracking-cache issue, not a failed or uncertain publication; Root's one ordinary fetch repaired that cache without another push. Root also verified GitHub run 49735719257 at exact 2d9 completed successfully, with release-context and all build/native-final-release/publication descendants skipped under the existing Legacy-Publication: skip guard. Neither beta nor production external publication occurred.
+
+This closes the original bounded task only. All historical failed attempts, corrected claims, recorded commands/hashes and fixture/evidence limits remain in this task/history. No global parity, new release qualification, new packaged artifacts, extra tests, installation or activation is claimed; all-eight archive evidence remains on the earlier 68d basis. Canonical owned cleanup follows this published Done state separately; retain the active Done task and required published history/audit evidence.
 <!-- SECTION:FINAL_SUMMARY:END -->
