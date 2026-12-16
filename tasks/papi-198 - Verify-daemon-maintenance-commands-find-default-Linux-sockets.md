@@ -4,7 +4,7 @@ title: Verify daemon maintenance commands find default Linux sockets
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T04:13:00Z'
+updated_date: '2026-12-16T04:18:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -58,3 +58,11 @@ Whole-task allowance: 2147483648 bytes code/dependencies/history/install/cache/t
 
 Trace and test only the original three AC using the existing suites and meaningful production-break controls with exact restoration; a demonstrated product defect requires finite separately reviewable repair scope, not silent spike expansion. Publish tested classification and candidate for owner review. Do not set lifecycle status, prematurely claim the whole task Done/Ready or parity/release qualification. Publish task content only in independent task history through native exact-task operations; preserve other fields, task staging and owners. Normal hooks/nonforce publication; stop on uncertainty. One definitive nonforce rejection permits only informed compatible-range reconciliation; a second rejection or conflict stops.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Execution slice 1 (Episode a0c5cbb8; code basis 976fe8c569a001ad87d6d524364a3345471fc927): inspected released upstream fix 6eca1ec47d7e49c903abc5d3af2b6148f376d6fe. Its never-touch default-directory exclusions have no analogue in the inspected TS matcher/probe/executors. Added offline command-executor fixtures in daemon-ps.test.ts for uid 1000/0 and /tmp/custom TMPDIR, using controlled process census, filesystem and protocol boundaries; discovery/root matching/executors are production code. Literal paths are data only. Status lists exactly the default daemon and filters shared-prefix foreign and worker sockets; doctor-fix retains the reachable default; shutdown JSON without force refuses after discovering that default. Initial fixture run failed on ESM namespace spying; explicit Vitest spy modules fixed the fixture. Direct file run then passed 18 tests. Mutation controls and required checks are next, not yet claimed. Custom registered/agent-dir action routing and successful shutdown remain outside this bounded slice; original AC remain unchecked.
+
+Provisioning: own locked npm ci --ignore-scripts --no-audit --no-fund (avoids changing shared Git hooks), own cache/TMP. Install max RSS 436174848 bytes, peak footprint 509384408 bytes; measured dependencies 379160 KiB/cache 138584 KiB; common Git 139960 KiB. Measured retained code/dependency/cache/temp plus full common Git is below allowance; continuous RSS/COW install peak was not measured. Validation uses Episode-owned macOS sandbox profile denying network except owned Unix paths; external TEST-NET connect returned EPERM and owned Unix event-based probe passed. No dynamic localhost TCP is admitted by this slice. No live service, provider, build, release, activation or primary changes.
+<!-- SECTION:NOTES:END -->
