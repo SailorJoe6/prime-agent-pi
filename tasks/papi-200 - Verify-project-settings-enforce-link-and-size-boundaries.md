@@ -4,7 +4,7 @@ title: Verify project settings enforce link and size boundaries
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-16T06:03:00Z'
+updated_date: '2026-12-16T06:26:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -48,8 +48,8 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
-- [x] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
+- [ ] #1 Project settings reject links outside the project and oversized files, retain supported internal links and write through to their intended internal target.
+- [ ] #2 Disposable inside/outside symlink and 4-MiB-boundary fixtures preserve target bytes on refusal and avoid replacing a valid internal link; report platform limitations explicitly.
 - [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
@@ -62,7 +62,7 @@ Follow docs/product-contract.md. Preserve public v0.9.8 settings APIs, supported
 4. Put observable regressions in the existing settings-manager test suite. Run every modified test directly from packages/coding-agent with the documented tsx/Vitest command. Demonstrate meaningful production RED, exact restoration, then GREEN. Run full npm run check and standalone npm run check:test-policy with complete output. For concurrency/ordering changes, use concrete events or fake clocks and repeated shuffle seeds, stopping on the first failure. No npm test/build/dev, live providers, skipped/conditional CI, sleep/poll readiness or retry-to-green. Close resources in finally and report all failures/coverage limits.
 5. Update only necessary settings documentation and the coding-agent changelog fragment. Keep this native task's evidence and plan current through the short exact-task publication slot, preserving other task bytes/staging. Normally commit/push the isolated candidate for independent eligible GPT-6.1 review on the same openai-codex route; avoid all 6.2. Report exact basis/head, AC evidence and differences relevant to later integration into 68d. Keep Done held until actual evidence and review acceptance. Do not merge, install, activate, release, tag, clean up, or interfere with Builder's build/P35.
 
-Repair checkpoint: assessment and minimum storage repair completed; focused regressions/RED/restoration/GREEN, shuffled runs and full checks passed. Candidate publication and independent owner review remain; lifecycle status stays In Progress. No global writer slot is needed for this same nonblocked Episode content-only publication.
+Revision checkpoint: published candidate 1f482117f3cb1992cdb51f0111d6e7245123158f has an owner-accepted material wrong-internal-target defect. Its complete-candidate conclusion is superseded. Complete ONE bounded intended-target correction with a new public-path regression and RED/restoration/GREEN, then required focused/shuffled/full checks and publish one revised candidate. Status remains In Progress for owner review. No global writer slot is needed for this same nonblocked Episode content-only publication.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -95,10 +95,16 @@ Final proof:17 added boundary cases in existing settings-manager.test.ts. Exact 
 AC1/2 now have actual deterministic public-path/refusal/link-retention/UTF-8-boundary proof on macOS ARM64. This is not Linux/Windows/Android validation, an OS sandbox, or hostile concurrent symlink-replacement protection. Existing basis remains976fe8c plus accepted assessmentdcdcbcaf; later integration into Builder68d or newer main requires actual-basis checks. Actual owned tree943784KiB(~921.7MiB), owned dependencies394544KiB and .npm442148KiB; retained1792MiB forecast plus separate128controls+128reserve; no borrowed environment, dependency edits, deletion credit, installed runtime activation or cleanup. Done remains held for independent eligibleGPT6.1 same-route review; no merge/install/activation/release/tag/cleanup performed.
 
 Prepared single-purpose code candidate 1f482117f3cb1992cdb51f0111d6e7245123158f with normal pre-commit checks passing. Code-branch publication follows this independent task checkpoint; the assessment documentation and all required reproduction commands are included in that candidate.
+
+Independent review of published candidate 1f482117f3cb1992cdb51f0111d6e7245123158f superseded its first clean conclusion; owner accepted ONE NEW bounded revision in this same Episode. Benign public SettingsManager.create/setProjectExtensionPaths/flush evidence showed the wrong internal JSON being loaded and modified while the intended internal target stayed absent. All paths are within a disposable project: alias -> physical/nested; settings link ../../alias/../generated.json; intended physical/generated.json initially missing; project/generated.json contains distinct unrelated data. Native read-through yields ENOENT until the intended file exists, then reads its distinct value. This is a material intended-target/data-preservation defect, not a hostile-race or OS-sandbox requirement. Earlier complete-candidate and AC1/2 conclusions are superseded; historical passing tests remain valid but missed this case. AC1/2 reopened for the revision; lifecycle stays In Progress.
+
+Verify actual target semantics without freezing a line-specific diagnosis. Choose the least necessary project-storage correction (correct resolution or safe refusal where support is unnecessary), retaining genuine internal-file/parent write-through and ordinary/missing creation. Add deterministic benign public-path regression in existing suite; meaningful RED against reviewed candidate, exact restoration, GREEN; direct/focused/serial-shuffle tests and full check plus standalone test-policy. No repeated unrelated historical mutation proof. Preserve original scope/APIs/containment/inclusive 4194304-byte read/save/late-first-write/errors and unrelated bytes. Owner retains review/lifecycle authority.
+
+Before allocation: owned tree 943584KiB (~921.5MiB), .npm441668KiB, dependencies394544KiB, .backlog67120KiB; host available49634MiB. Reuse owned Node22.14/npm11.19 and installed dependencies/cache/TMP. Retain1792MiB forecast plus separate128MiB controls and128MiB reserve; no borrowing or deletion credit.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Implemented the bounded PAPI-200 project-storage repair after the published defect assessment. Internal settings links write through to their contained target; external links and project documents above4MiB are refused without replacing target bytes. Added17 cases to the existing suite, retained working settings/error/API behavior, and updated settings docs/changelog and the assessment report. ProductionRED/exact-restoration/GREEN,116focused tests, shuffle seeds17/29, fullcheck and standalone testpolicy passed as documented. AC1/2/3 evidence recorded; status intentionally remains In Progress for independent review. macOS ARM64 coverage only; no whole-release parity, adversarial symlink-race or untested-platform claim.
+Candidate 1f482117f3cb1992cdb51f0111d6e7245123158f is superseded pending one owner-authorized intended-target revision. Prior 116 passing focused tests/checks missed an actual wrong-internal-document read/write. AC1/2 reopened; new public-path regression and bounded correction/validation/publication pending. Status remains In Progress; no merge or lifecycle acceptance.
 <!-- SECTION:FINAL_SUMMARY:END -->
