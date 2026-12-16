@@ -188,8 +188,9 @@ function makeDaemon(options: Partial<DaemonInfo> & { socketPath: string; status:
 	};
 }
 
-// Literal Linux paths are data only. Filesystem, process census and daemon
-// transport boundaries cannot reach the host; discovery and executors are real.
+// Literal Linux socket paths are data only: sweeps, unlinks, process census and
+// daemon transport are controlled. Root matching still uses realpathSync.native
+// on the fixture agent path; this is not filesystem confinement.
 describe("PAPI-198 Linux default daemon discovery", () => {
 	it.each([
 		{ uid: 1000, tmp: "/tmp" },
@@ -202,6 +203,7 @@ describe("PAPI-198 Linux default daemon discovery", () => {
 		const socketPath = join(socketDir, "daemon.sock");
 		const foreignSocket = join(`${socketDir}-other`, "daemon.sock");
 		const workerSocket = join(socketDir, "worker-fixture.sock");
+		const hostTmp = os.tmpdir();
 		const previousExitCode = process.exitCode;
 		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 		const getuid = Object.getOwnPropertyDescriptor(process, "getuid");
@@ -264,11 +266,35 @@ describe("PAPI-198 Linux default daemon discovery", () => {
 			expect(signal).not.toHaveBeenCalled();
 		} finally {
 			process.exitCode = previousExitCode;
+			vi.mocked(os.tmpdir).mockReset();
+			vi.mocked(fs.existsSync).mockReset();
+			vi.mocked(fs.readdirSync).mockReset();
+			vi.mocked(fs.unlinkSync).mockReset();
+			vi.mocked(childProcess.spawnSyncHidden).mockReset();
 			vi.restoreAllMocks();
 			vi.unstubAllEnvs();
 			Object.defineProperty(process, "platform", platform);
 			if (getuid) Object.defineProperty(process, "getuid", getuid);
 			else Reflect.deleteProperty(process, "getuid");
+		}
+
+		expect(os.tmpdir()).toBe(hostTmp);
+		const cleanupDir = fs.mkdtempSync(join(hostTmp, "papi-198-cleanup-"));
+		try {
+			const probe = join(cleanupDir, "probe");
+			fs.writeFileSync(probe, "restored");
+			expect(fs.existsSync(probe)).toBe(true);
+			expect(fs.readdirSync(cleanupDir)).toEqual(["probe"]);
+			fs.unlinkSync(probe);
+			expect(fs.readdirSync(cleanupDir)).toEqual([]);
+			const child = childProcess.spawnSyncHidden(process.execPath, ["-e", "process.stdout.write('restored')"], {
+				encoding: "utf8",
+				timeout: 5000,
+			});
+			expect(child.status).toBe(0);
+			expect(child.stdout).toBe("restored");
+		} finally {
+			fs.rmSync(cleanupDir, { recursive: true, force: true });
 		}
 	});
 });
