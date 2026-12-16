@@ -1,9 +1,10 @@
 ---
 id: PAPI-199
 title: Verify directory locks protect replacement owners and bound reads
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
+updated_date: '2026-12-16T01:10:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -26,9 +27,15 @@ ordinal: 199000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-First stable v0.10.3. Outcome: Stale reclaim/release never deletes a newer lock, and an oversized owner record is rejected with bounded resource use. Pi analogue at e5c4410a5555fec75e1410d86511af48abe0cbdc: packages/coding-agent/src/utils/dir-lock.ts. Evidence limit: Current acquire pins dev+ino and verifies renamed-aside identity, but readOwnerRaw still uses readFileSync without an evident cap; release call sites and supported platform limits are not fully adjudicated. Read-only intake; no reproduction/test execution or confirmed Pi defect is claimed. Preserve documented extensibility, Python callers, state, selected provider/account and existing live task ownership.
+Verify the released v0.10.3 outcome: reclaim or release must not delete a replacement owner's lock, and owner-record input must have bounded resource use. Follow docs/product-contract.md; preserve public v0.9.8 extensibility, Python-first behavior, Orca/Prime Claw integration, existing state and rollback, and the selected provider/account.
 
-Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility surface, Python-first behavior, existing state and integrations. This is same-release parity intake, not implementation authority. No automatic provider/account fallback or compatibility break is authorized. Validate future work with offline disposable fixtures; this daily audit ran no tests.
+Released evidence: stable, non-draft v0.10.3 is efb25e2be62507f8a13a157545d031da213abac9 and contains 45cd308efb176f1c10888d06016768c26f193398. Its Rust lock implementation is outcome evidence, not a requirement to copy its mtime/expiry mechanism. Current Pi primary 976fe8c569a001ad87d6d524364a3345471fc927 and comparison candidate 68d4a501c8986806ddc662f95a7f7f5f8d4a0208 have identical packages/coding-agent/src/utils/dir-lock.ts and packages/coding-agent/test/atomic-persistence.test.ts; validation on primary does not qualify the other candidate.
+
+Source classification before fixtures: readOwnerRaw uses unbounded readFileSync for both ordinary owner files and legacy directory/pid records. This is an applicable bounded-input gap, not yet an executed fixture result. Preserve the existing dev+ino capture, open-inode pin, moved-aside identity verification/restoration and zero-inode fail-safe rather than rewriting reclaim. Direct callers are acquireBootstrapLock/release in packages/coding-agent/src/core/kernel/bootstrap.ts and launchReplacementSupervisor/finally in packages/coding-agent/src/modes/daemon/daemon-mode.ts. They judge PID liveness rather than Rust stale-after expiry. Classify their reachable release interleavings before deciding whether a release repair applies. Other consumers use proper-lockfile; this utility assessment alone does not establish their safety or parity.
+
+Finite proposed repair: bound owner input for ordinary files and legacy pid records; treat excess input as unreadable/held, without probing a truncated PID or deleting the lock. Preserve absent versus unreadable handling, valid owner behavior, current API and on-disk format. A single opened descriptor with bounded short-read accumulation (for example, 256 bytes plus one overflow byte) is a revisable technique, not another acceptance criterion. No lock framework, platform expansion, unrelated refactor or mechanical Rust adaptation.
+
+Use benign offline disposable fixtures to demonstrate and classify already safe behavior, architecture-specific N/A, and actual defects, then record the finite repair scope before production changes. No fixture or test has run for this design. No real credentials, provider calls, live lock paths, shared daemon changes, merge, installation, activation or release is authorized by this task publication.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -37,3 +44,13 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 - [ ] #2 Controlled two-owner reclaim/release interleavings preserve the newer lock; oversized owner input is bounded, and identity-unavailable filesystems fail safe without widening platform scope.
 - [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. In the canonical isolated Episode based on primary 976fe8c569a001ad87d6d524364a3345471fc927, recheck the referenced released source and current utility/callers. Record exact source paths, supported-platform limits and the fixture-based disposition for reclaim, release and owner input in this task. Use actual Pi reachability and PID liveness; do not turn Rust expiry or resemblance into a defect.
+2. Extend the existing packages/coding-agent/test/atomic-persistence.test.ts suite with small disposable ordinary-file and legacy directory/pid fixtures. Cover owner-input boundary/overflow and bounded short reads; deterministic two-owner replacement interleavings; identity-unavailable and read-error fail-safe behavior. Observe real lock survival and acquisition outcomes, with controlled events rather than sleeps or polling. Characterize the actual bootstrap and daemon release callers without invoking shared locks or daemons. Establish the current defect before production edits and record its finite repair scope; retain evidence for already-safe/N/A paths.
+3. Repair only demonstrated applicable gaps. The minimum expected change is bounded readOwnerRaw input for both formats, conservative held behavior on excess/unreadable data and reliable descriptor cleanup. Keep existing identity-aware reclaim protections and public API/state format. A separate release change needs a supported reachable failing fixture, not path-only source resemblance. Revise implementation means if simpler evidence supports the same three outcomes; do not add a framework or extra acceptance gates.
+4. Run each modified test file directly from packages/coding-agent using npx tsx ../../node_modules/vitest/dist/cli.js --run test/atomic-persistence.test.ts (and any other modified existing caller suite). Prove meaningful RED by restoring/stubbing the exact production behavior, then restore the candidate and prove GREEN. Run the focused concurrency/ordering coverage with multiple shuffle seeds, stopping on the first failure; fix rather than retry to green. Run npm run check:test-policy and full npm run check from the Episode root, retaining complete output. Do not run npm test, npm run build or npm run dev. Use the Episode's owned dependencies/cache/TMP; no live providers, credentials or shared runtime state.
+5. Add a concise coding-agent changelog fragment for any user-visible repair. Publish the code candidate and exact source/fixture, RED/GREEN, shuffle and check evidence through native task notes; keep the three AC unchanged and do not mark Done until their evidence and an independent eligible same-provider review of that actual candidate are accepted. Preserve existing public integrations and platform limits. Hold merge, activation, packaging and release for their separate operator authority.
+<!-- SECTION:PLAN:END -->
