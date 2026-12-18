@@ -1,7 +1,12 @@
 import assert from "node:assert";
+import { EventEmitter } from "node:events";
 import { describe, it } from "node:test";
+import { Editor } from "../src/components/editor.js";
 import { ProcessTerminal } from "../src/terminal.js";
 import { parseOscColorResponse } from "../src/terminal-colors.js";
+import { TUI } from "../src/tui.js";
+import { defaultEditorTheme } from "./test-themes.js";
+import { VirtualTerminal } from "./virtual-terminal.js";
 
 describe("ProcessTerminal dimensions", () => {
 	it("falls back to COLUMNS and LINES before default dimensions", () => {
@@ -241,6 +246,67 @@ describe("ProcessTerminal alternate screen handoff", () => {
 			process.stdout.write = originalWrite;
 		}
 	});
+});
+
+describe("ProcessTerminal paste delivery", () => {
+	const text = "first\r\n\r\nsecond";
+	const normalized = "first\n\nsecond";
+	const paste = `\x1b[200~${text}\x1b[201~`;
+	for (const { name, chunks, editorText, expectedEvents } of [
+		{
+			name: "split bracketed markers",
+			chunks: ["\x1b[20", `0~${text}\x1b[20`, "1~"],
+			editorText: normalized,
+			expectedEvents: [paste],
+		},
+		{ name: "one raw multiline chunk", chunks: [text], editorText: normalized, expectedEvents: [paste] },
+		{ name: "split ordinary typing", chunks: ["ty", "ped"], editorText: "typed", expectedEvents: [..."typed"] },
+	]) {
+		it(`PAPI-206 delivers ${name} without submitting before Enter`, (context) => {
+			const stdin = Object.assign(new EventEmitter(), { setEncoding() {}, resume() {}, pause() {} });
+			const stdout = Object.assign(new EventEmitter(), { write: () => true });
+			const editor = new Editor(new TUI(new VirtualTerminal()), defaultEditorTheme);
+			const delivered: string[] = [];
+			const submitted: string[] = [];
+			editor.onSubmit = (value) => submitted.push(value);
+			const terminal = new ProcessTerminal();
+			const stdinDescriptor = Object.getOwnPropertyDescriptor(process, "stdin");
+			const stdoutDescriptor = Object.getOwnPropertyDescriptor(process, "stdout");
+			const kill = context.mock.method(process, "kill", () => true);
+			// Substitute only the OS console call, not the stdin parser or editor path.
+			Object.defineProperty(terminal, "enableWindowsVTInput", { value: () => {} });
+			Object.defineProperty(process, "stdin", { value: stdin, configurable: true });
+			Object.defineProperty(process, "stdout", { value: stdout, configurable: true });
+			try {
+				terminal.start(
+					(data) => {
+						delivered.push(data);
+						editor.handleInput(data);
+					},
+					() => {},
+				);
+				stdin.emit("data", "\x1b[?1u");
+				for (const chunk of chunks) {
+					stdin.emit("data", chunk);
+					assert.deepEqual(submitted, []);
+				}
+				assert.deepEqual(delivered, expectedEvents);
+				assert.equal(editor.getText(), editorText);
+				stdin.emit("data", "\r");
+				assert.deepEqual(submitted, [editorText]);
+				assert.deepEqual(delivered, [...expectedEvents, "\r"]);
+				assert.equal(editor.getText(), "");
+			} finally {
+				try {
+					terminal.stop();
+				} finally {
+					restoreProperty(process, "stdin", stdinDescriptor);
+					restoreProperty(process, "stdout", stdoutDescriptor);
+					kill.mock.restore();
+				}
+			}
+		});
+	}
 });
 
 describe("OSC 10/11 color replies", () => {
