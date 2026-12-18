@@ -14,6 +14,9 @@ import { defaultEditorTheme } from "../test-themes.js";
 import { VirtualTerminal } from "../virtual-terminal.js";
 
 const pipeName = process.argv[2];
+const profile = process.argv[3] ?? "modern-vt";
+assert.ok(profile === "modern-vt" || profile === "supported-raw");
+assert.equal(process.version, profile === "supported-raw" ? "v22.12.0" : "v22.24.0");
 assert.match(pipeName, /^papi206-[a-f0-9-]+$/);
 assert.equal(process.platform, "win32");
 assert.equal(process.stdin.isTTY, true);
@@ -142,7 +145,7 @@ try {
 	assert.deepEqual(delivered, []);
 	assert.deepEqual(submitted, []);
 	assert.equal(editor.getText(), "");
-	let helper: { available: boolean; resolved?: string; version?: string; error?: string };
+	let helper: { available: boolean; resolved?: string; version?: string; error?: string; code?: string };
 	try {
 		const require = createRequire(import.meta.url);
 		require("koffi");
@@ -151,9 +154,16 @@ try {
 		assert.equal(typeof metadata.version, "string");
 		helper = { available: true, resolved: require.resolve("koffi"), version: String(metadata.version) };
 	} catch (error) {
-		helper = { available: false, error: error instanceof Error ? error.message : String(error) };
+		helper = {
+			available: false,
+			error: error instanceof Error ? error.message : String(error),
+			code: error instanceof Error && "code" in error ? String(error.code) : undefined,
+		};
 	}
+	assert.equal(helper.available, profile !== "supported-raw");
+	if (profile === "supported-raw") assert.equal(helper.code, "MODULE_NOT_FOUND");
 	send("READY", {
+		profile,
 		platform: process.platform,
 		node: process.version,
 		uv: process.versions.uv,
@@ -170,28 +180,40 @@ try {
 
 	const text = "first\r\rsecond";
 	const expected = "first\n\nsecond";
-	for (const { name, parts } of [
-		{ name: "whole-queue", parts: [`\x1b[200~${text}\x1b[201~`] },
-		// The end marker splits inside paste mode; no parser timeout is used as an acknowledgement.
-		{ name: "split-end-marker", parts: [`\x1b[200~${text}\x1b[20`, "1~"] },
-	]) {
-		delivered.length = 0;
-		submitted.length = 0;
-		for (let index = 0; index < parts.length; index++) {
-			await inject(parts[index]);
-			snapshot(`${name}-part-${index}`);
-			assert.deepEqual(submitted, []);
-			if (index < parts.length - 1) {
-				assert.deepEqual(delivered, []);
-				assert.equal(editor.getText(), "");
-			}
-		}
+	if (profile === "supported-raw") {
+		await inject(text);
+		snapshot("raw-whole-queue");
 		assert.deepEqual(delivered, [`\x1b[200~${text}\x1b[201~`]);
+		assert.deepEqual(submitted, []);
 		assert.equal(editor.getText(), expected);
 		await inject("\r");
-		snapshot(`${name}-independent-enter`);
+		snapshot("raw-independent-enter");
 		assert.deepEqual(submitted, [expected]);
 		assert.equal(editor.getText(), "");
+	} else {
+		for (const { name, parts } of [
+			{ name: "whole-queue", parts: [`\x1b[200~${text}\x1b[201~`] },
+			// The end marker splits inside paste mode; no parser timeout is used as an acknowledgement.
+			{ name: "split-end-marker", parts: [`\x1b[200~${text}\x1b[20`, "1~"] },
+		]) {
+			delivered.length = 0;
+			submitted.length = 0;
+			for (let index = 0; index < parts.length; index++) {
+				await inject(parts[index]);
+				snapshot(`${name}-part-${index}`);
+				assert.deepEqual(submitted, []);
+				if (index < parts.length - 1) {
+					assert.deepEqual(delivered, []);
+					assert.equal(editor.getText(), "");
+				}
+			}
+			assert.deepEqual(delivered, [`\x1b[200~${text}\x1b[201~`]);
+			assert.equal(editor.getText(), expected);
+			await inject("\r");
+			snapshot(`${name}-independent-enter`);
+			assert.deepEqual(submitted, [expected]);
+			assert.equal(editor.getText(), "");
+		}
 	}
 
 	await inject("ty");
@@ -206,6 +228,7 @@ try {
 	send("DONE", { passed: true, rawHostEvidence: false, allAcceptanceCriteriaComplete: false });
 } catch (error) {
 	send("FAIL", {
+		profile,
 		error: error instanceof Error ? error.stack : String(error),
 		startupChunks,
 		startupComplete,

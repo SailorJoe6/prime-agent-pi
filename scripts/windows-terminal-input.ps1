@@ -1,4 +1,7 @@
-param([Parameter(Mandatory=$true)][string]$Receipt)
+param(
+    [Parameter(Mandatory=$true)][string]$Receipt,
+    [ValidateSet('modern-vt', 'supported-raw')][string]$Profile = 'modern-vt'
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('papi206-' + [guid]::NewGuid().ToString())
@@ -7,8 +10,56 @@ $transcript = Join-Path $temp 'protocol.txt'
 $pipe = 'papi206-' + [guid]::NewGuid().ToString()
 $bash = 'C:\Program Files\Git\bin\bash.exe'
 $node = (Get-Command node.exe -ErrorAction Stop).Source
+$rawProfile = $Profile -eq 'supported-raw'
+$nodeSource = if ($rawProfile) { 'ccba1a1cc89fa57ef231ec74cf78baaf5e477621' } else { '5754ee62fba28312a5b045b28c8007c12431b04e' }
+$expectedNode = if ($rawProfile) { 'v22.12.0' } else { 'v22.24.0' }
+$quarantine = $null
+$packageRoot = Join-Path $root 'node_modules/koffi'
+$isolated = $false
+$runStarted = $false
+$primaryFailure = $null
+$restoreFailure = $null
+$manifestBefore = $null
+$probeBefore = $null
+function Get-HelperProbe {
+    $probe = @'
+const { createRequire } = require('node:module');
+const fs = require('node:fs');
+const path = require('node:path');
+const load = createRequire(path.resolve(process.argv[1]));
+const nativeBinding = load.resolve('@rolldown/binding-win32-x64-msvc');
+const searchPaths = load.resolve.paths('koffi');
+try {
+    const entry = load.resolve('koffi');
+    const metadata = load.resolve('koffi/package.json');
+    const version = load('koffi/package.json').version;
+    load('koffi');
+    console.log(JSON.stringify({ available: true, entry, packageRoot: fs.realpathSync(path.dirname(metadata)), version, nativeBinding, searchPaths }));
+} catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    console.log(JSON.stringify({ available: false, code: error.code, error: error.message, nativeBinding, searchPaths }));
+}
+'@
+    $output = & $node -e $probe (Join-Path $root 'packages/tui/test/fixtures/windows-console-input.ts')
+    if ($LASTEXITCODE -ne 0) { throw 'Optional helper resolution probe failed' }
+    return ($output | ConvertFrom-Json)
+}
+function Get-PackageManifest([string]$directory) {
+    $items = @(Get-ChildItem -LiteralPath $directory -Recurse -Force | Sort-Object FullName)
+    $entries = @($items | ForEach-Object {
+        if ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Optional package contains a reparse point' }
+        $relative = [IO.Path]::GetRelativePath($directory, $_.FullName).Replace('\', '/')
+        if ($_.PSIsContainer) { 'D ' + $relative }
+        else { 'F ' + $relative + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+    })
+    $text = $entries -join "`n"
+    return @{ text = $text; entries = $entries.Count; sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).ToLowerInvariant() }
+}
 $report = [ordered]@{
-    classification = 'source-backed console-input equivalent; not GUI clipboard capture'
+    profile = $Profile
+    phase = 'setup'
+    optionalDependencyProvisioning = if ($rawProfile) { @{ state = 'not-started'; restoration = 'not-needed' } } else { $null }
+    classification = if ($rawProfile) { 'provisioned declared-supported RAW console-record equivalent; not natural-machine or GUI clipboard capture' } else { 'source-backed console-input equivalent; not GUI clipboard capture' }
     rawSupportedHostEvidence = $false
     allAcceptanceCriteriaComplete = $false
     source = (& git -C $root rev-parse HEAD)
@@ -21,10 +72,10 @@ $report = [ordered]@{
     sources = @(
         'https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/src/interactivity/win32/Clipboard.cpp',
         'https://github.com/microsoft/terminal/blob/f88b209f1e57e1d8ca35977260c3cddacccaeb31/src/interactivity/base/EventSynthesis.cpp',
-        'https://github.com/nodejs/node/blob/5754ee62fba28312a5b045b28c8007c12431b04e/src/tty_wrap.cc',
-        'https://github.com/nodejs/node/blob/5754ee62fba28312a5b045b28c8007c12431b04e/deps/uv/src/win/tty.c'
+        "https://github.com/nodejs/node/blob/$nodeSource/src/tty_wrap.cc",
+        "https://github.com/nodejs/node/blob/$nodeSource/deps/uv/src/win/tty.c"
     )
-    limits = 'Restricted benign ASCII record mapping; not exact OS conhost build provenance, GUI clipboard, mintty, WSL, legacy raw mode or universal chunking proof.'
+    limits = 'Restricted benign ASCII record mapping; optional absence is intentionally provisioned for supported-raw, not a natural-machine capture. Not exact OS conhost build provenance, GUI clipboard, mintty, WSL, Unicode/layout or universal chunking proof.'
     hashes = @{}
     passed = $false
 }
@@ -89,7 +140,7 @@ public static class WindowsTerminalInput
     static void Check(bool value) { if (!value) throw new Win32Exception(Marshal.GetLastWin32Error()); }
     static bool Valid(IntPtr handle) { return handle != IntPtr.Zero && handle != new IntPtr(-1); }
 
-    public static void Run(string bash, string launcher, string root, string pipe, string transcript)
+    public static void Run(string bash, string launcher, string root, string pipe, string transcript, bool rawProfile)
     {
         var lines = new List<string>();
         IntPtr input = IntPtr.Zero, output = IntPtr.Zero, job = IntPtr.Zero;
@@ -126,7 +177,9 @@ public static class WindowsTerminalInput
                     ready = true;
                     Check(GetConsoleMode(input, out var inputMode)); Check(GetConsoleMode(output, out var outputMode));
                     lines.Add("INPUT_MODE " + inputMode); lines.Add("OUTPUT_MODE " + outputMode);
-                    if ((inputMode & 0x200) == 0) throw new IOException("Normal production VT input mode was not established");
+                    if (rawProfile) {
+                        if (inputMode != 8) throw new IOException("Normal supported RAW input mode was not established; never force flags");
+                    } else if ((inputMode & 0x200) == 0) throw new IOException("Normal production VT input mode was not established");
                 } else if (line.StartsWith("INJECT ", StringComparison.Ordinal)) {
                     if (!ready) throw new IOException("Input requested before startup READY");
                     var text = Encoding.UTF8.GetString(Convert.FromBase64String(line.Substring(7)));
@@ -163,8 +216,14 @@ public static class WindowsTerminalInput
                 if (ReadConsoleOutputCharacterW(output, screen, 4096, 0, out var read))
                     lines.Add("SCREEN " + Convert.ToBase64String(Encoding.UTF8.GetBytes(screen.ToString())));
             }
-            if (Valid(job)) CloseHandle(job);
-            if (Valid(process.process)) { TerminateProcess(process.process, 1); CloseHandle(process.process); }
+            var jobClosed = !Valid(job) || CloseHandle(job);
+            var primaryExited = true;
+            if (Valid(process.process)) {
+                TerminateProcess(process.process, 1);
+                primaryExited = WaitForSingleObject(process.process, 5000) == 0;
+                CloseHandle(process.process);
+            }
+            lines.Add("CLEANUP " + (jobClosed && primaryExited ? "job-closed-primary-exited" : "unconfirmed"));
             if (Valid(process.thread)) CloseHandle(process.thread);
             if (Valid(input)) CloseHandle(input);
             if (Valid(output)) CloseHandle(output);
@@ -177,31 +236,95 @@ public static class WindowsTerminalInput
 
 '@
 try {
+    if ($report.node -ne $expectedNode) { throw "Wrong Node version for $Profile" }
     Add-Type -TypeDefinition $nativeSource
+    if ($rawProfile) {
+        if ($env:NODE_PATH -or $env:NODE_OPTIONS -or $env:NAPI_RS_FORCE_WASI) { throw 'Custom module/Node/WASI overrides are not the supported RAW profile' }
+        $report.phase = 'optional-provisioning'
+        $probeBefore = Get-HelperProbe
+        if (!$probeBefore.available -or $probeBefore.packageRoot -ine [IO.Path]::GetFullPath($packageRoot)) { throw 'Expected the real root optional koffi package' }
+        foreach ($directory in @($root, (Join-Path $root 'node_modules'), $packageRoot)) {
+            if ((Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Ambiguous optional package directory' }
+        }
+        $quarantine = Join-Path (Split-Path $root -Parent) ('papi206-optional-' + [guid]::NewGuid().ToString())
+        if ([IO.Path]::GetPathRoot($quarantine) -ine [IO.Path]::GetPathRoot($packageRoot) -or (Test-Path -LiteralPath $quarantine)) { throw 'Optional quarantine must be unique and on the same volume' }
+        if (($quarantine -split '[\\/]') -contains 'node_modules') { throw 'Quarantine cannot be inside node_modules' }
+        foreach ($search in $probeBefore.searchPaths) {
+            $searchRoot = [IO.Path]::GetFullPath($search).TrimEnd('\')
+            if ($quarantine.Equals($searchRoot, [StringComparison]::OrdinalIgnoreCase) -or $quarantine.StartsWith($searchRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Quarantine overlaps a module search tree' }
+        }
+        $manifestBefore = Get-PackageManifest $packageRoot
+        $report.optionalDependencyProvisioning.before = $probeBefore
+        $report.optionalDependencyProvisioning.manifest = @{ sha256 = $manifestBefore.sha256; entries = $manifestBefore.entries }
+        $report.optionalDependencyProvisioning.quarantine = $quarantine
+        [IO.Directory]::Move($packageRoot, $quarantine)
+        $isolated = $true
+        $report.optionalDependencyProvisioning.state = 'isolated'
+        $report.optionalDependencyProvisioning.restoration = 'unknown'
+        $probeAbsent = Get-HelperProbe
+        $report.optionalDependencyProvisioning.absent = $probeAbsent
+        if ($probeAbsent.available -or $probeAbsent.code -ne 'MODULE_NOT_FOUND') { throw 'Optional helper is still resolvable' }
+    }
     function BashQuote([string]$value) {
         if ($value.Contains("'")) { throw 'Fixture path contains unsupported quote' }
         return "'" + $value.Replace('\', '/') + "'"
     }
     $launcher = Join-Path $temp 'launch.sh'
-    $launchText = "cd " + (BashQuote $root) + "`nexec " + (BashQuote $node) + " --import tsx " + (BashQuote (Join-Path $root 'packages/tui/test/fixtures/windows-console-input.ts')) + " " + (BashQuote $pipe) + "`n"
+    $launchText = "cd " + (BashQuote $root) + "`nexec " + (BashQuote $node) + " --import tsx " + (BashQuote (Join-Path $root 'packages/tui/test/fixtures/windows-console-input.ts')) + " " + (BashQuote $pipe) + " " + (BashQuote $Profile) + "`n"
     [IO.File]::WriteAllText($launcher, $launchText, [Text.UTF8Encoding]::new($false))
-    [WindowsTerminalInput]::Run($bash, $launcher.Replace('\', '/'), $root, $pipe, $transcript)
+    $report.phase = 'console-input'
+    $runStarted = $true
+    [WindowsTerminalInput]::Run($bash, $launcher.Replace('\', '/'), $root, $pipe, $transcript, $rawProfile)
     $report.passed = $true
 } catch {
+    $primaryFailure = $_
     $report.error = $_.Exception.ToString()
-    throw
+    $report.failurePhase = $report.phase
 } finally {
-    if (Test-Path $transcript) {
-        $report.protocol = @(Get-Content $transcript | ForEach-Object {
-            $parts = $_.Split(' ', 2)
-            if ($parts[0] -in @('READY', 'OBSERVED', 'DONE', 'FAIL')) {
-                @{ kind = $parts[0]; payload = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) | ConvertFrom-Json) }
-            } elseif ($parts[0] -eq 'SCREEN') {
-                @{ kind = 'SCREEN'; payload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) }
-            } else { @{ kind = $parts[0]; payload = $parts[1] } }
-        })
+    $transcriptLines = @()
+    try {
+        if (Test-Path $transcript) {
+            $transcriptLines = @(Get-Content $transcript)
+            $report.protocol = @($transcriptLines | ForEach-Object {
+                $parts = $_.Split(' ', 2)
+                if ($parts[0] -in @('READY', 'OBSERVED', 'DONE', 'FAIL')) {
+                    @{ kind = $parts[0]; payload = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) | ConvertFrom-Json) }
+                } elseif ($parts[0] -eq 'SCREEN') {
+                    @{ kind = 'SCREEN'; payload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) }
+                } else { @{ kind = $parts[0]; payload = $parts[1] } }
+            })
+        }
+    } catch {
+        $report.protocolError = $_.Exception.ToString()
+        $report.passed = $false
+        if (!$primaryFailure) { $primaryFailure = $_ }
+    }
+    if ($isolated) {
+        try {
+            if ($runStarted -and !($transcriptLines -contains 'CLEANUP job-closed-primary-exited')) { throw 'Owned process cleanup unconfirmed; restoration is unknown' }
+            if (Test-Path -LiteralPath $packageRoot) { throw 'Optional restoration destination collision' }
+            [IO.Directory]::Move($quarantine, $packageRoot)
+            $manifestAfter = Get-PackageManifest $packageRoot
+            if ($manifestAfter.text -cne $manifestBefore.text) { throw 'Restored optional package manifest differs' }
+            $report.optionalDependencyProvisioning.restoredManifest = @{ sha256 = $manifestAfter.sha256; entries = $manifestAfter.entries }
+            $probeAfter = Get-HelperProbe
+            $report.optionalDependencyProvisioning.after = $probeAfter
+            if (!$probeAfter.available -or $probeAfter.packageRoot -cne $probeBefore.packageRoot -or $probeAfter.entry -cne $probeBefore.entry -or $probeAfter.version -cne $probeBefore.version) { throw 'Restored optional helper resolution differs' }
+            $report.optionalDependencyProvisioning.restoration = 'verified'
+        } catch {
+            $restoreFailure = $_
+            $report.restorationError = $_.Exception.ToString()
+            $report.passed = $false
+        }
+    }
+    try { Remove-Item $temp -Recurse -Force } catch {
+        $report.tempCleanupError = $_.Exception.ToString()
+        $report.passed = $false
+        if (!$primaryFailure) { $primaryFailure = $_ }
     }
     [IO.Directory]::CreateDirectory((Split-Path ([IO.Path]::GetFullPath($Receipt)))) | Out-Null
+    if ($report.passed) { $report.phase = 'complete' }
     $report | ConvertTo-Json -Depth 20 | Set-Content -Path $Receipt -Encoding utf8
-    Remove-Item $temp -Recurse -Force
 }
+if ($primaryFailure) { throw $primaryFailure }
+if ($restoreFailure) { throw $restoreFailure }
