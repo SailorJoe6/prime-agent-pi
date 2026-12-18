@@ -1,10 +1,10 @@
 ---
 id: PAPI-206
 title: Verify Windows multiline input is one paste event
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-18T17:26:00Z'
+updated_date: '2026-12-18T18:29:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -36,9 +36,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Supported Windows Bash terminal multiline paste is delivered as one paste, not per-line prompt submissions.
-- [ ] #2 Use captured benign input framing in an offline terminal/editor boundary fixture, covering bracketed and supported raw multiline paste without fixed delays or changing the documented Bash-only support target.
-- [ ] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
+- [x] #1 Supported Windows Bash terminal multiline paste is delivered as one paste, not per-line prompt submissions.
+- [x] #2 Use captured benign input framing in an offline terminal/editor boundary fixture, covering bracketed and supported raw multiline paste without fixed delays or changing the documented Bash-only support target.
+- [x] #3 Record exact source/fixture evidence and classify already safe, architecture-specific N/A, or demonstrated defect with finite separately reviewable repair scope; do not implement based on source resemblance alone.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -69,4 +69,18 @@ The regression fixture remains unstaged in the retained PAPI-206 worktree: packa
 Distinct new-source run 50347997807 attempt 1, combined head 743dd09d189e8fe50bee71c237af81b66ef39728 (tree fc271d0c6d86fca6d99b508a345c2ad0e597247a), Windows job 155317565093 succeeded. Receipt chronology: actual OSC10/11 input, production probe completion, READY, input mode 520/output 7, then injection. Windows image 20261213.340.1, conhost 10.0.26100.34029, Git Bash 5.3.20, Node 22.24.0/libuv 1.51.0, koffi 2.16.2, real stdin/stdout TTY and raw=true were recorded without mode overrides. The whole bracketed queue arrived in one actual chunk; the split end marker arrived in two pieces. Each produced one paste, retained the internal blank line and made no submission until an independent Enter, then submitted the full text once. Split ordinary typing and separate Enter also passed. This is benign source-backed console-record equivalence, not GUI clipboard capture, supported unbracketed/raw-host framing proof, universal chunking proof or all-AC closure. Complete job log and artifact 17249507069 were acquired once. ZIP SHA-256 6ca3331ee7ba0aae64ee8869caf5ade544fd99922f0e9f2db4023403060daeee; receipt SHA-256 f06566e0d7e6c07186bdb6f87d92a6d95731e425560f2d5dfa02b4f255474c90. Source hashes match reviewed bytes, including PowerShell CRLF checkout normalization.
 
 Ordinary CI is separate. First run 50344815110 ended with two additional normal failures: supervisor-completion job 155306650502 reported ENOTEMPTY in PAPI-41 directory cleanup at 4685-daemon-client-modes.test.ts:67; darwin-x64 job 155306650704 reached artifact upload, then CreateArtifact failed with ENOTFOUND. These failures remain preserved, not retried. New-run ordinary CI was still pending at note preparation; its initial native watch hit an observation-only unexpected EOF and was reattached to the same run without redispatch/rerun. Keep In Progress and all three original ACs unchecked. No main merge, runtime activation, support narrowing, product defect claim or release/parity qualification follows from these receipts.
+
+2026-12-18 final verification: Windows job 155355815200 in run 50359000882 attempt 1 succeeded at source 78d550a0a0a50425ba6446c97b881cac301721d4, tree 6eadd5ebbb16c0332eff204e26cdf925741a3c4b. Both normal modern Node22.24.0/koffi-present/input520 and declared-supported ordinary-native Node22.12.0/libuv1.49.1/optional-koffi-absent/input8 profiles passed actual console-to-Node paste/blank-line/no-early-submit/independent-Enter/typing assertions. Actual OSC10/11 plus production probe completion gated readiness. The RAW profile also completed verified return of the 164-entry package manifest and actual ordinary loaded-koffi entry/root/version resolution; the earlier post-restore PowerShell launch error did not recur. The witness is owned job close plus primary Bash-launcher exit, not final Node/all-descendant exit proof.
+
+The committed existing-suite replay uses actual raw, whole bracketed and split-END chunks retained from run 50355920500, whose input body passed but whose WHOLE Windows job failed after restoration and whose ordinary resolution was UNKNOWN then. That failed label and every prior receipt remain intact. Latest successful chunks match the retained replay vectors. All 18 tests passed locally and on Windows. Suppressing raw recognition caused only the synthetic and captured raw premature-submission failures (16 pass/2 expected failures), followed by exact production restoration. Six-case table orders 17 [0,5,1,2,3,4] and 83 [2,1,4,0,5,3] each passed 18/18; full checks/policy/normal hooks passed. Production input/editor code and lock are unchanged.
+
+Classification: already safe for the measured supported Pi Windows Bash input paths. Only the upstream Rust/crossterm-specific record coalescer implementation is architecture-specific N/A; supported raw paste was positively exercised, not declared N/A. Same independent reviewer confirmed all three ORIGINAL ACs are met without changing their wording. Final report SHA-256 cbc0e72ca780da4a86ee8f9eb2ab3a2827a62af187d672c9b5d6416a578c90f0 (/Users/jlanders/.prime/agent/session-artifacts/01a25881-15b2-7517-bf12-af2a738d9e0f/sub-5c5ab870/papi206-78d550a-final-evidence-review.md). Passing archive SHA-256 5426a07995a6e47431a610fe4eba42add761d6271b116b5af07e83b255565c38; modern receipt 8559f6928841ef277ae457effd2bec875519447a9e77c19dabfbeeab4c4a5200; RAW receipt eede18d295a471c5982154e6e6cf31e901f5516fb6c37284a7a3449efd033f78. Canonical evidence: /Users/jlanders/.prime/agent/session-artifacts/01a25881-15b2-7517-bf12-af2a738d9e0f/sub-2397cb0e/papi206-run-50359000882-attempt1.
+
+Scope remains restricted benign source-backed console-record equivalence and actual observed/replayed chunks, not GUI/natural-machine capture, universal host/layout/chunking or full-app/WASI-fallback certification. Ordinary full CI remains separately watched and is not claimed green. Earlier run 50344815110 startup failure, run 50347997807 modern pass, and run 50355920500 input-body pass/whole-job post-restore failure remain preserved. This finite task closure does not merge source, activate a runtime or qualify a release.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Verified all three original PAPI-206 acceptance criteria on the measured, declared-supported Windows Bash profiles. Source 78d550a0a0a50425ba6446c97b881cac301721d4 passed complete Windows job 155355815200 in run 50359000882 attempt 1: modern bracketed and ordinary-native RAW multiline paste, independent Enter and typing, plus verified optional-package file and ordinary loaded-module restoration. Actual captured raw/whole/split-END chunks replay through production terminal/editor behavior; 18/18 tests pass, with causal raw-recognition negative evidence and exact production restoration. The same independent final review approved 3/3. Pi is already safe on these measured paths; only the Rust-specific coalescer implementation is N/A. No production input repair was needed. Prior failed receipts and source-equivalence/GUI/universal/fallback limits remain intact. This does not claim whole-CI success, merge, release or runtime activation.
+<!-- SECTION:FINAL_SUMMARY:END -->
