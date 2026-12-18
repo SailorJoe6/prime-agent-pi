@@ -1,16 +1,22 @@
-import { fauxAssistantMessage, type TextContent } from "@earendil-works/pi-ai";
+import { readFileSync } from "node:fs";
+import { fauxAssistantMessage, fauxToolCall, type TextContent } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionActionRecoverySnapshot } from "../../../src/core/agent-session.js";
-import type { AgentSessionRuntime } from "../../../src/core/agent-session-runtime.js";
+import { AgentSessionRuntime } from "../../../src/core/agent-session-runtime.js";
 import { AgentCronJobStore, type AgentCronScheduler } from "../../../src/core/cron-jobs.js";
-import type { CustomMessage } from "../../../src/core/messages.js";
+import { McpManager } from "../../../src/core/mcp/mcp-manager.js";
+import { type CustomMessage, convertToLlm } from "../../../src/core/messages.js";
+import { SessionManager } from "../../../src/core/session-manager.js";
 import type { ActiveSessionState, DaemonSocketClient } from "../../../src/modes/daemon/active-session-state.js";
 import { AgentDaemon } from "../../../src/modes/daemon/daemon-mode.js";
 import type { DaemonUpdateRestartManifest } from "../../../src/modes/daemon/daemon-protocol.js";
 import type { DaemonWorkerCommand } from "../../../src/modes/daemon/daemon-worker-protocol.js";
+import { createTestResourceLoader } from "../../utilities.js";
 import { createHarness, getUserTexts, type Harness } from "../harness.js";
 
 type AgentDaemonRestoreInternals = {
+	closeSession(state: ActiveSessionState, reason: "update"): Promise<void>;
 	sessions: Map<string, ActiveSessionState>;
 	cronStore: AgentCronJobStore;
 	cronScheduler: AgentCronScheduler;
@@ -129,6 +135,112 @@ describe("update restart queue recovery over the daemon RPC boundary (issue #425
 		harnesses.push(harness);
 		return harness;
 	}
+
+	it("PAPI-192 persists the interrupted result before update disposal without waiting on the tool body", async () => {
+		let markStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		let releaseBody!: (result: { content: TextContent[]; details: undefined }) => void;
+		const body = new Promise<{ content: TextContent[]; details: undefined }>((resolve) => {
+			releaseBody = resolve;
+		});
+		let executions = 0;
+		const source = await createHarness({
+			persistSession: true,
+			tools: [
+				{
+					name: "papi192_gate",
+					label: "Gate",
+					description: "Event-controlled noncooperative tool",
+					parameters: Type.Object({}),
+					execute: async () => {
+						executions++;
+						markStarted();
+						return body;
+					},
+				},
+			],
+		});
+		harnesses.push(source);
+		const held = await newHarness();
+		await held.session.restoreFollowUpMessage("B parked input");
+		held.session.requestAbort();
+		const heldSnapshot = structuredClone(held.session.getSessionActionRecoverySnapshot());
+		const mcpManager = new McpManager({ authStorage: source.authStorage });
+		const runtime = new AgentSessionRuntime(
+			source.session,
+			{
+				cwd: source.tempDir,
+				agentDir: source.tempDir,
+				authStorage: source.authStorage,
+				settingsManager: source.settingsManager,
+				modelRegistry: source.session.modelRegistry,
+				resourceLoader: createTestResourceLoader(),
+				mcpManager,
+				diagnostics: [],
+				ownsMcpManager: false,
+			},
+			async () => {
+				throw new Error("Unexpected replacement");
+			},
+		);
+		const daemon = createDaemonInternals(source);
+		const state = { ...createState(source, "A"), runtime };
+		daemon.sessions.set("A", state);
+		daemon.sessions.set("B", createState(held, "B"));
+		const sessionFile = source.session.sessionFile;
+		if (!sessionFile) throw new Error("Missing durable session");
+		let atDisposal: unknown[] = [];
+		runtime.setBeforeSessionInvalidate(() => {
+			atDisposal = SessionManager.open(sessionFile)
+				.buildSessionContext()
+				.messages.filter((m) => m.role === "toolResult");
+		});
+		source.setResponses([
+			fauxAssistantMessage(fauxToolCall("papi192_gate", {}, { id: "original-call-A" }), { stopReason: "toolUse" }),
+		]);
+		const turn = source.session.prompt("original task A").catch((error) => error);
+		try {
+			await started;
+			await daemon.closeSession(state, "update");
+			await turn;
+			const durable = SessionManager.open(sessionFile).buildSessionContext().messages;
+			const results = durable.filter((message) => message.role === "toolResult");
+			expect(atDisposal).toHaveLength(1);
+			expect(results).toHaveLength(1);
+			expect(results[0]).toMatchObject({
+				role: "toolResult",
+				toolCallId: "original-call-A",
+				toolName: "papi192_gate",
+				isError: true,
+				interrupted: { elapsedMs: expect.any(Number) },
+			});
+			expect(atDisposal).toEqual(results);
+			expect(convertToLlm(durable).filter((message) => message.role === "toolResult")).toEqual(results);
+			const raw = readFileSync(sessionFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			expect(
+				raw
+					.filter((entry) => entry.type === "message" && entry.message.role === "toolResult")
+					.map((entry) => entry.message),
+			).toEqual(results);
+			expect(getUserTexts(source)).toEqual(["original task A"]);
+			expect(executions).toBe(1);
+			expect(held.session.getSessionActionRecoverySnapshot()).toEqual(heldSnapshot);
+			expect(heldSnapshot).toMatchObject({ formatVersion: 2, userQueueSuspended: true });
+			expect(getUserTexts(held)).toEqual([]);
+			expect(held.faux.state.callCount).toBe(0);
+		} finally {
+			releaseBody({ content: [{ type: "text", text: "late body completion" }], details: undefined });
+			await turn;
+			await runtime.dispose();
+			daemon.cronScheduler.stop();
+			await mcpManager.dispose();
+		}
+	});
 
 	it("restores queued actions through the public recovery API with stable ids and FIFO", async () => {
 		const source = await newHarness();

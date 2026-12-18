@@ -7240,7 +7240,7 @@ export class AgentDaemon {
 			await this.abortBashForClose(state);
 		}
 		if (reason === "update") {
-			state.runtime.session.abortForUpdateRestart();
+			await state.runtime.session.abortForUpdateRestart();
 		}
 		if (reason === "killed") {
 			const abort = state.runtime.session.abort().catch(() => undefined);

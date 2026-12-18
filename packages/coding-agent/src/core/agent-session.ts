@@ -8722,7 +8722,7 @@ export class AgentSession {
 		return undefined;
 	}
 
-	abortForUpdateRestart(): void {
+	abortForUpdateRestart(): Promise<void> {
 		// Cancel scheduled pumps and suspend new ones: queued inputs must survive
 		// into the restart manifest instead of starting a turn during teardown.
 		this._sessionInputPumpRequested = false;
@@ -8735,15 +8735,14 @@ export class AgentSession {
 		this._cancelActiveRlmChildRuns("Parent session aborted for update restart");
 		this._goalAbortInProgress = this._goalState.status === "active";
 		this.agent.abort();
-		if (this._goalAbortInProgress) {
-			void this.agent
-				.waitForIdle()
-				.then(() => this._agentEventQueue)
-				.catch(() => undefined)
-				.finally(() => {
-					this._goalAbortInProgress = false;
-				});
-		}
+		// Keep the append sink connected until the loop has emitted its aborted
+		// result and the session event queue has persisted it.
+		return this.agent
+			.waitForIdle()
+			.then(() => this._agentEventQueue)
+			.finally(() => {
+				this._goalAbortInProgress = false;
+			});
 	}
 
 	private async _emitModelSelect(
