@@ -1,9 +1,12 @@
+import type * as ChildProcessModule from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextImmediate } from "node:timers/promises";
+import { fauxAssistantMessage, fauxToolCall, type TextContent } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as DaemonUpdateRestartModule from "../src/cli/daemon-update-restart.js";
 import {
@@ -24,14 +27,25 @@ import {
 	VERSION,
 } from "../src/config.js";
 import type { AgentSessionRuntimeMetadata } from "../src/core/agent-session-runtime.js";
+import { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
+import type { AgentSessionServices } from "../src/core/agent-session-services.js";
+import { McpManager } from "../src/core/mcp/mcp-manager.js";
+import { SessionManager } from "../src/core/session-manager.js";
+import type { ActiveSessionState, DaemonSocketClient } from "../src/modes/daemon/active-session-state.js";
 import type * as DaemonClientModule from "../src/modes/daemon/daemon-client.js";
+import { AgentDaemon } from "../src/modes/daemon/daemon-mode.js";
+import type { DaemonUpdateRestartManifest } from "../src/modes/daemon/daemon-protocol.js";
 import { DAEMON_PROTOCOL_VERSION, DAEMON_SCHEMA_ID } from "../src/modes/daemon/daemon-protocol.js";
 import type * as DaemonSocketModule from "../src/modes/daemon/daemon-socket.js";
+import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
+import type { DaemonWorkerCommand } from "../src/modes/daemon/daemon-worker-protocol.js";
 import {
 	handlePackageCommand,
 	prepareDaemonUpdateRestart,
 	runDaemonUpdateRestartCoordinator,
 } from "../src/package-manager-cli.js";
+import { createHarness, getUserTexts, type Harness } from "./suite/harness.js";
+import { createTestResourceLoader } from "./utilities.js";
 
 interface MockSessionSummary {
 	id: string;
@@ -126,6 +140,7 @@ interface MockDaemonRequest {
 type MockDaemonResponse = { success: true; data?: unknown } | { success: false; error: string };
 
 const mockState = vi.hoisted(() => ({
+	requestHandler: undefined as ((request: MockDaemonRequest) => Promise<MockDaemonResponse>) | undefined,
 	calls: [] as string[],
 	createActiveSessionIds: [] as string[],
 	createThrowSessionPaths: [] as string[],
@@ -193,7 +208,8 @@ vi.mock("../src/cli/native-update.js", async (importOriginal) => {
 	return { ...original, getNativeUpdatePlan: vi.fn() };
 });
 
-vi.mock("child_process", () => ({
+vi.mock("child_process", async (importOriginal) => ({
+	...(await importOriginal<typeof ChildProcessModule>()),
 	spawn: vi.fn((command: string, args: string[]) => {
 		mockState.calls.push(`spawn:${command} ${args.join(" ")}`);
 		const exitCode = mockState.spawnExitCodes.shift() ?? 0;
@@ -351,6 +367,7 @@ vi.mock("../src/modes/daemon/daemon-client.js", async (importOriginal) => {
 			this.observedHello ??= mockState.hello;
 			mockState.calls.push(`daemon-request:${request.type}`);
 			mockState.requestPayloads.push(request);
+			if (mockState.requestHandler) return mockState.requestHandler(request);
 			if (mockState.disconnectRequestTypes.includes(request.type)) {
 				this.connected = false;
 				throw new Error(`${request.type} disconnected`);
@@ -500,6 +517,7 @@ describe("self-update daemon restart", () => {
 		mockState.socketPath = join(tempDir, "daemon.sock");
 		mockState.successorProcessStartId = "replacement-start";
 		mockState.successorSocketPath = undefined;
+		mockState.requestHandler = undefined;
 		mockState.calls = [];
 		mockState.createActiveSessionIds = [];
 		mockState.createThrowSessionPaths = [];
@@ -566,6 +584,263 @@ describe("self-update daemon restart", () => {
 			process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV] = originalUpdateChild;
 		}
 		rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	it("PAPI-192 restores actual saved sessions and held actions after a durable manifest loses its commit reply", async () => {
+		const harnesses: Harness[] = [];
+		const managers: McpManager[] = [];
+		const runtimes: AgentSessionRuntime[] = [];
+		let markStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		let releaseBody!: (result: { content: TextContent[]; details: undefined }) => void;
+		const body = new Promise<{ content: TextContent[]; details: undefined }>((resolve) => {
+			releaseBody = resolve;
+		});
+		let toolExecutions = 0;
+		const tool = {
+			name: "papi192_gate",
+			label: "Gate",
+			description: "Wait for fixture release",
+			parameters: Type.Object({}),
+			execute: async () => {
+				toolExecutions++;
+				markStarted();
+				return body;
+			},
+		};
+		async function harness(existingSessionFile?: string): Promise<Harness> {
+			const result = await createHarness({ persistSession: true, existingSessionFile, tools: [tool] });
+			harnesses.push(result);
+			return result;
+		}
+		function services(h: Harness): AgentSessionServices {
+			const mcpManager = new McpManager({ authStorage: h.authStorage, noBackgroundVerification: true });
+			managers.push(mcpManager);
+			return {
+				cwd: h.tempDir,
+				agentDir,
+				authStorage: h.authStorage,
+				settingsManager: h.settingsManager,
+				modelRegistry: h.session.modelRegistry,
+				resourceLoader: createTestResourceLoader(),
+				mcpManager,
+				diagnostics: [],
+				ownsMcpManager: false,
+			};
+		}
+		function runtime(h: Harness): AgentSessionRuntime {
+			const result = new AgentSessionRuntime(h.session, services(h), async () => {
+				throw new Error("Unexpected runtime replacement");
+			});
+			runtimes.push(result);
+			return result;
+		}
+		type BoundaryDaemon = {
+			sessions: Map<string, ActiveSessionState>;
+			updateRestart?: { id: symbol };
+			handleWorkerCommand(client: DaemonSocketClient, command: DaemonWorkerCommand): Promise<void>;
+			commitPreparedUpdateRestart(id: symbol): Promise<DaemonUpdateRestartManifest>;
+			handleLine(client: DaemonSocketClient, line: string): Promise<void>;
+			cronScheduler: { stop(): void };
+		};
+		const source = await harness();
+		const held = await harness();
+		let turn: Promise<unknown> = Promise.resolve();
+		const worker = new AgentDaemon(mockState.socketPath, {
+			defaultSessionConfig: { cwd: projectDir, agentDir },
+			worker: { authenticationToken: "faux-token", restoreActiveSessionId: "A" },
+			createRuntime: async () => {
+				throw new Error("Unexpected source creation");
+			},
+		}) as unknown as BoundaryDaemon;
+		const recovered = new Map<string, Harness>();
+		const replacement = new AgentDaemon(mockState.socketPath, {
+			defaultSessionConfig: { cwd: projectDir, agentDir },
+			createRuntime: async (options) => {
+				const file = options.sessionManager.getSessionFile();
+				if (!file) throw new Error("Missing restore file");
+				const restored = await harness(file);
+				restored.setResponses([fauxAssistantMessage("continued A")]);
+				recovered.set(file, restored);
+				const restoredServices = services(restored);
+				return {
+					session: restored.session,
+					services: restoredServices,
+					diagnostics: [],
+					extensionsResult: restoredServices.resourceLoader.getExtensions(),
+				};
+			},
+		}) as unknown as BoundaryDaemon;
+		function client(writes: string[], onWrite?: (chunk: string) => void): DaemonSocketClient {
+			return {
+				id: "faux-client",
+				socket: {
+					destroyed: false,
+					write: (chunk: string) => {
+						writes.push(chunk);
+						onWrite?.(chunk);
+						return true;
+					},
+				},
+				attachedActiveSessionIds: new Set(),
+				detachInput: () => {},
+				supportsExtensionUi: false,
+				capabilities: new Set(),
+			} as unknown as DaemonSocketClient;
+		}
+		const workerWrites: string[] = [];
+		const workerClient = client(workerWrites);
+		const restoreWrites: string[] = [];
+		let onRestoreWrite: (chunk: string) => void = () => {};
+		const restoreClient = client(restoreWrites, (chunk) => onRestoreWrite(chunk));
+		try {
+			held.setResponses([fauxAssistantMessage("B seed complete")]);
+			await held.session.prompt("B seed");
+			await held.session.restoreFollowUpMessage("B parked payload", undefined, {
+				queueKey: "B-stable-key",
+				agentMessageId: "agentmsg_B_held",
+			});
+			held.session.requestAbort();
+			const heldSnapshot = structuredClone(held.session.getSessionActionRecoverySnapshot());
+			for (const [activeSessionId, h] of [
+				["A", source],
+				["B", held],
+			] as const) {
+				worker.sessions.set(activeSessionId, {
+					activeSessionId,
+					runtime: runtime(h),
+					clients: new Set(),
+					pendingAttaches: 0,
+					extensionUiRequests: new Map(),
+					eventGeneration: activeSessionId,
+					lastEventSequence: 0,
+				});
+			}
+			const sourceFile = source.session.sessionFile;
+			const heldFile = held.session.sessionFile;
+			if (!sourceFile || !heldFile) throw new Error("Missing saved sessions");
+			source.setResponses([
+				fauxAssistantMessage(fauxToolCall("papi192_gate", {}, { id: "A-original-call" }), {
+					stopReason: "toolUse",
+				}),
+			]);
+			turn = source.session.prompt("A original task").catch((error) => error);
+			await started;
+			let savedBytes = "";
+			let commitCompleted = false;
+			const transport = {
+				hello: {
+					schemaRevision: 47,
+					serverCapabilities: ["queued_action_suspension"],
+					protocol: { version: DAEMON_PROTOCOL_VERSION },
+				},
+				requestWorker: async (command: DaemonWorkerCommand) => {
+					if (command.type === "worker_prepare_update") {
+						workerWrites.length = 0;
+						await worker.handleWorkerCommand(workerClient, { ...command, id: "prepare" });
+						return JSON.parse(workerWrites.join("").trim());
+					}
+					if (command.type !== "worker_commit_update" || !worker.updateRestart)
+						throw new Error("Unexpected worker command");
+					savedBytes = readFileSync(mockState.preparedManifestPath, "utf8");
+					await worker.commitPreparedUpdateRestart(worker.updateRestart.id);
+					commitCompleted = true;
+					throw new Error("commit completed; acknowledgement dropped");
+				},
+			};
+			const resident = {
+				descriptor: { workerId: "owned-faux-worker", lifecycle: "ready", rootActiveSessionId: "A" },
+				client: transport,
+			};
+			// Only the process stop transport is replaced: no worker process exists in this source fixture.
+			const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+				workers: new Map([["owned-faux-worker", resident]]),
+				defaultSessionConfig: { agentDir },
+				socketPath: mockState.socketPath,
+				log: () => {},
+				stopWorker: async () => {},
+			}) as {
+				prepareUpdateRestartFenced(deadline: number, preserve: boolean): Promise<DaemonUpdateRestartManifest>;
+			};
+			await supervisor.prepareUpdateRestartFenced(Date.now() + 30_000, true);
+			await turn;
+			expect(commitCompleted).toBe(true);
+			expect(worker.sessions.size).toBe(0);
+			expect(readFileSync(mockState.preparedManifestPath, "utf8")).toBe(savedBytes);
+			const saved = JSON.parse(savedBytes) as DaemonUpdateRestartManifest;
+			expect(saved.sessions.map((session) => session.sessionId)).toEqual([
+				source.session.sessionId,
+				held.session.sessionId,
+			]);
+			expect(saved.sessions[0]).toMatchObject({ activeSessionId: "A", sessionFile: sourceFile, shouldResume: true });
+			expect(saved.sessions[1]).toMatchObject({ activeSessionId: "B", sessionFile: heldFile, shouldResume: false });
+			expect(saved.sessions[1]!.queue.actions).toEqual(heldSnapshot);
+			const originalResults = SessionManager.open(sourceFile)
+				.buildSessionContext()
+				.messages.filter((message) => message.role === "toolResult");
+			expect(originalResults).toHaveLength(1);
+			expect(originalResults[0]).toMatchObject({ toolCallId: "A-original-call", isError: true });
+			mockState.daemonProbe = { reachable: false };
+			useFixedOwnerHello();
+			mockState.hello.schemaRevision = 47;
+			mockState.hello.serverCapabilities = ["queued_action_suspension"];
+			let requestId = 0;
+			mockState.requestHandler = async (request) => {
+				const id = `restore-${++requestId}`;
+				let receive!: (response: MockDaemonResponse) => void;
+				const response = new Promise<MockDaemonResponse>((resolve) => {
+					receive = resolve;
+				});
+				onRestoreWrite = (chunk) => {
+					for (const line of chunk.trim().split("\n")) {
+						const frame = JSON.parse(line);
+						if (frame.type === "response" && frame.id === id) receive(frame);
+					}
+				};
+				await replacement.handleLine(
+					restoreClient,
+					JSON.stringify({ ...request, id, expandPromptTemplates: false }),
+				);
+				return response;
+			};
+			const status = await runDaemonUpdateRestartCoordinator({
+				socketPath: mockState.socketPath,
+				agentDir,
+				statusPath: join(agentDir, "lost-ack-status.json"),
+			});
+			const restoredA = recovered.get(sourceFile);
+			const restoredB = recovered.get(heldFile);
+			if (!restoredA || !restoredB) throw new Error("Saved sessions not recreated");
+			await restoredA.session.waitForSessionInputIdle();
+			await restoredB.session.waitForSessionInputIdle();
+			expect(status.phase).toBe("complete");
+			expect(restoredA.session.sessionId).toBe(source.session.sessionId);
+			expect(restoredB.session.sessionId).toBe(held.session.sessionId);
+			expect(restoredB.session.getSessionActionRecoverySnapshot()).toEqual(heldSnapshot);
+			expect(getUserTexts(restoredB)).toEqual(["B seed"]);
+			expect(restoredB.faux.state.callCount).toBe(0);
+			expect(getUserTexts(restoredA).filter((text) => text === "A original task")).toHaveLength(1);
+			expect(restoredA.faux.state.callCount).toBe(1);
+			expect(toolExecutions).toBe(1);
+			expect(
+				SessionManager.open(sourceFile)
+					.buildSessionContext()
+					.messages.filter((message) => message.role === "toolResult"),
+			).toEqual(originalResults);
+			expect(existsSync(mockState.preparedManifestPath)).toBe(false);
+		} finally {
+			releaseBody({ content: [{ type: "text", text: "late tool body" }], details: undefined });
+			await turn;
+			mockState.requestHandler = undefined;
+			worker.cronScheduler.stop();
+			replacement.cronScheduler.stop();
+			for (const state of replacement.sessions.values()) await state.runtime.dispose();
+			for (const r of runtimes) await r.dispose();
+			for (const manager of managers) manager.dispose();
+			for (const h of harnesses) h.cleanup();
+		}
 	});
 
 	it("scopes prepared restart manifests to the exact daemon socket", () => {
