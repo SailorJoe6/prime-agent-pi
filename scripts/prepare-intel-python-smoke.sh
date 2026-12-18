@@ -70,7 +70,8 @@ tar -xf cryptography-50.0.2.tar.gz
 (
     cd cryptography-50.0.2
     cargo fetch --locked --target x86_64-apple-darwin
-    "$work/tool-venv/bin/maturin" build --release --locked --offline \
+    # This unshipped smoke fixture needs functional coverage, not release optimization.
+    "$work/tool-venv/bin/maturin" build --locked --offline \
         --target x86_64-apple-darwin --interpreter "$work/tool-venv/bin/python" --out "$work/wheel"
 )
 wheel="$work/wheel/cryptography-50.0.2-cp311-abi3-macosx_15_0_x86_64.whl"

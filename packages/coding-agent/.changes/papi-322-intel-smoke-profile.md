@@ -1,0 +1,1 @@
+- Changed private Intel Python smoke-wheel preparation to use the default build profile while retaining dependency verification and extracted-application checks.
