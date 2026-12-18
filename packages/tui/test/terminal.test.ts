@@ -3,7 +3,12 @@ import { EventEmitter } from "node:events";
 import { describe, it } from "node:test";
 import { Editor } from "../src/components/editor.js";
 import { ProcessTerminal } from "../src/terminal.js";
-import { parseOscColorResponse } from "../src/terminal-colors.js";
+import {
+	getDefaultTerminalColors,
+	onDefaultTerminalColorsChange,
+	parseOscColorResponse,
+	setDefaultTerminalColors,
+} from "../src/terminal-colors.js";
 import { TUI } from "../src/tui.js";
 import { defaultEditorTheme } from "./test-themes.js";
 import { VirtualTerminal } from "./virtual-terminal.js";
@@ -307,6 +312,53 @@ describe("ProcessTerminal paste delivery", () => {
 			}
 		});
 	}
+});
+
+describe("ProcessTerminal color probe completion", () => {
+	it("PAPI-206 publishes completion only after both parsed color replies", (context) => {
+		const stdin = Object.assign(new EventEmitter(), { isTTY: true, setEncoding() {}, resume() {}, pause() {} });
+		const stdout = Object.assign(new EventEmitter(), { isTTY: true, write: () => true });
+		const terminal = new ProcessTerminal();
+		const stdinDescriptor = Object.getOwnPropertyDescriptor(process, "stdin");
+		const stdoutDescriptor = Object.getOwnPropertyDescriptor(process, "stdout");
+		const previousColors = getDefaultTerminalColors();
+		const kill = context.mock.method(process, "kill", () => true);
+		let completions = 0;
+		let resizes = 0;
+		const unsubscribe = onDefaultTerminalColorsChange(() => completions++);
+		Object.defineProperty(terminal, "enableWindowsVTInput", { value: () => {} });
+		Object.defineProperty(process, "stdin", { value: stdin, configurable: true });
+		Object.defineProperty(process, "stdout", { value: stdout, configurable: true });
+		try {
+			terminal.start(
+				() => {},
+				() => resizes++,
+			);
+			stdin.emit("data", "\x1b]10;rgb:cccc/cccc/cccc\x1b\\");
+			assert.equal(completions, 0);
+			assert.equal(resizes, 0);
+			stdin.emit("data", "\x1b]11;rgb:0c0c/0c0c/0c0c\x1b");
+			assert.equal(completions, 0);
+			assert.equal(resizes, 0);
+			stdin.emit("data", "\\");
+			assert.equal(completions, 1);
+			assert.equal(resizes, 1);
+			assert.deepEqual(getDefaultTerminalColors(), {
+				foreground: { r: 204, g: 204, b: 204 },
+				background: { r: 12, g: 12, b: 12 },
+			});
+		} finally {
+			try {
+				terminal.stop();
+			} finally {
+				unsubscribe();
+				setDefaultTerminalColors(previousColors);
+				restoreProperty(process, "stdin", stdinDescriptor);
+				restoreProperty(process, "stdout", stdoutDescriptor);
+				kill.mock.restore();
+			}
+		}
+	});
 });
 
 describe("OSC 10/11 color replies", () => {
