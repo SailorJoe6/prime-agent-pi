@@ -1,0 +1,1 @@
+- Fixed daemon updates losing the interrupted tool result before session disposal.
