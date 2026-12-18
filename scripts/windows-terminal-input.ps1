@@ -40,9 +40,46 @@ try {
     console.log(JSON.stringify({ available: false, code: error.code, error: error.message, nativeBinding, searchPaths }));
 }
 '@
-    $output = & $node -e $probe (Join-Path $root 'packages/tui/test/fixtures/windows-console-input.ts')
-    if ($LASTEXITCODE -ne 0) { throw 'Optional helper resolution probe failed' }
-    return ($output | ConvertFrom-Json)
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo.FileName = $node
+    $process.StartInfo.UseShellExecute = $false
+    $process.StartInfo.CreateNoWindow = $true
+    $process.StartInfo.RedirectStandardInput = $true
+    $process.StartInfo.RedirectStandardOutput = $true
+    $process.StartInfo.RedirectStandardError = $true
+    foreach ($argument in @('-e', $probe, (Join-Path $root 'packages/tui/test/fixtures/windows-console-input.ts'))) {
+        $process.StartInfo.ArgumentList.Add($argument)
+    }
+    $started = $false
+    $probeFailure = $null
+    $probeCleanupFailure = $null
+    $result = $null
+    try {
+        if (!$process.Start()) { throw 'Optional helper probe did not start' }
+        $started = $true
+        $process.StandardInput.Close()
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit(5000)) { throw 'Optional helper probe exceeded its failure bound' }
+        if (!$stdout.Wait(5000) -or !$stderr.Wait(5000)) { throw 'Optional helper probe output did not close' }
+        if ($process.ExitCode -ne 0) { throw ('Optional helper probe exit ' + $process.ExitCode + ': ' + $stderr.GetAwaiter().GetResult()) }
+        $result = $stdout.GetAwaiter().GetResult() | ConvertFrom-Json
+        if ($result.available -isnot [bool] -or $result.nativeBinding -isnot [string] -or $result.searchPaths -isnot [array]) { throw 'Invalid optional helper probe JSON' }
+    } catch {
+        $probeFailure = $_
+    } finally {
+        try {
+            if ($started -and !$process.HasExited) {
+                $process.Kill($true)
+                if (!$process.WaitForExit(5000)) { throw 'Owned optional helper probe cleanup unconfirmed' }
+            }
+        } catch { $probeCleanupFailure = $_ }
+        finally { $process.Dispose() }
+    }
+    if ($probeCleanupFailure) { $report.probeCleanupError = $probeCleanupFailure.Exception.ToString() }
+    if ($probeFailure) { throw $probeFailure }
+    if ($probeCleanupFailure) { throw $probeCleanupFailure }
+    return $result
 }
 function Get-PackageManifest([string]$directory) {
     $items = @(Get-ChildItem -LiteralPath $directory -Recurse -Force | Sort-Object FullName)
@@ -79,7 +116,7 @@ $report = [ordered]@{
     hashes = @{}
     passed = $false
 }
-foreach ($path in @('packages/tui/src/terminal.ts', 'packages/tui/src/stdin-buffer.ts', 'packages/tui/src/components/editor.ts', 'packages/tui/test/terminal.test.ts', 'packages/tui/test/fixtures/windows-console-input.ts', 'scripts/windows-terminal-input.ps1', 'package-lock.json')) {
+foreach ($path in @('packages/tui/src/terminal.ts', 'packages/tui/src/stdin-buffer.ts', 'packages/tui/src/components/editor.ts', 'packages/tui/test/terminal.test.ts', 'packages/tui/test/fixtures/windows-console-input.ts', 'packages/tui/test/fixtures/windows-console-input-capture.ts', 'scripts/windows-terminal-input.ps1', 'package-lock.json')) {
     $report.hashes[$path] = (Get-FileHash (Join-Path $root $path) -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $nativeSource = @'

@@ -1,0 +1,32 @@
+// Actual console-to-Node input chunks. The job failed after input assertions, during restore verification.
+export const windowsConsoleInputCapture = {
+	run: 50355920500,
+	attempt: 1,
+	job: 155345106053,
+	source: "b6f95047d5d006fb2985f986ebd4125778bc032e",
+	artifact: 17253123059,
+	archiveSHA256: "80db94d327e6a1f9667e760aedfa036db90037f21ce4d940e40f3a029a8dbe99",
+	jobConclusion: "failure",
+	bodyOutcome: "modern and RAW input assertions completed; post-restore ordinary-resolution launch failed",
+	raw: {
+		node: "22.12.0",
+		uv: "1.49.1",
+		inputMode: 8,
+		helper: "MODULE_NOT_FOUND after intentional optional-package quarantine",
+		receiptSHA256: "06d8dafd7f3170a7ebf7305b0e28bb9ad2a428d646b1a30670a59b961f8f140f",
+		chunks: ["first\r\rsecond"],
+	},
+	modern: {
+		node: "22.24.0",
+		uv: "1.51.0",
+		inputMode: 520,
+		helper: "koffi2.16.2 present",
+		receiptSHA256: "302760a256b4d44f90ba705647b951ef53d7b2997d83dfe313ae85325e3ed820",
+		wholeChunks: ["\u001b[200~first\r\rsecond\u001b[201~"],
+		splitEndChunks: ["\u001b[200~first\r\rsecond\u001b[20", "1~"],
+	},
+	typingChunks: ["ty", "ped"],
+	independentEnter: "\r",
+	guiClipboardCapture: false,
+	allAcceptanceCriteriaComplete: false,
+} as const;

@@ -10,6 +10,7 @@ import {
 	setDefaultTerminalColors,
 } from "../src/terminal-colors.js";
 import { TUI } from "../src/tui.js";
+import { windowsConsoleInputCapture } from "./fixtures/windows-console-input-capture.js";
 import { defaultEditorTheme } from "./test-themes.js";
 import { VirtualTerminal } from "./virtual-terminal.js";
 
@@ -265,7 +266,30 @@ describe("ProcessTerminal paste delivery", () => {
 			expectedEvents: [paste],
 		},
 		{ name: "one raw multiline chunk", chunks: [text], editorText: normalized, expectedEvents: [paste] },
-		{ name: "split ordinary typing", chunks: ["ty", "ped"], editorText: "typed", expectedEvents: [..."typed"] },
+		{
+			name: "split ordinary typing",
+			chunks: windowsConsoleInputCapture.typingChunks,
+			editorText: "typed",
+			expectedEvents: [..."typed"],
+		},
+		{
+			name: "captured supported RAW queue (50355920500)",
+			chunks: windowsConsoleInputCapture.raw.chunks,
+			editorText: normalized,
+			expectedEvents: ["\x1b[200~first\r\rsecond\x1b[201~"],
+		},
+		{
+			name: "captured whole bracketed queue (50355920500)",
+			chunks: windowsConsoleInputCapture.modern.wholeChunks,
+			editorText: normalized,
+			expectedEvents: ["\x1b[200~first\r\rsecond\x1b[201~"],
+		},
+		{
+			name: "captured split END marker (50355920500)",
+			chunks: windowsConsoleInputCapture.modern.splitEndChunks,
+			editorText: normalized,
+			expectedEvents: ["\x1b[200~first\r\rsecond\x1b[201~"],
+		},
 	]) {
 		it(`PAPI-206 delivers ${name} without submitting before Enter`, (context) => {
 			const stdin = Object.assign(new EventEmitter(), { setEncoding() {}, resume() {}, pause() {} });
@@ -297,7 +321,7 @@ describe("ProcessTerminal paste delivery", () => {
 				}
 				assert.deepEqual(delivered, expectedEvents);
 				assert.equal(editor.getText(), editorText);
-				stdin.emit("data", "\r");
+				stdin.emit("data", windowsConsoleInputCapture.independentEnter);
 				assert.deepEqual(submitted, [editorText]);
 				assert.deepEqual(delivered, [...expectedEvents, "\r"]);
 				assert.equal(editor.getText(), "");
