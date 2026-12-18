@@ -267,12 +267,23 @@ jobs:
         shell: pwsh
         run: ./scripts/windows-terminal-input.ps1 -Receipt "$env:RUNNER_TEMP/papi206-input/receipt.json"
 
+      - name: Setup supported RAW runtime
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22.12.0'
+
+      - name: Capture supported RAW console input equivalent
+        shell: pwsh
+        run: ./scripts/windows-terminal-input.ps1 -Profile supported-raw -Receipt "$env:RUNNER_TEMP/papi206-input/raw-receipt.json"
+
       - name: Upload bounded input evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: windows-console-input
-          path: ${{ runner.temp }}/papi206-input/receipt.json
+          path: |
+            ${{ runner.temp }}/papi206-input/receipt.json
+            ${{ runner.temp }}/papi206-input/raw-receipt.json
           if-no-files-found: warn
           retention-days: 7
 
