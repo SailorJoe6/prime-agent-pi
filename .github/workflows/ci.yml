@@ -238,6 +238,44 @@ jobs:
           uv run --locked --project scripts/benchmarks ruff format --config scripts/benchmarks/pyproject.toml --check scripts/evals/short_swe
           uv run --locked --project scripts/benchmarks pytest -q scripts/evals/short_swe/tests
 
+  windows-terminal-input:
+    name: Windows console input
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22.24.0'
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify portable terminal boundary
+        working-directory: packages/tui
+        run: node --test --import tsx test/terminal.test.ts
+
+      - name: Capture source-backed console input equivalent
+        shell: pwsh
+        run: ./scripts/windows-terminal-input.ps1 -Receipt "$env:RUNNER_TEMP/papi206-input/receipt.json"
+
+      - name: Upload bounded input evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: windows-console-input
+          path: ${{ runner.temp }}/papi206-input/receipt.json
+          if-no-files-found: warn
+          retention-days: 7
+
   standalone:
     needs: trust
     if: needs.trust.outputs.allowed == 'true'
