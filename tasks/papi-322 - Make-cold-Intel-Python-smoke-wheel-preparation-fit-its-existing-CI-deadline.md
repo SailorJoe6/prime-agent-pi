@@ -1,10 +1,10 @@
 ---
 id: PAPI-322
 title: Make cold Intel Python smoke-wheel preparation fit its existing CI deadline
-status: In Planning
+status: In Progress
 assignee: []
 created_date: '2026-12-18T14:36:00Z'
-updated_date: '2026-12-18T14:50:00Z'
+updated_date: '2026-12-18T15:20:00Z'
 labels: []
 dependencies: []
 references:
@@ -67,3 +67,9 @@ Planning should estimate the actual expected disk, cache, build, runtime, review
 
 Resources and boundary: planning/review need text reads and a small native task update, no downloads/builds now. Later checks should reuse normal locked tooling. Intel CI needs its ordinary checkout/npm/Bun assets, downloaded Rust/Python/tool wheels, OpenSSL/Cargo build directories and application archive: a multi-GiB runner footprint whose exact peak remains unmeasured. A non-release profile may increase debug/output size. Check actual free space and observe time/space risks proportionately; do not rebuild cumulative reservation accounting. Use the existing eight-target matrix, not a new runner fleet. Planning alone grants no implementation, runtime, test/build/CI dispatch, merge, release, activation, cleanup or Episode creation. Stop for Joe's plan review.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-18: Joe directly authorized safe Builder advancement via Prime-Agent-Pi Manager; Root routed one direct implementation continuation to existing Builder session 01a1a8ec-0e89-71b6-881f-3f64f527cca8, checkout /Users/jlanders/worktrees/prime-agent/papi-316-accepted-main-candidate, branch papi-321-supervisor-fixture-join, base c65c4f4598211ab8d0c506cc55d81eb85b68bc6a. This supersedes the historical create-and-plan-only hold without rewriting that history. Authorized scope: verify pinned maturin profile support, minimal private smoke-wheel profile change if the consumer contract is preserved, required checks and focused independent same-provider review, then ONE exact-final-source existing CI qualification run. Preserve all pins/hashes/TLS/offline/ABI/SHA/bootstrap/functional assertions and existing deadlines. No new implementation Episode/worktree, unrelated task change, merge, public release, runtime activation/restart or destructive cleanup. No implementation or passing validation is claimed by this status publication; all five AC remain unchecked.
+<!-- SECTION:NOTES:END -->
