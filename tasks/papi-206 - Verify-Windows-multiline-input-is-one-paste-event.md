@@ -4,7 +4,7 @@ title: Verify Windows multiline input is one paste event
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-12T04:22:00Z'
+updated_date: '2026-12-18T16:35:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -47,6 +47,8 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 1. Bind v0.10.3 #3755 to the documented Pi Windows Bash paths. Upstream reads Win32 console records through crossterm; Pi consumes a byte stream. Use retained benign captures only if their host and chunk boundaries are known; distinguish those from source-backed synthetic byte fixtures. Do not port the Rust input coalescer or assume the Windows boundary is already safe.
 2. In existing TUI suites, exercise ProcessTerminal/StdinBuffer through the real editor with deterministic input chunks and a submission witness. Test one bracketed paste split at its framing boundaries, a raw multiline chunk backed by the Pi Windows source/tests, and ordinary typed Enter (including a split control). Assert one paste/insertion, no submission until an independent Enter, and preservation of text including an internal blank line. Only test raw split delivery as Windows evidence if a supported capture supplies that framing. No fixed time waits, real PTY, Windows launcher, or provider.
 3. Preserve exact fixture/source and any first unexpected failure. Use a targeted negative control and exact source restoration if the scoped invariant passes. Run the affected existing suites and policy/full checks once admitted. Report byte-boundary results separately from Windows end-to-end coverage; if no retained supported-host capture is found, leave that AC evidence gap explicit rather than declaring full parity, a defect, or architecture N/A. Propose a repair only for a demonstrated supported-path failure.
+
+2026-12-18 bounded continuation (same PAPI-206, direct source work under Conversation supervision): preserve the retained e4e44ef baseline/dirty fixture unchanged. In a separate current-main candidate, add one unconditional Windows job to existing CI and a small stock Win32 console/Git Bash/Node input fixture. Use normal Node RAW_VT and existing optional koffi untouched. Capture actual TTY/raw/console modes, observed input chunks and production ProcessTerminal/StdinBuffer/Editor behavior for benign source-backed equivalent bracketed input plus independent Enter. Use event acknowledgements, not sleeps or parser-timeout readiness. Do not force flags, omit helpers, create a fake legacy host, add dependencies, or claim GUI clipboard capture. Review exact source before one separately authorized existing-workflow candidate dispatch; do not merge to main, publish, activate, or acquire paid infrastructure. Record ordinary CI and the new Windows job independently. Original ACs remain unchanged/open; unbracketed synthetic controls do not settle supported raw-host framing.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -59,4 +61,6 @@ This is offline byte-boundary evidence. A capture or equivalent evidence binding
 Original evidence SHA-256: 2890889b067be7b701a55d0fd222d87621cb4eef7c3f93cbb72d73aa790945ad. Order evidence SHA-256: b2c56f98ecdbfbb52cb696b4b62130d9ad8b6a86ab16c1436025bc764902bc1e.
 
 The regression fixture remains unstaged in the retained PAPI-206 worktree: packages/tui/test/terminal.test.ts, SHA-256 85aa9e19c1e341eba9c5275afb5bf47ea731031d95091b2f4c723ed01b0c78ac. It is not committed or present on main. The results bind the e4e44efb production baseline plus that fixture; no source publication or runtime activation is claimed.
+
+2026-12-18: Joe has no Windows PC; his machine is not required. Existing standard GitHub-hosted Windows infrastructure is the bounded next validation route. Parent authorized this direct source preparation/implementation phase only; no Windows run or all-AC closure is claimed. New isolated source worktree: /Users/jlanders/worktrees/prime-agent/papi-206-windows-console-evidence, branch JLanders/papi-206-windows-console-evidence, base 00494910dc2ca8ab501a14434450f3b6c0c4bd2c. The older retained fixture SHA-256 85aa9e19c1e341eba9c5275afb5bf47ea731031d95091b2f4c723ed01b0c78ac stays untouched. Read-only source review corrected an invalid proposal: Node v22.24.0 TTYWrap::SetRawMode selects RAW_VT; optional koffi subsequently ORs VT input into console mode, never clears it. Removing koffi cannot establish a modern raw fallback and is not authorized. Source-backed equivalent injection must be labelled separately from real clipboard capture and from raw supported-host proof. Any actual mode, chunk, feasibility or parser failure must be preserved without retry-to-green or weakening timeouts. All three ACs remain unchecked and status remains In Progress.
 <!-- SECTION:NOTES:END -->
