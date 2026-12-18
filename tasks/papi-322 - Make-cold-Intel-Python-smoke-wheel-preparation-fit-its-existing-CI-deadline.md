@@ -1,9 +1,10 @@
 ---
 id: PAPI-322
 title: Make cold Intel Python smoke-wheel preparation fit its existing CI deadline
-status: In Design
+status: In Planning
 assignee: []
 created_date: '2026-12-18T14:36:00Z'
+updated_date: '2026-12-18T14:50:00Z'
 labels: []
 dependencies: []
 references:
@@ -50,3 +51,19 @@ Planning should estimate the actual expected disk, cache, build, runtime, review
 - [ ] #4 The final candidate receives the required implementation checks and independent review, and all applicable whole-CI qualification is actually verified before any release claim; historical c65 critical-suite passes do not qualify a different source.
 - [ ] #5 Planning identifies the actual expected implementation, check, review and CI resource needs and concrete capacity risks proportionately, without treating retired cumulative reservation counters as quotas or requiring an accounting framework.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reconfirm the chosen implementation base against c65c4f4598211ab8d0c506cc55d81eb85b68bc6a and inspect the pinned maturin 1.14.1 default/profile behavior. The helper creates an unshipped fixture wheel; its consumer checks the SHA/file-URI constraint, real extracted Python bootstrap, persistent cells and shell execution, not release optimization or benchmark throughput. Start with a helper-only change in scripts/prepare-intel-python-smoke.sh: remove --release if the supported non-release build preserves that contract, with a short comment explaining the private-fixture choice. This is a proposed technique, not a mandated debug build or a promised speedup. Do not implicitly merge PAPI-321.
+
+2. Preserve all source/tool versions and nine download hashes, TLS verification, zero retries, isolated environment, static OpenSSL linkage, --locked --offline, target/interpreter, exact cp311-abi3-macosx_15_0_x86_64 wheel path, SHA file and absolute constraint. Leave the workflows, OpenSSL build and extracted-application assertions unchanged initially. No dependency update, unverified wheel, new cache/provenance framework or production daemon change.
+
+3. After implementation is separately authorized, run bash -n scripts/prepare-intel-python-smoke.sh, git diff --check, npm run check and npm run check:test-policy in the implementation checkout. Use the existing real extracted-application test as the behavioral regression; do not add flag-string assertions or mock-only scaffolding. Run any genuinely modified test file directly under repository policy. Obtain focused independent source review before qualification; no unrelated documentation project is needed.
+
+4. With separate CI authority, validate the exact final source through the existing cold macos-15-intel standalone job: fresh work directory, no restored wheel/build cache, unchanged eight-minute preparation and twenty-minute job. Require the expected ABI/platform wheel and SHA/constraint checks, then an actual passing extracted-application suite including persistent cells, artifact-python-result 42, artifact-shell-ok and shipped bootstrap/skill-path assertions. Keep the 300-second CLI/320-second test deadlines and all applicable assertions. Record actual timing and coverage; a completed wheel or import/help-only pass is insufficient. Preserve a failed attempt rather than retrying the same candidate to green.
+
+5. If that cold path still fails, retain the result and inspect verified OpenSSL 3.5.9 supported targets before proposing a smaller static-library/header build/install; do not guess flags or increase deadlines. The old ~259-second quiet bracket is not CPU time, and the libLLVM strip-helper warning is not a proved fatal cause. Routine in-scope techniques remain revisable; a larger unsupported alternative needs Joe's choice. Verify all applicable whole-CI results for the final integration source before qualification/release claims. Existing Linux CI remains the placement for PAPI-321 process suites; do not repair local IPC as part of this task. c65's 486 passes do not qualify changed source. Keep PAPI-61 Done and PAPI-192/PAPI-321 unchanged; record later implementation evidence in PAPI-322, not new milestone credit.
+
+Resources and boundary: planning/review need text reads and a small native task update, no downloads/builds now. Later checks should reuse normal locked tooling. Intel CI needs its ordinary checkout/npm/Bun assets, downloaded Rust/Python/tool wheels, OpenSSL/Cargo build directories and application archive: a multi-GiB runner footprint whose exact peak remains unmeasured. A non-release profile may increase debug/output size. Check actual free space and observe time/space risks proportionately; do not rebuild cumulative reservation accounting. Use the existing eight-target matrix, not a new runner fleet. Planning alone grants no implementation, runtime, test/build/CI dispatch, merge, release, activation, cleanup or Episode creation. Stop for Joe's plan review.
+<!-- SECTION:PLAN:END -->
