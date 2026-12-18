@@ -4,7 +4,7 @@ title: Verify interrupted daemon shutdown retains resumable work
 status: In Progress
 assignee: []
 created_date: '2026-12-07T17:27:00Z'
-updated_date: '2026-12-12T08:24:00Z'
+updated_date: '2026-12-18T15:39:00Z'
 labels: []
 milestone: m-3
 dependencies: []
@@ -52,3 +52,9 @@ Follow docs/product-contract.md. Preserve the public v0.9.8 Pi extensibility sur
 6. Before a pass claim require actual selected1/pass1/fail0/exit0 plus substantive real restart/durable/public-delivery and parked-state assertions. Preserve first failure, exact commands, complete output, fixture bytes and source hashes. Do not repair production based on resemblance or rerun to green. Once the exact fixture and first result are reviewed, separately scope remaining pre/during/post-stop checkpoints, lost verdict and death mid-stop, keeping all three acceptance criteria open until their evidence is established. Classify already safe, architecture-specific N/A with evidence, or demonstrated defect with a finite separately reviewed repair. No production repair or wider crash matrix is authorized by this first-slice plan.
 7. Planning publication is not allocation or execution readiness. Fresh source/native/ownership/input checks and a separate bounded admission are required for the test-only fixture and its first run. Later modified tests require focused direct execution, meaningful production-behavior negative control where applicable, relevant order/shuffle checks, full npm run check output and npm run check:test-policy. No native completion, source publication, CI rerun, release or activation is inferred.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-18 Root-selected bounded direct source continuation: one event-controlled offline regression at the real daemon update/session-disposal boundary for the retained missing durable interrupted toolResult. Direct source-owned checkout /Users/jlanders/worktrees/prime-agent/papi-192-update-result-settlement; branch JLanders/papi-192-update-result-settlement; exact base 00494910dc2ca8ab501a14434450f3b6c0c4bd2c. Historical P192 checkout and dirty fixture retained unchanged; no same-task managed Episode conflict in current primary ownership. RED first; only causal settlement/persistence evidence permits the smallest targeted repair, followed by focused validation, normal checks and independent review. No compiled/live lifecycle trial, real provider, merge/release/activation or cleanup. Original three AC remain unchecked/In Progress; lost verdict and death mid-stop are not claimed by this strict-result slice.
+<!-- SECTION:NOTES:END -->
