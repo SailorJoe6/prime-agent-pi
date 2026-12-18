@@ -3,6 +3,12 @@ import { createRequire } from "node:module";
 import { createConnection } from "node:net";
 import { Editor } from "../../src/components/editor.js";
 import { ProcessTerminal } from "../../src/terminal.js";
+import {
+	type DefaultTerminalColors,
+	getDefaultTerminalColors,
+	onDefaultTerminalColorsChange,
+	parseOscColorResponse,
+} from "../../src/terminal-colors.js";
 import { TUI } from "../../src/tui.js";
 import { defaultEditorTheme } from "../test-themes.js";
 import { VirtualTerminal } from "../virtual-terminal.js";
@@ -19,6 +25,12 @@ const delivered: string[] = [];
 const submitted: string[] = [];
 editor.onSubmit = (value) => submitted.push(value);
 const chunks: string[] = [];
+const startupChunks: string[] = [];
+const startupColors: Partial<DefaultTerminalColors> = {};
+let startupInput = "";
+let startupComplete = false;
+let rejectStartup: ((error: Error) => void) | undefined;
+let unsubscribeStartup = () => {};
 let received = "";
 let pending: { input: string; resolve: () => void; reject: (error: Error) => void } | undefined;
 let failure: Error | undefined;
@@ -29,12 +41,28 @@ function send(kind: string, value: unknown): void {
 
 function abort(error: Error): void {
 	failure = error;
+	rejectStartup?.(error);
 	pending?.reject(error);
 }
 
 socket.on("error", abort);
 socket.on("end", () => abort(new Error("Controller disconnected")));
 const capture = (data: string) => {
+	if (!startupComplete) {
+		startupChunks.push(data);
+		startupInput += data;
+		if (startupInput.length > 4096) {
+			abort(new Error("Startup input exceeded 4096 characters"));
+			return;
+		}
+		const replies = startupInput.match(/\x1b\](?:10|11);[^\x07\x1b]+(?:\x07|\x1b\\)/g) ?? [];
+		for (const sequence of replies) {
+			const response = parseOscColorResponse(sequence);
+			if (response) startupColors[response.kind] = response.rgb;
+		}
+		send("OBSERVED", { name: "startup-input", chunk: data, colors: { ...startupColors } });
+		return;
+	}
 	chunks.push(data);
 	if (!pending) return;
 	received += data;
@@ -78,6 +106,27 @@ try {
 		socket.once("connect", resolve);
 		socket.once("error", reject);
 	});
+	const startupReady = new Promise<void>((resolve, reject) => {
+		rejectStartup = reject;
+		unsubscribeStartup = onDefaultTerminalColorsChange(() => {
+			try {
+				assert.ok(
+					startupColors.foreground && startupColors.background,
+					"Probe callback requires both observed OSC replies",
+				);
+				assert.deepEqual(getDefaultTerminalColors(), startupColors);
+				startupComplete = true;
+				send("OBSERVED", {
+					name: "startup-probe-complete",
+					colors: getDefaultTerminalColors(),
+					startupChunks: [...startupChunks],
+				});
+				resolve();
+			} catch (error) {
+				abort(error instanceof Error ? error : new Error(String(error)));
+			}
+		});
+	});
 	process.stdin.on("data", capture);
 	terminal.start(
 		(data) => {
@@ -87,6 +136,12 @@ try {
 		() => {},
 	);
 	assert.equal(process.stdin.isRaw, true);
+	await startupReady;
+	rejectStartup = undefined;
+	unsubscribeStartup();
+	assert.deepEqual(delivered, []);
+	assert.deepEqual(submitted, []);
+	assert.equal(editor.getText(), "");
 	let helper: { available: boolean; resolved?: string; version?: string; error?: string };
 	try {
 		const require = createRequire(import.meta.url);
@@ -106,6 +161,8 @@ try {
 		stdoutTTY: process.stdout.isTTY,
 		raw: process.stdin.isRaw,
 		helper,
+		startupChunks: [...startupChunks],
+		startupColors,
 		classification: "source-backed console-input equivalent; not clipboard capture",
 		bracketedMode: "requested by unmodified ProcessTerminal; host private mode not introspected",
 		rawHostEvidence: false,
@@ -150,6 +207,8 @@ try {
 } catch (error) {
 	send("FAIL", {
 		error: error instanceof Error ? error.stack : String(error),
+		startupChunks,
+		startupComplete,
 		chunks,
 		delivered,
 		submitted,
@@ -157,6 +216,7 @@ try {
 	});
 	process.exitCode = 1;
 } finally {
+	unsubscribeStartup();
 	terminal.stop();
 	process.stdin.removeListener("data", capture);
 	await new Promise<void>((resolve) => socket.end(resolve));

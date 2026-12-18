@@ -114,7 +114,7 @@ public static class WindowsTerminalInput
             Check(ResumeThread(process.thread) != uint.MaxValue);
             server.WaitForConnectionAsync(deadline.Token).GetAwaiter().GetResult();
             using var reader = new StreamReader(server, new UTF8Encoding(false), false, 4096, true);
-            bool done = false; int total = 0;
+            bool done = false, ready = false; int total = 0;
             while (!done) {
                 var line = reader.ReadLineAsync(deadline.Token).AsTask().GetAwaiter().GetResult();
                 if (line == null) throw new IOException("Fixture disconnected before DONE");
@@ -122,10 +122,13 @@ public static class WindowsTerminalInput
                 if (total > 1024 * 1024) throw new IOException("Receipt exceeded 1 MiB");
                 lines.Add(line);
                 if (line.StartsWith("READY ", StringComparison.Ordinal)) {
+                    if (ready) throw new IOException("Duplicate fixture READY");
+                    ready = true;
                     Check(GetConsoleMode(input, out var inputMode)); Check(GetConsoleMode(output, out var outputMode));
                     lines.Add("INPUT_MODE " + inputMode); lines.Add("OUTPUT_MODE " + outputMode);
                     if ((inputMode & 0x200) == 0) throw new IOException("Normal production VT input mode was not established");
                 } else if (line.StartsWith("INJECT ", StringComparison.Ordinal)) {
+                    if (!ready) throw new IOException("Input requested before startup READY");
                     var text = Encoding.UTF8.GetString(Convert.FromBase64String(line.Substring(7)));
                     if (text.Length == 0 || text.Length > 256) throw new IOException("Invalid benign input length");
                     var events = new List<Input>();
