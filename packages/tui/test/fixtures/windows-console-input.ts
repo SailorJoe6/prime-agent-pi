@@ -17,6 +17,7 @@ const terminal = new ProcessTerminal();
 const editor = new Editor(new TUI(new VirtualTerminal()), defaultEditorTheme);
 const delivered: string[] = [];
 const submitted: string[] = [];
+editor.onSubmit = (value) => submitted.push(value);
 const chunks: string[] = [];
 let received = "";
 let pending: { input: string; resolve: () => void; reject: (error: Error) => void } | undefined;
