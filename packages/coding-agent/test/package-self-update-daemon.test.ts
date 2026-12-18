@@ -834,6 +834,7 @@ describe("self-update daemon restart", () => {
 			releaseBody({ content: [{ type: "text", text: "late tool body" }], details: undefined });
 			await turn;
 			mockState.requestHandler = undefined;
+			await worker.handleWorkerCommand(workerClient, { type: "worker_cancel_update", id: "fixture-cleanup" });
 			worker.cronScheduler.stop();
 			replacement.cronScheduler.stop();
 			for (const state of replacement.sessions.values()) await state.runtime.dispose();
